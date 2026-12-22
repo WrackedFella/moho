@@ -35,10 +35,9 @@ const MIN_POLYGON_AREA: f64 = 1e-6;
 /// ground footprint is a sliver and clipping them on the XZ plane degenerates.
 const STEEPEST_DEGREES: f64 = 1.0;
 
-/// The largest surface area (m²) a patch can have: a cell's square tilted to the steepest
-/// placeable slope (`1 / sin(1°)`).
-const MAX_PATCH_AREA: f64 =
-    (SCATTER_CELL_METRES * SCATTER_CELL_METRES) as f64 / 0.017_452_406_437_283_51;
+/// A cell's square (m²) with 1% to spare. A clipped polygon lies in one cell, so its area is
+/// at most this over its triangle's upness; only a degenerate polygon reaches that cap.
+const CELL_AREA_WITH_SLACK: f64 = (SCATTER_CELL_METRES * SCATTER_CELL_METRES) as f64 * 1.01;
 
 /// What a scatter piece does to the sim; only `None` is placed at run time.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Deserialize)]
@@ -232,6 +231,8 @@ struct Patch {
     surface: u32,
     triangle: u32,
     polygon: Vec<Vec3>,
+    /// The most area (m²) the polygon's pieces are counted over; see [`patch_area_cap`].
+    max_area: f64,
 }
 
 impl ScatterField {
@@ -282,13 +283,14 @@ impl ScatterField {
             {
                 let corner = |i: usize| Vec3::from(positions[corners[i] as usize]);
                 let corners = [corner(0), corner(1), corner(2)];
-                if !is_placeable(&corners) {
+                let Some(upness) = placeable_upness(&corners) else {
                     skipped_triangles += 1;
                     continue;
-                }
+                };
                 index_triangle(
                     &mut cells,
                     &corners,
+                    patch_area_cap(upness),
                     (surface.key, triangle as u32),
                     &matching,
                 );
@@ -386,9 +388,7 @@ impl ScatterField {
     fn place_patch(&self, cell: CellCoord, patch: &Patch, out: &mut Vec<ScatterInstance>) {
         let rule = &self.rules[patch.rule];
         let fans = Fans::of(&patch.polygon);
-        // A clipped polygon lies in one cell, so a larger area is a degenerate polygon; the
-        // cap keeps its pieces finite.
-        let expected = fans.total.min(MAX_PATCH_AREA) * f64::from(rule.density) * self.scale;
+        let expected = fans.total.min(patch.max_area) * f64::from(rule.density) * self.scale;
         let key = [
             rule.id_hash,
             u64::from(patch.surface),
@@ -472,11 +472,11 @@ fn clamp_to_cell(position: Vec3, cell: CellCoord) -> Vec3 {
     )
 }
 
-/// Whether a triangle can take pieces: finite, reaching into the placement range, with area
-/// and not within a degree of vertical.
-fn is_placeable(corners: &[Vec3; 3]) -> bool {
+/// How upright a triangle faces, `|n.y| / |n|`, when it can take pieces: finite, reaching
+/// into the placement range, with area and not within a degree of vertical.
+fn placeable_upness(corners: &[Vec3; 3]) -> Option<f64> {
     if !corners.iter().all(|v| v.is_finite()) {
-        return false;
+        return None;
     }
     let (min, max) = bounds(corners);
     if min.x > MAX_COORDINATE
@@ -484,32 +484,43 @@ fn is_placeable(corners: &[Vec3; 3]) -> bool {
         || min.z > MAX_COORDINATE
         || max.z < -MAX_COORDINATE
     {
-        return false;
+        return None;
     }
     let [a, b, c] = corners.map(Vec3::as_dvec3);
     let normal = (b - a).cross(c - a);
     let length = normal.length();
+    let upness = normal.y.abs() / length;
     // A zero-length normal divides to NaN, which fails the comparison.
-    length.is_finite() && normal.y.abs() / length >= STEEPEST_DEGREES.to_radians().sin()
+    (length.is_finite() && upness >= STEEPEST_DEGREES.to_radians().sin()).then_some(upness)
+}
+
+/// The most area a patch of a triangle with this upness can have: a cell's square tilted to
+/// the triangle's slope, with slack. Caps a degenerate clip's pieces at what a whole cell of
+/// that slope would get.
+fn patch_area_cap(upness: f64) -> f64 {
+    CELL_AREA_WITH_SLACK / upness
 }
 
 /// Clips the triangle to every cell it may overlap and records the non-empty pieces for
-/// each of `rules`.
+/// each of `rules`. Each column of cells is clipped once, and only the rows that column's
+/// strip spans are visited, so a long thin triangle costs the cells it crosses, not its box.
 fn index_triangle(
     cells: &mut BTreeMap<CellCoord, Vec<Patch>>,
     corners: &[Vec3; 3],
+    max_area: f64,
     (surface, triangle): (u32, u32),
     rules: &[usize],
 ) {
-    let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
     let (min, max) = bounds(corners);
-    let min = min.max(Vec3::splat(-MAX_COORDINATE));
-    let max = max.min(Vec3::splat(MAX_COORDINATE));
-    let last = cell_of(MAX_COORDINATE) - 1;
-    for x in cell_of(min.x)..=cell_of(max.x).min(last) {
-        for z in cell_of(min.z)..=cell_of(max.z).min(last) {
+    for x in cell_span(min.x, max.x) {
+        let Some(strip) = clip_to_column(corners, x) else {
+            continue;
+        };
+        let (low_z, high_z) = z_extent(&strip);
+        // A strip lies inside its triangle, so the triangle's own rows also bound it.
+        for z in cell_span(low_z.max(min.z), high_z.min(max.z)) {
             let cell = CellCoord { x, z };
-            let Some(polygon) = clip_to_cell(corners, cell) else {
+            let Some(polygon) = clip_to_row(strip.clone(), z) else {
                 continue;
             };
             let patches = cells.entry(cell).or_default();
@@ -518,6 +529,7 @@ fn index_triangle(
                 surface,
                 triangle,
                 polygon,
+                max_area,
             };
             if let Some((&last_rule, earlier)) = rules.split_last() {
                 patches.extend(earlier.iter().map(|&rule| patch(rule, polygon.clone())));
@@ -525,6 +537,16 @@ fn index_triangle(
             }
         }
     }
+}
+
+/// The first and last cell of the placement range on one axis.
+const FIRST_CELL: i32 = -((MAX_COORDINATE / SCATTER_CELL_METRES) as i32);
+const LAST_CELL: i32 = (MAX_COORDINATE / SCATTER_CELL_METRES) as i32 - 1;
+
+/// The cells from `low` to `high` on one axis, kept inside the placement range.
+fn cell_span(low: f32, high: f32) -> std::ops::RangeInclusive<i32> {
+    let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
+    cell_of(low).max(FIRST_CELL)..=cell_of(high).min(LAST_CELL)
 }
 
 /// The axis-aligned box around a triangle's corners.
@@ -535,27 +557,43 @@ fn bounds(corners: &[Vec3; 3]) -> (Vec3, Vec3) {
     )
 }
 
-/// The triangle clipped to the cell's square on the XZ plane (Sutherland-Hodgman, four
-/// edges); clipped vertices stay on the triangle's plane. `None` when too small to place on.
-fn clip_to_cell(corners: &[Vec3; 3], cell: CellCoord) -> Option<Vec<Vec3>> {
-    let low_x = cell.x as f32 * SCATTER_CELL_METRES;
-    let low_z = cell.z as f32 * SCATTER_CELL_METRES;
-    let edges = [
-        (0, low_x, true),
-        (0, low_x + SCATTER_CELL_METRES, false),
-        (2, low_z, true),
-        (2, low_z + SCATTER_CELL_METRES, false),
-    ];
-    let mut polygon = corners.to_vec();
+/// The lowest and highest Z of a polygon's vertices.
+fn z_extent(polygon: &[Vec3]) -> (f32, f32) {
+    polygon
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), point| {
+            (low.min(point.z), high.max(point.z))
+        })
+}
+
+/// The triangle clipped to the X edges of column `x`'s cells (Sutherland-Hodgman); clipped
+/// vertices stay on the triangle's plane. `None` when nothing is left.
+fn clip_to_column(corners: &[Vec3; 3], x: i32) -> Option<Vec<Vec3>> {
+    let low = x as f32 * SCATTER_CELL_METRES;
+    clip_between(corners.to_vec(), 0, low, low + SCATTER_CELL_METRES)
+}
+
+/// A column strip clipped to the Z edges of row `z`'s cell; `None` when too small to place
+/// on.
+fn clip_to_row(strip: Vec<Vec3>, z: i32) -> Option<Vec<Vec3>> {
+    let low = z as f32 * SCATTER_CELL_METRES;
+    let polygon = clip_between(strip, 2, low, low + SCATTER_CELL_METRES)?;
+    (Fans::of(&polygon).total >= MIN_POLYGON_AREA).then_some(polygon)
+}
+
+/// The polygon clipped to `low <= axis <= high`; `None` when fewer than three vertices are
+/// left after either edge.
+fn clip_between(polygon: Vec<Vec3>, axis: usize, low: f32, high: f32) -> Option<Vec<Vec3>> {
+    let mut polygon = polygon;
     let mut scratch = Vec::with_capacity(8);
-    for (axis, bound, keep_above) in edges {
+    for (bound, keep_above) in [(low, true), (high, false)] {
         clip_edge(&polygon, &mut scratch, axis, bound, keep_above);
         std::mem::swap(&mut polygon, &mut scratch);
         if polygon.len() < 3 {
             return None;
         }
     }
-    (Fans::of(&polygon).total >= MIN_POLYGON_AREA).then_some(polygon)
+    Some(polygon)
 }
 
 /// Keeps the part of `input` on one side of `axis = bound`, into `output`.

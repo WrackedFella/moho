@@ -5,7 +5,7 @@ use moho_core::content::{ContentError, ContentRoots, Definitions, load_kind};
 use moho_physics::{HitTag, PhysicsWorld, RayQuery};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use proptest::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const GRASS_Y: f32 = 0.0;
@@ -122,6 +122,18 @@ fn instances(sets: &[PieceSet]) -> Vec<ScatterInstance> {
 
 fn count(sets: &[PieceSet]) -> usize {
     sets.iter().map(|set| set.instances.len()).sum()
+}
+
+/// A piece's exact bits, so sets of pieces sort and compare in `n log n`.
+fn bits(piece: &ScatterInstance) -> [u32; 6] {
+    let p = piece.position;
+    [p.x, p.y, p.z, piece.yaw, piece.scale, piece.rank].map(f32::to_bits)
+}
+
+fn sorted_bits(pieces: &[ScatterInstance]) -> Vec<[u32; 6]> {
+    let mut all: Vec<[u32; 6]> = pieces.iter().map(bits).collect();
+    all.sort_unstable();
+    all
 }
 
 fn cell_of(position: Vec3) -> CellCoord {
@@ -268,16 +280,7 @@ fn place_all_merges_every_cell_per_rule_and_piece() {
     assert_eq!(all[0].rule, "meadow");
     assert_eq!(all[0].piece, 0);
     assert!(!per_cell.is_empty());
-    assert_eq!(all[0].instances.len(), per_cell.len());
-    for piece in &per_cell {
-        assert!(
-            all[0].instances.contains(piece),
-            "{piece:?} missing from place_all"
-        );
-    }
-    for piece in &all[0].instances {
-        assert!(per_cell.contains(piece), "{piece:?} missing from the cells");
-    }
+    assert_eq!(sorted_bits(&all[0].instances), sorted_bits(&per_cell));
 }
 
 #[test]
@@ -287,7 +290,13 @@ fn low_density_rounds_stochastically_instead_of_flooring() {
     let seeds = 4000_u64;
 
     let total: usize = (0..seeds)
-        .map(|seed| count(&field(&fixture, &rules, seed).place_all()))
+        .map(|seed| {
+            let placed = count(&field(&fixture, &rules, seed).place_all());
+            // Each patch expects well under one piece, so places at most one; the grass quad
+            // clips into at most eight patches (four cells, two triangles each).
+            assert!(placed <= 8, "seed {seed} placed {placed}");
+            placed
+        })
         .sum();
 
     let mean = total as f32 / seeds as f32;
@@ -334,6 +343,32 @@ fn a_sloped_quad_gets_pieces_on_its_plane_at_density_times_3d_area() {
             piece.position
         );
     }
+}
+
+#[test]
+fn a_steep_cell_places_at_density_times_its_whole_area() {
+    // An 85° slope: one triangle covers cell (0, 0) whole, so the cell holds one patch of
+    // 256 m² / cos 85°, about 2 937 m², which no cap may cut.
+    let rise = 85.0_f32.to_radians().tan();
+    let steep = mesh_of(
+        vec![[0.0, 0.0, 0.0], [32.0, 0.0, 0.0], [0.0, 32.0 * rise, 32.0]],
+        vec![0, 2, 1],
+    );
+    let rules = meadow(1.0);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &steep,
+        material: "grass",
+    }];
+    let field = ScatterField::new(surfaces, rules.iter(), 7, 1.0);
+
+    let placed = count(&field.place_cell(CellCoord { x: 0, z: 0 })) as f64;
+
+    let area = 256.0 * f64::from(rise).hypot(1.0);
+    assert!(
+        (placed - area).abs() <= 1.0,
+        "placed {placed}, expected {area}"
+    );
 }
 
 #[test]
@@ -421,8 +456,9 @@ fn adding_a_surface_keeps_the_other_surfaces_pieces() {
 
     assert!(!alone.is_empty());
     assert!(extended.len() > alone.len());
+    let kept: BTreeSet<[u32; 6]> = extended.iter().map(bits).collect();
     for piece in &alone {
-        assert!(extended.contains(piece), "{piece:?} moved");
+        assert!(kept.contains(&bits(piece)), "{piece:?} moved");
     }
 }
 
@@ -1030,7 +1066,7 @@ fn a_triangle_wholly_beyond_the_coordinate_limit_is_skipped_without_indexing_cel
 #[test]
 fn a_twenty_kilometre_quad_places_only_inside_the_coordinate_limit() {
     let backdrop = flat_quad(Vec3::new(-10000.0, GRASS_Y, -10000.0), 20000.0, 20000.0);
-    let rules = meadow(0.0001);
+    let rules = meadow(1.0);
     let surfaces = vec![ScatterSurface {
         key: 1,
         mesh: &backdrop,
@@ -1038,21 +1074,26 @@ fn a_twenty_kilometre_quad_places_only_inside_the_coordinate_limit() {
     }];
 
     let field = ScatterField::new(surfaces, rules.iter(), 7, 1.0);
-    let placed = instances(&field.place_all());
 
-    assert!(!placed.is_empty());
-    assert!(
-        placed
-            .iter()
-            .all(|piece| piece.position.x.abs() <= 8192.0 && piece.position.z.abs() <= 8192.0)
+    assert_eq!(
+        field.cells().count(),
+        1024 * 1024,
+        "every cell of the range"
     );
-    assert!(placed.iter().any(|piece| piece.position.x > 4000.0));
-    assert!(placed.iter().any(|piece| piece.position.x < -4000.0));
-    assert!(placed.iter().any(|piece| piece.position.z > 4000.0));
-    assert!(placed.iter().any(|piece| piece.position.z < -4000.0));
     assert!(field.cells().all(|cell| (-512..512).contains(&cell.x)));
     assert!(field.cells().all(|cell| (-512..512).contains(&cell.z)));
     assert_eq!(field.skipped_triangles(), 0);
+    // The corner cells of the range: placing all of its 268 million pieces is a tool's job.
+    for (x, z) in [(-512, -512), (-512, 511), (511, -512), (511, 511)] {
+        let cell = CellCoord { x, z };
+        let placed = instances(&field.place_cell(cell));
+        assert!(!placed.is_empty(), "{cell:?} placed nothing");
+        for piece in &placed {
+            let p = piece.position;
+            assert_eq!(cell_of(p), cell, "{piece:?}");
+            assert!(p.x.abs() <= 8192.0 && p.z.abs() <= 8192.0, "{piece:?}");
+        }
+    }
 }
 
 #[test]
@@ -1078,13 +1119,13 @@ fn a_triangle_with_a_non_finite_vertex_is_counted_and_places_nothing() {
 fn a_triangle_at_eight_thousand_metres_still_places() {
     let far = mesh_of(
         vec![
-            [7000.0, 0.0, 7000.0],
-            [8000.0, 0.0, 7000.0],
-            [7000.0, 0.0, 8000.0],
+            [7980.0, 0.0, 7980.0],
+            [8000.0, 0.0, 7980.0],
+            [7980.0, 0.0, 8000.0],
         ],
         vec![0, 2, 1],
     );
-    let rules = meadow(0.001);
+    let rules = meadow(4.0);
     let surfaces = vec![ScatterSurface {
         key: 1,
         mesh: &far,
@@ -1095,7 +1136,13 @@ fn a_triangle_at_eight_thousand_metres_still_places() {
 
     assert_eq!(field.skipped_triangles(), 0);
     assert!(field.cells().count() > 0);
-    assert!(count(&field.place_all()) > 0);
+    let placed = instances(&field.place_all());
+    assert!(!placed.is_empty());
+    assert!(
+        placed
+            .iter()
+            .all(|piece| piece.position.x >= 7980.0 && piece.position.z >= 7980.0)
+    );
 }
 
 /// One triangle inside cell (0, 0) with area 7 m².
@@ -1326,6 +1373,7 @@ fn rounding_up_needs_the_draw_strictly_below_the_fraction() {
         surface: 1,
         triangle: 0,
         polygon,
+        max_area: patch_area_cap(1.0),
     };
     let mut placed = Vec::new();
 
@@ -1369,6 +1417,7 @@ fn rounding_up_places_one_piece_when_the_fraction_exceeds_the_draw() {
         surface: 1,
         triangle: 0,
         polygon,
+        max_area: patch_area_cap(1.0),
     };
     let mut placed = Vec::new();
 
@@ -1378,6 +1427,49 @@ fn rounding_up_places_one_piece_when_the_fraction_exceeds_the_draw() {
         placed.len(),
         1,
         "an expected count just above the draw must round up"
+    );
+}
+
+#[test]
+fn a_polygon_larger_than_its_cell_places_only_a_whole_cells_pieces() {
+    // No clip of a real triangle gives this 100 m square; the cap is what keeps a degenerate
+    // one from asking for its full area's pieces.
+    let polygon = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(100.0, 0.0, 0.0),
+        Vec3::new(100.0, 0.0, 100.0),
+        Vec3::new(0.0, 0.0, 100.0),
+    ];
+    let field = ScatterField {
+        seed: 3,
+        scale: 1.0,
+        rules: vec![ActiveRule {
+            id: "meadow".to_owned(),
+            id_hash: fnv1a("meadow"),
+            material: "grass".to_owned(),
+            density: MAX_DENSITY,
+        }],
+        skipped: Vec::new(),
+        cells: BTreeMap::new(),
+        skipped_triangles: 0,
+    };
+    let patch = Patch {
+        rule: 0,
+        surface: 1,
+        triangle: 0,
+        polygon,
+        max_area: patch_area_cap(1.0),
+    };
+    let mut placed = Vec::new();
+
+    field.place_patch(CellCoord { x: 0, z: 0 }, &patch, &mut placed);
+
+    // A flat cell's 256 m² with 1% to spare, at 100 per m².
+    let expected = 256.0 * 1.01 * 100.0;
+    assert!(
+        (placed.len() as f64 - expected).abs() <= 1.0,
+        "placed {}, expected {expected}",
+        placed.len()
     );
 }
 
@@ -1419,7 +1511,11 @@ fn a_triangle_beyond_the_coordinate_limit_on_any_one_side_is_not_placeable() {
     ];
 
     for (side, corners) in beyond {
-        assert!(!is_placeable(&corners), "{side} of the limit was placeable");
+        assert_eq!(
+            placeable_upness(&corners),
+            None,
+            "{side} of the limit was placeable"
+        );
     }
 }
 
@@ -1433,6 +1529,10 @@ fn a_triangle_touching_the_coordinate_limit_is_placeable() {
     ];
 
     for (side, corners) in touching {
-        assert!(is_placeable(&corners), "{side} limit contact was refused");
+        assert_eq!(
+            placeable_upness(&corners),
+            Some(1.0),
+            "{side} limit contact was refused"
+        );
     }
 }
