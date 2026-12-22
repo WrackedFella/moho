@@ -242,8 +242,8 @@ impl ScatterField {
     /// Only rules with [`Interaction::None`] are placed; the others are listed by
     /// [`skipped_rules`](Self::skipped_rules). Triangles that are not finite, have no area,
     /// lie within a degree of vertical or lie wholly beyond 8 192 m from the origin on X or Z
-    /// are counted by [`skipped_triangles`](Self::skipped_triangles) and place nothing. The
-    /// part of any other triangle beyond 8 192 m is cut off and places nothing.
+    /// place nothing. The part of any other triangle beyond 8 192 m is cut off and places
+    /// nothing. [`skipped_triangles`](Self::skipped_triangles) counts both kinds.
     pub fn new<'a>(
         surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
         rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
@@ -287,6 +287,9 @@ impl ScatterField {
                     skipped_triangles += 1;
                     continue;
                 };
+                if reaches_past_range(&corners) {
+                    skipped_triangles += 1;
+                }
                 index_triangle(
                     &mut cells,
                     &corners,
@@ -357,8 +360,9 @@ impl ScatterField {
         self.skipped.iter().map(String::as_str)
     }
 
-    /// How many triangles of matching surfaces place nothing for being unusable: not finite,
-    /// without area, near vertical or wholly outside the placement range.
+    /// How many triangles of matching surfaces place less than their whole area: nothing, for
+    /// being not finite, without area, near vertical or wholly outside the placement range,
+    /// or only their part inside the range.
     pub fn skipped_triangles(&self) -> usize {
         self.skipped_triangles
     }
@@ -492,6 +496,15 @@ fn placeable_upness(corners: &[Vec3; 3]) -> Option<f64> {
     let upness = normal.y.abs() / length;
     // A zero-length normal divides to NaN, which fails the comparison.
     (length.is_finite() && upness >= STEEPEST_DEGREES.to_radians().sin()).then_some(upness)
+}
+
+/// Whether part of the triangle lies beyond the placement range on X or Z.
+fn reaches_past_range(corners: &[Vec3; 3]) -> bool {
+    let (min, max) = bounds(corners);
+    min.x < -MAX_COORDINATE
+        || max.x > MAX_COORDINATE
+        || min.z < -MAX_COORDINATE
+        || max.z > MAX_COORDINATE
 }
 
 /// The most area a patch of a triangle with this upness can have: a cell's square tilted to
