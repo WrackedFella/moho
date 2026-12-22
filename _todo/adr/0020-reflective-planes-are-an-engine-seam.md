@@ -1,6 +1,6 @@
 # 0020 — Reflective planes are an engine seam
 
-**Status:** Accepted (Justin, 2026-11-30; extends [0010](0010-world-geometry-is-a-mesh-contract.md) and [0012](0012-engine-crate-map-for-m2.md)); amended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md): reflection passes skip scatter
+**Status:** Accepted (Justin, 2026-11-30; extends [0010](0010-world-geometry-is-a-mesh-contract.md) and [0012](0012-engine-crate-map-for-m2.md)); amended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md): reflection passes skip scatter. Amended 2026-12-21 (Justin): ENG-F31-03 adds `ReflectiveKind::Water(WaterLook)` and the three seam changes in Consequences; the Decision is unchanged.
 
 ## Context
 
@@ -32,4 +32,11 @@ because ENG-F5's split gate is checked against that list.
 - Non-rectangular reflective surfaces are a seam extension (a polygon in the plane);
   mirrors within mirrors and per-plane resolution are renderer additions behind the same
   declaration. None changes a call site.
+- Amended 2026-12-21: `ReflectiveKind::Water(WaterLook)` joins the seam, `WaterLook` carrying
+  the tints, clarity, shore fade and ripple values of one surface (`#[non_exhaustive]`, so
+  later fields break no game). It opens three one-way doors: `ReflectivePlanes::advance(dt)`,
+  which every game that declares water calls once per frame to move the ripple clock;
+  `ReflectivePlaneError::BadWaterLook`, a new variant on a `#[non_exhaustive]` error; and
+  `ReflectiveKind` losing `Eq` because `WaterLook` holds `f32` (it keeps `PartialEq`, and
+  never derived `Hash` or `Ord`).
 - Cost: one more contract type, two render-target slots and a mirrored main pipeline in the renderer.

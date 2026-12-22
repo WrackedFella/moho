@@ -1157,6 +1157,7 @@ mod enemy_and_hud_tests {
             &[Some("floor".to_owned()), Some("wall".to_owned())],
             &[],
             &[],
+            &[],
         );
         let mut renderer = RecordingRenderer::default();
 
@@ -1235,6 +1236,7 @@ mod enemy_and_hud_tests {
                 &arena.material_names,
                 &arena.dummy_spawns,
                 &arena.mirrors,
+                &arena.water,
             )
             .with_controls(arena.controls.iter().map(|control| control.mesh.clone()));
         for marker in 0..enemies {
@@ -1272,7 +1274,7 @@ mod enemy_and_hud_tests {
         level
             .markers
             .retain(|marker| !marker.name.starts_with("enemy_spawn_"));
-        let rows = [-14.0, -11.0, -8.0, -1.5, 1.0];
+        let rows = [-11.0, -8.0, -2.5, -1.5, 1.0];
         let spawns = rows.into_iter().flat_map(|z| {
             (0..10u8).map(move |column| Vec3::new(-12.0 + 2.5 * f32::from(column), 0.0, z))
         });

@@ -973,6 +973,30 @@ fn a_target_up_need_not_be_unit_length() {
     }
 }
 
+#[test]
+fn a_target_up_whose_squared_length_underflows_is_accepted_and_orients_the_sole() {
+    let (_dir, model) = load();
+    let feet = feet_for(&model, 0.3);
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    let goal = origin(&clip, feet.left.sole) + Vec3::new(0.0, 0.03, 0.0);
+    let slope = Quat::from_rotation_x(20.0_f32.to_radians()) * Vec3::Y;
+
+    let planting = planting(
+        &unplanted,
+        feet,
+        Some(target(goal, slope * 1e-30)),
+        None,
+        1.0,
+    );
+
+    let sole_up = up_of(&planting.pose(&model), feet.left.sole);
+    assert!(
+        sole_up.abs_diff_eq(slope, 1e-6),
+        "sole up {sole_up} != {slope}"
+    );
+}
+
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "finite")]

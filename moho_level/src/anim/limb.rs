@@ -15,10 +15,34 @@ pub(crate) fn at(nodes: &[Affine3A], node: usize) -> Vec3 {
     Vec3::from(nodes[node].translation)
 }
 
+/// The length at or below which [`unit`] treats a vector as having no direction.
+const MIN_LENGTH: f32 = 1e-12;
+
 /// `v` scaled to unit length, or `fallback` when it has none.
 pub(crate) fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     let length = v.length();
-    if length > 1e-12 { v / length } else { fallback }
+    if length > MIN_LENGTH {
+        v / length
+    } else {
+        fallback
+    }
+}
+
+/// The unit direction of `v`, or `None` for a zero or non-finite `v`.
+///
+/// Where [`unit`] works, the result is bit-identical to it. A finite non-zero `v` whose length
+/// underflows or overflows is rescaled by its largest component first, so any such `v` has a
+/// direction.
+pub(crate) fn direction(v: Vec3) -> Option<Vec3> {
+    let length = v.length();
+    if length.is_finite() && length > MIN_LENGTH {
+        return Some(v / length);
+    }
+    if !v.is_finite() || v == Vec3::ZERO {
+        return None;
+    }
+    let scaled = v / v.abs().max_element();
+    Some(scaled / scaled.length())
 }
 
 /// Mark in `mask` the node `root` and every node below it. Parents precede children in walk
@@ -168,8 +192,9 @@ pub(crate) fn reach(
 #[cfg(test)]
 mod tests {
     use glam::{Affine3A, Quat, Vec3};
+    use proptest::prelude::*;
 
-    use super::{ARM, LEG, at, bend_pole, reach, rotation_arc};
+    use super::{ARM, LEG, at, bend_pole, direction, reach, rotation_arc, unit};
     use crate::{Model, ModelNode};
 
     #[test]
@@ -200,6 +225,23 @@ mod tests {
                 "gap {gap}: {:?} != {to}",
                 turn * Vec3::Y
             );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn direction_equals_unit_bit_for_bit_where_unit_works(
+            axes in prop::array::uniform3(-1.0_f32..=1.0).prop_map(Vec3::from),
+            exponent in -12.0_f32..18.0,
+            fallback in prop::array::uniform3(-1.0_f32..1.0).prop_map(Vec3::from),
+        ) {
+            let v = axes * 10_f32.powf(exponent);
+            prop_assume!(v.length() > 1e-12 && v.length() < 1e18);
+
+            let got = direction(v);
+
+            let want = unit(v, fallback);
+            prop_assert_eq!(got.map(|g| g.to_array()), Some(want.to_array()));
         }
     }
 
@@ -254,6 +296,61 @@ mod tests {
         let (upper, lower) = (at(&nodes, 1).distance(root), landed.distance(at(&nodes, 1)));
         assert!((upper - 0.5).abs() < 2e-6, "upper {upper}");
         assert!((lower - 0.5).abs() < 2e-6, "lower {lower}");
+    }
+
+    #[test]
+    fn direction_of_zero_or_non_finite_is_none() {
+        let bad = [
+            Vec3::ZERO,
+            Vec3::new(f32::NAN, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, f32::NAN),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::new(1.0, f32::NEG_INFINITY, 0.0),
+            Vec3::new(f32::INFINITY, f32::NAN, 1.0),
+        ];
+
+        for v in bad {
+            assert_eq!(direction(v), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn direction_of_tiny_and_huge_vectors_is_unit() {
+        let along = Vec3::new(0.0, 0.94, 0.34).normalize();
+        let subnormal = f32::from_bits(1);
+        let cases = [
+            (along * 1e-13, along),
+            (along * 1e-30, along),
+            (along * 1e30, along),
+            (Vec3::new(subnormal, 0.0, 0.0), Vec3::X),
+            (-along * 1e-30, -along),
+            (-along * 1e30, -along),
+            (Vec3::new(-0.6, 0.0, 0.8) * 1e30, Vec3::new(-0.6, 0.0, 0.8)),
+            (Vec3::new(-0.6, 0.0, 0.8) * 1e-30, Vec3::new(-0.6, 0.0, 0.8)),
+            (Vec3::new(0.0, -1e-30, 0.0), Vec3::NEG_Y),
+        ];
+
+        for (v, expected) in cases {
+            let got = direction(v);
+
+            let got = got.unwrap_or_else(|| panic!("no direction for {v}"));
+            assert!((got.length() - 1.0).abs() <= 1e-5, "{v}: length of {got}");
+            assert!(got.abs_diff_eq(expected, 1e-4), "{v}: {got} != {expected}");
+        }
+    }
+
+    #[test]
+    fn direction_at_exactly_the_cutoff_length_is_rescaled_by_its_largest_component() {
+        let v = Vec3::new(7.796_383_4e-13, 2.422_459_7e-13, 5.774_779_5e-13);
+        assert_eq!(v.length(), 1e-12, "the vector sits on the cutoff");
+        let scaled = v / v.abs().max_element();
+
+        let got = direction(v);
+
+        assert_eq!(
+            got.map(|g| g.to_array()),
+            Some((scaled / scaled.length()).to_array())
+        );
     }
 
     fn assert_near(actual: Vec3, expected: Vec3, what: &str) {

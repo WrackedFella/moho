@@ -68,6 +68,8 @@ struct MockRenderer {
     pub frame_log: Vec<&'static str>,
     /// Each `enqueue_reflective_planes` call's planes.
     pub planes: Vec<Vec<ReflectivePlane>>,
+    /// Each `set_ripple_clock` call's seconds.
+    pub ripple_clocks: Vec<f32>,
     next_handle: u32,
 }
 
@@ -76,6 +78,7 @@ impl MockRenderer {
         Self {
             frame_log: Vec::new(),
             planes: Vec::new(),
+            ripple_clocks: Vec::new(),
             renders: std::cell::RefCell::new(Vec::new()),
             drawn_handles: std::cell::RefCell::new(Vec::new()),
             enqueues: Vec::new(),
@@ -139,6 +142,9 @@ impl RendererBackend for MockRenderer {
     fn enqueue_reflective_planes(&mut self, planes: &[ReflectivePlane]) {
         self.frame_log.push("planes");
         self.planes.push(planes.to_vec());
+    }
+    fn set_ripple_clock(&mut self, seconds: f32) {
+        self.ripple_clocks.push(seconds);
     }
     fn enqueue_draw(&mut self, mesh: u32, instances: &[moho_renderer::InstanceGpu]) {
         self.frame_log.push("draw");
@@ -654,4 +660,33 @@ fn reflective_planes_are_enqueued_before_submit() {
             "frame {n}: planes are enqueued once per frame"
         );
     }
+}
+
+#[test]
+fn the_ripple_clock_reaches_the_backend_each_frame() {
+    let mut scene = moho_renderer::Scene::new();
+    let mut mock = MockRenderer::new();
+    let sphere_handle = mock.register_mesh(&[[0.0f32; 3]]);
+    let cube_handle = mock.register_mesh(&[[0.0f32; 3]]);
+    let render = |scene: &mut moho_renderer::Scene, mock: &mut MockRenderer| {
+        scene
+            .render::<Prop, Prop>(mock, &[], &[], sphere_handle, cube_handle, camera())
+            .expect("mock renderer's begin_frame always succeeds");
+    };
+
+    render(&mut scene, &mut mock);
+    scene
+        .reflective_planes_mut()
+        .advance(std::time::Duration::from_millis(1500));
+    render(&mut scene, &mut mock);
+    scene
+        .reflective_planes_mut()
+        .advance(std::time::Duration::from_millis(500));
+    render(&mut scene, &mut mock);
+
+    assert_eq!(
+        mock.ripple_clocks,
+        vec![0.0, 1.5, 2.0],
+        "one clock per frame: zero before any advance, then the planes' own clock"
+    );
 }

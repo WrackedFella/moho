@@ -32,6 +32,7 @@ pub use shaders::{
     bloom_shader_source, luminance_histogram_shader_source, main_shader_source,
     mirror_surface_shader_source, skin_shader_source, skybox_shader_source,
     ssr_composite_shader_source, ssr_trace_shader_source, tonemap_shader_source, ui_shader_source,
+    water_surface_shader_source,
 };
 
 use crate::types::{GpuInstance, Vertex};
