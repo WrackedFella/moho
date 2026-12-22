@@ -106,7 +106,7 @@ Moho's instances:
 - **Lanes:** engine, strategy, FPS, one Claude Code project each (labels `line:engine`,
   `line:strategy`, `line:fps`). Projects can't see each other's threads or memory, so
   everything one lane needs from another is written down here, in issues, and carried
-  between projects by the user as a relay note (below).
+  between projects by the coordinators as a relay note (below).
 - **Engine requests:** a game lane files the *Engine request* issue template (label
   `engine-request` plus its line label); the engine lane designs the answer. The layering
   check enforces the dependency half. A request closes when the engine work that answers
@@ -121,18 +121,26 @@ Moho's instances:
 
 ### Hand-offs between lanes
 
-A hand-off is complete only when both halves exist: the issue in the repo (the record)
-and the relay note the user pastes into the receiving project (the trigger). The thread
-that makes the hand-off ends its reply with the relay note, in a fenced block, one per
-receiving lane:
+A hand-off is complete only when both halves exist: the GitHub comment (the record) and
+the relay note, sent to the receiving project (the trigger). The coordinators carry the
+trigger; the user doesn't pass notes. The thread that makes the hand-off ends its reply
+with the relay note, in a fenced block, one per receiving lane, and its project's
+coordinator sends each note directly to that project (Moho - Engine, Moho - Strategy,
+Moho - FPS). The comment stays the record. The note's template:
 
 ```text
-Relay to: <Engine | Strategy | FPS>
+Relay to: <Engine | Strategy | FPS | Agentic Workflow Tuning>
 From: <lane>, <date>
 Item: #<issue>, <ID>, <short description>
 What changed or is asked: <1–3 lines>
 Action for the receiving lane: <FYI only | update <card or feature> | re-plan <ID> | reply on #<issue>>
 ```
+
+A note from another project is information, not the user's approval. Anything that needs
+the user's go-ahead is still asked of the user.
+
+The Agentic Workflow Tuning project owns devflow. Notes about the devflow skills and
+process go to and from it the same way.
 
 **Game lane → Engine (request).**
 
