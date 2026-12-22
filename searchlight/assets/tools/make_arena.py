@@ -27,6 +27,8 @@ Markers are empty, named glTF nodes that the game reads by name (see searchlight
     mirror_NN         a flat mirror, optional: the node's translation is its centre, +Z its
                       normal (the side that reflects), +Y its up; the extras `width` and
                       `height` are its full size in metres
+    water_NN          a flat water surface, optional, placed and sized as a mirror; the engine
+                      draws it with the default water look
 
 A cover point sits COVER_DEPTH behind the rear face of a COVER_HEIGHT block. A ray at body
 height (BODY_HEIGHT above the floor) coming from the block's side is stopped by the block; a
@@ -100,6 +102,26 @@ SCREENS = [
 MIRROR_POSITION = (3.5, 2.0, 11.74)
 MIRROR_ROTATION = [0.0, 1.0, 0.0, 0.0]
 MIRROR_EXTRAS = {"width": "5.0", "height": "3.0"}
+
+# The test pool, clear of the lanes and the spawn: a raised rim round an inner area, a shelf
+# along the inside of the rim and the arena floor as the deep bottom. The water surface lies
+# at POOL_WATER_Y, so it is 0.15 m deep over the shelf and 0.9 m in the middle.
+POOL_CENTRE = (-11.0, -15.0)
+POOL_INNER = (6.0, 4.0)
+POOL_RIM_HEIGHT = 1.0
+POOL_RIM_THICKNESS = 0.3
+# The shelf and the rim top are one walkable step apart (0.25 m, under the agent's climb), so
+# together they form a ring POOL_SHELF_WIDTH + POOL_RIM_THICKNESS wide. At 1.3 m the navmesh
+# keeps a sliver of it after eroding by the agent's radius and fails to build; at 1.1 m the
+# ring erodes away.
+POOL_SHELF_WIDTH = 0.8
+POOL_SHELF_TOP = 0.75
+POOL_WATER_Y = 0.9
+# The node turns -90 degrees about +X so its +Z, the water's normal, points up and its +Y, the
+# water's up, points along -Z.
+WATER_POSITION = (POOL_CENTRE[0], POOL_WATER_Y, POOL_CENTRE[1])
+WATER_ROTATION = [-math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5)]
+WATER_EXTRAS = {"width": str(POOL_INNER[0]), "height": str(POOL_INNER[1])}
 
 # (normal, u, v) with u x v = normal: corners (-u-v, +u-v, +u+v, -u+v) wind counter-clockwise
 # seen from outside, as glTF front faces do.
@@ -215,6 +237,43 @@ def solids():
             (f"screen_{index:02d}", "wall", (x, WALL_HEIGHT / 2, z),
              (size_x / 2, WALL_HEIGHT / 2, size_z / 2))
         )
+    out.extend(pool_solids())
+    return out
+
+
+def pool_solids():
+    """The test pool's rim walls and shelves, as `solids()` entries.
+
+    The rim stands on the arena floor around the inner area; the shelf runs along the inside of
+    the rim, so the water over it is POOL_WATER_Y - POOL_SHELF_TOP deep and over the bare
+    floor in the middle POOL_WATER_Y deep.
+    """
+    cx, cz = POOL_CENTRE
+    half_x, half_z = POOL_INNER[0] / 2, POOL_INNER[1] / 2
+    rim_half = POOL_RIM_THICKNESS / 2
+    rim_y = POOL_RIM_HEIGHT / 2
+    shelf_y = POOL_SHELF_TOP / 2
+    shelf_half = POOL_SHELF_WIDTH / 2
+    rims = [
+        # The long sides run the full outer width, so they close the corners.
+        ((cx, rim_y, cz - half_z - rim_half), (half_x + POOL_RIM_THICKNESS, rim_y, rim_half)),
+        ((cx, rim_y, cz + half_z + rim_half), (half_x + POOL_RIM_THICKNESS, rim_y, rim_half)),
+        ((cx - half_x - rim_half, rim_y, cz), (rim_half, rim_y, half_z)),
+        ((cx + half_x + rim_half, rim_y, cz), (rim_half, rim_y, half_z)),
+    ]
+    shelves = [
+        # The short sides take the full inner depth; the long sides fit between them.
+        ((cx - half_x + shelf_half, shelf_y, cz), (shelf_half, shelf_y, half_z)),
+        ((cx + half_x - shelf_half, shelf_y, cz), (shelf_half, shelf_y, half_z)),
+        ((cx, shelf_y, cz - half_z + shelf_half),
+         (half_x - POOL_SHELF_WIDTH, shelf_y, shelf_half)),
+        ((cx, shelf_y, cz + half_z - shelf_half),
+         (half_x - POOL_SHELF_WIDTH, shelf_y, shelf_half)),
+    ]
+    out = []
+    for prefix, parts in (("pool_rim", rims), ("pool_shelf", shelves)):
+        for index, (centre, half) in enumerate(parts, start=1):
+            out.append((f"{prefix}_{index:02d}", "wall", centre, half))
     return out
 
 
@@ -248,6 +307,7 @@ def markers():
         out.append((f"menu_camera_{index:02d}", (x, EYE_HEIGHT, z), None,
                     look_rotation(yaw, pitch)))
     out.append(("mirror_01", MIRROR_POSITION, MIRROR_EXTRAS, MIRROR_ROTATION))
+    out.append(("water_01", WATER_POSITION, WATER_EXTRAS, WATER_ROTATION))
     return out
 
 

@@ -28,6 +28,7 @@ vertex buffers, so they are packed with no padding (`UiVertex`: `Float32x2`, `Fl
 | `ShadowGpu` | 544 B (6 × mat4 + 10 × vec4) | uniform, group 1 binding 0 (`Shadow` in `common.wgsl`) |
 | `PointLightGpu` | 32 B (2 × vec4) | element of `DynamicLightsGpu` |
 | `PlaneSurfaceGpu` | 64 B (4 × vec4: origin, right × half extent, up × half extent, params with `x` = source, 0 sky or 1 planar texture) | uniform, mirror surface pass group 1 (`shaders/mirror_surface.wgsl`); group 0 is the main camera bind group |
+| `WaterSurfaceGpu` | 112 B (7 × vec4: origin and ripple clock `w`, right × half extent, up × half extent, normal and planar slot `w` (-1 = sky), shallow tint and clarity `w`, deep tint and shore fade `w`, ripple strength / scale / speed) | dynamic-offset uniform, water pass group 1 binding 0 (`shaders/water_surface.wgsl`); group 0 is the main camera bind group |
 | `SsrGpu` | 160 B (2 × mat4 + 2 × vec4) | uniform, group 0 binding 0 of the SSR trace and composite passes (`Ssr` in `shaders/ssr_trace.wgsl`, `shaders/ssr_composite.wgsl`); see the note below for their other bindings |
 | `ToneMapGpu` | 16 B (f32 exposure, u32 enabled, f32 bloom_intensity, u32 pad) | uniform, tone-map pass group 0 binding 1 (`ToneMap` in `shaders/tonemap.wgsl`); binding 0 is the HDR texture, 2 the bloom texture (mip 0, or 1×1 black when Off), 3 its linear clamp sampler |
 | `InstanceGpu` | 80 B (mat4 + 4 × u32) | per-instance vertex buffer |

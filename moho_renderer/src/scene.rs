@@ -145,6 +145,7 @@ impl Scene {
 
         self.reflective_planes.copy_into(&mut self.plane_scratch);
         renderer.enqueue_reflective_planes(&self.plane_scratch);
+        renderer.set_ripple_clock(self.reflective_planes.ripple_clock());
 
         let markers = self.markers.draws(camera.eye);
         renderer.enqueue_markers(&markers.fills, &markers.outlines);

@@ -18,7 +18,7 @@ pub use marker::{Marker, MarkerGpu, MarkerId, MarkerStyle};
 pub use material::{MaterialGpu, MaterialKey, RenderMaterial};
 pub use persistence::{CameraDesc, LightDesc};
 pub use reflective_plane::{
-    ReflectiveKind, ReflectivePlane, ReflectivePlaneError, ReflectivePlaneId,
+    ReflectiveKind, ReflectivePlane, ReflectivePlaneError, ReflectivePlaneId, WaterLook,
 };
 pub use texture::{ImageSizeError, Rgba8Image, TextureId};
 pub use ui_paint::{
