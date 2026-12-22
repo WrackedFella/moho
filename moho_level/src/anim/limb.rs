@@ -192,10 +192,12 @@ pub(crate) fn reach(
 
 #[cfg(test)]
 mod tests {
-    use glam::{Affine3A, Quat, Vec3};
+    use glam::Vec3;
+    use glam::{Affine3A, Quat};
     use proptest::prelude::*;
 
-    use super::{ARM, LEG, at, bend_pole, direction, reach, rotation_arc, unit};
+    use super::{ARM, bend_pole, direction, unit};
+    use super::{LEG, at, reach, rotation_arc};
     use crate::{Model, ModelNode};
 
     #[test]
