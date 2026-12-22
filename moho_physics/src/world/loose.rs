@@ -4322,6 +4322,19 @@ mod tests {
             }
         }
         assert!(turned >= 25, "only {turned} of the fifty start turned");
+
+        let reach = |axis: fn(Vec3) -> f32| {
+            ids.iter()
+                .map(|&id| axis(read(&world, id).position).abs())
+                .fold(0.0_f32, f32::max)
+        };
+        assert!(reach(|p| p.x) > 1.0, "the fifty cluster in x");
+        assert!(reach(|p| p.z) > 1.0, "the fifty cluster in z");
+        let fastest = ids
+            .iter()
+            .map(|&id| read(&world, id).angular_velocity.abs().max_element())
+            .fold(0.0_f32, f32::max);
+        assert!(fastest > 2.0, "no object spins faster than {fastest} rad/s");
     }
 
     #[test]
