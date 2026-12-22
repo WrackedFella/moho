@@ -85,7 +85,7 @@ pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
     },
 };
 
-/// How many ticks the rifle takes to lower and to raise, as `content/player.toml` ships them.
+/// How many ticks the rifle takes to lower and to raise, as `content/carry.toml` ships them.
 pub const SHIPPED_CARRY: CarryTuning = CarryTuning {
     lower_ticks: 9,
     raise_ticks: 15,

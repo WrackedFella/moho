@@ -577,7 +577,7 @@ pub(super) mod tests {
         let slow = "\n[round_rifle_slow]\nname = \"Slow round\"\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }\n";
         let dir = tempfile::tempdir().expect("a temporary content folder");
         std::fs::write(dir.path().join("items.toml"), format!("{items}{slow}")).expect("items");
-        for file in ["kits.toml", "player.toml"] {
+        for file in ["kits.toml", "player.toml", "carry.toml"] {
             std::fs::copy(shipped.join(file), dir.path().join(file)).expect("the file copies");
         }
         let roots = ContentRoots::base(dir.path()).expect("the copied content");

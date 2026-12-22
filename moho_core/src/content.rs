@@ -38,7 +38,7 @@ pub enum ContentError {
         /// The parser's message, carrying line and column.
         reason: String,
     },
-    /// An entry does not fit its type.
+    /// An entry does not fit its type, or its id is not one the kind allows.
     #[error("{}: \"{id}\": {reason}", file.display())]
     Invalid {
         /// The file holding the entry.
@@ -214,43 +214,6 @@ pub fn load_kind<T: DeserializeOwned>(
     Ok(Definitions {
         entries,
         kind: kind.to_owned(),
-    })
-}
-
-/// Loads the table `id` of `<root>/<kind>.toml` from every root and types only that table as
-/// `T`; the last root that defines it wins. Other tables in the file are never typed, so one
-/// file can hold tables of different types.
-///
-/// # Errors
-///
-/// [`ContentError::Invalid`] naming the file and `id` when the table does not type as `T`;
-/// [`ContentError::MissingId`] when no root defines it.
-pub fn load_id<T: DeserializeOwned>(
-    roots: &ContentRoots,
-    kind: &str,
-    id: &str,
-) -> Result<T, ContentError> {
-    let mut found = None;
-    for root in &roots.roots {
-        let file = root.path.join(format!("{kind}.toml"));
-        let Some(mut table) = read_table(&file)? else {
-            continue;
-        };
-        let Some(value) = table.remove(id) else {
-            continue;
-        };
-        let typed = value
-            .try_into::<T>()
-            .map_err(|error| ContentError::Invalid {
-                file: file.clone(),
-                id: id.to_owned(),
-                reason: one_line(&error.to_string()),
-            })?;
-        found = Some(typed);
-    }
-    found.ok_or_else(|| ContentError::MissingId {
-        kind: kind.to_owned(),
-        id: id.to_owned(),
     })
 }
 
@@ -706,81 +669,6 @@ mod tests {
             panic!("expected Syntax, got {error:?}");
         };
         assert_eq!(file, &mods.path().join("heavy").join("weapons.toml"));
-    }
-
-    #[test]
-    fn load_id_returns_the_requested_table() {
-        let (_dir, roots) =
-            base_with("[alpha]\ncount = 1\nname = \"a\"\n\n[beta]\ncount = 2\nname = \"b\"\n");
-
-        let beta = load_id::<Thing>(&roots, "weapons", "beta").unwrap();
-
-        assert_eq!(
-            beta,
-            Thing {
-                count: 2,
-                name: "b".into()
-            }
-        );
-    }
-
-    #[test]
-    fn load_id_ignores_a_sibling_table_that_would_not_type() {
-        let (_dir, roots) =
-            base_with("[alpha]\nunrelated = true\n\n[beta]\ncount = 2\nname = \"b\"\n");
-
-        let beta = load_id::<Thing>(&roots, "weapons", "beta").unwrap();
-
-        assert_eq!(beta.count, 2);
-    }
-
-    #[test]
-    fn load_id_takes_the_last_root_that_defines_the_id() {
-        let (_base, roots) = base_with(&thing(30, "base"));
-        let mods = tempfile::tempdir().unwrap();
-        write_mod(mods.path(), "a", &thing(10, "a"));
-        write_mod(mods.path(), "b", &thing(50, "b"));
-        std::fs::create_dir(mods.path().join("c")).unwrap();
-        let roots = roots
-            .with_mods(mods.path(), &names(&["a", "b", "c"]))
-            .unwrap();
-
-        let thing = load_id::<Thing>(&roots, "weapons", "thing").unwrap();
-
-        assert_eq!(
-            thing,
-            Thing {
-                count: 50,
-                name: "b".into()
-            }
-        );
-    }
-
-    #[test]
-    fn load_id_refuses_a_malformed_table_naming_file_and_id() {
-        let (dir, roots) = base_with("[thing]\nname = \"x\"\n");
-
-        let error = load_id::<Thing>(&roots, "weapons", "thing").unwrap_err();
-
-        let ContentError::Invalid { file, id, reason } = &error else {
-            panic!("expected Invalid, got {error:?}");
-        };
-        assert_eq!(file, &dir.path().join("weapons.toml"));
-        assert_eq!(id, "thing");
-        assert!(reason.contains("count"), "{reason}");
-    }
-
-    #[test]
-    fn load_id_for_an_absent_id_is_missing_by_kind_and_id() {
-        let (_dir, roots) = base_with(&thing(30, "base"));
-
-        let error = load_id::<Thing>(&roots, "weapons", "other").unwrap_err();
-
-        let ContentError::MissingId { kind, id } = &error else {
-            panic!("expected MissingId, got {error:?}");
-        };
-        assert_eq!(kind, "weapons");
-        assert_eq!(id, "other");
     }
 
     #[test]

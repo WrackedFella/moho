@@ -16,7 +16,6 @@ rand = "0.10"
 rodio = "0.22"
 serde = "1.0"
 thiserror = "2.0"
-toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 wgpu = "30.0.1"

@@ -1,4 +1,4 @@
-//! What `player.toml` and the config builders say about the rifle's carry.
+//! What `carry.toml` and the config builders say about the rifle's carry.
 
 use moho_core::content::ContentRoots;
 use searchlight_rules::prelude::*;
@@ -6,7 +6,7 @@ use searchlight_rules::prelude::*;
 use super::{SHIPPED_CARRY, shipped};
 
 #[test]
-fn player_toml_carries_nine_and_fifteen_ticks() {
+fn carry_toml_carries_nine_and_fifteen_ticks() {
     let expected = CarryTuning {
         lower_ticks: 9,
         raise_ticks: 15,

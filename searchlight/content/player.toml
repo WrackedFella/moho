@@ -11,7 +11,3 @@ slowed_scale = 0.7
 slowed = 0.6
 no_sprint = 0.8
 cannot_move = 1.0
-
-[carry]
-lower_ticks = 9
-raise_ticks = 15
