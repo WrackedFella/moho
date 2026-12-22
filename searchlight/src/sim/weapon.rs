@@ -159,7 +159,10 @@ impl SearchlightSim {
             return;
         }
         match self.weapon {
-            Weapon::Ready | Weapon::Checking(_) => {}
+            Weapon::Ready => {}
+            // A pull that would neither fire nor click leaves the check running.
+            Weapon::Checking(_)
+                if self.loadout.held_weapon().is_chambered() || !self.dry_clicked => {}
             Weapon::Reloading { .. } if self.loadout.held_weapon().is_chambered() => {}
             _ => return,
         }
