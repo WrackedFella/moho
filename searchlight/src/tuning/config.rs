@@ -617,6 +617,53 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_given_weapon_whose_barrel_slows_a_kit_round_too_far_fails_the_launch_naming_it() {
+        let short = r#"
+[rifle_short]
+name = "Short rifle"
+class = "weapon"
+size = [2, 5]
+weight = 3.4
+condition = 100
+
+[rifle_short.weapon]
+slot = "long_gun"
+well = "rifle"
+fire = "semi_auto"
+cooldown_ticks = 6
+remove_ticks = 45
+seat_ticks = 75
+charge_ticks = 30
+draw_ticks = 40
+muzzle_velocity_factor = 0.1
+muzzle = { side = 0.04, down = 0.10, forward = 0.657 }
+"#;
+        let (_dir, roots) = content_with_extra_items(short);
+
+        let loaded = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("rifle_short")],
+        );
+
+        let Err(error) = loaded else {
+            panic!("a given weapon whose barrel slows the start kit's round too far loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                    ..
+                } if *weapon == ItemId::new("rifle_short")
+                    && *round == ItemId::new("round_rifle_ball")
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
         let Err(error) = start_and_enemy(&["round_rifle_ap", "round_unobtainium"]) else {
             panic!("a give the catalogue lacks loaded");
