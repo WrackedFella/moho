@@ -59,10 +59,10 @@ pub(crate) use self::spawn::dummy_at;
 use self::spawn::nearest_waypoint;
 use self::spawn::{GROUP_STREAM, Spawns, target_number};
 pub use self::spawn::{SpawnError, Start};
-pub use self::stance::STAND_HEIGHT;
 #[cfg(test)]
 use self::stance::engine_stance;
-pub(crate) use self::stance::standing_floor;
+pub(crate) use self::stance::feet_of;
+pub use self::stance::stand_height;
 use self::stance::{StanceInput, posture, standing_centre};
 use self::weapon::{Handling, Weapon, weapon_defs};
 #[cfg(test)]
@@ -684,3 +684,6 @@ mod leader_lift_tests;
 
 #[cfg(test)]
 mod enemy_body_tests;
+
+#[cfg(test)]
+mod feet_tests;

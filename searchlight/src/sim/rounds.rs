@@ -814,7 +814,7 @@ mod tests {
         let (heavy_apex, heavy_world) = jump_at(30.0);
 
         assert!(
-            standard_apex > STAND_HEIGHT + 1.0,
+            standard_apex > stand_height() + 1.0,
             "the jump never left the floor: {standard_apex}"
         );
         assert_eq!(heavy_apex, standard_apex);

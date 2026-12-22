@@ -116,7 +116,7 @@ mod tests {
     use crate::input::SearchlightCommand;
     use crate::kit::{self, START_KIT_ID};
     use crate::mode::{ArenaMode, Tally};
-    use crate::sim::{STAND_HEIGHT, dummy_hit_volumes};
+    use crate::sim::{dummy_hit_volumes, stand_height};
     use crate::tag::SurfaceTag;
     use crate::test_support::{
         DT, box_mesh, level_marker, mag, placeholder_assets, rifle_from, test_config,
@@ -495,7 +495,7 @@ mod tests {
             .expect("a dummy has a torso");
 
         let eye = spawn.position + Vec3::Y * SHIPPED_BODY.standing.eye_height;
-        let centre = far.position + Vec3::Y * STAND_HEIGHT + torso.offset;
+        let centre = far.position + Vec3::Y * stand_height() + torso.offset;
         let near_face = centre - Vec3::Z * torso.half_extents.z;
 
         let distance = eye.distance(near_face);
@@ -726,7 +726,7 @@ mod tests {
             }
 
             fn feet_above_floor(&self) -> f32 {
-                self.sim.player().position.y - STAND_HEIGHT - self.floor
+                self.sim.player().position.y - stand_height() - self.floor
             }
 
             fn run_to_the_marker(&mut self) {

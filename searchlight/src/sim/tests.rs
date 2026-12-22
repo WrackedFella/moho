@@ -21,7 +21,7 @@ fn player_starts_at_the_arena_spawn() {
         (at.x - spawn.x).abs() < 1e-3 && (at.z - spawn.z).abs() < 1e-3,
         "{at:?}"
     );
-    assert!((at.y - (spawn.y + STAND_HEIGHT)).abs() < 1e-3, "{at:?}");
+    assert!((at.y - (spawn.y + stand_height())).abs() < 1e-3, "{at:?}");
 }
 
 #[test]
@@ -1528,7 +1528,10 @@ mod waves {
         let state = sim.enemy_state(0).expect("the enemy spawned");
         assert!((state.position.x + 5.0).abs() < 1e-3, "{state:?}");
         assert!((state.position.z - 10.0).abs() < 1e-3, "{state:?}");
-        assert!((state.position.y - STAND_HEIGHT).abs() < 1e-3, "{state:?}");
+        assert!(
+            (state.position.y - stand_height()).abs() < 1e-3,
+            "{state:?}"
+        );
     }
 
     #[test]
