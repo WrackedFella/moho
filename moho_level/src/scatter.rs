@@ -356,27 +356,23 @@ impl ScatterField {
         self.skipped_triangles
     }
 
-    fn place_into(
-        &self,
-        cell: CellCoord,
-        merged: &mut BTreeMap<(usize, usize), Vec<ScatterInstance>>,
-    ) {
+    fn place_into(&self, cell: CellCoord, merged: &mut BTreeMap<usize, Vec<ScatterInstance>>) {
         let Some(patches) = self.cells.get(&cell) else {
             return;
         };
         for patch in patches {
-            let instances = merged.entry((patch.rule, 0)).or_default();
+            let instances = merged.entry(patch.rule).or_default();
             self.place_patch(cell, patch, instances);
         }
     }
 
-    fn sets_of(&self, merged: BTreeMap<(usize, usize), Vec<ScatterInstance>>) -> Vec<PieceSet> {
+    fn sets_of(&self, merged: BTreeMap<usize, Vec<ScatterInstance>>) -> Vec<PieceSet> {
         merged
             .into_iter()
             .filter(|(_, instances)| !instances.is_empty())
-            .map(|((rule, piece), instances)| PieceSet {
+            .map(|(rule, instances)| PieceSet {
                 rule: self.rules[rule].id.clone(),
-                piece,
+                piece: 0,
                 instances,
             })
             .collect()
@@ -475,8 +471,7 @@ fn is_placeable(corners: &[Vec3; 3]) -> bool {
     if !corners.iter().all(|v| v.is_finite()) {
         return false;
     }
-    let min = corners[0].min(corners[1]).min(corners[2]);
-    let max = corners[0].max(corners[1]).max(corners[2]);
+    let (min, max) = bounds(corners);
     if min.x > MAX_COORDINATE
         || max.x < -MAX_COORDINATE
         || min.z > MAX_COORDINATE
@@ -501,14 +496,9 @@ fn index_triangle(
     rules: &[usize],
 ) {
     let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
-    let min = corners[0]
-        .min(corners[1])
-        .min(corners[2])
-        .max(Vec3::splat(-MAX_COORDINATE));
-    let max = corners[0]
-        .max(corners[1])
-        .max(corners[2])
-        .min(Vec3::splat(MAX_COORDINATE));
+    let (min, max) = bounds(corners);
+    let min = min.max(Vec3::splat(-MAX_COORDINATE));
+    let max = max.min(Vec3::splat(MAX_COORDINATE));
     let last = cell_of(MAX_COORDINATE) - 1;
     for x in cell_of(min.x)..=cell_of(max.x).min(last) {
         for z in cell_of(min.z)..=cell_of(max.z).min(last) {
@@ -516,17 +506,27 @@ fn index_triangle(
             let Some(polygon) = clip_to_cell(corners, cell) else {
                 continue;
             };
-            cells
-                .entry(cell)
-                .or_default()
-                .extend(rules.iter().map(|&rule| Patch {
-                    rule,
-                    surface,
-                    triangle,
-                    polygon: polygon.clone(),
-                }));
+            let patches = cells.entry(cell).or_default();
+            let patch = |rule, polygon| Patch {
+                rule,
+                surface,
+                triangle,
+                polygon,
+            };
+            if let Some((&last_rule, earlier)) = rules.split_last() {
+                patches.extend(earlier.iter().map(|&rule| patch(rule, polygon.clone())));
+                patches.push(patch(last_rule, polygon));
+            }
         }
     }
+}
+
+/// The axis-aligned box around a triangle's corners.
+fn bounds(corners: &[Vec3; 3]) -> (Vec3, Vec3) {
+    (
+        corners[0].min(corners[1]).min(corners[2]),
+        corners[0].max(corners[1]).max(corners[2]),
+    )
 }
 
 /// The triangle clipped to the cell's square on the XZ plane (Sutherland-Hodgman, four
