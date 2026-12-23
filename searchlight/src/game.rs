@@ -25,10 +25,11 @@ use winit::window::{CursorGrabMode, Window};
 use moho_core::prefs::Prefs;
 use moho_ui_shell::host::input_of;
 use moho_ui_shell::{
-    EngineSettings, MenuEvent, Routing, UiLayers, UiShell, apply_engine_command,
+    EngineSettings, MenuEvent, Routing, ScreenText, UiLayers, UiShell, apply_engine_command,
     apply_engine_settings,
 };
 
+use crate::arena::ArenaControl;
 use crate::console_commands::{self, ConsoleCommand, GodModeArg};
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
@@ -96,6 +97,7 @@ enum Paint {
     Enemy,
     Struck,
     ArenaMark,
+    Control,
 }
 
 impl RenderMaterial for Paint {
@@ -115,6 +117,7 @@ impl RenderMaterial for Paint {
             Paint::Enemy => ([0.3, 0.4, 0.62], [0.22, 0.3, 0.5], 0.0, 0.0),
             Paint::Struck => ([1.0, 0.15, 0.1], [1.0, 0.15, 0.1], 1.0, 0.0),
             Paint::ArenaMark => ([0.95, 0.9, 0.2], [0.8, 0.75, 0.15], 0.0, 0.0),
+            Paint::Control => ([0.62, 0.62, 0.64], [0.42, 0.43, 0.46], 0.0, 0.0),
         };
         MaterialGpu {
             albedo: [top[0], top[1], top[2], gloss],
@@ -510,6 +513,9 @@ impl Stage {
             );
         }
     }
+
+    /// Draws each of `controls` in [`Paint::Control`] under its `control_mesh_id`.
+    fn add_controls(&mut self, _controls: &[ArenaControl]) {}
 
     fn react(&mut self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
         if let Some(text) = hud::status_text(feedback) {
@@ -959,6 +965,19 @@ impl SearchlightGame {
         self
     }
 
+    /// Draws `controls` in the arena.
+    #[must_use]
+    pub fn with_controls(mut self, controls: &[ArenaControl]) -> Self {
+        self.stage.add_controls(controls);
+        self
+    }
+
+    /// The prompt for the control in reach, below the crosshair, while the game is playing and
+    /// the player lives; `None` otherwise.
+    fn use_prompt(&self) -> Option<ScreenText> {
+        None
+    }
+
     /// Plays the sound file at `path` for every shot fired.
     #[must_use]
     pub fn with_shot_sound(mut self, path: &Path) -> Self {
@@ -1228,6 +1247,146 @@ mod tests {
 
         assert_eq!(waves.vitals_line(), "HP 100/100 | Wave 1  Score 0");
         assert_eq!(sandbox_line, "HP 100/100");
+    }
+
+    use crate::control::ControlAction;
+    use crate::test_support::arena_with_controls;
+    use moho_input::bindings::Binding;
+
+    /// The next-wave post, 1.5 m ahead of the player at the origin.
+    const POST: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+
+    fn game_with_a_post_on(input: ActionMap<SearchlightAction>) -> SearchlightGame {
+        let arena = arena_with_controls(
+            &[],
+            Vec3::ZERO,
+            &[],
+            &[],
+            &[(ControlAction::NextWave, POST)],
+        );
+        let mode = ArenaMode::new(
+            arena,
+            test_config(rifle_from(mag(30, 5)), vec![]),
+            wave_tuning(1),
+        );
+        SearchlightGame::new(mode, input)
+    }
+
+    fn game_with_a_post() -> SearchlightGame {
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        game_with_a_post_on(ActionMap::new(bindings, 1.0))
+    }
+
+    /// Ticks once with the view turned onto `at`.
+    fn tick_looking_at(game: &mut SearchlightGame, at: Vec3) {
+        let state = game.sim().player();
+        let to = at - game.sim().player_eye();
+        let command = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta: to.x.atan2(to.z) - state.yaw,
+                pitch_delta: to.y.atan2(to.x.hypot(to.z)) - state.pitch,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        tick_with(game, &mut GameClock::new(0.0, 1.0, 1.0), &command);
+    }
+
+    fn look_at_the_post(game: &mut SearchlightGame) {
+        tick_looking_at(game, POST + Vec3::Y * 0.6);
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = game_with_a_post();
+
+        look_at_the_post(&mut game);
+
+        let prompt = game.use_prompt().expect("the post is in view and reach");
+        assert_eq!(prompt.text, "[F] Next wave");
+        assert_eq!(prompt.anchor, moho_ui_shell::Anchor::Center);
+        assert!(prompt.offset[1] > 0.0, "below the crosshair: {prompt:?}");
+        assert!(prompt.size.is_finite() && prompt.size > 0.0, "{prompt:?}");
+        assert!(prompt.color[3] > 0, "{prompt:?}");
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = game_with_a_post();
+        let before_looking = game.use_prompt();
+        look_at_the_post(&mut game);
+        assert!(game.use_prompt().is_some(), "the prompt shows first");
+
+        tick_looking_at(&mut game, Vec3::new(0.0, 0.6, -1.5));
+
+        assert_eq!(before_looking, None);
+        assert_eq!(game.use_prompt(), None);
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut game = game_with_a_post();
+        look_at_the_post(&mut game);
+        assert!(game.use_prompt().is_some(), "the prompt shows first");
+
+        game.pause();
+        let paused = game.use_prompt();
+        game.enter_play();
+        let resumed = game.use_prompt();
+        game.mode.sim_mut().kill_player();
+        let dead = game.use_prompt();
+        let mut on_the_menu = game_with_a_post().with_main_menu();
+        look_at_the_post(&mut on_the_menu);
+
+        assert_eq!(paused, None);
+        assert!(resumed.is_some(), "resuming brings the prompt back");
+        assert_eq!(dead, None);
+        assert_eq!(on_the_menu.use_prompt(), None);
+    }
+
+    #[test]
+    fn the_prompt_names_the_rebound_key() {
+        let (mut bindings, _) = ActionBindings::load(&BTreeMap::new());
+        bindings.set(SearchlightAction::Use, vec![Binding::key(Key::G)]);
+        let mut game = game_with_a_post_on(ActionMap::new(bindings, 1.0));
+
+        look_at_the_post(&mut game);
+
+        let prompt = game.use_prompt().expect("the post is in view and reach");
+        assert_eq!(prompt.text, "[G] Next wave");
+    }
+
+    #[test]
+    fn the_prompt_says_unbound_when_use_has_no_key() {
+        let (mut bindings, _) = ActionBindings::load(&BTreeMap::new());
+        bindings.set(SearchlightAction::Use, Vec::new());
+        let mut game = game_with_a_post_on(ActionMap::new(bindings, 1.0));
+
+        look_at_the_post(&mut game);
+
+        let prompt = game.use_prompt().expect("the post is in view and reach");
+        assert_eq!(prompt.text, "[unbound] Next wave");
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        let last_enemy =
+            ENEMY_MESH_BASE + u64::from(u16::MAX) * ENEMY_MESH_SLOTS + ENEMY_MESH_SLOTS - 1;
+        let first_enemy = ENEMY_MESH_BASE;
+
+        let ids: Vec<u64> = (0..64)
+            .map(|index| crate::arena::control_mesh_id(index).0)
+            .collect();
+
+        let mut distinct = ids.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), ids.len(), "{ids:?}");
+        assert!(first_enemy > DUMMY_MESH_BASE);
+        assert!(
+            ids.iter().all(|&id| id > last_enemy),
+            "a control id falls in the arena, dummy or enemy range: {ids:?}"
+        );
     }
 
     fn game() -> SearchlightGame {
@@ -4601,6 +4760,39 @@ mod mutation_tests {
                 .iter()
                 .all(|m| m.params == Paint::Dummy.to_gpu().params)
         );
+    }
+
+    #[test]
+    fn controls_draw_beside_the_arena_and_dummies_in_their_own_paint() {
+        let mut stage = Stage::new();
+        stage.add_arena(
+            vec![box_mesh(Vec3::ZERO, Vec3::ONE)],
+            &[Vec3::new(5.0, 0.0, 5.0)],
+        );
+        let post = |at: Vec3| ArenaControl {
+            action: crate::control::ControlAction::NextWave,
+            mesh: box_mesh(at, Vec3::new(0.2, 0.6, 0.2)),
+        };
+        stage.add_controls(&[
+            post(Vec3::new(3.0, 0.6, 0.0)),
+            post(Vec3::new(-3.0, 0.6, 0.0)),
+        ]);
+        let mut renderer = FakeRenderer::default();
+
+        draw_once(&mut stage, &mut renderer);
+
+        let drawn = renderer.drawn_materials();
+        let count = |paint: Paint| {
+            let expected = paint.to_gpu();
+            drawn
+                .iter()
+                .filter(|m| (m.albedo, m.params) == (expected.albedo, expected.params))
+                .count()
+        };
+        assert_eq!(drawn.len(), 1 + 6 + 2);
+        assert_eq!(count(Paint::Control), 2);
+        assert_eq!(count(Paint::Arena), 1);
+        assert_eq!(count(Paint::Dummy), 6);
     }
 
     #[test]
