@@ -25,12 +25,13 @@ use winit::window::{CursorGrabMode, Window};
 use moho_core::prefs::Prefs;
 use moho_ui_shell::host::input_of;
 use moho_ui_shell::{
-    EngineSettings, MenuEvent, Routing, UiLayers, UiShell, apply_engine_command,
-    apply_engine_settings,
+    Anchor, EngineSettings, MenuEvent, Routing, ScreenText, UiLayers, UiShell,
+    apply_engine_command, apply_engine_settings,
 };
 
-use crate::arena::ArenaControl;
+use crate::arena::{ArenaControl, box_mesh, control_mesh_id, oriented_box_mesh};
 use crate::console_commands::{self, ConsoleCommand, GodModeArg};
+use crate::control::ControlAction;
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
 use crate::input::{SearchlightAction, SearchlightCommand, look_from, look_to_turn, resolve_lean};
@@ -68,6 +69,10 @@ const FOV_DEGREES: f32 = 75.0;
 const NEAR: f32 = 0.05;
 const FAR: f32 = 500.0;
 const SHOT_VOLUME: f32 = 0.8;
+/// The use prompt sits this many points below the crosshair.
+const PROMPT_OFFSET_Y: f32 = 60.0;
+const PROMPT_SIZE: f32 = 22.0;
+const PROMPT_COLOR: [u8; 4] = [240, 240, 240, 255];
 
 /// Width over height, treating a zero height as one so a minimised window cannot divide by zero.
 fn aspect_ratio(width: u32, height: u32) -> f32 {
@@ -149,49 +154,6 @@ impl Renderable for NoActor {
     fn to_instance_with_material(&self, _material_index: u32) -> InstanceGpu {
         match *self {}
     }
-}
-
-/// A closed box with outward-facing triangles and a normal per face.
-fn box_mesh(centre: Vec3, half: Vec3) -> WorldMesh {
-    oriented_box_mesh(centre, half, Quat::IDENTITY)
-}
-
-/// [`box_mesh`] with its axes turned by `rotation` about its centre.
-fn oriented_box_mesh(centre: Vec3, half: Vec3, rotation: Quat) -> WorldMesh {
-    // (normal, u, v) with u x v = normal, so (-u-v, +u-v, +u+v, -u+v) winds counter-clockwise
-    // seen from outside.
-    const FACES: [(Vec3, Vec3, Vec3); 6] = [
-        (Vec3::X, Vec3::Y, Vec3::Z),
-        (Vec3::NEG_X, Vec3::Z, Vec3::Y),
-        (Vec3::Y, Vec3::Z, Vec3::X),
-        (Vec3::NEG_Y, Vec3::X, Vec3::Z),
-        (Vec3::Z, Vec3::X, Vec3::Y),
-        (Vec3::NEG_Z, Vec3::Y, Vec3::X),
-    ];
-    let mut positions = Vec::with_capacity(24);
-    let mut normals = Vec::with_capacity(24);
-    let mut indices = Vec::with_capacity(36);
-    for (normal, u, v) in FACES {
-        let first = positions.len() as u32;
-        let (du, dv) = (u * half, v * half);
-        let face_centre = centre + rotation * (normal * half);
-        for corner in [-du - dv, du - dv, du + dv, -du + dv] {
-            positions.push((face_centre + rotation * corner).to_array());
-            normals.push((rotation * normal).to_array());
-        }
-        indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-    }
-    let count = positions.len();
-    WorldMesh::new(
-        positions,
-        normals,
-        vec![1.0; count],
-        vec![[0.0; 3]; count],
-        vec![1.0; count],
-        vec![0; count],
-        indices,
-    )
-    .expect("a box has matching channels and whole triangles")
 }
 
 /// One drawn body part of a dummy, lit while it flashes.
@@ -407,6 +369,8 @@ struct Stage {
     shell: Arc<Mutex<UiShell<ConsoleCommand, MenuAction>>>,
     /// Whether the cursor is captured for mouse look.
     cursor_captured: bool,
+    /// The action of each placed control, by control index.
+    control_actions: Vec<ControlAction>,
     /// The use prompt the last frame handed the shell, so tests can see it.
     #[cfg(test)]
     prompt: Option<String>,
@@ -445,6 +409,7 @@ impl Stage {
                 console_commands::console(&BTreeMap::new()).0,
             ))),
             cursor_captured: false,
+            control_actions: Vec::new(),
             #[cfg(test)]
             prompt: None,
             #[cfg(test)]
@@ -456,8 +421,40 @@ impl Stage {
     ///
     /// [`control_mesh_id`]: crate::arena::control_mesh_id
     fn add_controls(&mut self, controls: &[ArenaControl]) {
-        let _ = controls;
-        self.scene.material_table.find_or_push(&Paint::Control);
+        let material = self.scene.material_table.find_or_push(&Paint::Control);
+        for (index, control) in controls.iter().enumerate() {
+            self.scene.world_meshes_mut().upsert(
+                control_mesh_id(index),
+                control.mesh.clone(),
+                material,
+            );
+        }
+        self.control_actions = controls.iter().map(|control| control.action).collect();
+    }
+
+    /// Hands the shell the prompt for the control at `index` (below the crosshair), or no text
+    /// when `index` is `None`, naming `key` as the use key.
+    fn show_prompt(&mut self, index: Option<u16>, key: &str) {
+        let prompt = index
+            .and_then(|index| self.control_actions.get(usize::from(index)))
+            .map(|&action| hud::use_prompt(key, action));
+        let texts = prompt
+            .iter()
+            .map(|line| ScreenText {
+                text: line.clone(),
+                anchor: Anchor::Center,
+                offset: [0.0, PROMPT_OFFSET_Y],
+                size: PROMPT_SIZE,
+                color: PROMPT_COLOR,
+            })
+            .collect();
+        if let Err(error) = self.shell().set_texts(texts) {
+            tracing::warn!(%error, "use prompt not shown");
+        }
+        #[cfg(test)]
+        {
+            self.prompt = prompt;
+        }
     }
 
     /// Captures the cursor for mouse look, if there is a window to capture it in.
@@ -1178,11 +1175,21 @@ impl Game for SearchlightGame {
             }
             self.stage.react(&feedback, ctx.audio());
         }
+        let dead = self.mode.sim().player_body().is_dead();
+        let in_reach = (self.screen == Screen::Playing && !dead)
+            .then(|| self.mode.sim().control_in_reach())
+            .flatten();
+        let key = self
+            .input
+            .bindings()
+            .get(SearchlightAction::Use)
+            .first()
+            .map_or_else(|| "unbound".to_owned(), |binding| binding.label());
+        self.stage.show_prompt(in_reach, &key);
         if self.screen == Screen::MainMenu {
             self.menu_frame(ctx);
             return;
         }
-        let dead = self.mode.sim().player_body().is_dead();
         let vitals = self.vitals_line();
         self.stage.refresh_title(&vitals);
         self.stage.refresh_hud(dead);

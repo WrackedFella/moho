@@ -114,8 +114,10 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 /// The prompt for a control in reach: the use `key` in brackets and the words for `action`,
 /// such as `[F] Next wave`.
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
-    let _ = (key, action);
-    String::new()
+    let words = match action {
+        ControlAction::NextWave => "Next wave",
+    };
+    format!("[{key}] {words}")
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
