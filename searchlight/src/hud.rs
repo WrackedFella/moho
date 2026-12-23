@@ -113,8 +113,8 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 
 /// The prompt for a control in reach: the `key` that uses it and what `action` does, such as
 /// `[F] Next wave`.
-pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
-    String::new()
+pub fn use_prompt(key: &str, action: ControlAction) -> String {
+    format!("[{key}] {}", action.prompt())
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.

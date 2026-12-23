@@ -10,18 +10,30 @@ pub enum ControlAction {
 
 impl ControlAction {
     /// The action named `name` in a level marker, if it is on the list.
-    pub fn parse(_name: &str) -> Option<Self> {
-        None
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "next_wave" => Some(Self::NextWave),
+            _ => None,
+        }
     }
 
     /// Whether only the host may use this action.
     pub fn is_host_action(self) -> bool {
-        false
+        match self {
+            Self::NextWave => true,
+        }
     }
 
     /// Whether a use by player `slot` is honored: host actions only from slot 0.
-    pub fn honored_from(self, _slot: u8) -> bool {
-        true
+    pub fn honored_from(self, slot: u8) -> bool {
+        !self.is_host_action() || slot == 0
+    }
+
+    /// What the use prompt says this action does.
+    pub fn prompt(self) -> &'static str {
+        match self {
+            Self::NextWave => "Next wave",
+        }
     }
 }
 
