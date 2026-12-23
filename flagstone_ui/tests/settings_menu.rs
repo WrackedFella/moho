@@ -731,6 +731,129 @@ fn saving_a_toggle_writes_action_modes() {
     assert_eq!(saved.action_modes().get("move_forward"), None);
 }
 
+fn modifiers_frame(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(modifiers)]);
+}
+
+fn staged_rows(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+/// Shift down, Shift up, Alt down: modifier bits 2, 0, 4. Alt is never held with Shift.
+fn press_shift_then_alt(menu: &mut SettingsMenu) {
+    modifiers_frame(menu, egui::Modifiers::SHIFT);
+    modifiers_frame(menu, egui::Modifiers::NONE);
+    modifiers_frame(menu, egui::Modifiers::ALT);
+}
+
+fn nothing_is_bound_to_alt(menu: &SettingsMenu) -> bool {
+    staged_rows(menu)
+        .iter()
+        .all(|row| !row.contains(&Binding::key(Key::Alt)))
+}
+
+/// The prompt names the key pressed and the action that holds it, for a modifier and a plain key.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    use flagstone_ui::screens::Screen;
+
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    modifiers_frame(&mut shift_menu, egui::Modifiers::SHIFT);
+
+    let shift_holder = shift_menu.conflict_modal().conflict_key_name().to_string();
+    let shift_key = shift_menu
+        .conflict_modal()
+        .conflict_binding_desc()
+        .to_string();
+
+    assert!(Screen::take_pending_modal(&mut shift_menu).is_some());
+    assert_eq!(shift_holder, "Sprint");
+    assert_eq!(shift_key, "Shift");
+    assert!(!shift_menu.is_listening());
+
+    let mut s_menu = SettingsMenu::with_prefs(Prefs::default());
+    s_menu.start_listening(0);
+    render_frame(&mut s_menu, vec![key_event(egui::Key::S, true)]);
+
+    let s_holder = s_menu.conflict_modal().conflict_key_name().to_string();
+    let s_key = s_menu.conflict_modal().conflict_binding_desc().to_string();
+
+    assert!(Screen::take_pending_modal(&mut s_menu).is_some());
+    assert_eq!(s_holder, "Move Back");
+    assert_eq!(s_key, "S");
+    assert!(!s_menu.is_listening());
+}
+
+/// With the prompt open, a later lone modifier binds nothing and Move Forward keeps W.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    menu.start_listening(0);
+
+    press_shift_then_alt(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert!(nothing_is_bound_to_alt(&menu));
+    assert_eq!(staged_rows(&menu), before);
+    assert!(!menu.is_listening());
+}
+
+/// Confirming applies Shift only: the stray Alt is not bound and pad bindings survive.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    press_shift_then_alt(&mut menu);
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert!(nothing_is_bound_to_alt(&menu));
+    assert!(!menu.is_listening());
+}
+
+/// Cancelling after a stray key leaves every binding as it was and no row listening.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    menu.start_listening(0);
+    press_shift_then_alt(&mut menu);
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(staged_rows(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
+
 /// Runs one frame and clears its texture delta; egui asserts in debug builds
 /// that a non-empty delta is not dropped, and these tests never paint it.
 fn run_ui(
