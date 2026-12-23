@@ -754,6 +754,7 @@ fn nothing_is_bound_to_alt(menu: &SettingsMenu) -> bool {
         .all(|row| !row.contains(&Binding::key(Key::Alt)))
 }
 
+/// The prompt names the key pressed and the action that holds it, for a modifier and a plain key.
 #[test]
 fn conflicting_key_names_key_and_holder() {
     use flagstone_ui::screens::Screen;
@@ -786,6 +787,7 @@ fn conflicting_key_names_key_and_holder() {
     assert!(!s_menu.is_listening());
 }
 
+/// With the prompt open, a later lone modifier binds nothing and Move Forward keeps W.
 #[test]
 fn keys_pressed_while_prompt_open_bind_nothing() {
     let mut menu = SettingsMenu::with_prefs(Prefs::default());
@@ -803,6 +805,7 @@ fn keys_pressed_while_prompt_open_bind_nothing() {
     assert!(!menu.is_listening());
 }
 
+/// Confirming applies Shift only: the stray Alt is not bound and pad bindings survive.
 #[test]
 fn confirm_after_stray_key_applies_only_prompted_key() {
     use flagstone_ui::screens::Screen;
@@ -826,6 +829,7 @@ fn confirm_after_stray_key_applies_only_prompted_key() {
     assert!(!menu.is_listening());
 }
 
+/// Cancelling after a stray key leaves every binding as it was and no row listening.
 #[test]
 fn cancel_after_stray_key_changes_nothing() {
     use flagstone_ui::screens::Screen;
