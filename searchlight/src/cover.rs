@@ -6,7 +6,6 @@ use moho_physics::PhysicsWorld;
 
 use crate::brain::{CoverOffer, EnemyTuning, flat_distance};
 use crate::shot::{ShotRay, resolve_shot};
-use crate::tag::SurfaceTag;
 
 const STEP_PAST_CHARACTER: f32 = 0.01;
 /// How far below a chase goal `floor_below` looks for the floor, in metres.
@@ -82,7 +81,7 @@ fn world_blocks(world: &PhysicsWorld, from: Vec3, to: Vec3) -> bool {
         let Some(strike) = resolve_shot(world, ray) else {
             return false;
         };
-        if strike.tag == SurfaceTag::World {
+        if strike.tag.is_level() {
             return true;
         }
         origin = strike.point + direction * STEP_PAST_CHARACTER;
@@ -104,7 +103,7 @@ pub(crate) fn floor_below(world: &PhysicsWorld, from: Vec3) -> Vec3 {
         let Some(strike) = resolve_shot(world, ray) else {
             return from;
         };
-        if strike.tag == SurfaceTag::World {
+        if strike.tag.is_level() {
             return strike.point;
         }
         let next = strike.point + Vec3::NEG_Y * STEP_PAST_CHARACTER;
@@ -556,5 +555,54 @@ mod tests {
         );
 
         assert_eq!(picked, offered(1, points[1]));
+    }
+}
+
+#[cfg(test)]
+mod control_post_tests {
+    use moho_physics::PhysicsWorld;
+    use moho_render_api::WorldMeshId;
+
+    use super::*;
+    use crate::tag::SurfaceTag;
+    use crate::test_support::{DT, box_mesh};
+
+    /// A floor tagged `World` and a 3 m tall post tagged `Control(0)` about the origin.
+    fn floor_and_post() -> PhysicsWorld {
+        let mut world = PhysicsWorld::new();
+        world.set_world_mesh(
+            WorldMeshId(0),
+            &box_mesh(Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0)),
+            SurfaceTag::World.into(),
+        );
+        world.set_world_mesh(
+            WorldMeshId(1),
+            &box_mesh(Vec3::new(-1.0, 0.0, -0.5), Vec3::new(1.0, 3.0, 0.5)),
+            SurfaceTag::Control(0).into(),
+        );
+        world.step(DT);
+        world
+    }
+
+    #[test]
+    fn a_control_post_blocks_sight_like_a_wall() {
+        let world = floor_and_post();
+
+        let across = world_blocks(&world, Vec3::new(0.0, 1.0, -3.0), Vec3::new(0.0, 1.0, 3.0));
+        let beside = world_blocks(&world, Vec3::new(5.0, 1.0, -3.0), Vec3::new(5.0, 1.0, 3.0));
+
+        assert!(across, "sight passed through the post");
+        assert!(!beside, "nothing stands there");
+    }
+
+    #[test]
+    fn the_floor_below_a_point_over_a_control_post_is_the_post_top() {
+        let world = floor_and_post();
+
+        let over_post = floor_below(&world, Vec3::new(0.0, 5.0, 0.0));
+        let over_floor = floor_below(&world, Vec3::new(5.0, 5.0, 0.0));
+
+        assert!((over_post.y - 3.0).abs() < 1e-3, "{over_post:?}");
+        assert!(over_floor.y.abs() < 1e-3, "{over_floor:?}");
     }
 }

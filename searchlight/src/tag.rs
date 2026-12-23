@@ -12,8 +12,16 @@ pub enum SurfaceTag {
     Part { target: u16, part: BodyPart },
     /// One body part of the player.
     Player(BodyPart),
-    /// The arena control numbered `0`: stops a ray, damages nothing, and can be used.
+    /// The arena control with this index: stops a ray, damages nothing, and can be used.
     Control(u16),
+}
+
+impl SurfaceTag {
+    /// Whether the surface is part of the level (it blocks rays and sight and is not a
+    /// character), as opposed to a body part.
+    pub fn is_level(self) -> bool {
+        matches!(self, SurfaceTag::World | SurfaceTag::Control(_))
+    }
 }
 
 /// The engine tag does not encode any [`SurfaceTag`].
@@ -280,5 +288,35 @@ mod player_encoding_tests {
         assert_eq!(head, HitTag(524_289));
         assert_eq!(right_leg, HitTag(524_294));
         assert!(last_target_part.0 < head.0);
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[test]
+    fn the_last_player_tag_is_a_player_part_and_the_next_tag_is_the_first_control() {
+        let last_player = SurfaceTag::try_from(HitTag(524_294));
+        let first_control = SurfaceTag::try_from(HitTag(524_295));
+        let second_control = SurfaceTag::try_from(HitTag(524_296));
+
+        assert_eq!(last_player, Ok(SurfaceTag::Player(BodyPart::RightLeg)));
+        assert_eq!(first_control, Ok(SurfaceTag::Control(0)));
+        assert_eq!(second_control, Ok(SurfaceTag::Control(1)));
+    }
+
+    #[test]
+    fn only_world_and_controls_are_level_geometry() {
+        assert!(SurfaceTag::World.is_level());
+        assert!(SurfaceTag::Control(3).is_level());
+        assert!(!SurfaceTag::Player(BodyPart::Head).is_level());
+        assert!(
+            !SurfaceTag::Part {
+                target: 0,
+                part: BodyPart::Torso
+            }
+            .is_level()
+        );
     }
 }
