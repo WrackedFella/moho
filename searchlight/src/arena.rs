@@ -9,6 +9,7 @@ use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, Na
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
 
+use crate::control::ControlAction;
 use crate::sim::{CAPSULE_RADIUS, STAND_HEIGHT};
 use crate::tag::SurfaceTag;
 
@@ -47,6 +48,9 @@ pub enum ArenaError {
     /// The `searchlight_level` marker's `mode` is missing or is neither `arena` nor `sandbox`.
     #[error("level mode `{value}` is not `arena` or `sandbox`")]
     BadMode { value: String },
+    /// A `control_NN` marker has no `action`, or names one that is not on the list.
+    #[error("arena control `{marker}` needs an `action` from the control list")]
+    BadControl { marker: String },
 }
 
 /// What a level plays as: waves and a score, or a sandbox with neither.
@@ -201,6 +205,14 @@ impl ArenaMarkers {
     }
 }
 
+/// A placed control: a post the player uses to perform `action`.
+#[derive(Debug, Clone)]
+pub struct ArenaControl {
+    pub action: ControlAction,
+    /// The post's geometry, a box standing on the marker's floor point.
+    pub mesh: WorldMesh,
+}
+
 /// Everything a sim needs to start, and to start again: static geometry plus spawn points.
 /// The sim holds it behind an `Arc`, so a restart rebuilds from the same data.
 #[derive(Debug, Clone)]
@@ -217,6 +229,8 @@ pub struct Arena {
     /// The loop every enemy patrols, in order.
     pub route: Vec<Vec3>,
     pub covers: Vec<Vec3>,
+    /// The placed controls in file order; the index is a control's id.
+    pub controls: Vec<ArenaControl>,
     /// Where an enemy of [`nav_profile`] size can walk.
     pub nav: Arc<NavMesh>,
     /// Whether the navmesh could not be built and `nav` is empty (sandbox levels only).
@@ -292,6 +306,7 @@ impl Arena {
             enemy_spawns,
             route,
             covers: positions(&markers.covers),
+            controls: Vec::new(),
         })
     }
 
@@ -337,6 +352,12 @@ pub fn physics_world(level: &Level) -> PhysicsWorld {
 /// The id under which the physics world and the renderer both know `level.meshes[index]`.
 pub fn arena_mesh_id(index: usize) -> WorldMeshId {
     WorldMeshId(index as u64)
+}
+
+/// The id under which the physics world and the renderer both know `controls[index]`, on a
+/// range clear of the arena, dummy and enemy ids.
+pub fn control_mesh_id(index: usize) -> WorldMeshId {
+    WorldMeshId((3 << 32) + index as u64)
 }
 
 #[cfg(test)]
@@ -976,6 +997,176 @@ mod tests {
         let arena = build(&level).expect("nothing walks the route");
 
         assert_eq!(arena.route, [ON_ISLAND]);
+    }
+
+    /// A 20 m floor level with the arena's required markers and the given `control_NN`
+    /// markers: `(name, action, position)`.
+    fn control_level(controls: &[(&str, Option<&str>, Vec3)]) -> Level {
+        let mut markers = vec![
+            mode_marker("arena"),
+            marker("player_spawn", Vec3::new(-8.0, 0.0, -8.0)),
+            marker("dummy_01", Vec3::new(-8.0, 0.0, 8.0)),
+        ];
+        for &(name, action, at) in controls {
+            let mut control = marker(name, at);
+            if let Some(action) = action {
+                control
+                    .properties
+                    .insert("action".to_owned(), action.to_owned());
+            }
+            markers.push(control);
+        }
+        Level {
+            meshes: vec![LevelMesh {
+                mesh: box_mesh(Vec3::new(-10.0, -1.0, -10.0), Vec3::new(10.0, 0.0, 10.0)),
+                material: None,
+            }],
+            markers,
+        }
+    }
+
+    fn bounds(mesh: &WorldMesh) -> (Vec3, Vec3) {
+        mesh.positions().iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(min, max), &p| (min.min(Vec3::from(p)), max.max(Vec3::from(p))),
+        )
+    }
+
+    #[test]
+    fn a_control_naming_an_unknown_action_is_refused() {
+        let level = control_level(&[("control_01", Some("open_sesame"), Vec3::new(3.0, 0.0, 3.0))]);
+
+        let error = ArenaMarkers::from_level(&level)
+            .and_then(|markers| Arena::from_level(&level, &markers))
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ArenaError::BadControl { marker } if marker == "control_01"),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("control_01"), "{error}");
+    }
+
+    #[test]
+    fn a_control_with_no_action_is_refused() {
+        let level = control_level(&[
+            ("control_01", Some("next_wave"), Vec3::new(3.0, 0.0, 3.0)),
+            ("control_02", None, Vec3::new(-3.0, 0.0, 3.0)),
+        ]);
+
+        let error = ArenaMarkers::from_level(&level)
+            .and_then(|markers| Arena::from_level(&level, &markers))
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ArenaError::BadControl { marker } if marker == "control_02"),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("control_02"), "{error}");
+    }
+
+    #[test]
+    fn a_control_marker_gives_a_collider_tagged_with_its_index() {
+        let level = control_level(&[
+            ("control_02", Some("next_wave"), Vec3::new(3.0, 0.0, 3.0)),
+            ("control_01", Some("next_wave"), Vec3::new(-3.0, 0.0, 3.0)),
+        ]);
+        let arena = build(&level).expect("two valid controls build");
+
+        let world = arena.physics_world();
+        let ray_at = |x: f32| {
+            world.cast_ray(&RayQuery {
+                origin: Vec3::new(x, 0.6, 0.0),
+                direction: Vec3::Z,
+                max_distance: 20.0,
+                ignore: None,
+            })
+        };
+        let first = ray_at(3.0).expect("the first control stops the ray");
+        let second = ray_at(-3.0).expect("the second control stops the ray");
+        let (min, max) = bounds(&arena.controls[0].mesh);
+
+        assert_eq!(arena.controls.len(), 2);
+        assert!(
+            arena
+                .controls
+                .iter()
+                .all(|c| c.action == ControlAction::NextWave)
+        );
+        assert_eq!(SurfaceTag::try_from(first.tag), Ok(SurfaceTag::Control(0)));
+        assert_eq!(SurfaceTag::try_from(second.tag), Ok(SurfaceTag::Control(1)));
+        assert!((first.distance - 2.8).abs() < 1e-3, "{first:?}");
+        assert!((max - min - Vec3::new(0.4, 1.2, 0.4)).abs().max_element() < 1e-4);
+        assert!(
+            min.y.abs() < 1e-4,
+            "the post stands on the floor point: {min}"
+        );
+        assert!(
+            ((min + max) * 0.5 - Vec3::new(3.0, 0.6, 3.0))
+                .abs()
+                .max_element()
+                < 1e-4
+        );
+    }
+
+    #[test]
+    fn a_level_without_controls_has_none() {
+        let level = control_level(&[]);
+
+        let arena = build(&level).expect("the level builds");
+
+        assert!(arena.controls.is_empty());
+    }
+
+    #[test]
+    fn enemies_path_round_a_control_post() {
+        let at_centre = control_level(&[("control_01", Some("next_wave"), Vec3::ZERO)]);
+        let without = control_level(&[]);
+        let from = Vec3::new(-4.0, 0.0, 0.0);
+        let to = Vec3::new(4.0, 0.0, 0.0);
+        let closest_to_post = |arena: &Arena| {
+            let path = arena.nav.path(from, to).expect("the floor is walkable");
+            path.windows(2)
+                .flat_map(|leg| (0..=20).map(move |i| leg[0].lerp(leg[1], i as f32 / 20.0)))
+                .map(|p| p.x.abs().max(p.z.abs()))
+                .fold(f32::MAX, f32::min)
+        };
+
+        let open = closest_to_post(&build(&without).expect("builds"));
+        let round = closest_to_post(&build(&at_centre).expect("builds"));
+
+        assert!(open < 0.05, "the open floor is crossed straight: {open}");
+        assert!(round > 0.2, "the path runs through the post: {round}");
+    }
+
+    #[test]
+    fn control_mesh_ids_are_on_their_own_range_in_index_order() {
+        assert_eq!(control_mesh_id(0), WorldMeshId(3 << 32));
+        assert_eq!(control_mesh_id(5), WorldMeshId((3 << 32) + 5));
+    }
+
+    #[test]
+    fn the_shipped_arena_has_a_next_wave_control() {
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+
+        let placed: Vec<&LevelMarker> = level
+            .markers
+            .iter()
+            .filter(|m| m.name.starts_with("control_"))
+            .collect();
+
+        assert_eq!(arena.controls.len(), placed.len());
+        let next_wave = arena
+            .controls
+            .iter()
+            .position(|c| c.action == ControlAction::NextWave)
+            .expect("a next-wave control");
+        let distance = (placed[next_wave].position - arena.player_spawn).length();
+        assert!(
+            (0.8..5.0).contains(&distance),
+            "the control is beside, not on, the player spawn: {distance}"
+        );
     }
 
     /// Collects what `tracing` writes while `run` executes.

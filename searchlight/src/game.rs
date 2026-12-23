@@ -29,6 +29,7 @@ use moho_ui_shell::{
     apply_engine_settings,
 };
 
+use crate::arena::ArenaControl;
 use crate::console_commands::{self, ConsoleCommand, GodModeArg};
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
@@ -957,6 +958,18 @@ impl SearchlightGame {
         self.stage
             .add_named_arena(meshes, material_names, dummy_spawns);
         self
+    }
+
+    /// Draws one post for each of `controls`, in order, so the player can find them.
+    #[must_use]
+    pub fn with_controls(self, _controls: &[ArenaControl]) -> Self {
+        self
+    }
+
+    /// The use prompt the frame shows: the first `Use` binding's label and the action of the
+    /// control in reach, or `None` when none is in reach or the game is not being played.
+    fn prompt_text(&self) -> Option<String> {
+        None
     }
 
     /// Plays the sound file at `path` for every shot fired.
@@ -5340,5 +5353,191 @@ mod enemy_and_hud_tests {
         assert_eq!(mesh.vertices.len(), 4 + 16);
         assert_eq!(mesh.vertices[0].color, [120, 0, 0, 140]);
         assert_eq!(mesh.vertices[2].pos, [800.0, 600.0]);
+    }
+}
+
+#[cfg(test)]
+mod use_prompt_tests {
+    use std::time::Duration;
+
+    use moho_app::GameClock;
+    use moho_input::bindings::{ActionBindings, Binding};
+    use moho_physics::CharacterCommand;
+
+    use super::*;
+    use crate::control::ControlAction;
+    use crate::test_support::{arena_with_controls, mag, rifle_from, test_config};
+
+    const POST: Vec3 = Vec3::new(0.0, 0.0, 1.4);
+    const TICK: Duration = Duration::from_millis(16);
+
+    fn arena_with_one_post() -> Arc<crate::arena::Arena> {
+        arena_with_controls(
+            &[],
+            Vec3::ZERO,
+            &[],
+            &[],
+            &[(POST, ControlAction::NextWave)],
+        )
+    }
+
+    fn game_with(bindings: ActionBindings<SearchlightAction>) -> SearchlightGame {
+        let mode = ArenaMode::sandbox(
+            arena_with_one_post(),
+            test_config(rifle_from(mag(30, 5)), vec![]),
+        );
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+    }
+
+    fn game() -> SearchlightGame {
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        game_with(bindings)
+    }
+
+    fn look_at(game: &mut SearchlightGame, target: Vec3) {
+        let offset = target - game.sim().player_eye();
+        let now = game.sim().player();
+        let command = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: offset.x.atan2(offset.z) - now.yaw,
+                pitch_delta: offset.y.atan2(offset.x.hypot(offset.z)) - now.pitch,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut ctx = TickContext {
+            tick: 0,
+            tick_length: Duration::from_secs_f32(1.0 / 60.0),
+            clock: &mut clock,
+        };
+        game.tick(&mut ctx, &command);
+    }
+
+    fn look_at_the_post(game: &mut SearchlightGame) {
+        look_at(game, POST + Vec3::new(0.0, 0.6, -0.2));
+    }
+
+    /// Runs one frame, then reports whether the shell has text to draw.
+    fn text_drawn_after_a_frame(game: &mut SearchlightGame) -> bool {
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(TICK, &clock, None, None);
+        game.frame(&mut ctx, 0.5);
+        let drawn = game.stage.shell().ui_frame([800, 600]).is_some();
+        drawn
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = game();
+        look_at_the_post(&mut game);
+
+        let prompt = game.prompt_text();
+        let drawn = text_drawn_after_a_frame(&mut game);
+
+        assert_eq!(prompt.as_deref(), Some("[F] Next wave"));
+        assert!(drawn, "the frame set no on-screen text");
+    }
+
+    #[test]
+    fn the_prompt_names_the_first_use_binding() {
+        let (mut bindings, _) = ActionBindings::load(&BTreeMap::new());
+        bindings.set(
+            SearchlightAction::Use,
+            vec![Binding::key(Key::G), Binding::key(Key::H)],
+        );
+        let mut rebound = game_with(bindings);
+        let (mut bindings, _) = ActionBindings::load(&BTreeMap::new());
+        bindings.set(SearchlightAction::Use, Vec::new());
+        let mut unbound = game_with(bindings);
+        look_at_the_post(&mut rebound);
+        look_at_the_post(&mut unbound);
+
+        assert_eq!(rebound.prompt_text().as_deref(), Some("[G] Next wave"));
+        assert_eq!(
+            unbound.prompt_text().as_deref(),
+            Some("[unbound] Next wave")
+        );
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = game();
+        look_at_the_post(&mut game);
+        let looking = game.prompt_text();
+        assert!(text_drawn_after_a_frame(&mut game));
+
+        look_at(&mut game, POST + Vec3::new(4.0, 0.6, 0.0));
+        let away = game.prompt_text();
+        let drawn = text_drawn_after_a_frame(&mut game);
+
+        assert_eq!(looking.as_deref(), Some("[F] Next wave"));
+        assert_eq!(away, None);
+        assert!(!drawn, "the prompt stayed on screen");
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dead = game();
+        let mut paused = game();
+        let mut at_the_menu = game().with_main_menu();
+        look_at_the_post(&mut dead);
+        look_at_the_post(&mut paused);
+        look_at_the_post(&mut at_the_menu);
+        let showing = (dead.prompt_text(), paused.prompt_text());
+
+        dead.mode.sim_mut().kill_player();
+        paused.pause();
+
+        assert_eq!(showing.0.as_deref(), Some("[F] Next wave"));
+        assert_eq!(showing.1.as_deref(), Some("[F] Next wave"));
+        assert_eq!(dead.prompt_text(), None);
+        assert_eq!(paused.prompt_text(), None);
+        assert_eq!(at_the_menu.prompt_text(), None);
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        let last_enemy =
+            ENEMY_MESH_BASE + u64::from(u16::MAX) * ENEMY_MESH_SLOTS + ENEMY_MESH_SLOTS;
+        let arena_ids = 0..10_000;
+
+        for index in [0, 1, 7, 1_000, usize::from(u16::MAX)] {
+            let id = crate::arena::control_mesh_id(index).0;
+
+            assert!(
+                id >= last_enemy,
+                "control {index} id {id} is in the enemy range"
+            );
+            assert!(
+                id > DUMMY_MESH_BASE,
+                "control {index} id {id} is in the dummy range"
+            );
+            assert!(
+                !arena_ids.contains(&id),
+                "control {index} id {id} is an arena id"
+            );
+        }
+    }
+
+    #[test]
+    fn the_game_draws_one_mesh_per_control() {
+        let arena = arena_with_controls(
+            &[],
+            Vec3::ZERO,
+            &[],
+            &[],
+            &[
+                (Vec3::new(2.0, 0.0, 2.0), ControlAction::NextWave),
+                (Vec3::new(-2.0, 0.0, 2.0), ControlAction::NextWave),
+            ],
+        );
+        let mut bare = game();
+        let mut with_posts = game().with_controls(&arena.controls);
+
+        let before = bare.stage.scene.world_meshes_mut().live_len();
+        let after = with_posts.stage.scene.world_meshes_mut().live_len();
+
+        assert_eq!(after, before + 2);
     }
 }

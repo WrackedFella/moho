@@ -12,6 +12,9 @@ pub enum SurfaceTag {
     Part { target: u16, part: BodyPart },
     /// One body part of the player.
     Player(BodyPart),
+    /// The placed control numbered by its index in the arena's controls: stops a ray,
+    /// damages nothing.
+    Control(u16),
 }
 
 /// The engine tag does not encode any [`SurfaceTag`].
@@ -52,6 +55,7 @@ impl From<SurfaceTag> for HitTag {
         match tag {
             SurfaceTag::World => HitTag(WORLD),
             SurfaceTag::Player(part) => HitTag(PLAYER_BASE + part_index(part)),
+            SurfaceTag::Control(_) => todo!("encode a control tag"),
             SurfaceTag::Part { target, part } => {
                 HitTag(PART_BASE + ((u32::from(target) << PART_BITS) | part_index(part)))
             }
@@ -99,6 +103,7 @@ mod tests {
     fn surface_tags() -> impl Strategy<Value = SurfaceTag> {
         prop_oneof![
             Just(SurfaceTag::World),
+            any::<u16>().prop_map(SurfaceTag::Control),
             (any::<u16>(), proptest::sample::select(PARTS.to_vec()))
                 .prop_map(|(target, part)| SurfaceTag::Part { target, part }),
         ]
@@ -195,5 +200,32 @@ mod player_encoding_tests {
         assert_eq!(head, HitTag(524_289));
         assert_eq!(right_leg, HitTag(524_294));
         assert!(last_target_part.0 < head.0);
+    }
+}
+
+#[cfg(test)]
+mod control_encoding_tests {
+    use super::*;
+
+    #[test]
+    fn control_tags_sit_above_the_player_tags_one_per_index() {
+        let last_player = HitTag::from(SurfaceTag::Player(BodyPart::RightLeg));
+        let first = HitTag::from(SurfaceTag::Control(0));
+        let second = HitTag::from(SurfaceTag::Control(1));
+        let last = HitTag::from(SurfaceTag::Control(u16::MAX));
+
+        assert!(first.0 > last_player.0);
+        assert_eq!(second.0, first.0 + 1);
+        assert_eq!(last.0, first.0 + u32::from(u16::MAX));
+    }
+
+    #[test]
+    fn a_tag_past_the_last_control_is_rejected() {
+        let first = HitTag::from(SurfaceTag::Control(0)).0;
+        let past = first + u32::from(u16::MAX) + 1;
+
+        let decoded = SurfaceTag::try_from(HitTag(past));
+
+        assert_eq!(decoded, Err(UnknownTag(past)));
     }
 }

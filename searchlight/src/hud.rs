@@ -3,6 +3,7 @@
 use glam::Vec3;
 use searchlight_rules::{BodyPart, MagazineLevel};
 
+use crate::control::ControlAction;
 use crate::mode::Tally;
 use crate::sim::Feedback;
 
@@ -103,6 +104,12 @@ pub fn god_mode_text(vitals: &str, god_mode: bool) -> String {
     } else {
         vitals.to_owned()
     }
+}
+
+/// The prompt for a control in reach: the use `key` label and what using it does, such as
+/// `[F] Next wave`.
+pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
+    String::new()
 }
 
 /// What the dead player reads in the title, or `None` while alive.
@@ -301,6 +308,30 @@ mod feedback_tests {
         assert!(dead.rgba[3] > 0 && dead.rgba[3] < 255, "{dead:?}");
         assert_eq!(death_text(false), None);
         assert_eq!(death_text(true), Some("Dead - press F8 to restart"));
+    }
+}
+
+#[cfg(test)]
+mod use_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn the_use_prompt_names_the_key_and_next_wave() {
+        let prompt = use_prompt("F", ControlAction::NextWave);
+
+        assert_eq!(prompt, "[F] Next wave");
+    }
+
+    #[test]
+    fn the_use_prompt_shows_whatever_key_label_it_is_given() {
+        assert_eq!(
+            use_prompt("unbound", ControlAction::NextWave),
+            "[unbound] Next wave"
+        );
+        assert_eq!(
+            use_prompt("Ctrl+G", ControlAction::NextWave),
+            "[Ctrl+G] Next wave"
+        );
     }
 }
 

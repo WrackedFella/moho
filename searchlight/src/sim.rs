@@ -28,6 +28,9 @@ use crate::tuning::SHIPPED_BODY;
 /// off a wall.
 const LEAN_CLEARANCE: f32 = 0.15;
 
+/// How far from the eye a control can be used, in metres.
+pub const USE_REACH: f32 = 2.0;
+
 /// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
 /// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
 pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
@@ -856,6 +859,13 @@ impl SearchlightSim {
         state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_tuning))
     }
 
+    /// The control the player is looking at within [`USE_REACH`], by its index in the arena's
+    /// controls: one ray from the leaned eye along the view, stopped by any surface that is
+    /// not a control. `None` while the player is dead.
+    pub fn control_in_reach(&self) -> Option<u16> {
+        None
+    }
+
     /// How far the player leans after the last tick.
     pub fn player_lean(&self) -> Lean {
         self.lean
@@ -1071,7 +1081,9 @@ mod tests {
     fn part_of(volume: &HitVolume) -> BodyPart {
         match SurfaceTag::try_from(volume.tag).expect("a body volume carries a body tag") {
             SurfaceTag::Part { part, .. } | SurfaceTag::Player(part) => part,
-            other @ SurfaceTag::World => panic!("not a body part: {other:?}"),
+            other @ (SurfaceTag::World | SurfaceTag::Control(_)) => {
+                panic!("not a body part: {other:?}")
+            }
         }
     }
 
@@ -5331,5 +5343,227 @@ mod grade_tests {
             "a 5 m radius did not count a shot 4 m wide"
         );
         assert_eq!(ignored_at, None, "a 0.5 m radius counted a shot 1 m wide");
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use std::f32::consts::PI;
+
+    use moho_physics::CharacterCommand;
+
+    use super::*;
+    use crate::control::ControlAction;
+    use crate::test_support::{DT, arena_with, arena_with_controls, mag, rifle_from, test_config};
+
+    const NO_BOXES: [(Vec3, Vec3); 0] = [];
+
+    fn config() -> SimConfig {
+        test_config(rifle_from(mag(30, 10)), vec![])
+    }
+
+    fn post(at: Vec3) -> (Vec3, ControlAction) {
+        (at, ControlAction::NextWave)
+    }
+
+    fn sim_over(arena: Arc<Arena>) -> SearchlightSim {
+        SearchlightSim::with_start(arena, config(), Start::Empty)
+    }
+
+    fn with_dummy(arena: &Arc<Arena>, at: Vec3) -> Arc<Arena> {
+        Arc::new(Arena {
+            dummy_spawns: vec![at],
+            ..(**arena).clone()
+        })
+    }
+
+    fn arena_of(posts: &[(Vec3, ControlAction)]) -> Arc<Arena> {
+        arena_with_controls(&NO_BOXES, Vec3::ZERO, &[], &[], posts)
+    }
+
+    fn turn(sim: &mut SearchlightSim, yaw_delta: f32, pitch_delta: f32) {
+        sim.tick(
+            &SearchlightCommand {
+                movement: CharacterCommand {
+                    yaw_delta,
+                    pitch_delta,
+                    ..CharacterCommand::default()
+                },
+                ..SearchlightCommand::default()
+            },
+            DT,
+        );
+    }
+
+    /// Turns the player from where it looks now until the view runs through `target`.
+    fn look_at(sim: &mut SearchlightSim, target: Vec3) {
+        let offset = target - sim.player_eye();
+        let horizontal = offset.x.hypot(offset.z);
+        let now = sim.player();
+        turn(
+            sim,
+            offset.x.atan2(offset.z) - now.yaw,
+            offset.y.atan2(horizontal) - now.pitch,
+        );
+    }
+
+    /// The point on the front face (the side toward the spawn) of the post at `at`, 0.6 m up.
+    fn face_of(at: Vec3) -> Vec3 {
+        at + Vec3::new(0.0, 0.6, -0.2)
+    }
+
+    /// A post whose front face point is `distance` m from the spawn's eye.
+    fn post_at_eye_distance(distance: f32) -> Vec3 {
+        let eye_height = config().character_body.standing.eye_height;
+        let rise = eye_height - 0.6;
+        Vec3::new(0.0, 0.0, (distance * distance - rise * rise).sqrt() + 0.2)
+    }
+
+    fn found_from_spawn(arena: Arc<Arena>, looking_at: Vec3) -> Option<u16> {
+        let mut sim = sim_over(arena);
+        look_at(&mut sim, looking_at);
+        sim.control_in_reach()
+    }
+
+    #[test]
+    fn a_control_in_view_and_reach_is_found() {
+        let first = Vec3::new(0.0, 0.0, 1.4);
+        let second = Vec3::new(-1.2, 0.0, 1.0);
+        let mut sim = sim_over(arena_of(&[post(first), post(second)]));
+
+        look_at(&mut sim, face_of(first));
+        let at_first = sim.control_in_reach();
+        look_at(&mut sim, face_of(second));
+        let at_second = sim.control_in_reach();
+
+        assert_eq!(at_first, Some(0));
+        assert_eq!(at_second, Some(1));
+    }
+
+    #[test]
+    fn a_control_out_of_view_is_not_found() {
+        let at = Vec3::new(0.0, 0.0, 1.4);
+        let mut sim = sim_over(arena_of(&[post(at)]));
+        look_at(&mut sim, face_of(at));
+        let looking = sim.control_in_reach();
+
+        turn(&mut sim, PI, 0.0);
+        let behind = sim.control_in_reach();
+        look_at(&mut sim, face_of(at) + Vec3::new(0.0, 1.0, 0.0));
+        let over_it = sim.control_in_reach();
+        look_at(&mut sim, face_of(at) + Vec3::new(1.5, 0.0, 0.0));
+        let beside_it = sim.control_in_reach();
+
+        assert_eq!(looking, Some(0));
+        assert_eq!(behind, None);
+        assert_eq!(over_it, None);
+        assert_eq!(beside_it, None);
+    }
+
+    #[test]
+    fn a_control_beyond_reach_is_not_found() {
+        let inside = post_at_eye_distance(USE_REACH - 0.05);
+        let outside = post_at_eye_distance(USE_REACH + 0.05);
+        let far = post_at_eye_distance(6.0);
+
+        let near = found_from_spawn(arena_of(&[post(inside)]), face_of(inside));
+        let just_out = found_from_spawn(arena_of(&[post(outside)]), face_of(outside));
+        let distant = found_from_spawn(arena_of(&[post(far)]), face_of(far));
+
+        assert_eq!(near, Some(0));
+        assert_eq!(just_out, None);
+        assert_eq!(distant, None);
+    }
+
+    #[test]
+    fn a_control_behind_a_wall_is_not_found() {
+        let at = Vec3::new(0.0, 0.0, 1.4);
+        let wall = [(Vec3::new(-2.0, 0.0, 0.6), Vec3::new(2.0, 3.0, 0.8))];
+        let open = arena_of(&[post(at)]);
+        let walled = arena_with_controls(&wall, Vec3::ZERO, &[], &[], &[post(at)]);
+
+        let without_wall = found_from_spawn(open, face_of(at));
+        let with_wall = found_from_spawn(walled, face_of(at));
+
+        assert_eq!(without_wall, Some(0));
+        assert_eq!(with_wall, None);
+    }
+
+    #[test]
+    fn a_body_in_front_of_a_control_blocks_it() {
+        let at = Vec3::new(0.0, 0.0, 1.5);
+        let open = arena_of(&[post(at)]);
+        let crowded = with_dummy(&open, Vec3::new(0.0, 0.0, 0.9));
+
+        let without_body = found_from_spawn(open, face_of(at));
+        let with_body = found_from_spawn(crowded, face_of(at));
+
+        assert_eq!(without_body, Some(0));
+        assert_eq!(with_body, None);
+    }
+
+    #[test]
+    fn a_player_who_is_dead_finds_no_control() {
+        let at = Vec3::new(0.0, 0.0, 1.4);
+        let mut sim = sim_over(arena_of(&[post(at)]));
+        look_at(&mut sim, face_of(at));
+        let alive = sim.control_in_reach();
+
+        sim.player_body.hit(BodyPart::Torso, 10_000);
+        let dead = sim.control_in_reach();
+
+        assert!(sim.player_body.is_dead());
+        assert_eq!(alive, Some(0));
+        assert_eq!(dead, None);
+    }
+
+    #[test]
+    fn an_arena_without_controls_finds_none() {
+        let mut sim = sim_over(arena_with(&NO_BOXES, Vec3::ZERO, &[], &[]));
+
+        turn(&mut sim, 0.0, -0.5);
+
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_shot_at_a_control_damages_nothing() {
+        let at = Vec3::new(0.0, 0.0, 1.5);
+        // Offset so a leg box, not the gap between the legs, is on the line of fire.
+        let dummy = Vec3::new(0.12, 0.0, 3.0);
+        let open = with_dummy(&arena_with(&NO_BOXES, Vec3::ZERO, &[], &[]), dummy);
+        let covered = with_dummy(&arena_of(&[post(at)]), dummy);
+        let aim = at + Vec3::new(0.0, 1.1, -0.2);
+        let shoot = |arena: Arc<Arena>| {
+            let mut sim = sim_over(arena);
+            look_at(&mut sim, aim);
+            sim.drain_feedback();
+            sim.tick(
+                &SearchlightCommand {
+                    fire: true,
+                    ..SearchlightCommand::default()
+                },
+                DT,
+            );
+            let health = sim.dummy_body(0).map(|body| body.health());
+            (sim.drain_feedback(), health)
+        };
+
+        let (open_feedback, open_health) = shoot(open);
+        let (feedback, health) = shoot(covered);
+
+        assert!(
+            open_feedback
+                .iter()
+                .any(|f| matches!(f, Feedback::Hit { .. })),
+            "the shot must reach the dummy without the post: {open_feedback:?}"
+        );
+        assert!(open_health < Some(100), "{open_health:?}");
+        assert!(feedback.contains(&Feedback::Fired), "{feedback:?}");
+        assert!(
+            !feedback.iter().any(|f| matches!(f, Feedback::Hit { .. })),
+            "{feedback:?}"
+        );
+        assert_eq!(health, Some(100));
     }
 }
