@@ -655,6 +655,11 @@ fn confirm_after_stray_key_applies_only_prompted_key() {
     use flagstone_ui::screens::Screen;
 
     let mut menu = conflict_then_stray_alt();
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.has_unsaved_changes());
 
     Screen::on_modal_confirm(&mut menu);
 
