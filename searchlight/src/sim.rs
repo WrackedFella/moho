@@ -734,20 +734,24 @@ impl SearchlightSim {
         }
     }
 
+    /// The ray from the player's leaned eye along the view, `range` long, that the player's
+    /// shot and use both follow.
+    fn eye_ray(&self, state: &CharacterState, range: f32) -> ShotRay {
+        let view = first_person_view(state, state, 1.0, (0.0, 0.0));
+        ShotRay {
+            origin: self.leaned_eye(state),
+            direction: view.forward,
+            range,
+            ignore: Some(self.player),
+        }
+    }
+
     fn resolve_player_shot(&mut self) {
         let state = self.player();
-        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
-        let origin = self.leaned_eye(&state);
-        let strike = resolve_shot(
-            &self.world,
-            ShotRay {
-                origin,
-                direction: view.forward,
-                range: self.range,
-                ignore: Some(self.player),
-            },
-        );
-        let end = strike.map_or(origin + view.forward * self.range, |strike| strike.point);
+        let ray = self.eye_ray(&state, self.range);
+        let origin = ray.origin;
+        let strike = resolve_shot(&self.world, ray);
+        let end = strike.map_or(origin + ray.direction * self.range, |strike| strike.point);
         let hit = strike.and_then(|strike| match strike.tag {
             SurfaceTag::Part { target, part } => Some((target, part)),
             _ => None,
@@ -861,18 +865,8 @@ impl SearchlightSim {
         if self.player_body().is_dead() {
             return None;
         }
-        let state = self.player();
-        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
-        let strike = resolve_shot(
-            &self.world,
-            ShotRay {
-                origin: self.leaned_eye(&state),
-                direction: view.forward,
-                range: USE_REACH,
-                ignore: Some(self.player),
-            },
-        )?;
-        match strike.tag {
+        let ray = self.eye_ray(&self.player(), USE_REACH);
+        match resolve_shot(&self.world, ray)?.tag {
             SurfaceTag::Control(index) => Some(index),
             _ => None,
         }

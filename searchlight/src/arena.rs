@@ -273,11 +273,8 @@ impl Arena {
         } else {
             Vec::new()
         };
-        let solids: Vec<WorldMesh> = meshes
-            .iter()
-            .cloned()
-            .chain(controls.iter().map(|control| control.mesh.clone()))
-            .collect();
+        let mut solids = meshes.clone();
+        solids.extend(controls.iter().map(|control| control.mesh.clone()));
         let (nav, nav_fallback) = match NavMesh::build(&solids, nav_profile()) {
             Ok(nav) => (nav, false),
             Err(error) if markers.mode == LevelMode::Sandbox => {

@@ -985,7 +985,7 @@ impl SearchlightGame {
     /// control within reach, and no text otherwise.
     fn refresh_prompt(&self) {
         let sim = self.mode.sim();
-        let control = if self.screen == Screen::Playing && !sim.player_body().is_dead() {
+        let control = if self.screen == Screen::Playing {
             sim.control_in_reach()
         } else {
             None
