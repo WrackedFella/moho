@@ -213,24 +213,6 @@ mod tests {
     }
 
     #[test]
-    fn test_conflict_detection() {
-        let mut handler = KeybindCaptureHandler::new();
-        let bindings = registry(); // Move Forward holds W
-        let mut bindings_changed = vec![];
-
-        handler.start_listening(1);
-
-        let consumed = handler.apply_key_while_listening(Key::W, &bindings, |action, b| {
-            bindings_changed.push((action, b));
-        });
-
-        assert!(consumed);
-        assert!(!handler.is_listening());
-        assert!(bindings_changed.is_empty()); // No binding applied yet
-        assert!(handler.has_pending_binding()); // Conflict modal should be triggered
-    }
-
-    #[test]
     fn take_conflict_modal_returns_holder_name_then_key_description() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry();
@@ -348,8 +330,10 @@ mod tests {
         });
 
         assert!(consumed);
+        assert!(!handler.is_listening());
         assert_eq!(handler.listening_id(), None);
         assert!(changed.is_empty());
+        assert!(handler.has_pending_binding());
         assert_eq!(
             handler.take_conflict_modal(),
             Some(("Move Back".to_string(), "S".to_string()))
