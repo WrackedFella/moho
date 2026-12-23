@@ -108,8 +108,15 @@ pub fn god_mode_text(vitals: &str, god_mode: bool) -> String {
 
 /// The prompt for a control in reach: the use `key` label and what using it does, such as
 /// `[F] Next wave`.
-pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
-    String::new()
+pub fn use_prompt(key: &str, action: ControlAction) -> String {
+    format!("[{key}] {}", action_text(action))
+}
+
+/// What using a control of `action` does, in words.
+pub fn action_text(action: ControlAction) -> &'static str {
+    match action {
+        ControlAction::NextWave => "Next wave",
+    }
 }
 
 /// What the dead player reads in the title, or `None` while alive.
