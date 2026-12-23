@@ -151,8 +151,11 @@ mod tests {
     use searchlight_rules::GradeMix;
 
     use super::*;
+    use crate::control::ControlAction;
     use crate::sim::STAND_HEIGHT;
-    use crate::test_support::{DT, WaveScore, arena_with, mag, rifle_from, test_config};
+    use crate::test_support::{
+        DT, WaveScore, arena_with, arena_with_controls, mag, rifle_from, test_config,
+    };
 
     fn idle() -> SearchlightCommand {
         SearchlightCommand::default()
@@ -189,14 +192,29 @@ mod tests {
         WaveTuning::new(first_size, growth, score_per_kill).expect("a valid tuning")
     }
 
+    /// A tall next-wave post straight ahead of the player at the origin, 1.3 m out.
+    const BUTTON: (ControlAction, Vec3, Vec3) = (
+        ControlAction::NextWave,
+        Vec3::new(-0.2, 0.0, 1.3),
+        Vec3::new(0.2, 3.0, 1.7),
+    );
+
     fn calm_mode(marker_count: usize, waves: WaveTuning) -> ArenaMode {
-        let arena = arena_with(
-            &[],
-            Vec3::ZERO,
-            &markers(marker_count),
-            &[Vec3::new(0.0, 0.0, 25.0)],
-        );
+        let arena = arena_with_controls(&[], &markers(marker_count), &[BUTTON]);
         ArenaMode::new(arena, calm_config(), waves)
+    }
+
+    /// `command` with the use key pressed.
+    fn using(command: &SearchlightCommand) -> SearchlightCommand {
+        SearchlightCommand {
+            use_pressed: true,
+            ..*command
+        }
+    }
+
+    /// One tick on which the player, looking at the button, presses use.
+    fn press_use(mode: &mut ArenaMode) {
+        mode.tick(&using(&idle()), DT);
     }
 
     fn assert_enemy_at(mode: &ArenaMode, index: usize, marker: Vec3) {
@@ -229,13 +247,31 @@ mod tests {
     }
 
     #[test]
-    fn killing_the_last_enemy_starts_the_next_wave() {
-        let markers = markers(4);
+    fn a_cleared_wave_waits_thirty_seconds_without_a_use() {
         let mut mode = calm_mode(4, tuning(1, 2, 100));
         mode.sim_mut().kill_enemy(0);
 
-        mode.tick(&idle(), DT);
+        for _ in 0..1800 {
+            mode.tick(&idle(), DT);
+        }
 
+        assert_eq!(mode.wave(), 1);
+        assert_eq!(mode.score(), 100);
+        assert_eq!(mode.sim().enemy_count(), 1);
+        assert_eq!(mode.sim().enemies_alive(), 0);
+    }
+
+    #[test]
+    fn using_the_button_after_a_clear_spawns_wave_two_at_the_markers() {
+        let markers = markers(4);
+        let mut mode = calm_mode(4, tuning(1, 2, 100));
+        mode.sim_mut().kill_enemy(0);
+        mode.tick(&idle(), DT);
+        let waiting = (mode.wave(), mode.sim().enemy_count());
+
+        press_use(&mut mode);
+
+        assert_eq!(waiting, (1, 1));
         assert_eq!(mode.wave(), 2);
         assert_eq!(mode.sim().enemies_alive(), 3);
         assert_eq!(mode.sim().enemy_count(), 4);
@@ -254,6 +290,96 @@ mod tests {
         assert_eq!(mode.wave(), 1);
         assert_eq!(mode.sim().enemies_alive(), 1);
         assert_eq!(mode.sim().enemy_count(), 2);
+    }
+
+    #[test]
+    fn using_the_button_with_enemies_left_changes_nothing() {
+        let mut alive = calm_mode(4, tuning(2, 2, 100));
+        alive.sim_mut().kill_enemy(0);
+        let mut to_come = calm_mode(1, tuning(2, 1, 100));
+        to_come.sim_mut().kill_enemy(0);
+
+        press_use(&mut alive);
+        press_use(&mut to_come);
+
+        assert_eq!(alive.wave(), 1);
+        assert_eq!(alive.sim().enemy_count(), 2);
+        assert_eq!(alive.sim().enemies_alive(), 1);
+        assert_eq!(to_come.wave(), 1);
+        assert_eq!(to_come.sim().enemy_count(), 2);
+        assert_eq!(to_come.sim().enemies_alive(), 1);
+    }
+
+    #[test]
+    fn a_use_through_a_wall_calls_no_wave() {
+        let wall = (Vec3::new(-3.0, 0.0, 0.9), Vec3::new(3.0, 3.0, 1.0));
+        let arena = arena_with_controls(&[wall], &markers(4), &[BUTTON]);
+        let mut mode = ArenaMode::new(arena, calm_config(), tuning(1, 2, 100));
+        mode.sim_mut().kill_enemy(0);
+        mode.tick(&idle(), DT);
+
+        press_use(&mut mode);
+
+        assert_eq!(mode.wave(), 1);
+        assert_eq!(mode.sim().enemy_count(), 1);
+        assert_eq!(mode.sim().enemies_alive(), 0);
+    }
+
+    #[test]
+    fn a_use_while_looking_away_calls_no_wave() {
+        let mut mode = calm_mode(4, tuning(1, 2, 100));
+        mode.sim_mut().kill_enemy(0);
+        mode.tick(&idle(), DT);
+        let away = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta: std::f32::consts::PI,
+                ..moho_physics::CharacterCommand::default()
+            },
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+
+        mode.tick(&away, DT);
+
+        assert_eq!(mode.wave(), 1);
+        assert_eq!(mode.sim().enemy_count(), 1);
+    }
+
+    #[test]
+    fn a_use_while_dead_does_nothing() {
+        let mut mode = calm_mode(4, tuning(1, 2, 100));
+        mode.sim_mut().kill_enemy(0);
+        mode.tick(&idle(), DT);
+        mode.sim_mut().kill_player();
+        mode.tick(&idle(), DT);
+
+        press_use(&mut mode);
+
+        assert_eq!(mode.wave(), 1);
+        assert_eq!(mode.sim().enemy_count(), 1);
+        assert_eq!(mode.sim().enemies_alive(), 0);
+    }
+
+    #[test]
+    fn a_restart_while_a_wave_waits_brings_wave_one() {
+        let markers = markers(4);
+        let mut mode = calm_mode(4, tuning(1, 1, 100));
+        clear_wave(&mut mode);
+        clear_wave_without_calling(&mut mode);
+        let waiting = (mode.wave(), mode.score());
+        mode.sim_mut().kill_player();
+        mode.tick(&idle(), DT);
+
+        mode.tick(&restart(), DT);
+        let right_after = (mode.wave(), mode.score());
+        press_use(&mut mode);
+
+        assert_eq!(waiting, (2, 300));
+        assert_eq!(right_after, (1, 0));
+        assert_eq!((mode.wave(), mode.score()), (1, 0));
+        assert_eq!(mode.sim().enemy_count(), 1);
+        assert_eq!(mode.sim().enemies_alive(), 1);
+        assert_enemy_at(&mode, 0, markers[0]);
     }
 
     #[test]
@@ -291,9 +417,11 @@ mod tests {
         let mut mode = calm_mode(4, tuning(1, 1, 100));
         mode.sim_mut().kill_enemy(0);
         mode.tick(&idle(), DT);
+        press_use(&mut mode);
         mode.sim_mut().kill_enemy(1);
         mode.sim_mut().kill_enemy(2);
         mode.tick(&idle(), DT);
+        press_use(&mut mode);
         assert_eq!((mode.wave(), mode.score()), (3, 300));
         mode.sim_mut().kill_player();
         mode.tick(&idle(), DT);
@@ -316,6 +444,7 @@ mod tests {
         let mut mode = calm_mode(4, tuning(1, 1, 100));
         mode.sim_mut().kill_enemy(0);
         mode.tick(&idle(), DT);
+        press_use(&mut mode);
         assert_eq!((mode.wave(), mode.score()), (2, 100));
         let enemies = mode.sim().enemy_count();
 
@@ -399,6 +528,7 @@ mod tests {
         mode.sim_mut().kill_enemy(1);
         mode.sim_mut().kill_enemy(2);
         mode.tick(&idle(), DT);
+        press_use(&mut mode);
 
         assert_eq!(waiting, 2);
         assert_eq!(freed, (3, 2, 1, 100));
@@ -449,10 +579,21 @@ mod tests {
             }
         }
         mode.tick(command, DT);
+        mode.tick(&using(command), DT);
     }
 
     fn clear_wave(mode: &mut ArenaMode) {
         clear_wave_with(mode, &idle());
+    }
+
+    /// Kills every enemy standing and ticks, leaving the next wave waiting for a use.
+    fn clear_wave_without_calling(mode: &mut ArenaMode) {
+        for index in 0..mode.sim().enemy_count() {
+            if mode.sim().enemy_state(index).is_some() {
+                mode.sim_mut().kill_enemy(index);
+            }
+        }
+        mode.tick(&idle(), DT);
     }
 
     const WAVE_ONE_OF_TEN: [Grade; 10] = [
@@ -511,9 +652,8 @@ mod tests {
     #[test]
     fn a_forced_grade_sets_every_new_spawn() {
         let mut mode = calm_mode(4, tuning(1, 2, 100));
-        mode.sim_mut().kill_enemy(0);
 
-        mode.tick(&forcing(Some(Grade::Rookie)), DT);
+        clear_wave_with(&mut mode, &forcing(Some(Grade::Rookie)));
 
         assert_eq!(mode.sim().enemy_count(), 4);
         assert_eq!(grades_from(&mode, 0)[0], Some(Grade::Experienced));
@@ -592,6 +732,7 @@ mod tests {
             let newest = mode.sim().enemy_count() - 1;
             mode.sim_mut().kill_enemy(newest);
             mode.tick(&idle(), DT);
+            press_use(&mut mode);
         }
 
         assert_eq!(mode.wave(), 2);

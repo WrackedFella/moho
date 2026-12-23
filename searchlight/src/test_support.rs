@@ -16,8 +16,9 @@ use searchlight_rules::{
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
+use crate::control::ControlAction;
 use crate::input::SearchlightAction;
 use crate::mode::ArenaMode;
 use crate::sim::SimConfig;
@@ -241,7 +242,26 @@ pub(crate) fn arena_with(
         enemy_spawns: enemies.to_vec(),
         route: route.to_vec(),
         covers: Vec::new(),
+        controls: Vec::new(),
     })
+}
+
+/// [`arena_with`] plus one control of `action` per `(min, max)` box, in order. The player
+/// spawns at the origin; no enemies spawn.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    enemies: &[Vec3],
+    controls: &[(ControlAction, Vec3, Vec3)],
+) -> Arc<Arena> {
+    let mut arena = (*arena_with(boxes, Vec3::ZERO, enemies, &[Vec3::new(0.0, 0.0, 25.0)])).clone();
+    arena.controls = controls
+        .iter()
+        .map(|&(action, min, max)| ArenaControl {
+            action,
+            mesh: box_mesh(min, max),
+        })
+        .collect();
+    Arc::new(arena)
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

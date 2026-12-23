@@ -29,6 +29,7 @@ use moho_ui_shell::{
     apply_engine_settings,
 };
 
+use crate::arena::ArenaControl;
 use crate::console_commands::{self, ConsoleCommand, GodModeArg};
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
@@ -96,6 +97,7 @@ enum Paint {
     Enemy,
     Struck,
     ArenaMark,
+    Control,
 }
 
 impl RenderMaterial for Paint {
@@ -115,6 +117,7 @@ impl RenderMaterial for Paint {
             Paint::Enemy => ([0.3, 0.4, 0.62], [0.22, 0.3, 0.5], 0.0, 0.0),
             Paint::Struck => ([1.0, 0.15, 0.1], [1.0, 0.15, 0.1], 1.0, 0.0),
             Paint::ArenaMark => ([0.95, 0.9, 0.2], [0.8, 0.75, 0.15], 0.0, 0.0),
+            Paint::Control => ([0.2, 0.8, 0.45], [0.15, 0.65, 0.35], 0.0, 0.0),
         };
         MaterialGpu {
             albedo: [top[0], top[1], top[2], gloss],
@@ -404,6 +407,9 @@ struct Stage {
     shell: Arc<Mutex<UiShell<ConsoleCommand, MenuAction>>>,
     /// Whether the cursor is captured for mouse look.
     cursor_captured: bool,
+    /// The use prompt the last frame handed the shell, so tests can see it.
+    #[cfg(test)]
+    prompt: Option<String>,
     /// Times the cursor was captured, windowed or not, so tests can see it.
     #[cfg(test)]
     cursor_captures: u32,
@@ -440,8 +446,18 @@ impl Stage {
             ))),
             cursor_captured: false,
             #[cfg(test)]
+            prompt: None,
+            #[cfg(test)]
             cursor_captures: 0,
         }
+    }
+
+    /// Draws each of `controls` in [`Paint::Control`] under its [`control_mesh_id`].
+    ///
+    /// [`control_mesh_id`]: crate::arena::control_mesh_id
+    fn add_controls(&mut self, controls: &[ArenaControl]) {
+        let _ = controls;
+        self.scene.material_table.find_or_push(&Paint::Control);
     }
 
     /// Captures the cursor for mouse look, if there is a window to capture it in.
@@ -956,6 +972,13 @@ impl SearchlightGame {
         self.stage.body = *self.mode.sim().character_body();
         self.stage
             .add_named_arena(meshes, material_names, dummy_spawns);
+        self
+    }
+
+    /// Draws `controls` as the arena's placed controls and prompts for them when one is in reach.
+    #[must_use]
+    pub fn with_controls(mut self, controls: &[ArenaControl]) -> Self {
+        self.stage.add_controls(controls);
         self
     }
 
@@ -5054,6 +5077,30 @@ mod enemy_and_hud_tests {
     }
 
     #[test]
+    fn a_control_draws_in_its_own_paint() {
+        let centre = Vec3::new(3.0, 0.6, 3.0);
+        let control = ArenaControl {
+            action: crate::control::ControlAction::NextWave,
+            mesh: box_mesh(centre, Vec3::new(0.2, 0.6, 0.2)),
+        };
+        let mut stage = Stage::new();
+        stage.add_arena(vec![box_mesh(Vec3::new(0.0, -0.5, 0.0), Vec3::ONE)], &[]);
+        stage.add_controls(&[control]);
+        let mut renderer = RecordingRenderer::default();
+
+        stage.draw(&mut renderer, (Mat4::IDENTITY, Vec3::ZERO));
+        let drawn = renderer.drawn();
+
+        let post = drawn
+            .iter()
+            .find(|d| d.0.abs_diff_eq(centre, 1e-4))
+            .expect("the control is drawn");
+        assert_eq!(drawn.len(), 2, "the arena mesh and the control");
+        assert!(is_paint(post.2, Paint::Control));
+        assert!(!is_paint(post.2, Paint::Arena));
+    }
+
+    #[test]
     fn the_enemy_segment_table_is_the_six_body_volumes_then_the_gun() {
         let segments = enemy_segments(&SHIPPED_BODY);
 
@@ -5340,5 +5387,189 @@ mod enemy_and_hud_tests {
         assert_eq!(mesh.vertices.len(), 4 + 16);
         assert_eq!(mesh.vertices[0].color, [120, 0, 0, 140]);
         assert_eq!(mesh.vertices[2].pos, [800.0, 600.0]);
+    }
+}
+
+#[cfg(test)]
+mod use_prompt_tests {
+    use std::time::Duration;
+
+    use moho_app::GameClock;
+    use moho_input::bindings::ActionBindings;
+    use moho_physics::CharacterCommand;
+
+    use super::*;
+    use crate::arena::{arena_mesh_id, control_mesh_id};
+    use crate::control::ControlAction;
+    use crate::test_support::{arena_with_controls, mag, rifle_from, test_config, wave_tuning};
+
+    /// A tall next-wave post straight ahead of the player at the origin, 1.3 m out.
+    const BUTTON: (ControlAction, Vec3, Vec3) = (
+        ControlAction::NextWave,
+        Vec3::new(-0.2, 0.0, 1.3),
+        Vec3::new(0.2, 3.0, 1.7),
+    );
+
+    fn game_with(section: &BTreeMap<String, String>) -> SearchlightGame {
+        let arena = arena_with_controls(&[], &[], &[BUTTON]);
+        let controls = arena.controls.clone();
+        let mode = ArenaMode::new(
+            arena,
+            test_config(rifle_from(mag(30, 5)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(section);
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_controls(&controls)
+    }
+
+    fn game_by_the_button() -> SearchlightGame {
+        game_with(&BTreeMap::new())
+    }
+
+    fn frame(game: &mut SearchlightGame) {
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, None, None);
+        game.frame(&mut ctx, 0.5);
+    }
+
+    /// Whether the shell has any screen text to paint after the last frame.
+    fn shell_paints(game: &SearchlightGame) -> bool {
+        game.stage.shell().ui_frame([1280, 720]).is_some()
+    }
+
+    fn turn_around(game: &mut SearchlightGame) {
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let turn = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: std::f32::consts::PI,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut ctx = TickContext {
+            tick: 0,
+            tick_length: Duration::from_secs_f32(1.0 / 60.0),
+            clock: &mut clock,
+        };
+        game.tick(&mut ctx, &turn);
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = game_by_the_button();
+
+        frame(&mut game);
+
+        assert_eq!(game.stage.prompt.as_deref(), Some("[F] Next wave"));
+        assert!(shell_paints(&game), "the shell has the prompt to paint");
+    }
+
+    #[test]
+    fn the_prompt_names_the_first_use_binding_or_says_unbound() {
+        let rebound = BTreeMap::from([("use".to_owned(), "G".to_owned())]);
+        let unbound = BTreeMap::from([("use".to_owned(), "Unbound".to_owned())]);
+        let mut on_g = game_with(&rebound);
+        let mut on_nothing = game_with(&unbound);
+
+        frame(&mut on_g);
+        frame(&mut on_nothing);
+
+        assert_eq!(on_g.stage.prompt.as_deref(), Some("[G] Next wave"));
+        assert_eq!(
+            on_nothing.stage.prompt.as_deref(),
+            Some("[unbound] Next wave")
+        );
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = game_by_the_button();
+        frame(&mut game);
+        let before = game.stage.prompt.clone();
+        let painted = shell_paints(&game);
+
+        turn_around(&mut game);
+        frame(&mut game);
+
+        assert_eq!(before.as_deref(), Some("[F] Next wave"));
+        assert!(painted);
+        assert_eq!(game.stage.prompt, None);
+        assert!(!shell_paints(&game), "a stale prompt was left to paint");
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dead = game_by_the_button();
+        frame(&mut dead);
+        let alive = dead.stage.prompt.clone();
+        let mut paused = game_by_the_button();
+        frame(&mut paused);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+
+        dead.mode.sim_mut().kill_player();
+        frame(&mut dead);
+        paused.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+        frame(&mut paused);
+
+        assert_eq!(alive.as_deref(), Some("[F] Next wave"));
+        assert_eq!(paused.screen, Screen::Paused);
+        assert_eq!(dead.stage.prompt, None);
+        assert_eq!(paused.stage.prompt, None);
+    }
+
+    #[test]
+    fn the_prompt_comes_back_after_resuming() {
+        let mut game = game_by_the_button();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+        frame(&mut game);
+        let paused = game.stage.prompt.clone();
+
+        game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+        frame(&mut game);
+
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(paused, None);
+        assert_eq!(game.stage.prompt.as_deref(), Some("[F] Next wave"));
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        let dummy_spawns: Vec<Vec3> = (0..64).map(|n| Vec3::new(n as f32, 0.0, 0.0)).collect();
+        let dummies: Vec<WorldMeshId> = dummy_segments(&SHIPPED_BODY, &dummy_spawns)
+            .iter()
+            .map(|segment| segment.id)
+            .collect();
+        let enemies: Vec<WorldMeshId> = (0..64_u16)
+            .flat_map(|target| {
+                let rig = EnemyRig {
+                    target,
+                    shown: false,
+                    gun_flash: 0,
+                };
+                (0..ENEMY_SEGMENT_COUNT).map(move |slot| rig.mesh_id(slot))
+            })
+            .collect();
+        let arena: Vec<WorldMeshId> = (0..64).map(arena_mesh_id).collect();
+
+        for index in [0, 1, 7, 63] {
+            let id = control_mesh_id(index);
+
+            assert!(
+                !arena.contains(&id),
+                "control {index} collides with the arena"
+            );
+            assert!(
+                !dummies.contains(&id),
+                "control {index} collides with a dummy"
+            );
+            assert!(
+                !enemies.contains(&id),
+                "control {index} collides with an enemy"
+            );
+        }
+        assert_ne!(control_mesh_id(0), control_mesh_id(1));
     }
 }
