@@ -479,6 +479,63 @@ mod tests {
     }
 
     #[test]
+    fn a_press_made_while_the_wave_runs_is_not_kept_for_the_clear() {
+        let mut mode = calm_mode(4, tuning(1, 2, 100));
+        use_the_button(&mut mode);
+        let while_running = (mode.wave(), mode.sim().enemy_count());
+
+        mode.sim_mut().kill_enemy(0);
+        for _ in 0..120 {
+            mode.tick(&idle(), DT);
+        }
+
+        assert_eq!(while_running, (1, 1));
+        assert_eq!(mode.wave(), 1);
+        assert_eq!(mode.sim().enemy_count(), 1);
+        assert_eq!(mode.sim().enemies_alive(), 0);
+    }
+
+    #[test]
+    fn a_press_on_the_tick_the_last_enemy_dies_calls_the_wave() {
+        let mut mode = calm_mode(4, tuning(1, 2, 100));
+        let aim = SearchlightCommand {
+            movement: turn_toward(mode.sim(), post_face(BUTTON)),
+            ..idle()
+        };
+        mode.tick(&aim, DT);
+        mode.sim_mut().kill_enemy(0);
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..idle()
+        };
+
+        mode.tick(&press, DT);
+
+        assert_eq!(mode.wave(), 2);
+        assert_eq!(mode.sim().enemy_count(), 4);
+    }
+
+    #[test]
+    fn looking_at_the_second_of_two_controls_uses_the_second() {
+        let far = Vec3::new(6.0, 0.0, 6.0);
+        let arena = with_controls(
+            arena_with(&[], Vec3::ZERO, &markers(4), &[Vec3::new(0.0, 0.0, 25.0)]),
+            &[far, BUTTON],
+        );
+        let mut mode = ArenaMode::new(arena, calm_config(), tuning(1, 2, 100));
+        mode.sim_mut().kill_enemy(0);
+        mode.tick(&idle(), DT);
+
+        use_the_button(&mut mode);
+
+        assert_eq!(mode.control_action(0), Some(ControlAction::NextWave));
+        assert_eq!(mode.control_action(1), Some(ControlAction::NextWave));
+        assert_eq!(mode.control_action(2), None);
+        assert_eq!(mode.sim().control_in_reach(), Some(1));
+        assert_eq!(mode.wave(), 2);
+    }
+
+    #[test]
     fn a_sandbox_ignores_the_button() {
         let arena = with_controls(arena_with_enemy_markers(), &[BUTTON]);
         let mut mode = ArenaMode::sandbox(arena, calm_config());

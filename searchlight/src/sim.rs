@@ -5394,6 +5394,45 @@ mod control_tests {
     const FAR_POST: Vec3 = Vec3::new(8.0, 0.0, 8.0);
 
     #[test]
+    fn a_live_enemy_between_the_eye_and_the_button_blocks_it() {
+        let arena = with_controls(
+            arena_with(
+                &[],
+                Vec3::ZERO,
+                &[Vec3::new(0.0, 0.0, 0.9)],
+                &[Vec3::new(0.0, 0.0, 25.0)],
+            ),
+            &[BUTTON],
+        );
+        let mut calm = config();
+        calm.enemy.sight_range = 0.5;
+        calm.enemy.patrol_speed = 0.0;
+        let mut sim = SearchlightSim::start(arena, calm);
+        let mut open = sim_with(&[], &[BUTTON]);
+
+        look_at(&mut sim, post_face(BUTTON));
+        look_at(&mut open, post_face(BUTTON));
+
+        assert_eq!(sim.enemies_alive(), 1);
+        assert_eq!(open.control_in_reach(), Some(0));
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_button_just_inside_reach_is_found_and_just_beyond_is_not() {
+        let inside = post_at_distance(1.95);
+        let beyond = post_at_distance(2.05);
+        let mut near = sim_with(&[], &[inside]);
+        let mut far = sim_with(&[], &[beyond]);
+
+        look_at(&mut near, post_face(inside));
+        look_at(&mut far, post_face(beyond));
+
+        assert_eq!(near.control_in_reach(), Some(0));
+        assert_eq!(far.control_in_reach(), None);
+    }
+
+    #[test]
     fn a_control_in_view_and_reach_is_found() {
         let mut sim = sim_with(&[], &[FAR_POST, BUTTON]);
 
