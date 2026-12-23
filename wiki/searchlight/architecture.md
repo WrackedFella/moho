@@ -37,9 +37,10 @@ flowchart LR
 | `arena` | Loads a level file (`assets/arena.glb` by default) through `moho_level`; `ArenaMarkers` carries the `LevelMode` read from the `searchlight_level` marker; `ArenaMarkers` sorts named markers by kind and orders waypoints into the patrol route; `Arena` is the loaded level the sim starts from (meshes and their glTF material names, spawns, route, cover points, `nav`) and builds the world colliders; `Arena::from_level` also builds the `NavMesh` for `nav_profile` (the player-sized capsule plus clearance) and fails with `ArenaError::Nav` when that fails; it also drops waypoints no enemy spawn has a navmesh path to (logged as a warning) and fails with `ArenaError::NoReachableWaypoint` when none is left. A sandbox skips both failures: a navmesh error leaves an empty `NavMesh` and sets `nav_fallback`, and the route check does not run |
 | `kit` | `kit::load(roots, START_KIT_ID)`: loads `items` and `kits` through the content roots and resolves the `start` kit into a `searchlight_rules::Kit` (weapon numbers plus a ready `Loadout`); `KitLoadError` separates content errors from an invalid kit |
 | `tuning` | `tuning(Kit)`: builds the `SimConfig`, taking the rifle's numbers from the kit's weapon and the player's `Loadout` from the kit |
-| `input` | `SearchlightAction` set and default bindings; `build_action_map` builds the `ActionMap` at startup, with mouse look (`look_settings`: sensitivity, smoothing, invert Y) taken from `Prefs`, and a sensitivity not above zero falling back to the default 3.0; `SearchlightCommand::from_frame` builds the per-tick command from an `ActionFrame` (fire, reload, check magazine, restart on F8); `resolve_lean` turns the held `LeanLeft` and `LeanRight` actions (Q, E) into one `LeanSide` |
+| `input` | `SearchlightAction` set and default bindings; `build_action_map` builds the `ActionMap` at startup, with mouse look (`look_settings`: sensitivity, smoothing, invert Y) taken from `Prefs`, and a sensitivity not above zero falling back to the default 3.0; `SearchlightCommand::from_frame` builds the per-tick command from an `ActionFrame` (fire, reload, check magazine, use on F, restart on F8); `resolve_lean` turns the held `LeanLeft` and `LeanRight` actions (Q, E) into one `LeanSide` |
 | `lean` | `lean_offset` (horizontal eye shift for a lean at a yaw) and `rolled_view_matrix` (view with up tipped about forward); pure `glam` maths the game and sim share ([posture](#8-posture)) |
-| `tag` | `SurfaceTag` (`World`, `Part { target, part }` or `Player(part)`) and its lossless round trip through the engine's opaque `moho_physics::HitTag` |
+| `control` | `ControlAction` (`NextWave`): what a placed control does when used, parsed from a level's `action` name, and whether only the host may use it |
+| `tag` | `SurfaceTag` (`World`, `Part { target, part }`, `Player(part)` or `Control(index)`) and its lossless round trip through the engine's opaque `moho_physics::HitTag` |
 | `shot` | `resolve_shot`: first tagged surface along a `ShotRay` in the `PhysicsWorld`; `passes_within`: whether a shot segment comes within a radius of a point |
 | `brain` | `Brain`: the enemy state machine (`Patrol`, `Engage`, `Cover`, `Chase`), pure over `glam` types; `Percept` and a `steer` function in, `Intent` out; `EnemyTuning` holds its numbers; `EnemyTuning::graded` scales reaction, cooldown and aim error by a `Grade` ([enemies](#5-enemies)) |
 | `cover` | `pick` and `offer`: choose the nearest free cover point an enemy under fire should run to, using world-only rays against the player (`Threat`) |
@@ -130,8 +131,7 @@ dummies and the player stand, enemy markers are remembered but unoccupied. Each
 `ArenaMode::tick` runs the sim, then `WaveState::step` with the sim's new kills and the number of
 free markers (`SearchlightSim::free_enemy_spawns`: no living character within two `CAPSULE_RADIUS`) and
 spawns that many enemies through `SearchlightSim::spawn_enemy`. An enemy's grade is the command's `forced_grade` when set, else the wave's mix grade for its place in the wave (`WaveGrades::grade_of`, lowest grade first); the force applies to enemies spawned after it, including the wave a restart brings. Wave 1 holds `first_size` enemies and each
-later wave `growth` more; the next wave begins when the current one has nothing left to spawn and
-none alive. Spawned enemies take the next target number after the dummies; the dead keep theirs.
+later wave `growth` more. A cleared wave (nothing left to spawn, none alive) does not advance on its own: the next wave begins when the player uses the arena's next-wave control ([controls](#9-controls)), through `WaveState::call_next`. Spawned enemies take the next target number after the dummies; the dead keep theirs.
 Nothing spawns while the player is dead; the restart rebuilds the sim empty and begins wave 1
 with no score. `SearchlightGame` reads `ArenaMode::tally()` (`Tally { wave, score }`) for the HUD.
 
@@ -184,7 +184,7 @@ Player and enemy shots go through one route:
 
 Tag encoding: `0` is `World`; a `Part` is `1 + ((target << 3) | part_index)`, with
 `part_index` the position in `PARTS`; `Player(part)` is `PLAYER_BASE + part_index`, with
-`PLAYER_BASE` above every `Part` tag (`tag.rs`). Dummies and enemies carry six hit volumes
+`PLAYER_BASE` above every `Part` tag; `Control(index)` is `CONTROL_BASE + index`, with `CONTROL_BASE` above every player tag (`tag.rs`). Dummies and enemies carry six hit volumes
 (`dummy_hit_volumes`), one per `BodyPart`, tagged with the target number; the player carries the
 same boxes tagged `Player` (`player_hit_volumes`). The leg volumes reach the feet of the configured
 hull, and the game draws dummies and enemies from the sim's own `character_body()`.
@@ -192,7 +192,7 @@ hull, and the game draws dummies and enemies from the sim's own `character_body(
 ## 7 Arena contract
 
 Markers are node names in the glTF file. A `searchlight_level` marker with the extra `mode` (`arena` or `sandbox`) sets the `LevelMode`; a missing marker means sandbox, a duplicate is `ArenaError::DuplicateMarker` and any other value is `ArenaError::BadMode`. The rules below are the arena's. A sandbox requires no `player_spawn` (at most one; without it the player starts at the origin), no `dummy_NN`, and skips the waypoint checks; if its navmesh cannot be built, `Arena::nav_fallback` is set and `nav` is empty instead of failing. In an arena `player_spawn` is required and unique; at least one
-`dummy_NN` is required; `enemy_spawn_NN` and `cover_NN` are optional (cover points feed `Arena::covers`; without them enemies under fire stand and fight; full-height `screen_NN` walls are plain geometry with no marker). `waypoint_NN` is optional
+`dummy_NN` is required; `enemy_spawn_NN`, `cover_NN` and `control_NN` are optional (a `control_NN` carries an `action` extra, see [controls](#9-controls); cover points feed `Arena::covers`; without them enemies under fire stand and fight; full-height `screen_NN` walls are plain geometry with no marker). `waypoint_NN` is optional
 unless an `enemy_spawn_NN` exists, then at least one is required (`ArenaError::MissingMarker`);
 the patrol route follows the waypoint numbers, not file order. A waypoint that no enemy spawn can walk to is dropped from the route with a warning; if enemy spawns exist and no waypoint is reachable, loading fails with `ArenaError::NoReachableWaypoint`. Waypoints are not checked when there are no enemy spawns. Each
 `cover_NN` carries a `shielded_from` extra (`+x`, `-x`, `+z`, `-z`). A mesh whose glTF material is named `floor` draws glossy (`SearchlightGame::with_named_arena`); a mesh whose material is named `mark` draws in a distinct marking paint (`Paint::ArenaMark`); every other mesh draws matte. Spawns are floor points;
@@ -225,3 +225,9 @@ Flow per tick:
 The lean is blended between the last two ticks at draw time like the player's position; `SearchlightGame::frame`
 shifts the eye with `lean_offset` and rolls the view by `lean * roll` through `rolled_view_matrix`. A restart
 resets the previous lean so the first frame is upright.
+
+## 9 Controls
+
+A `control_NN` marker in an arena level becomes an `ArenaControl` (`Arena::controls`, file order; the index is the control's id): a `ControlAction` named by the marker's `action` extra, and a 0.4 x 1.2 x 0.4 m post standing on the marker's floor point. A control with no `action`, or one not on the `ControlAction` list, fails the load (`ArenaError`). Each post is a world collider tagged `SurfaceTag::Control(index)` and a drawn mesh (`Paint::Control`), under the id from `control_mesh_ids` (`control_mesh_id`), a range clear of the arena, dummy and enemy meshes; the nav mesh routes enemies round it.
+
+Use is a ray, not a trigger volume. `SearchlightSim::eye_ray` gives the player's leaned eye ray along the view; the player's shot and `SearchlightSim::control_in_reach` both follow it. A control is in reach when it is the first thing the ray strikes within `USE_REACH` (2 m), so a wall between blocks it, and never while the player is dead. `SearchlightCommand::use_pressed` is the use key's press edge (default F, rebindable); `ArenaMode::resolve_use` applies the action of the control in reach on that tick only, so a press is not kept for a later tick. This mode has one player, slot `HOST_SLOT`, and `ControlAction::honored_from` accepts a host action only from slot 0. `NextWave` does nothing while enemies remain or are yet to spawn; a sandbox ignores controls. `SearchlightGame` shows the use prompt (`hud::use_prompt`, such as `[F] Next wave`) under the crosshair while a control is in reach, playing and alive.
