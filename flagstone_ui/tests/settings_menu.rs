@@ -586,6 +586,115 @@ fn egui_lone_modifier_while_listening_binds_the_row() {
     assert!(!menu.is_listening());
 }
 
+fn modifiers_frame(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(modifiers)]);
+}
+
+fn sprint_pad() -> Binding {
+    Binding::pad(PadInput::Button(PadButton::LeftThumb))
+}
+
+/// Move Forward listening, then Shift pressed (held by Sprint), released, and Alt pressed.
+fn conflict_then_stray_alt() -> SettingsMenu {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::ALT);
+    menu
+}
+
+/// The prompt names the pressed key and the action holding it, for a modifier and a plain key.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    use flagstone_ui::screens::Screen;
+
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    modifiers_frame(&mut shift_menu, egui::Modifiers::SHIFT);
+    let mut s_menu = SettingsMenu::with_prefs(Prefs::default());
+    s_menu.start_listening(0);
+
+    render_frame(&mut s_menu, vec![key_event(egui::Key::S, true)]);
+
+    for (menu, holder, key) in [
+        (&mut shift_menu, "Sprint", "Shift"),
+        (&mut s_menu, "Move Back", "S"),
+    ] {
+        assert!(menu.conflict_modal().is_visible());
+        assert_eq!(menu.conflict_modal().conflict_key_name(), holder);
+        assert_eq!(menu.conflict_modal().conflict_binding_desc(), key);
+        assert!(Screen::take_pending_modal(menu).is_some());
+        assert!(!menu.is_listening());
+    }
+}
+
+/// Once the prompt is open, a later modifier press neither binds nor re-arms the row.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let menu = conflict_then_stray_alt();
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::key(Key::Shift), sprint_pad()]
+    );
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
+
+/// Confirm applies the prompted key and not a key pressed while the prompt was open.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = conflict_then_stray_alt();
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(menu.get_staged_binding(6), [sprint_pad()]);
+    assert!(!menu.is_listening());
+    for id in 0..7 {
+        assert!(
+            !menu
+                .get_staged_binding(id)
+                .contains(&Binding::key(Key::Alt)),
+            "row {id} must not hold Alt"
+        );
+    }
+}
+
+/// Cancel after a stray key leaves every binding as it was.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = conflict_then_stray_alt();
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::key(Key::Shift), sprint_pad()]
+    );
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
+
 /// Rebinding a row replaces its plain key and keeps its hold bindings, in the settings text too.
 #[test]
 fn rebinding_sprint_keeps_its_hold_bindings() {
