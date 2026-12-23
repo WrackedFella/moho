@@ -22,6 +22,7 @@ pub enum SearchlightAction {
     Restart,
     LeanLeft,
     LeanRight,
+    Use,
 }
 
 impl Action for SearchlightAction {
@@ -37,6 +38,7 @@ impl Action for SearchlightAction {
         SearchlightAction::Restart,
         SearchlightAction::LeanLeft,
         SearchlightAction::LeanRight,
+        SearchlightAction::Use,
     ];
 
     fn name(self) -> &'static str {
@@ -52,6 +54,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Restart => "restart",
             SearchlightAction::LeanLeft => "lean_left",
             SearchlightAction::LeanRight => "lean_right",
+            SearchlightAction::Use => "use",
         }
     }
 
@@ -70,6 +73,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Restart => const { &[Binding::key(Key::F8)] },
             SearchlightAction::LeanLeft => const { &[Binding::key(Key::Q)] },
             SearchlightAction::LeanRight => const { &[Binding::key(Key::E)] },
+            SearchlightAction::Use => const { &[Binding::key(Key::F)] },
         }
     }
 }
@@ -127,6 +131,8 @@ pub struct SearchlightCommand {
     pub check: bool,
     /// The restart input went down this tick.
     pub restart: bool,
+    /// The use input went down this tick.
+    pub use_pressed: bool,
     /// God mode is on: a level, carried on every tick like a pause.
     pub god_mode: bool,
     /// The grade every enemy spawned this tick gets, or `None` for the normal grade: a level,
@@ -189,6 +195,7 @@ impl SearchlightCommand {
             reload: frame.pressed(SearchlightAction::Reload),
             check: frame.pressed(SearchlightAction::CheckMagazine),
             restart: frame.pressed(SearchlightAction::Restart),
+            use_pressed: false,
             god_mode: false,
             forced_grade: None,
             lean: None,
@@ -565,6 +572,71 @@ mod tests {
         let held = lean_after(&mut map, None);
 
         assert_eq!(held, Some(LeanSide::Right));
+    }
+
+    #[test]
+    fn use_defaults_to_f_and_sets_use_pressed_on_its_press() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Use);
+
+        let pressed = SearchlightCommand::from_frame(&map.end_tick());
+        let held = SearchlightCommand::from_frame(&map.end_tick());
+        release(&mut map, SearchlightAction::Use);
+        let released = SearchlightCommand::from_frame(&map.end_tick());
+        press(&mut map, SearchlightAction::Use);
+        let again = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(
+            SearchlightAction::Use.default_bindings(),
+            [Binding::key(Key::F)]
+        );
+        assert_eq!(SearchlightAction::Use.name(), "use");
+        assert!(SearchlightAction::ALL.contains(&SearchlightAction::Use));
+        assert_eq!(
+            [
+                pressed.use_pressed,
+                held.use_pressed,
+                released.use_pressed,
+                again.use_pressed
+            ],
+            [true, false, false, true]
+        );
+    }
+
+    #[test]
+    fn using_does_nothing_else_and_nothing_else_uses() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Use);
+        let used = SearchlightCommand::from_frame(&map.end_tick());
+        for action in [
+            SearchlightAction::Fire,
+            SearchlightAction::Reload,
+            SearchlightAction::CheckMagazine,
+            SearchlightAction::Restart,
+            SearchlightAction::Jump,
+            SearchlightAction::LeanLeft,
+            SearchlightAction::LeanRight,
+        ] {
+            let mut other = fresh_map();
+            press(&mut other, action);
+
+            let command = SearchlightCommand::from_frame(&other.end_tick());
+
+            assert!(!command.use_pressed, "{action:?} used");
+        }
+
+        assert!(!used.fire && !used.reload && !used.check && !used.restart);
+        assert!(!used.movement.jump);
+    }
+
+    #[test]
+    fn a_saved_bindings_file_without_use_keeps_the_default() {
+        let saved = BTreeMap::from([("fire".to_owned(), "Mouse Right".to_owned())]);
+
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&saved);
+
+        assert_eq!(warnings, vec![]);
+        assert_eq!(bindings.get(SearchlightAction::Use), [Binding::key(Key::F)]);
     }
 }
 

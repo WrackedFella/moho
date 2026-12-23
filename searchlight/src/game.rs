@@ -3349,6 +3349,165 @@ mod tests {
         assert!(restart.restart, "F8 restarts once playing again");
         assert!(!ctx.exit_requested());
     }
+
+    /// A game whose arena has the next-wave button 1.6 m ahead of the player.
+    fn game_with_a_button() -> SearchlightGame {
+        use crate::test_support::{BUTTON, with_controls};
+
+        let arena = with_controls(arena_with(&[], Vec3::ZERO, &[], &[]), &[BUTTON]);
+        let mode = ArenaMode::new(
+            arena,
+            test_config(rifle_from(mag(30, 30)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+    }
+
+    /// Ticks once, turning the player to face `point`.
+    fn turn_to(game: &mut SearchlightGame, point: Vec3) {
+        let command = SearchlightCommand {
+            movement: crate::test_support::turn_toward(game.sim(), point),
+            ..SearchlightCommand::default()
+        };
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        tick_with(game, &mut clock, &command);
+    }
+
+    fn look_at_the_button(game: &mut SearchlightGame) {
+        turn_to(
+            game,
+            crate::test_support::post_face(crate::test_support::BUTTON),
+        );
+    }
+
+    /// Runs one frame with no renderer or window.
+    fn frame_once(game: &mut SearchlightGame) {
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, None, None);
+        game.frame(&mut ctx, 0.5);
+    }
+
+    /// The vertices the shell would paint for the text queued by the last frame, or `None` when it
+    /// paints nothing; taking them clears the queue.
+    fn shell_vertices(game: &SearchlightGame) -> Option<usize> {
+        game.stage
+            .shell()
+            .ui_frame([1280, 720])
+            .map(|frame| frame.meshes.iter().map(|mesh| mesh.vertices.len()).sum())
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = game_with_a_button();
+        look_at_the_button(&mut game);
+
+        frame_once(&mut game);
+        let drawn = shell_vertices(&game);
+
+        assert!(drawn.is_some_and(|vertices| vertices > 0), "{drawn:?}");
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = game_with_a_button();
+
+        frame_once(&mut game);
+        let before_looking = shell_vertices(&game);
+        look_at_the_button(&mut game);
+        frame_once(&mut game);
+        let while_looking = shell_vertices(&game);
+        turn_to(&mut game, Vec3::new(0.0, 0.9, -3.0));
+        frame_once(&mut game);
+        let after_looking_away = shell_vertices(&game);
+
+        assert_eq!(before_looking, None);
+        assert!(while_looking.is_some(), "the prompt never showed");
+        assert_eq!(after_looking_away, None);
+    }
+
+    #[test]
+    fn the_prompt_goes_when_the_player_steps_out_of_reach() {
+        let mut game = game_with_a_button();
+        look_at_the_button(&mut game);
+        frame_once(&mut game);
+        let in_reach = shell_vertices(&game);
+        let back = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: -1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+
+        for _ in 0..60 {
+            tick_with(&mut game, &mut clock, &back);
+        }
+        frame_once(&mut game);
+        let out_of_reach = shell_vertices(&game);
+
+        assert!(in_reach.is_some(), "the prompt never showed");
+        assert_eq!(out_of_reach, None);
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dead = game_with_a_button();
+        look_at_the_button(&mut dead);
+        dead.mode.sim_mut().kill_player();
+        let mut paused = game_with_a_button();
+        look_at_the_button(&mut paused);
+        let mut away = game_with_a_button();
+        turn_to(&mut away, Vec3::new(0.0, 0.9, -3.0));
+        let mut playing = game_with_a_button();
+        look_at_the_button(&mut playing);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        paused.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+        away.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+
+        frame_once(&mut dead);
+        frame_once(&mut paused);
+        frame_once(&mut away);
+        frame_once(&mut playing);
+        let (dead_text, paused_text, menu_alone, playing_text) = (
+            shell_vertices(&dead),
+            shell_vertices(&paused),
+            shell_vertices(&away),
+            shell_vertices(&playing),
+        );
+
+        assert!(
+            playing_text.is_some(),
+            "the same look prompts while alive and playing"
+        );
+        assert_eq!(paused.screen, Screen::Paused);
+        assert_eq!(dead_text, None);
+        assert!(menu_alone.is_some(), "the pause menu draws its own text");
+        assert_eq!(paused_text, menu_alone);
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        use crate::arena::{arena_mesh_id, control_mesh_id};
+
+        let last_enemy_id = ENEMY_MESH_BASE + u64::from(u16::MAX) * ENEMY_MESH_SLOTS + 7;
+        let controls: Vec<u64> = [0, 1, 7, 100, usize::from(u16::MAX)]
+            .into_iter()
+            .map(|index| control_mesh_id(index).0)
+            .collect();
+
+        for &id in &controls {
+            assert!(id > last_enemy_id, "{id} is within the enemy mesh ids");
+            assert!(id > DUMMY_MESH_BASE, "{id} is within the dummy mesh ids");
+            assert!(id > arena_mesh_id(1_000_000).0, "{id} is an arena mesh id");
+        }
+        let mut distinct = controls.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), controls.len(), "{controls:?}");
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.

@@ -72,6 +72,9 @@ fn nearest_waypoint(spawn: Vec3, route: &[Vec3]) -> (usize, f32) {
 /// Radius of the shipped body's capsule, in metres; two shipped bodies touch at twice this.
 pub const CAPSULE_RADIUS: f32 = SHIPPED_BODY.standing.hull.radius;
 
+/// How far from the eye a control can be used, in metres.
+pub const USE_REACH: f32 = 2.0;
+
 /// Whether a sim starts with an enemy at each enemy spawn marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
@@ -852,6 +855,12 @@ impl SearchlightSim {
         self.leaned_eye(&self.player())
     }
 
+    /// The control the player is looking at within [`USE_REACH`], or `None`; always `None`
+    /// while the player is dead.
+    pub fn control_in_reach(&self) -> Option<u16> {
+        todo!("cast a use ray from the leaned eye along the view")
+    }
+
     fn leaned_eye(&self, state: &CharacterState) -> Vec3 {
         state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_tuning))
     }
@@ -1071,7 +1080,9 @@ mod tests {
     fn part_of(volume: &HitVolume) -> BodyPart {
         match SurfaceTag::try_from(volume.tag).expect("a body volume carries a body tag") {
             SurfaceTag::Part { part, .. } | SurfaceTag::Player(part) => part,
-            other @ SurfaceTag::World => panic!("not a body part: {other:?}"),
+            other @ (SurfaceTag::World | SurfaceTag::Control(_)) => {
+                panic!("not a body part: {other:?}")
+            }
         }
     }
 
@@ -5331,5 +5342,155 @@ mod grade_tests {
             "a 5 m radius did not count a shot 4 m wide"
         );
         assert_eq!(ignored_at, None, "a 0.5 m radius counted a shot 1 m wide");
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use crate::test_support::{
+        BUTTON, DT, arena_with, box_mesh, mag, post_face, rifle_from, test_config, test_profile,
+        turn_toward, with_controls,
+    };
+
+    fn config() -> SimConfig {
+        test_config(rifle_from(mag(30, 30)), vec![])
+    }
+
+    fn sim_with(walls: &[(Vec3, Vec3)], controls: &[Vec3]) -> SearchlightSim {
+        let arena = with_controls(arena_with(walls, Vec3::ZERO, &[], &[]), controls);
+        SearchlightSim::start(arena, config())
+    }
+
+    /// Ticks once, turning the player to face `point`.
+    fn look_at(sim: &mut SearchlightSim, point: Vec3) {
+        let command = SearchlightCommand {
+            movement: turn_toward(sim, point),
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&command, DT);
+    }
+
+    /// A wall across the way to [`BUTTON`], between it and a player at the origin.
+    const WALL: (Vec3, Vec3) = (Vec3::new(-2.0, 0.0, 0.8), Vec3::new(2.0, 2.0, 1.0));
+
+    const FAR_POST: Vec3 = Vec3::new(8.0, 0.0, 8.0);
+
+    #[test]
+    fn a_control_in_view_and_reach_is_found() {
+        let mut sim = sim_with(&[], &[FAR_POST, BUTTON]);
+
+        look_at(&mut sim, post_face(BUTTON));
+
+        assert_eq!(sim.control_in_reach(), Some(1));
+    }
+
+    #[test]
+    fn a_control_out_of_view_is_not_found() {
+        let mut sim = sim_with(&[], &[BUTTON]);
+        let level_ahead = Vec3::new(0.0, sim.player_eye().y, 5.0);
+        look_at(&mut sim, post_face(BUTTON));
+        let while_looking = sim.control_in_reach();
+        let mut found_after_looking_away = Vec::new();
+
+        for away in [
+            Vec3::new(0.0, 0.9, -3.0),
+            Vec3::new(3.0, 0.9, 1.4),
+            Vec3::new(-3.0, 0.9, 1.4),
+            level_ahead,
+        ] {
+            look_at(&mut sim, away);
+            found_after_looking_away.push(sim.control_in_reach());
+        }
+
+        assert_eq!(while_looking, Some(0));
+        assert_eq!(found_after_looking_away, [None; 4]);
+    }
+
+    /// A post whose face is `distance` metres from the eye along a ray aimed at the face's middle,
+    /// as the floor point to put it on.
+    fn post_at_distance(distance: f32) -> Vec3 {
+        let eye = sim_with(&[], &[]).player_eye();
+        let drop = eye.y - 0.9;
+        let across = (distance * distance - drop * drop).sqrt();
+        Vec3::new(0.0, 0.0, eye.z + across + 0.2)
+    }
+
+    #[test]
+    fn a_control_beyond_reach_is_not_found() {
+        let reach = USE_REACH;
+        let near = post_at_distance(reach - 0.1);
+        let far = post_at_distance(reach + 0.1);
+        let mut within = sim_with(&[], &[near]);
+        let mut beyond = sim_with(&[], &[far]);
+
+        look_at(&mut within, post_face(near));
+        look_at(&mut beyond, post_face(far));
+
+        assert_eq!(reach, 2.0);
+        assert_eq!(within.control_in_reach(), Some(0));
+        assert_eq!(beyond.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_behind_a_wall_is_not_found() {
+        let mut open = sim_with(&[], &[BUTTON]);
+        let mut walled = sim_with(&[WALL], &[BUTTON]);
+
+        look_at(&mut open, post_face(BUTTON));
+        look_at(&mut walled, post_face(BUTTON));
+
+        assert_eq!(open.control_in_reach(), Some(0));
+        assert_eq!(walled.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_behind_a_dummy_is_not_found() {
+        let mut arena = (*with_controls(arena_with(&[], Vec3::ZERO, &[], &[]), &[BUTTON])).clone();
+        arena.dummy_spawns = vec![Vec3::new(0.0, 0.0, 0.9)];
+        let mut sim = SearchlightSim::start(Arc::new(arena), config());
+
+        look_at(&mut sim, post_face(BUTTON));
+
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_dead_player_finds_no_control() {
+        let mut sim = sim_with(&[], &[BUTTON]);
+        look_at(&mut sim, post_face(BUTTON));
+        let alive = sim.control_in_reach();
+
+        sim.kill_player();
+
+        assert_eq!(alive, Some(0));
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_shot_at_a_control_damages_nothing() {
+        let mut arena = (*with_controls(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            &[Vec3::new(0.0, 0.0, 2.0)],
+        ))
+        .clone();
+        arena.controls[0].mesh = box_mesh(Vec3::new(-0.5, 0.0, 1.5), Vec3::new(0.5, 3.0, 2.5));
+        arena.dummy_spawns = vec![Vec3::new(0.0, 0.0, 6.0)];
+        let mut sim = SearchlightSim::start(Arc::new(arena), config());
+        sim.tick(&SearchlightCommand::default(), DT);
+        let pull = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&pull, DT);
+        let feedback = sim.drain_feedback();
+
+        assert_eq!(feedback, [Feedback::Fired]);
+        assert_eq!(
+            sim.dummy_body(0).map(Body::health),
+            Some(test_profile().max_health),
+            "the shot got past the control to the dummy behind it"
+        );
     }
 }

@@ -9,18 +9,19 @@ use moho_input::Action;
 use moho_input::action_map::ActionMap;
 use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
-use moho_physics::{MoveSettings, PhysicsWorld};
+use moho_physics::{CharacterCommand, MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
     BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
+use crate::control::ControlAction;
 use crate::input::SearchlightAction;
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -241,7 +242,44 @@ pub(crate) fn arena_with(
         enemy_spawns: enemies.to_vec(),
         route: route.to_vec(),
         covers: Vec::new(),
+        controls: Vec::new(),
     })
+}
+
+/// `arena` with a next-wave post standing on each of `floor_points`: 0.4 m square and 1.2 m
+/// tall, as the arena builds one from a marker.
+pub(crate) fn with_controls(arena: Arc<Arena>, floor_points: &[Vec3]) -> Arc<Arena> {
+    let mut arena = (*arena).clone();
+    arena.controls = floor_points
+        .iter()
+        .map(|&at| ArenaControl {
+            action: ControlAction::NextWave,
+            mesh: box_mesh(
+                at + Vec3::new(-0.2, 0.0, -0.2),
+                at + Vec3::new(0.2, 1.2, 0.2),
+            ),
+        })
+        .collect();
+    Arc::new(arena)
+}
+
+/// Where the first post of most tests stands: 1.6 m in front of a player at the origin facing +Z.
+pub(crate) const BUTTON: Vec3 = Vec3::new(0.0, 0.0, 1.6);
+
+/// The middle of the face of the post standing on `floor_point` that looks back toward -Z.
+pub(crate) fn post_face(floor_point: Vec3) -> Vec3 {
+    floor_point + Vec3::new(0.0, 0.9, -0.2)
+}
+
+/// The look that turns `sim`'s player, in one tick, to face `point` from the eye.
+pub(crate) fn turn_toward(sim: &SearchlightSim, point: Vec3) -> CharacterCommand {
+    let offset = point - sim.player_eye();
+    let state = sim.player();
+    CharacterCommand {
+        yaw_delta: offset.x.atan2(offset.z) - state.yaw,
+        pitch_delta: offset.y.atan2(offset.x.hypot(offset.z)) - state.pitch,
+        ..CharacterCommand::default()
+    }
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

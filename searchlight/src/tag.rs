@@ -12,6 +12,8 @@ pub enum SurfaceTag {
     Part { target: u16, part: BodyPart },
     /// One body part of the player.
     Player(BodyPart),
+    /// The arena control numbered `0`: stops a ray, damages nothing, and can be used.
+    Control(u16),
 }
 
 /// The engine tag does not encode any [`SurfaceTag`].
@@ -55,6 +57,7 @@ impl From<SurfaceTag> for HitTag {
             SurfaceTag::Part { target, part } => {
                 HitTag(PART_BASE + ((u32::from(target) << PART_BITS) | part_index(part)))
             }
+            SurfaceTag::Control(_) => todo!("encode a control tag above the player tags"),
         }
     }
 }
@@ -176,6 +179,80 @@ mod encoding_tests {
 
             assert_eq!(decoded, Err(UnknownTag(raw)), "tag {raw}");
         }
+    }
+}
+
+#[cfg(test)]
+mod control_encoding_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const PARTS: [BodyPart; 6] = [
+        BodyPart::Head,
+        BodyPart::Torso,
+        BodyPart::LeftArm,
+        BodyPart::RightArm,
+        BodyPart::LeftLeg,
+        BodyPart::RightLeg,
+    ];
+
+    fn any_surface_tag() -> impl Strategy<Value = SurfaceTag> {
+        prop_oneof![
+            Just(SurfaceTag::World),
+            (any::<u16>(), proptest::sample::select(PARTS.to_vec()))
+                .prop_map(|(target, part)| SurfaceTag::Part { target, part }),
+            proptest::sample::select(PARTS.to_vec()).prop_map(SurfaceTag::Player),
+            any::<u16>().prop_map(SurfaceTag::Control),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn control_tags_round_trip(index in any::<u16>()) {
+            let engine = HitTag::from(SurfaceTag::Control(index));
+
+            let back = SurfaceTag::try_from(engine);
+
+            prop_assert_eq!(back, Ok(SurfaceTag::Control(index)));
+        }
+
+        #[test]
+        fn every_kind_of_surface_tag_round_trips(tag in any_surface_tag()) {
+            let engine = HitTag::from(tag);
+
+            let back = SurfaceTag::try_from(engine);
+
+            prop_assert_eq!(back, Ok(tag));
+        }
+
+        #[test]
+        fn distinct_surface_tags_of_every_kind_get_distinct_engine_tags(
+            a in any_surface_tag(),
+            b in any_surface_tag(),
+        ) {
+            prop_assume!(a != b);
+
+            prop_assert_ne!(HitTag::from(a), HitTag::from(b));
+        }
+    }
+
+    #[test]
+    fn control_tags_sit_above_every_player_tag() {
+        let last_player = HitTag::from(SurfaceTag::Player(BodyPart::RightLeg));
+        let first_control = HitTag::from(SurfaceTag::Control(0));
+        let last_control = HitTag::from(SurfaceTag::Control(u16::MAX));
+
+        assert!(first_control.0 > last_player.0, "{first_control:?}");
+        assert!(last_control.0 > first_control.0, "{last_control:?}");
+    }
+
+    #[test]
+    fn a_tag_past_the_last_control_is_rejected() {
+        let past = HitTag::from(SurfaceTag::Control(u16::MAX)).0 + 1;
+
+        let decoded = SurfaceTag::try_from(HitTag(past));
+
+        assert_eq!(decoded, Err(UnknownTag(past)));
     }
 }
 
