@@ -9,18 +9,23 @@ pub enum ControlAction {
 
 impl ControlAction {
     /// The action a level's `action` property names, or `None` when it names none on the list.
-    pub fn parse(_name: &str) -> Option<Self> {
-        todo!("parse a control action name")
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "next_wave" => Some(Self::NextWave),
+            _ => None,
+        }
     }
 
     /// Whether the action changes the match for everyone, so only the host may call it.
     pub fn is_host_action(self) -> bool {
-        todo!("say whether the action is a host action")
+        match self {
+            Self::NextWave => true,
+        }
     }
 
     /// Whether a use from player `slot` is honored: a host action only from slot 0.
-    pub fn honored_from(self, _slot: u8) -> bool {
-        todo!("apply the host rule to the slot")
+    pub fn honored_from(self, slot: u8) -> bool {
+        !self.is_host_action() || slot == 0
     }
 }
 
