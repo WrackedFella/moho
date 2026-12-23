@@ -586,6 +586,125 @@ fn egui_lone_modifier_while_listening_binds_the_row() {
     assert!(!menu.is_listening());
 }
 
+const SHIFT_BITS: egui::Modifiers = egui::Modifiers {
+    shift: true,
+    ..egui::Modifiers::NONE
+};
+const ALT_BITS: egui::Modifiers = egui::Modifiers {
+    alt: true,
+    ..egui::Modifiers::NONE
+};
+
+fn all_bindings(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+fn modifiers_frame(menu: &mut SettingsMenu, mods: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(mods)]);
+}
+
+/// Move Forward listens, Shift (held by Sprint) goes down and up, then Alt (free) goes down.
+fn press_shift_then_alt_while_prompt_open(menu: &mut SettingsMenu) {
+    menu.start_listening(0);
+    modifiers_frame(menu, SHIFT_BITS);
+    modifiers_frame(menu, egui::Modifiers::NONE);
+    modifiers_frame(menu, ALT_BITS);
+}
+
+/// The conflict dialog names the key pressed and the action that holds it.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let mut shift = SettingsMenu::with_prefs(Prefs::default());
+    shift.start_listening(0);
+    modifiers_frame(&mut shift, SHIFT_BITS);
+    let mut s_key = SettingsMenu::with_prefs(Prefs::default());
+    s_key.start_listening(0);
+    render_frame(&mut s_key, vec![key_event(egui::Key::S, true)]);
+
+    for (menu, key, holder) in [(&shift, "Shift", "Sprint"), (&s_key, "S", "Move Back")] {
+        assert!(menu.conflict_modal().is_visible());
+        assert_eq!(menu.conflict_modal().conflict_binding_desc(), key);
+        assert_eq!(menu.conflict_modal().conflict_key_name(), holder);
+        assert!(!menu.is_listening(), "{key} must end listening");
+        assert!(!menu.has_unsaved_changes());
+    }
+}
+
+/// A key pressed after a conflict was raised binds nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_bindings(&menu);
+
+    press_shift_then_alt_while_prompt_open(&mut menu);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert!(!menu.has_unsaved_changes());
+    assert!(!menu.is_listening());
+    assert!(menu.conflict_modal().is_visible());
+}
+
+/// Confirming applies the prompted key and nothing pressed since.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_bindings(&menu);
+    press_shift_then_alt_while_prompt_open(&mut menu);
+    assert_eq!(all_bindings(&menu), before, "no stray key binds early");
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    for row in 0..ROW_ACTIONS.len() {
+        assert!(
+            !menu
+                .get_staged_binding(row)
+                .contains(&Binding::key(Key::Alt)),
+            "row {row} must not hold Alt"
+        );
+    }
+}
+
+/// Cancelling after a stray key leaves every binding as it was.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_bindings(&menu);
+    press_shift_then_alt_while_prompt_open(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
+
 /// Rebinding a row replaces its plain key and keeps its hold bindings, in the settings text too.
 #[test]
 fn rebinding_sprint_keeps_its_hold_bindings() {
