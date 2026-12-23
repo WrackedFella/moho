@@ -300,6 +300,25 @@ mod tests {
     }
 
     #[test]
+    fn key_conflict_with_move_back_names_holder_and_ends_listening() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Move Back holds S
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        handler.apply_key_while_listening(Key::S, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(changed.is_empty());
+        assert!(!handler.is_listening());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Move Back".to_string(), "S".to_string()))
+        );
+    }
+
+    #[test]
     fn lone_modifier_conflict_ends_listening() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry(); // Sprint holds Shift
