@@ -531,6 +531,7 @@ impl Game for SearchlightGame {
     fn command(&mut self) -> SearchlightCommand {
         self.apply_console_commands();
         let host_cleared_latch = std::mem::take(&mut self.latch_cleared_by_host);
+        let walk_mode = self.input.bindings().mode(SearchlightAction::Walk);
         // The paused loop asks every frame and drops the command; ending the tick would
         // consume the look the frames showed and snap the view back. Edges are dropped
         // instead, so a press made as the console opened does not act when it closes.
@@ -539,7 +540,7 @@ impl Game for SearchlightGame {
             self.lean_side = None;
             self.aiming = false;
             // A held key was released with the input; a toggled Walk lives on in the game.
-            if self.input.bindings().mode(SearchlightAction::Walk) == ActionMode::Hold {
+            if walk_mode == ActionMode::Hold {
                 self.walking = false;
             }
             // The inventory screen leaves the world running: it keeps the host levels and sends
@@ -564,7 +565,7 @@ impl Game for SearchlightGame {
         } else {
             low_ready_request(&frame, low_ready_mode)
         };
-        self.walking = match self.input.bindings().mode(SearchlightAction::Walk) {
+        self.walking = match walk_mode {
             ActionMode::Hold => frame.held(SearchlightAction::Walk),
             ActionMode::Toggle => {
                 self.walking != (latch_edge(&frame, SearchlightAction::Walk) && !host_cleared_latch)
