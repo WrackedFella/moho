@@ -1,8 +1,8 @@
 use std::cell::Cell;
 
 use super::{
-    BAND, Beside, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT, Rect, Role,
-    Shown, Side, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
+    BAND, Beside, Compared, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT,
+    Rect, Role, Shown, Side, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
 };
 use crate::paint_role::PaintRole;
 
@@ -54,9 +54,7 @@ impl<A> OpenLists<A> {
                 let (_, row) = self.focused_item(size)?;
                 row.compared
                     .as_ref()
-                    .filter(|compared| {
-                        !compared.caption.is_empty() || !compared.tooltip.parts.is_empty()
-                    })
+                    .filter(|compared| draws(compared))
                     .map(|_| Popup::Compared)
             }
         }
@@ -83,16 +81,15 @@ impl<A> OpenLists<A> {
         measure: &dyn Fn(&str, f32) -> f32,
     ) -> Vec<TooltipPaint> {
         self.settle_all(size);
-        let drawn = match self.beside() {
+        let beside = self.beside();
+        let drawn = match beside {
             Beside::Actions | Beside::Nothing => Vec::new(),
             Beside::Pin => self.pin_paint(palette, size, measure),
             Beside::Focused => self.focused_paint(palette, size, measure),
         };
         if let Some(pinned) = &self.pinned {
-            let panel = (self.beside() == Beside::Pin)
-                .then(|| drawn.first().map(|paint| paint.panel))
-                .flatten();
-            pinned.rect.set(panel);
+            let first = drawn.first().map(|paint| paint.panel);
+            pinned.rect.set(first.filter(|_| beside == Beside::Pin));
         }
         drawn
     }
@@ -115,8 +112,7 @@ impl<A> OpenLists<A> {
             caption: pinned.caption.as_deref(),
             tooltip: &pinned.tooltip,
         };
-        let side = if index == 0 { Side::Left } else { Side::Right };
-        let mut paints = tooltip::place(item, side, &[tip], size, measure, palette);
+        let mut paints = tooltip::place(item, side_of(index), &[tip], size, measure, palette);
         for paint in &mut paints {
             paint.role = PaintRole::PinnedPanel;
         }
@@ -213,9 +209,18 @@ impl<A> OpenLists<A> {
             tooltip: &compared.tooltip,
         });
         let tips: Vec<Shown<'_>> = own.into_iter().chain(compared).collect();
-        let side = if index == 0 { Side::Left } else { Side::Right };
-        tooltip::place(item, side, &tips, size, measure, palette)
+        tooltip::place(item, side_of(index), &tips, size, measure, palette)
     }
+}
+
+/// The side of list `index` its tooltips go to first: left of the first list, right of the others.
+fn side_of(index: usize) -> Side {
+    if index == 0 { Side::Left } else { Side::Right }
+}
+
+/// Whether a compared tooltip has anything to draw: a caption or a part.
+fn draws(compared: &Compared) -> bool {
+    !compared.caption.is_empty() || !compared.tooltip.parts.is_empty()
 }
 
 impl<A: PartialEq> OpenLists<A> {
