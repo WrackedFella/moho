@@ -288,6 +288,23 @@ mod tests {
     }
 
     #[test]
+    fn a_press_on_a_menu_screen_sends_no_pressed_empty() {
+        let mut stack = stack_of(main_screen());
+
+        for point in [
+            [0.0, 0.0],
+            [640.0, ROW_Y[2] + 56.0],
+            [640.0 + 120.5, ROW_Y[1]],
+            [SIZE[0] - 1.0, SIZE[1] - 1.0],
+        ] {
+            stack.click(point, SIZE, false);
+            stack.click(point, SIZE, true);
+        }
+
+        assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
     fn a_click_on_a_row_chooses_that_rows_action() {
         let mut stack = stack_of(main_screen());
         press(&mut stack, Key::ArrowDown);

@@ -278,8 +278,8 @@ mod tests {
         CELL, COLOR, FOCUS, LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, TOP, acting,
         action_picked, box_of, boxes, caption_part, cell_of, drag, find, focused_cells, gcell,
         grid_list, hold, in_slot, is_shown, list, lists_of, load, marked, marked_cells, marker,
-        on_grid, over_cell, placements, placing_stack, press, presses, rect, row, row_y,
-        rows_named, selected, slot_part, slots_list, stack_of, unload, y_of,
+        on_grid, over_cell, placements, placing_stack, press, pressed_empty, presses, rect, row,
+        row_y, rows_named, selected, slot_part, slots_list, stack_of, unload, y_of,
     };
     use super::super::{ItemLists, ListId, ListRow, Place, SlotId};
     use crate::menu::MenuStack;
@@ -535,8 +535,11 @@ mod tests {
         assert_eq!(picking, [PICKING_LOAD_FROM_MAGAZINE]);
         assert_eq!(
             after_empty,
-            (vec![], vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()]),
-            "an empty cell does nothing and keeps picking"
+            (
+                vec![pressed_empty(Some(2))],
+                vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()]
+            ),
+            "an empty cell is only reported and keeps picking"
         );
         assert_eq!(events, [action_picked(LOAD, 10, 1, Some((20, 2)))]);
     }
@@ -609,7 +612,7 @@ mod tests {
         let _ = stack.visible_rows(SIZE);
 
         assert_eq!(stack.cells(SIZE), [], "no box, and no place marker");
-        assert_eq!(stack.take_events(), []);
+        assert_eq!(stack.take_events(), [pressed_empty(Some(1))]);
     }
 
     #[test]
@@ -667,8 +670,8 @@ mod tests {
             "the box starts above the band"
         );
         assert_eq!(tall.clip.min[1], TOP, "and is clipped to it");
-        assert_eq!(in_the_title_band, []);
-        assert_eq!(on_the_edge, []);
+        assert_eq!(in_the_title_band, [pressed_empty(None)]);
+        assert_eq!(on_the_edge, [pressed_empty(None)]);
         assert_eq!(on_the_visible_part, [selected(1, 1)]);
     }
 
@@ -925,7 +928,10 @@ mod tests {
         stack.set_lists(empty());
         press(&mut stack, Key::Enter);
 
-        assert_eq!(stack.take_events(), []);
+        assert_eq!(
+            stack.take_events(),
+            [pressed_empty(Some(1)), pressed_empty(Some(1))]
+        );
         assert_eq!(stack.cells(SIZE), []);
         assert_eq!(marked(&stack), Vec::<String>::new());
     }
@@ -1041,7 +1047,10 @@ mod tests {
         stack.set_lists(only_captions());
         press(&mut stack, Key::Enter);
 
-        assert_eq!(stack.take_events(), []);
+        assert_eq!(
+            stack.take_events(),
+            [pressed_empty(Some(1)), pressed_empty(Some(1))]
+        );
         assert_eq!(boxes(&stack, SIZE).len(), 1);
         assert_eq!(cell_of(&stack, "Magazines").width, 0.0);
         assert_eq!(focused_cells(&stack), Vec::<String>::new());

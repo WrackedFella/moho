@@ -432,6 +432,35 @@ fn over_play_shell() -> UiShell<Cmd, Choice> {
 }
 
 #[test]
+fn a_routed_left_press_outside_every_list_queues_pressed_empty_once() {
+    let left = Input::Mouse(MouseButton::Left);
+    let mut shell = shell();
+    shell
+        .menu_mut()
+        .push_lists(over_play_screen(crate::lists::InputPassing::TakeAll));
+
+    cursor_at(&mut shell, [5.0, 5.0]);
+    let press = shell.route(left, true, false);
+    let release = shell.route(left, false, false);
+    let first = shell.menu_mut().take_events();
+    shell.route(left, true, false);
+    shell.route(left, false, false);
+    let second = shell.menu_mut().take_events();
+
+    assert_eq!((press, release), (Routing::Menu, Routing::Menu));
+    assert_eq!(
+        first,
+        [MenuEvent::PressedEmpty { list: None }],
+        "one event for the press, none for the release"
+    );
+    assert_eq!(
+        second,
+        [MenuEvent::PressedEmpty { list: None }],
+        "each press on empty space is reported once"
+    );
+}
+
+#[test]
 fn w_on_a_screen_over_play_routes_to_the_game() {
     let mut shell = over_play_shell();
 

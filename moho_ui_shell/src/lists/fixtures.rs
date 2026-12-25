@@ -84,7 +84,8 @@ pub(super) fn presses(stack: &mut MenuStack<u32>, key: Key, times: usize) {
     }
 }
 
-/// The move requests since the last call; any other event but a selection change fails the test.
+/// The move requests since the last call; any other event but a selection change or a press on
+/// empty space fails the test.
 pub(super) fn moves(stack: &mut MenuStack<u32>) -> Vec<Moved> {
     quiet(stack.take_events())
         .into_iter()
@@ -95,11 +96,17 @@ pub(super) fn moves(stack: &mut MenuStack<u32>) -> Vec<Moved> {
         .collect()
 }
 
-/// `events` without the selection changes, for tests about what else the player's input did.
+/// `events` without the selection changes and presses on empty space, for tests about what else
+/// the player's input did.
 pub(super) fn quiet(events: Vec<MenuEvent<u32>>) -> Vec<MenuEvent<u32>> {
     events
         .into_iter()
-        .filter(|event| !matches!(event, MenuEvent::SelectionChanged { .. }))
+        .filter(|event| {
+            !matches!(
+                event,
+                MenuEvent::SelectionChanged { .. } | MenuEvent::PressedEmpty { .. }
+            )
+        })
         .collect()
 }
 
@@ -116,6 +123,13 @@ pub(super) fn selected(item: u32, list: u32) -> MenuEvent<u32> {
 /// The event for the selection clearing.
 pub(super) fn cleared() -> MenuEvent<u32> {
     MenuEvent::SelectionChanged { selected: None }
+}
+
+/// The event for a press on the empty space of list `list`, or outside every list for `None`.
+pub(super) fn pressed_empty(list: Option<u32>) -> MenuEvent<u32> {
+    MenuEvent::PressedEmpty {
+        list: list.map(ListId),
+    }
 }
 
 /// A drag on a window `size` points across: a press at `from`, the pointer moving to `to`, and the

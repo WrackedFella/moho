@@ -193,7 +193,7 @@ mod tests {
         marker_box, moves, on_grid, over, over_cell, placements, press, presses, row, row_y,
         rows_named, slot_part, slots_list, stack_of, with_back, y_of,
     };
-    use super::super::fixtures::{cleared, selected};
+    use super::super::fixtures::{cleared, pressed_empty, selected};
     use super::super::{ListId, ListRow, PanelPart};
     use crate::menu::{MenuEvent, MenuStack};
     #[test]
@@ -415,7 +415,7 @@ mod tests {
         stack.set_lists(with_back(vec![list(1, "A", rows_named("a", 2, 10))], 98));
 
         assert_eq!(drawn, []);
-        assert_eq!(quiet, []);
+        assert_eq!(quiet, [pressed_empty(None)]);
         assert_eq!(escaped, [MenuEvent::Chosen(99)]);
         assert_eq!(emptied, []);
         assert_eq!(escaped_again, [MenuEvent::Chosen(97)]);
