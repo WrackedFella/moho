@@ -423,28 +423,21 @@ pub(super) fn check_listed(
             continue;
         };
         let duration = body.clips()[index].duration();
-        let playback = if listed.last_frame_only {
-            Playback::Once
+        // The whole clip from its start, or the one frame at its end, reached by a step of its
+        // whole duration through a clip that holds there.
+        let (playback, ticks, lead) = if listed.last_frame_only {
+            (Playback::Once, 1, duration)
         } else {
-            Playback::Loop
+            (Playback::Loop, (duration / dt).ceil().max(1.0) as u32, 0.0)
         };
         let player = ClipPlayer::new(body, clip, playback)
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
         let mut animator = Animator::new(player);
         animator.set_aim_chain(aim_chain(body));
-        let ticks = if listed.last_frame_only {
-            animator.advance(body, duration);
-            1
-        } else {
-            (duration / dt).ceil().max(1.0) as u32
-        };
+        animator.advance(body, lead);
         let mut spots = Vec::new();
         for tick in 0..ticks {
-            let time = if listed.last_frame_only {
-                duration
-            } else {
-                tick as f32 * dt
-            };
+            let time = lead + tick as f32 * dt;
             let pose = frame_pose(body, &animator, &level, &run.held, &run.lean);
             let placed = rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
                 panic!("the models were checked for their points: {error}")
