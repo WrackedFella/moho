@@ -59,6 +59,7 @@ impl<A> OpenLists<A> {
         let view = &mut self.views[list];
         view.focus = slot;
         view.reveal.set(true);
+        self.note_focus();
     }
 
     /// Focuses row `row` of list `list`; on a slots panel, the slot the row sits in.
@@ -76,6 +77,7 @@ impl<A> OpenLists<A> {
             view.focus = focus;
         }
         view.reveal.set(true);
+        self.note_focus();
     }
 
     /// Focuses the row under `point`; a point over no row keeps the focus. While an item is held
@@ -87,6 +89,9 @@ impl<A> OpenLists<A> {
             {
                 open.focus = at;
             }
+            return;
+        }
+        if self.on_pin(point) {
             return;
         }
         self.promote_grab(point);
@@ -113,6 +118,7 @@ impl<A> OpenLists<A> {
     fn set_focus_list(&mut self, index: usize) {
         self.focus = index;
         self.views[index].reveal.set(true);
+        self.note_focus();
     }
 
     /// Scrolls the focused list by `rows` rows, keeping a fractional remainder.
@@ -201,6 +207,7 @@ impl<A: Clone> OpenLists<A> {
             let view = &mut self.views[self.focus];
             view.focus = wrap(view.focus, len, forward);
             view.reveal.set(true);
+            self.note_focus();
         }
     }
 
@@ -266,6 +273,7 @@ impl<A: Clone> OpenLists<A> {
         };
         view.focus = others[found].0;
         view.reveal.set(true);
+        self.note_focus();
         true
     }
 
@@ -280,6 +288,7 @@ impl<A: Clone> OpenLists<A> {
         };
         view.focus = found;
         view.reveal.set(true);
+        self.note_focus();
         true
     }
 

@@ -141,6 +141,8 @@ pub(crate) enum Side {
 /// One tooltip's backing panel and the texts drawn on it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TooltipPaint {
+    /// The role the panel fills with.
+    pub role: PaintRole,
     pub panel: Rect,
     pub texts: Vec<ScreenText>,
     pub bars: Vec<BarPaint>,
@@ -215,6 +217,12 @@ pub(crate) fn place(
         .zip(spans)
         .map(|(block, span)| block.paint(side, span, centre, size))
         .collect()
+}
+
+/// Whether `tip` paints a panel: it has at least one line. Lines do not depend on the measure or
+/// the palette, so this holds for any of them.
+pub(crate) fn draws(tip: &Shown<'_>) -> bool {
+    Block::new(tip, &|_, _| 0.0, &Palette::default()).is_some()
 }
 
 impl Side {
@@ -469,6 +477,7 @@ impl Block {
             }
         }
         TooltipPaint {
+            role: PaintRole::TooltipPanel,
             panel: Rect {
                 min: [span.0, top],
                 max: [span.1, top + height],

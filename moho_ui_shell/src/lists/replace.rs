@@ -1,8 +1,8 @@
 use std::cell::Cell;
 
 use super::{
-    Grab, GridPos, Held, ItemList, ItemLists, ListId, MenuEvent, OpenActions, OpenLists, Purpose,
-    Selected, View, ids_are_unique, last_index, list_by_id,
+    Grab, GridPos, Held, ItemList, ItemLists, ListId, MenuEvent, OpenActions, OpenLists, Pinned,
+    Purpose, Selected, View, ids_are_unique, last_index, list_by_id,
 };
 
 /// Where row `row` of list `list` in `old` sits in `new`: the first row of the same list holding
@@ -66,6 +66,10 @@ impl<A> OpenLists<A> {
         self.selected = was_selected.and_then(|selected| {
             let (row, _) = follow(&old, &self.data, selected.list, selected.row)?;
             Some(Selected { row, ..selected })
+        });
+        self.pinned = self.pinned.take().and_then(|pinned| {
+            let (row, _) = follow(&old, &self.data, pinned.list, pinned.row)?;
+            Some(Pinned { row, ..pinned })
         });
         let old_views = std::mem::take(&mut self.views);
         self.views = self
@@ -166,6 +170,7 @@ impl<A> OpenLists<A> {
             })
         });
         self.skip_hidden_rows();
+        self.note_focus();
         if let Some((width, height)) = self.focused_grid_extent() {
             self.marker = GridPos {
                 column: self.marker.column.min(last_index(width)),
