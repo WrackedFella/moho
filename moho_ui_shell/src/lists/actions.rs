@@ -61,28 +61,8 @@ impl<A> OpenLists<A> {
         size: [f32; 2],
         columns: &Columns,
     ) -> (f32, f32, usize) {
-        let list = &self.data.lists[index];
-        let item = &list.rows[row];
-        let area = &columns.areas[index];
-        let line = |top: f32| {
-            rect_of(
-                [area.left(), top],
-                [area.left() + area.width(), top + ROW_HEIGHT],
-            )
-        };
-        let boxed = match &item.cell {
-            _ if list.layout.is_slots() => item
-                .slot
-                .and_then(|id| list.layout.slot_named(id))
-                .map_or_else(
-                    || line(area.top()),
-                    |(_, place)| self.cell_box(index, &place.cell, columns),
-                ),
-            Some(cell) if list.layout.is_grid() => self.cell_box(index, cell, columns),
-            _ => {
-                line(area.top() + ROW_HEIGHT * (row as f32 - self.views[index].scroll.get() as f32))
-            }
-        };
+        let item = &self.data.lists[index].rows[row];
+        let boxed = self.item_box(index, row, columns);
         let count = item.actions.len();
         let height = ROW_HEIGHT * count as f32;
         let right = boxed.max[0] + TOOLTIP_GAP;

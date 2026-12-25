@@ -117,6 +117,33 @@ impl<A> OpenLists<A> {
         )
     }
 
+    /// The box of row `row` of list `index`, before clipping: its cell on a grid, its slot's cell
+    /// on a slots panel, else its line of the list.
+    pub(super) fn item_box(&self, index: usize, row: usize, columns: &Columns) -> Rect {
+        let list = &self.data.lists[index];
+        let item = &list.rows[row];
+        let area = &columns.areas[index];
+        let line = |top: f32| {
+            rect_of(
+                [area.left(), top],
+                [area.left() + area.width(), top + ROW_HEIGHT],
+            )
+        };
+        match &item.cell {
+            _ if list.layout.is_slots() => item
+                .slot
+                .and_then(|id| list.layout.slot_named(id))
+                .map_or_else(
+                    || line(area.top()),
+                    |(_, place)| self.cell_box(index, &place.cell, columns),
+                ),
+            Some(cell) if list.layout.is_grid() => self.cell_box(index, cell, columns),
+            _ => {
+                line(area.top() + ROW_HEIGHT * (row as f32 - self.views[index].scroll.get() as f32))
+            }
+        }
+    }
+
     /// The visible band of grid list `index`: its column from the top band down to its last row
     /// or the bottom band. It reaches further right when an item runs past the grid's width, so
     /// that the item is drawn where the game put it; in a frame it stops at the body.

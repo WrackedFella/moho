@@ -88,13 +88,18 @@ impl<A> OpenLists<A> {
                 let color = if focused { focus } else { normal };
                 let item = &list.rows[row];
                 let label = self.row_label(list, row);
-                let line = rect_of(
-                    [left, y - ROW_HEIGHT / 2.0],
-                    [left + area.width(), y + ROW_HEIGHT / 2.0],
-                );
-                let cut = |text: ScreenText| ScreenText {
-                    clip: framed.then(|| screen_rect(line)),
-                    ..text
+                let cut = |text: ScreenText| {
+                    if !framed {
+                        return text;
+                    }
+                    let line = rect_of(
+                        [left, y - ROW_HEIGHT / 2.0],
+                        [left + area.width(), y + ROW_HEIGHT / 2.0],
+                    );
+                    ScreenText {
+                        clip: Some(screen_rect(line)),
+                        ..text
+                    }
                 };
                 texts.push(cut(text(label, Anchor::Left, left, y, SETTING_SIZE, color)));
                 if let Some(count) = item.count {

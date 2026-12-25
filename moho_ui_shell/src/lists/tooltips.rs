@@ -164,27 +164,22 @@ impl<A> OpenLists<A> {
     fn focused_item(&self, size: [f32; 2]) -> Option<(Rect, &ListRow<A>)> {
         let index = self.focus;
         let list = self.data.lists.get(index)?;
-        let row = self.focus_row(index).map(|row| &list.rows[row])?;
+        let row_at = self.focus_row(index)?;
+        let row = &list.rows[row_at];
         let columns = self.columns(size);
         let view = &self.views[index];
         let area = &columns.areas[index];
+        let at = self.item_box(index, row_at, &columns);
         let (mut left, mut width) = (area.left(), area.width());
-        let framed = self.data.frame.is_some();
-        let mut own_box = |at: Rect| {
-            if framed {
-                (left, width) = (at.min[0], at.max[0] - at.min[0]);
-            }
-        };
+        if self.data.frame.is_some() && (list.layout.is_slots() || list.layout.is_grid()) {
+            (left, width) = (at.min[0], at.max[0] - at.min[0]);
+        }
         let centre = if list.layout.is_slots() {
-            let place = self.focused_place(index)?;
-            let at = self.cell_box(index, &place.cell, &columns);
-            own_box(at);
+            self.focused_place(index)?;
             crosses(at, self.slots_band(index, &columns))
                 .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
         } else if list.layout.is_grid() {
-            row.cell.as_ref().and_then(|cell| {
-                let at = self.cell_box(index, cell, &columns);
-                own_box(at);
+            row.cell.as_ref().and_then(|_| {
                 crosses(at, self.grid_band(index, &columns))
                     .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
             })
