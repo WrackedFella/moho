@@ -16,6 +16,7 @@ labels() {
     gh label create agent-paused --force --color FBCA04 --description "Run waiting for a human answer; reply on the issue to resume"
     gh label create follow-up --force --color C5DEF5 --description "Filed by PR review: a real issue that did not block the PR; never agent-ready"
     gh label create needs-human --force --color B60205 --description "PR review routed this PR to a person: plan deviation, redesign, stall or fix cap"
+    gh label create awaiting-sign-off --force --color FBCA04 --description "Approved by review; waits only for a person's sign-off"
     gh label create review:full --force --color 5319E7 --description "Forces the full PR review tier on a glue PR"
 }
 
