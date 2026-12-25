@@ -1,8 +1,8 @@
 use std::cell::Cell;
 
 use super::{
-    BAND, Beside, Compared, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT,
-    Rect, Role, Shown, Side, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
+    Beside, Compared, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT, Rect,
+    Role, Shown, Side, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
 };
 use crate::paint_role::PaintRole;
 
@@ -129,25 +129,25 @@ impl<A> OpenLists<A> {
         let (index, list) = list_by_id(&self.data.lists, pinned.list)?;
         let row = list.rows.get(pinned.row)?;
         let columns = self.columns(size);
-        let (left, width) = (columns.lefts[index], columns.widths[index]);
-        let rows_band = rect_of([left, BAND], [left + width, size[1] - BAND]);
+        let area = &columns.areas[index];
+        let (left, width) = (area.left(), area.width());
         let (item, band) = if list.layout.is_slots() {
             let (_, place) = list.layout.slot_named(row.slot?)?;
             (
                 self.cell_box(index, &place.cell, &columns),
-                self.slots_band(index, size, &columns),
+                self.slots_band(index, &columns),
             )
         } else if list.layout.is_grid() {
             (
                 self.cell_box(index, row.cell.as_ref()?, &columns),
-                self.grid_band(index, size, &columns),
+                self.grid_band(index, &columns),
             )
         } else {
-            let top =
-                BAND + ROW_HEIGHT * (pinned.row as f32 - self.views[index].scroll.get() as f32);
+            let top = area.top()
+                + ROW_HEIGHT * (pinned.row as f32 - self.views[index].scroll.get() as f32);
             (
                 rect_of([left, top], [left + width, top + ROW_HEIGHT]),
-                rows_band,
+                area.body,
             )
         };
         let height = item.max[1] - item.min[1];
@@ -166,22 +166,27 @@ impl<A> OpenLists<A> {
         let row = self.focus_row(index).map(|row| &list.rows[row])?;
         let columns = self.columns(size);
         let view = &self.views[index];
-        let (left, width) = (columns.lefts[index], columns.widths[index]);
+        let area = &columns.areas[index];
+        let (left, width) = (area.left(), area.width());
         let centre = if list.layout.is_slots() {
             let place = self.focused_place(index)?;
             let at = self.cell_box(index, &place.cell, &columns);
-            crosses(at, self.slots_band(index, size, &columns))
-                .then(|| at.min[1].max(BAND) + ROW_HEIGHT / 2.0)
+            crosses(at, self.slots_band(index, &columns))
+                .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
         } else if list.layout.is_grid() {
             row.cell.as_ref().and_then(|cell| {
                 let at = self.cell_box(index, cell, &columns);
-                crosses(at, self.grid_band(index, size, &columns))
-                    .then(|| at.min[1].max(BAND) + ROW_HEIGHT / 2.0)
+                crosses(at, self.grid_band(index, &columns))
+                    .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
             })
         } else {
-            self.visible(index, size).contains(&view.focus).then(|| {
-                BAND + ROW_HEIGHT * (view.focus - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0
-            })
+            self.visible(index, &columns)
+                .contains(&view.focus)
+                .then(|| {
+                    area.top()
+                        + ROW_HEIGHT * (view.focus - view.scroll.get()) as f32
+                        + ROW_HEIGHT / 2.0
+                })
         };
         let centre = centre?;
         let item = rect_of(

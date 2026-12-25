@@ -128,14 +128,15 @@ impl<A> OpenLists<A> {
         }
         let size = self.size.get();
         self.settle(self.focus, size);
-        let pitch = self.columns(size).pitch;
-        let (Some(list), Some(view)) = (
+        let columns = self.columns(size);
+        let (Some(list), Some(view), Some(area)) = (
             self.data.lists.get(self.focus),
             self.views.get_mut(self.focus),
+            columns.areas.get(self.focus),
         ) else {
             return;
         };
-        let last = max_scroll(list, size, pitch);
+        let last = max_scroll(list, area.height(), columns.pitch);
         let (scroll, remainder) = wheel(view.scroll.get(), view.remainder, rows, last);
         view.scroll.set(scroll);
         view.remainder = remainder;

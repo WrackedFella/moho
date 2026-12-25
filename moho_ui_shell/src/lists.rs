@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 use crate::key_bar::KeyBarEntry;
 use crate::menu::{
-    BAND, CONTROL_HEIGHT, DEFAULT_SIZE, MenuEvent, ROW_SIZE, Rect, SETTING_SIZE, viewport, wheel,
+    BAND, CONTROL_HEIGHT, DEFAULT_SIZE, MenuEvent, ROW_SIZE, Rect, SETTING_SIZE, wheel,
 };
 use crate::paint_role::{PaintRole, Palette};
 use crate::text::{Anchor, ScreenText};
@@ -412,14 +412,14 @@ enum Beside {
     Focused,
 }
 
-/// How many whole rows of `step` points fit in a window `size` points tall; at least one.
-fn fitting(size: [f32; 2], step: f32) -> usize {
-    (viewport(size) / step).floor().max(1.0) as usize
+/// How many whole rows of `step` points fit in a body `height` points tall; at least one.
+fn fitting(height: f32, step: f32) -> usize {
+    (height / step).floor().max(1.0) as usize
 }
 
-/// The last first-visible row of `list` in a window `size` points tall, where a grid's rows are
+/// The last first-visible row of `list` in a body `height` points tall, where a grid's rows are
 /// `pitch` points tall.
-fn max_scroll<A>(list: &ItemList<A>, size: [f32; 2], pitch: f32) -> usize {
+fn max_scroll<A>(list: &ItemList<A>, height: f32, pitch: f32) -> usize {
     if list.layout.is_slots() {
         return 0;
     }
@@ -428,7 +428,7 @@ fn max_scroll<A>(list: &ItemList<A>, size: [f32; 2], pitch: f32) -> usize {
     } else {
         list.rows.len()
     };
-    rows.saturating_sub(fitting(size, step_of(list, pitch)))
+    rows.saturating_sub(fitting(height, step_of(list, pitch)))
 }
 
 /// The height of one row of `list`: `pitch` on a grid, a row's height on a rows list.
@@ -502,11 +502,40 @@ fn row_in_slot<A>(list: &ItemList<A>, id: SlotId) -> Option<usize> {
 }
 
 /// The columns of a lists screen on a window of some size: the cell size every grid shares and
-/// each list's left edge and width, in list order.
+/// each list's area, in list order.
 struct Columns {
     pitch: f32,
-    lefts: Vec<f32>,
-    widths: Vec<f32>,
+    areas: Vec<Area>,
+}
+
+/// Where one list sits: its title band and, below it, its body down to the bottom band. Both span
+/// the list's column.
+#[derive(Clone, Copy)]
+struct Area {
+    title: Rect,
+    body: Rect,
+}
+
+impl Area {
+    /// The left edge of the column.
+    fn left(&self) -> f32 {
+        self.body.min[0]
+    }
+
+    /// The top of the body.
+    fn top(&self) -> f32 {
+        self.body.min[1]
+    }
+
+    /// The width of the column.
+    fn width(&self) -> f32 {
+        self.body.max[0] - self.body.min[0]
+    }
+
+    /// The height of the body.
+    fn height(&self) -> f32 {
+        self.body.max[1] - self.body.min[1]
+    }
 }
 
 /// What is under a point of the screen: a list, the row there if any and, on a grid, the cell.

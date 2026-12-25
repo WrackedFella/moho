@@ -20,23 +20,24 @@ impl<A> OpenLists<A> {
         let row = list.rows.get(open.row)?;
         let count = row.actions.len();
         let columns = self.columns(size);
-        let left = columns.lefts[index];
+        let area = &columns.areas[index];
+        let left = area.left();
         let x = if index == 0 {
             left - TOOLTIP_GAP - ACTION_WIDTH
         } else {
-            left + columns.widths[index] + TOOLTIP_GAP
+            left + area.width() + TOOLTIP_GAP
         };
         let top = match &row.cell {
             _ if list.layout.is_slots() => row
                 .slot
                 .and_then(|id| list.layout.slot_named(id))
-                .map_or(BAND, |(_, place)| {
+                .map_or(area.top(), |(_, place)| {
                     self.cell_box(index, &place.cell, &columns).min[1]
                 }),
             Some(cell) if list.layout.is_grid() => self.cell_box(index, cell, &columns).min[1],
             _ => {
                 let scroll = self.views[index].scroll.get();
-                BAND + ROW_HEIGHT * (open.row as f32 - scroll as f32)
+                area.top() + ROW_HEIGHT * (open.row as f32 - scroll as f32)
             }
         };
         let height = ROW_HEIGHT * count as f32;
