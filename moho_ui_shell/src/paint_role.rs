@@ -51,6 +51,8 @@ pub enum PaintRole {
     StatWorse,
     /// The name in a tooltip's row of values.
     TooltipValueName,
+    /// The fill behind the selected row, cell or slot.
+    Selection,
     /// A role the game names itself.
     Game(GameRole),
 }
@@ -83,6 +85,7 @@ impl PaintRole {
             Self::StatTrack => [60, 60, 70, 255],
             Self::StatBetter => [110, 200, 110, 255],
             Self::StatWorse => [220, 90, 80, 255],
+            Self::Selection => [90, 140, 230, 90],
         }
     }
 }

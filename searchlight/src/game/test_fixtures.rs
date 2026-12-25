@@ -493,6 +493,7 @@ pub(super) fn focused(game: &SearchlightGame) -> Option<MenuAction> {
             | MenuEvent::Picked { .. }
             | MenuEvent::ModeChosen { .. }
             | MenuEvent::BarChosen { .. }
+            | MenuEvent::SelectionChanged { .. }
             | MenuEvent::Cleared { .. } => None,
             MenuEvent::MoveRequested { .. } => None,
             MenuEvent::ActionPicked { .. } => None,

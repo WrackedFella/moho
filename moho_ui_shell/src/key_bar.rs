@@ -15,7 +15,22 @@ pub struct KeyBarEntry<A> {
     pub bindings: Vec<Binding>,
     /// Drawn greyed; neither its keys nor a click choose it.
     pub greyed: bool,
+    /// Not drawn and not clickable, takes no width; its keys still choose it.
+    pub hidden: bool,
     pub action: A,
+}
+
+impl<A> KeyBarEntry<A> {
+    /// An entry with no bindings, neither greyed nor hidden.
+    pub fn new(label: impl Into<String>, action: A) -> Self {
+        Self {
+            label: label.into(),
+            bindings: Vec::new(),
+            greyed: false,
+            hidden: false,
+            action,
+        }
+    }
 }
 
 /// The text of `entry` on the bar: its label, then its bindings as the Controls page labels them,
@@ -142,6 +157,7 @@ mod tests {
             label: label.to_owned(),
             bindings,
             greyed: false,
+            hidden: false,
             action,
         }
     }
@@ -451,6 +467,42 @@ mod tests {
 
         assert_eq!(chosen(&entries, key(Key::T), Modifiers::NONE), Some(1));
         assert_eq!(chosen(&none_greyed, key(Key::T), Modifiers::NONE), Some(0));
+    }
+
+    fn hidden(mut entry: KeyBarEntry<u32>) -> KeyBarEntry<u32> {
+        entry.hidden = true;
+        entry
+    }
+
+    #[test]
+    fn a_hidden_entry_still_matches_its_key_and_keeps_its_place_in_bar_order() {
+        let entries = [
+            entry("Sort", vec![Binding::key(Key::Y)], 1),
+            hidden(entry("Use", vec![Binding::key(Key::F)], 2)),
+            entry("Close", vec![Binding::key(Key::F)], 3),
+        ];
+
+        let hidden_first = chosen(&entries, key(Key::F), Modifiers::NONE);
+        let shown = chosen(&entries, key(Key::Y), Modifiers::NONE);
+
+        assert_eq!(hidden_first, Some(1), "the first enabled entry wins F");
+        assert_eq!(shown, Some(0));
+    }
+
+    #[test]
+    fn a_hidden_greyed_entry_does_nothing() {
+        let entries = [
+            greyed(hidden(entry("Use", vec![Binding::key(Key::F)], 1))),
+            entry("Close", vec![Binding::key(Key::F)], 2),
+        ];
+        let alone = [greyed(hidden(entry("Use", vec![Binding::key(Key::F)], 1)))];
+
+        assert_eq!(chosen(&alone, key(Key::F), Modifiers::NONE), None);
+        assert_eq!(
+            chosen(&entries, key(Key::F), Modifiers::NONE),
+            Some(1),
+            "the greyed hidden entry gives way to the next enabled one"
+        );
     }
 
     #[test]

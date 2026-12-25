@@ -100,6 +100,7 @@ pub fn load_notices(arena: &Arena) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -111,6 +112,7 @@ mod tests {
 
     use super::*;
     use crate::arena::{self, ArenaMarkers};
+    use crate::control::ControlAction;
     use crate::input::SearchlightCommand;
     use crate::kit::{self, START_KIT_ID};
     use crate::mode::{ArenaMode, Tally};
@@ -301,6 +303,83 @@ mod tests {
             mode.tick(&SearchlightCommand::default(), DT);
         }
 
+        assert_eq!(mode.tally(), None);
+        assert_eq!(mode.sim().enemy_count(), 0);
+        assert_eq!(mode.sim().enemies_alive(), 0);
+    }
+
+    /// The arena the shipped level `file` builds.
+    fn shipped_arena(file: &str) -> Arc<Arena> {
+        let (level, markers) = shipped(file);
+        Arc::new(Arena::from_level(&level, &markers).expect("the level builds"))
+    }
+
+    #[test]
+    fn the_proving_ground_has_a_post_for_every_item_the_catalogue_defines() {
+        let arena = shipped_arena("proving_ground.glb");
+        let mut posts: BTreeMap<ItemId, u32> = BTreeMap::new();
+        for control in &arena.controls {
+            if let ControlAction::Give { item, count } = &control.action {
+                assert_eq!(count.get(), 1, "{item}: one of the thing per take");
+                *posts.entry(item.clone()).or_default() += 1;
+            }
+        }
+
+        let ids = crate::test_support::shipped_item_ids();
+
+        assert!(!ids.is_empty(), "the shipped catalogue lists no items");
+        let missing: Vec<&String> = ids
+            .iter()
+            .filter(|id| !posts.contains_key(&ItemId::new(id.as_str())))
+            .collect();
+        assert!(missing.is_empty(), "items with no post: {missing:?}");
+        let unknown: Vec<&ItemId> = posts
+            .keys()
+            .filter(|item| !ids.iter().any(|id| id == item.as_str()))
+            .collect();
+        assert!(unknown.is_empty(), "posts naming no item: {unknown:?}");
+        let doubled: Vec<(&ItemId, &u32)> = posts.iter().filter(|(_, n)| **n != 1).collect();
+        assert!(doubled.is_empty(), "items with several posts: {doubled:?}");
+    }
+
+    #[test]
+    fn the_proving_ground_spawns_no_enemy_after_every_post_is_used() {
+        let arena = shipped_arena("proving_ground.glb");
+        let gives: Vec<(ItemId, std::num::NonZeroU32)> = arena
+            .controls
+            .iter()
+            .filter_map(|control| match &control.action {
+                ControlAction::Give { item, count } => Some((item.clone(), *count)),
+                ControlAction::NextWave => None,
+            })
+            .collect();
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let config = crate::tuning::shipped_with_gives(
+            &roots,
+            START_KIT_ID,
+            kit::ENEMY_KIT_ID,
+            &arena.give_items(),
+        )
+        .expect("the proving ground launches with the shipped content");
+        let mut mode = ArenaMode::for_level(arena, config, WaveTuning::default());
+
+        for (item, count) in &gives {
+            mode.sim_mut().give(item, *count);
+        }
+        for _ in 0..3600 {
+            mode.tick(&SearchlightCommand::default(), DT);
+        }
+
+        assert_eq!(
+            gives.len(),
+            crate::test_support::shipped_item_ids().len(),
+            "a post for every item"
+        );
+        assert_eq!(
+            mode.sim().loadout().inventory().len(),
+            gives.len(),
+            "every post gave its one item"
+        );
         assert_eq!(mode.tally(), None);
         assert_eq!(mode.sim().enemy_count(), 0);
         assert_eq!(mode.sim().enemies_alive(), 0);

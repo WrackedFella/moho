@@ -84,16 +84,57 @@ pub(super) fn presses(stack: &mut MenuStack<u32>, key: Key, times: usize) {
     }
 }
 
-/// The move requests since the last call; any other event fails the test.
+/// The move requests since the last call; any other event but a selection change fails the test.
 pub(super) fn moves(stack: &mut MenuStack<u32>) -> Vec<Moved> {
-    stack
-        .take_events()
+    quiet(stack.take_events())
         .into_iter()
         .map(|event| match event {
             MenuEvent::MoveRequested { item, from, to, .. } => (item, from, to),
             other => panic!("expected only move requests, got {other:?}"),
         })
         .collect()
+}
+
+/// `events` without the selection changes, for tests about what else the player's input did.
+pub(super) fn quiet(events: Vec<MenuEvent<u32>>) -> Vec<MenuEvent<u32>> {
+    events
+        .into_iter()
+        .filter(|event| !matches!(event, MenuEvent::SelectionChanged { .. }))
+        .collect()
+}
+
+/// The event for `item` of list `list` becoming the selected row.
+pub(super) fn selected(item: u32, list: u32) -> MenuEvent<u32> {
+    MenuEvent::SelectionChanged {
+        selected: Some(RowRef {
+            item,
+            list: ListId(list),
+        }),
+    }
+}
+
+/// The event for the selection clearing.
+pub(super) fn cleared() -> MenuEvent<u32> {
+    MenuEvent::SelectionChanged { selected: None }
+}
+
+/// A drag on a window `size` points across: a press at `from`, the pointer moving to `to`, and the
+/// button let go there.
+pub(super) fn drag_in(stack: &mut MenuStack<u32>, size: [f32; 2], from: [f32; 2], to: [f32; 2]) {
+    stack.click(from, size, false);
+    stack.hover(to, size);
+    stack.left_release(to, size);
+}
+
+/// A drag on the 1280 by 720 window.
+pub(super) fn drag(stack: &mut MenuStack<u32>, from: [f32; 2], to: [f32; 2]) {
+    drag_in(stack, SIZE, from, to);
+}
+
+/// Picks up the row under `at` with the keyboard: the pointer focuses it, Enter holds it.
+pub(super) fn hold(stack: &mut MenuStack<u32>, at: [f32; 2]) {
+    stack.hover(at, SIZE);
+    press(stack, Key::Enter);
 }
 
 /// The vertical centre of a text, whatever its anchor.
@@ -319,10 +360,10 @@ pub(super) fn over_cell(left: f32, pitch: f32, column: u16, row: u16) -> [f32; 2
     ]
 }
 
-/// The move requests since the last call, with their cells; any other event fails the test.
+/// The move requests since the last call, with their cells; any other event but a selection change
+/// fails the test.
 pub(super) fn placements(stack: &mut MenuStack<u32>) -> Vec<Placed> {
-    stack
-        .take_events()
+    quiet(stack.take_events())
         .into_iter()
         .map(|event| match event {
             MenuEvent::MoveRequested { item, from, to, at } => (item, from, to, at),
