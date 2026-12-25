@@ -503,9 +503,9 @@ impl SearchlightSim {
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command.sprint, &movement, pool);
-        let gait = self
-            .gait_speeds
-            .speed(Gait::of(movement.forward, movement.right, sprinting));
+        let gait =
+            self.gait_speeds
+                .speed(Gait::of(movement.forward, movement.right, sprinting, false));
         let settings = MoveSettings {
             max_speed: gait * sheet.stat(Stat::MovementSpeed),
             ..self.move_settings
@@ -734,3 +734,6 @@ mod enemy_body_tests;
 
 #[cfg(test)]
 mod feet_tests;
+
+#[cfg(test)]
+mod walk_tests;

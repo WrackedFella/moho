@@ -94,6 +94,8 @@ mod test_fixtures;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod walk_key_tests;
+#[cfg(test)]
 mod weapon_panel_tests;
 
 use self::audio::CalloutSounds;
