@@ -528,6 +528,69 @@ fn an_unpainted_pin_takes_no_pointer() {
     assert_eq!(after_paint, "Rifle", "once painted, the pin is in the way");
 }
 
+#[test]
+fn hidden_tooltips_stay_hidden_when_set_lists_answers_with_identical_lists() {
+    let mut stack = carried_and_crate();
+
+    stack.hide_focused_tooltips();
+    stack.set_lists(carried_and_crate_data());
+
+    assert_eq!(shown(&stack), Vec::<Vec<String>>::new());
+    assert_eq!(stack.popup(), None);
+}
+
+#[test]
+fn hiding_on_an_empty_focused_list_leaves_nothing_hidden_when_it_gets_rows() {
+    let mut stack = MenuStack::new();
+    stack.push_lists(answer(vec![], vec![stone()]));
+
+    stack.hide_focused_tooltips();
+    stack.set_lists(carried_and_crate_data());
+
+    assert_eq!(
+        shown(&stack),
+        [lines_of(&["Semi-auto."]), lines_of(&["Worn", "Pistol"])]
+    );
+    assert_eq!(stack.popup(), Some(Popup::Compared));
+}
+
+#[test]
+fn a_stale_pin_rect_does_not_swallow_pointer_input_while_an_action_list_is_open() {
+    let on_stone = over(1, 2, 0);
+    let opened = || {
+        let mut stack = carried_and_crate();
+        stack.pin_tooltip(wide());
+        paints(&stack);
+        press(&mut stack, Key::Space);
+        stack
+    };
+    let unload_shown =
+        |stack: &MenuStack<u32>| stack.texts(SIZE).iter().any(|text| text.text == "Unload");
+
+    let mut clicked = opened();
+    let open_before = unload_shown(&clicked);
+    clicked.click(on_stone, SIZE, false);
+    let after_click = (unload_shown(&clicked), quiet(clicked.take_events()));
+    let mut right_clicked = opened();
+    right_clicked.right_click(on_stone, SIZE);
+    let after_right_click = unload_shown(&right_clicked);
+    let mut hovered = opened();
+    hovered.hover(on_stone, SIZE);
+    let after_hover = (unload_shown(&hovered), hovered.popup());
+    paints(&clicked);
+    clicked.hover(on_stone, SIZE);
+    let blocked_again = focused_labels(&clicked);
+    clicked.click(on_stone, SIZE, false);
+    let events_again = quiet(clicked.take_events());
+
+    assert!(open_before, "the action list opened by key");
+    assert_eq!(after_click, (false, vec![]), "the click closes the list");
+    assert!(!after_right_click, "the right click closes the list");
+    assert_eq!(after_hover, (true, None), "a hover does not close it");
+    assert_eq!(blocked_again, "Rifle", "the repainted pin blocks again");
+    assert_eq!(events_again, []);
+}
+
 proptest! {
     #[test]
     fn a_pin_beside_the_leftmost_or_rightmost_list_is_inside_the_window(
