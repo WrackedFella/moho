@@ -8,9 +8,9 @@ pub const SHIPPED_JOG_SPEED: f32 = 6.0;
 /// The player's sprinting pace, a run, in metres per second, before load and lean slow it.
 pub const SHIPPED_SPRINT_SPEED: f32 = 8.0;
 
-/// The player's pace while any part of the move is backward, in metres per second, before load
-/// and lean slow it.
-pub const SHIPPED_BACKPEDAL_SPEED: f32 = 1.9;
+/// The player's walking pace, used while any part of the move is backward or Walk is on, in
+/// metres per second, before load and lean slow it.
+pub const SHIPPED_WALK_SPEED: f32 = 1.9;
 
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
 /// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves
@@ -101,8 +101,8 @@ mod tests {
     fn the_shipped_config_backs_up_at_1_9_below_the_jog() {
         let config = shipped_config();
 
-        assert_eq!(config.backpedal_speed, 1.9);
-        assert!(config.backpedal_speed < config.move_settings.max_speed);
+        assert_eq!(config.walk_speed, 1.9);
+        assert!(config.walk_speed < config.move_settings.max_speed);
     }
 
     /// Ticks that settle both a lean blend and the climb to a steady speed.

@@ -44,6 +44,7 @@ impl SearchlightGame {
             simple: self.simple,
             round_gravity: self.round_gravity,
             load_ticks: self.load_time.map(|time| time.ticks(TICK_HZ)),
+            walk: self.walking,
             inventory: self.queued_inventory.take(),
             ..command
         }

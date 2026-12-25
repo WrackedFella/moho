@@ -19,7 +19,7 @@ pub use config::{shipped, shipped_with_enemy, shipped_with_gives};
 #[cfg(test)]
 pub use config::{tuning, with_enemy_kit};
 pub use movement::{
-    SHIPPED_BACKPEDAL_SPEED, SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE,
+    SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE, SHIPPED_WALK_SPEED,
 };
 pub use screens::{
     BODY_RADIUS, CHECK_SHOW_TICKS, LOAD_TICKS, SEARCH_REACH, SEARCH_TICKS, STRIP_FADE_TICKS,

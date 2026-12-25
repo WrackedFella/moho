@@ -13,13 +13,13 @@ pub enum Gait {
 
 impl Gait {
     /// The gait of a move with `forward` and `right` input (forward positive, right positive)
-    /// while `sprinting`: a negative `forward` is a [`Gait::Walk`] whatever else holds, so
-    /// back-diagonals walk; otherwise `sprinting` makes it a [`Gait::Sprint`] and else a
-    /// [`Gait::Jog`]. `right` does not change the gait. `sprinting` is the already-permitted
-    /// sprint, not the raw key.
+    /// while `sprinting` and `walking`: a negative `forward`, or `walking`, is a [`Gait::Walk`]
+    /// whatever else holds, so back-diagonals walk; otherwise `sprinting` makes it a
+    /// [`Gait::Sprint`] and else a [`Gait::Jog`]. `right` does not change the gait. `sprinting`
+    /// is the already-permitted sprint, not the raw key.
     #[must_use]
-    pub fn of(forward: f32, _right: f32, sprinting: bool, _walking: bool) -> Gait {
-        if forward < 0.0 {
+    pub fn of(forward: f32, _right: f32, sprinting: bool, walking: bool) -> Gait {
+        if forward < 0.0 || walking {
             Gait::Walk
         } else if sprinting {
             Gait::Sprint

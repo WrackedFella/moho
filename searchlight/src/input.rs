@@ -74,6 +74,7 @@ impl Action for SearchlightAction {
         SearchlightAction::Inventory,
         SearchlightAction::Character,
         SearchlightAction::Sprint,
+        SearchlightAction::Walk,
         SearchlightAction::Crouch,
         SearchlightAction::Prone,
         SearchlightAction::Aim,
@@ -140,7 +141,7 @@ impl Action for SearchlightAction {
             }
             SearchlightAction::Character => const { &[Binding::key(Key::K)] },
             SearchlightAction::Sprint => const { &[Binding::key(Key::Shift)] },
-            SearchlightAction::Walk => &[],
+            SearchlightAction::Walk => const { &[Binding::key(Key::Slash)] },
             SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
             SearchlightAction::Prone => const { &[Binding::key(Key::Z)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
@@ -156,6 +157,7 @@ impl Action for SearchlightAction {
             self,
             SearchlightAction::LeanLeft
                 | SearchlightAction::LeanRight
+                | SearchlightAction::Walk
                 | SearchlightAction::LowReady
         )
     }
@@ -194,7 +196,7 @@ pub fn look_from(saved: f32, smoothing: bool, invert_y: bool) -> LookSettings {
 /// The mode `action` starts in.
 pub fn default_mode(action: SearchlightAction) -> ActionMode {
     match action {
-        SearchlightAction::LowReady => ActionMode::Toggle,
+        SearchlightAction::LowReady | SearchlightAction::Walk => ActionMode::Toggle,
         _ => ActionMode::Hold,
     }
 }
@@ -1329,7 +1331,7 @@ mod tests {
 
     #[test]
     fn a_bindings_section_saved_before_states_loads_unchanged() {
-        let saved: [(&str, &str, &[Key]); 21] = [
+        let saved: [(&str, &str, &[Key]); 22] = [
             ("move_forward", "A", &[Key::A]),
             ("move_back", "B", &[Key::B]),
             ("move_left", "C", &[Key::C]),
@@ -1345,6 +1347,7 @@ mod tests {
             ("inventory", "M, N", &[Key::M, Key::N]),
             ("character", "O", &[Key::O]),
             ("sprint", "P", &[Key::P]),
+            ("walk", "W", &[Key::W]),
             ("crouch", "Q", &[Key::Q]),
             ("prone", "R", &[Key::R]),
             ("aim", "S", &[Key::S]),

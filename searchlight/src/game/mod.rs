@@ -216,6 +216,9 @@ pub struct SearchlightGame {
     /// The host released every input (focus lost, window mode changed) since the last command, so
     /// a toggle latch it cleared is not a press of the low-ready key.
     latch_cleared_by_host: bool,
+    /// Walk is on: a toggled Walk flips on each latch edge and outlasts screens, a held one
+    /// follows the key.
+    walking: bool,
     stage: Stage,
     /// The views the main menu cuts between behind itself.
     menu_feed: MenuFeed,
@@ -310,6 +313,7 @@ impl SearchlightGame {
             lean_side: None,
             focused: true,
             latch_cleared_by_host: false,
+            walking: false,
             stage: Stage::new(),
             menu_feed: MenuFeed::new(Vec::new()),
             god_mode: false,
@@ -529,6 +533,10 @@ impl Game for SearchlightGame {
             self.input.discard_edges();
             self.lean_side = None;
             self.aiming = false;
+            // A held key was released with the input; a toggled Walk lives on in the game.
+            if self.input.bindings().mode(SearchlightAction::Walk) == ActionMode::Hold {
+                self.walking = false;
+            }
             // The inventory screen leaves the world running: it keeps the host levels and sends
             // what the player asked of it, and nothing the player's hands would do.
             return if self.screen.is_overlay() && !self.loop_paused() {
@@ -550,6 +558,14 @@ impl Game for SearchlightGame {
             None
         } else {
             low_ready_request(&frame, low_ready_mode)
+        };
+        self.walking = match self.input.bindings().mode(SearchlightAction::Walk) {
+            ActionMode::Hold => frame.held(SearchlightAction::Walk),
+            ActionMode::Toggle => {
+                let edge = frame.pressed(SearchlightAction::Walk)
+                    || frame.released(SearchlightAction::Walk);
+                self.walking != (edge && !host_cleared_latch)
+            }
         };
         self.look_scale = if self.aiming {
             look_scale(self.zoom)
