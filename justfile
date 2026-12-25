@@ -166,23 +166,21 @@ review-gate-test:
         || { echo "review-gate: NON_CODE in pr-review.yml differs from scripts/review-gate.sh" >&2; exit 1; }
     echo "review-gate: OK"
 
-# Self-test of when an approve gets or loses `needs-human`.
+# Self-test of when a review adds or removes `awaiting-sign-off`.
 sign-off-label-test:
     #!/usr/bin/env bash
     set -euo pipefail
-    while read -r want verdict signoff previous labelled; do
-        [[ $previous == - ]] && previous=""
-        got="$(scripts/sign-off-label.sh decide "$verdict" "$signoff" "$previous" "$labelled")"
-        [[ $got == "$want" ]] || { echo "sign-off-label [$verdict $signoff '$previous' $labelled]: expected $want, got $got" >&2; exit 1; }
+    while read -r want verdict signoff labelled; do
+        got="$(scripts/sign-off-label.sh decide "$verdict" "$signoff" "$labelled")"
+        [[ $got == "$want" ]] || { echo "sign-off-label [$verdict $signoff $labelled]: expected $want, got $got" >&2; exit 1; }
     done <<'CASES'
-    add approve human - false
-    none approve human - true
-    none reject human - false
-    none approve agent - false
-    none approve agent human false
-    remove approve agent human true
-    none approve agent agent true
-    none approve agent - true
+    add approve human false
+    none approve human true
+    none approve agent false
+    remove approve agent true
+    none reject human false
+    remove reject human true
+    none reject agent false
     CASES
     echo "sign-off-label: OK"
 

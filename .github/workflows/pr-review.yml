@@ -407,12 +407,13 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           printf '### Verdict\n\n```\n%s\n```\n' "$(printf '%s\n' "$body" | head -n4)" >> "$GITHUB_STEP_SUMMARY"
       # An approve carries `Route: none`, which pr-post does not label. `Sign-off: human` is an
-      # approve that waits for a person, so it gets `needs-human` like `Route: human` does.
+      # approve that waits for a person, so it gets `awaiting-sign-off`. The label is not
+      # `needs-human`: conflicts.yml skips that one, and a PR that only waits for a sign-off
+      # keeps its automatic conflict resolution.
       - name: Label an approve that needs a person
-        if: steps.verdict.outputs.verdict == 'approve'
+        if: steps.verdict.outputs.verdict != ''
         continue-on-error: true
         env:
-          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
           VERDICT: ${{ steps.verdict.outputs.verdict }}
           SIGNOFF: ${{ steps.verdict.outputs.signoff }}
         run: scripts/sign-off-label.sh apply "$PR" "$VERDICT" "$SIGNOFF" | tee -a "$GITHUB_STEP_SUMMARY"
