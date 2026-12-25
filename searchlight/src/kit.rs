@@ -1860,7 +1860,7 @@ muzzle_velocity_factor = {factor}
     fn shipped_content_with_items(items: &str) -> (tempfile::TempDir, ContentRoots) {
         let dir = tempfile::tempdir().expect("a temporary content folder");
         std::fs::write(dir.path().join("items.toml"), items).expect("items");
-        for file in ["kits.toml", "player.toml"] {
+        for file in ["kits.toml", "player.toml", "carry.toml"] {
             std::fs::copy(content_root().join(file), dir.path().join(file))
                 .expect("the shipped file copies");
         }
