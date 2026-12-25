@@ -538,3 +538,146 @@ fn a_lower_priority_pose_resumes_when_the_higher_one_ends() {
     assert_eq!(upper_clip(false, None, carry), carry);
     assert_eq!(upper_clip(false, None, None), None);
 }
+
+/// `config` with the carry tuned to `lower` and `raise` ticks.
+fn tuned(lower: u32, raise: u32, rounds: u32, spares: Vec<Magazine>) -> SimConfig {
+    let mut config = config(rounds, spares);
+    config.rifle_carry = CarryTuning {
+        lower_ticks: lower,
+        raise_ticks: raise,
+    };
+    config
+}
+
+fn fired_on(ticks: &[Tick]) -> Vec<usize> {
+    ticks
+        .iter()
+        .enumerate()
+        .filter(|(_, tick)| tick.feedback.contains(&Feedback::Fired))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[test]
+fn a_zero_tick_lowering_goes_straight_to_the_lowready_clip() {
+    let model = player_body();
+    let mut sim = settled(&model, tuned(0, RAISE_TICKS, 30, vec![]));
+    let mut script = vec![requesting(CarryRequest::Lower)];
+    script.extend([idle(); 4]);
+
+    let ticks = observe(&mut sim, &model, &script);
+
+    assert!(
+        poses(&ticks)
+            .iter()
+            .all(|pose| *pose == CarryPose::LowReady)
+    );
+    assert!(ticks.iter().all(|tick| tick.clip() != Some(LOWER)));
+    for (index, tick) in ticks.iter().enumerate().skip(1) {
+        let shown = tick.shown.as_ref().expect("low-ready is held");
+        assert_eq!(shown.clip, LOWREADY, "tick {index}");
+        assert_eq!(shown.playback, Playback::Loop, "tick {index}");
+    }
+}
+
+#[test]
+fn a_zero_tick_raise_plays_no_raise_clip_and_the_first_round_leaves_at_once() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, tuned(LOWER_TICKS, 0, 30, vec![]));
+    let mut script = vec![press()];
+    script.extend([held(); 4]);
+
+    let ticks = observe(&mut sim, &model, &script);
+
+    assert_eq!(fired_on(&ticks), [0]);
+    assert!(
+        poses(&ticks)
+            .iter()
+            .all(|pose| *pose == CarryPose::Shouldered)
+    );
+    assert_eq!(clips(&ticks), [None; 5]);
+}
+
+#[test]
+fn a_lowering_asked_for_mid_raise_restarts_the_lower_clip_and_ends_on_lowready() {
+    let model = player_body();
+    let script = [
+        requesting(CarryRequest::Raise),
+        idle(),
+        requesting(CarryRequest::Lower),
+        idle(),
+        idle(),
+        idle(),
+        idle(),
+    ];
+    let mut first = at_low_ready(&model, config(30, vec![]));
+    let mut second = at_low_ready(&model, config(30, vec![]));
+
+    let ticks = observe(&mut first, &model, &script);
+    let again = observe(&mut second, &model, &script);
+
+    assert_eq!(
+        poses(&ticks),
+        [
+            CarryPose::Raising,
+            CarryPose::Raising,
+            CarryPose::Lowering,
+            CarryPose::Lowering,
+            CarryPose::LowReady,
+            CarryPose::LowReady,
+            CarryPose::LowReady,
+        ]
+    );
+    assert_eq!(
+        clips(&ticks),
+        [
+            Some(RAISE),
+            Some(RAISE),
+            Some(LOWER),
+            Some(LOWER),
+            Some(LOWREADY),
+            Some(LOWREADY),
+            Some(LOWREADY),
+        ]
+    );
+    let started = ticks[2].shown.as_ref().expect("the lowering plays");
+    assert_eq!(started.playback, ticks_of(LOWER_TICKS));
+    assert_eq!(started.time, 0.0);
+    let held_down = ticks[4].shown.as_ref().expect("low-ready is held");
+    assert_eq!(held_down.playback, Playback::Loop);
+    assert_eq!(first.player_animator(), second.player_animator());
+    for (index, (a, b)) in ticks.iter().zip(&again).enumerate() {
+        assert_eq!(a.shown, b.shown, "tick {index}");
+    }
+}
+
+#[test]
+fn a_reload_asked_for_on_the_tick_the_lowering_begins_plays_and_the_carry_resumes() {
+    let model = player_body();
+    let mut sim = settled(&model, config(5, vec![mag(30, 30)]));
+    let both = SearchlightCommand {
+        low_ready: Some(CarryRequest::Lower),
+        reload: true,
+        ..idle()
+    };
+    let mut script = vec![both];
+    script.extend([idle(); 16]);
+
+    let ticks = observe(&mut sim, &model, &script);
+
+    let done = ticks
+        .iter()
+        .position(|tick| tick.feedback.contains(&Feedback::ReloadDone))
+        .expect("the reload finishes");
+    for (index, tick) in ticks[..done].iter().enumerate() {
+        assert!(
+            tick.clip().is_some_and(|clip| RELOAD_CLIPS.contains(&clip)),
+            "tick {index}: {:?}",
+            tick.clip()
+        );
+    }
+    for (index, tick) in ticks.iter().enumerate().skip(done + 1) {
+        assert_eq!(tick.pose, CarryPose::LowReady, "tick {index}");
+        assert_eq!(tick.clip(), Some(LOWREADY), "tick {index}");
+    }
+}
