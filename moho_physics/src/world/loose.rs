@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 
 /// Steepest ground, radians from level, on which loose objects are braked to rest: 5 degrees.
 pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
@@ -31,6 +33,39 @@ fn brake_spin(spin: Vec3, axis: Vec3, cut: f32) -> Vec3 {
 
 fn shrink(value: f32, cut: f32) -> f32 {
     value.signum() * (value.abs() - cut).max(0.0)
+}
+
+/// Whether `body` touches some surface within the rest slope of level (`min_alignment` is its
+/// cosine) and no contact is deep enough that the solver is still pushing it out.
+fn on_near_flat_ground(
+    narrow_phase: &NarrowPhase,
+    body: &RigidBody,
+    up: Vec3,
+    min_alignment: f32,
+) -> bool {
+    let mut grounded = false;
+    for &collider in body.colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            let into_body = if pair.collider1 == collider {
+                -1.0
+            } else {
+                1.0
+            };
+            for manifold in pair.manifolds() {
+                if manifold
+                    .points
+                    .iter()
+                    .any(|point| point.dist < -DEEP_CONTACT)
+                {
+                    return false;
+                }
+                let touching = manifold.points.iter().any(|point| point.dist <= 0.0);
+                let normal = manifold.data.normal * into_body;
+                grounded |= touching && normal.dot(up) >= min_alignment;
+            }
+        }
+    }
+    grounded
 }
 
 /// Stable, engine-issued name of a loose object.
@@ -289,55 +324,24 @@ impl PhysicsWorld {
         }
         let cut = self.gravity.length() * self.rest_slope.tan() * dt;
         let min_alignment = self.rest_slope.cos();
-        let updates: Vec<_> = self
-            .loose
-            .values()
-            .filter_map(|loose| {
-                let radius = loose.roll_radius?;
-                let body = self.rigid_body_set.get(loose.body)?;
-                if body.is_sleeping() || !self.on_near_flat_ground(body, up, min_alignment) {
-                    return None;
-                }
-                let axis = *body.rotation() * Vec3::Y;
-                let linear = brake_linear(body.linvel(), axis.cross(up), cut);
-                let angular = brake_spin(body.angvel(), axis, cut / radius);
-                Some((loose.body, linear, angular))
-            })
-            .collect();
-        for (handle, linear, angular) in updates {
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
-                body.set_linvel(linear, false);
-                body.set_angvel(angular, false);
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
+                continue;
+            };
+            let Some(body) = self.rigid_body_set.get_mut(loose.body) else {
+                continue;
+            };
+            if body.is_sleeping()
+                || !on_near_flat_ground(&self.narrow_phase, body, up, min_alignment)
+            {
+                continue;
             }
+            let axis = *body.rotation() * Vec3::Y;
+            let linear = brake_linear(body.linvel(), axis.cross(up), cut);
+            let angular = brake_spin(body.angvel(), axis, cut / radius);
+            body.set_linvel(linear, false);
+            body.set_angvel(angular, false);
         }
-    }
-
-    /// Whether `body` touches some surface within the rest slope of level and no contact is
-    /// deep enough that the solver is still pushing it out.
-    fn on_near_flat_ground(&self, body: &RigidBody, up: Vec3, min_alignment: f32) -> bool {
-        let mut grounded = false;
-        for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
-                for manifold in pair.manifolds() {
-                    if manifold
-                        .points
-                        .iter()
-                        .any(|point| point.dist < -DEEP_CONTACT)
-                    {
-                        return false;
-                    }
-                    let touching = manifold.points.iter().any(|point| point.dist <= 0.0);
-                    let normal = manifold.data.normal * into_body;
-                    grounded |= touching && normal.dot(up) >= min_alignment;
-                }
-            }
-        }
-        grounded
     }
 
     /// The object's current state; `None` for an id never spawned or removed.
@@ -1296,6 +1300,8 @@ mod tests {
         for tick in 1..=600 {
             world.step(DT);
             let speed = horizontal_speed(&read(&world, id));
+            // The solver jitters the speed by about 9e-4 in the first ticks; the brake removes
+            // about 0.026 per tick, so this still catches a speed that really rises.
             assert!(
                 speed <= previous + 2e-3,
                 "tick {tick}: speed rose from {previous} to {speed}"
