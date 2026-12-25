@@ -448,7 +448,11 @@ impl SearchlightGame {
         match routing {
             // A key held as the console opened would otherwise stay held: its release goes to
             // the console.
-            Routing::Opened => self.input.release_all(),
+            // The release is the host's, not a press of a latch key, so the latch ignores it.
+            Routing::Opened => {
+                self.input.release_all();
+                self.latch_cleared_by_host = true;
+            }
             Routing::Console | Routing::Closed => {}
             Routing::Menu
                 if self.screen == Screen::Inventory
