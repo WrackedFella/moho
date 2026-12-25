@@ -213,8 +213,10 @@ pub struct SearchlightGame {
     lean_side: Option<LeanSide>,
     /// Whether the window has focus; look is sampled only while it does.
     focused: bool,
-    /// The host released every input (focus lost, window mode changed) since the last command, so
-    /// a toggle latch it cleared is not a press of the low-ready or Walk key.
+    /// The host released every input (focus lost, window mode changed, the console opened) since
+    /// the last command, so a toggle latch it cleared is not a press of the low-ready or Walk key:
+    /// neither a toggled low-ready nor a toggled Walk flips when the console opens and closes
+    /// within one tick.
     latch_cleared_by_host: bool,
     /// Walk is on: a toggled Walk flips on each latch edge and outlasts screens, a held one
     /// follows the key.
