@@ -153,6 +153,8 @@ pub struct SimConfig {
     pub grade_remains: BTreeMap<Grade, Remains>,
     /// What the player's load is priced and resolved from.
     pub carry: CarryConfig,
+    /// How many ticks the rifle takes to lower and to raise.
+    pub rifle_carry: CarryTuning,
 }
 
 impl SimConfig {
@@ -270,6 +272,9 @@ pub struct SearchlightSim {
     cooldown: u32,
     /// Whether the player sprints on this tick, set early in it; no reload starts while it is so.
     sprinting: bool,
+    /// How the rifle is carried, which decides when a pull may fire. Simulation state.
+    carry: RifleCarry,
+    carry_tuning: CarryTuning,
     /// Whether the trigger's current press already reported an empty chamber, so a held trigger
     /// clicks once.
     dry_clicked: bool,
@@ -425,6 +430,8 @@ impl SearchlightSim {
             weapon: Weapon::Ready,
             cooldown: 0,
             sprinting: false,
+            carry: RifleCarry::default(),
+            carry_tuning: config.rifle_carry,
             dry_clicked: false,
             lean: Lean::default(),
             lean_tuning: config.lean,
@@ -518,17 +525,28 @@ impl SearchlightSim {
         if sprinting {
             self.interrupt_reload();
         }
+        let carried = self.carry.step(
+            &CarryInput {
+                request: command.low_ready,
+                fire_pressed: command.fire,
+                fire_held: command.fire_held,
+                aiming: command.aiming,
+                sprinting,
+            },
+            &self.carry_tuning,
+        );
         self.advance_weapon();
         if let Some(slot) = command.switch {
             self.switch_weapon(slot);
         }
+        // Every new press re-arms the dry click, even one the carry holds back.
         if command.fire {
             self.dry_clicked = false;
-            self.pull_trigger(command.simple);
-        } else if command.fire_held
+        }
+        let automatic_repeat = command.fire_held
             && matches!(self.weapon, Weapon::Ready | Weapon::Reloading { .. })
-            && self.handling().fire == FireBehaviour::FullAuto
-        {
+            && self.handling().fire == FireBehaviour::FullAuto;
+        if carried.may_fire && (command.fire || carried.release_pull || automatic_repeat) {
             self.pull_trigger(command.simple);
         }
         if command.reload {
@@ -575,6 +593,12 @@ impl SearchlightSim {
         } = self.stance_input;
         *self = Self::assemble(world, spawns, config);
         self.stance_input.hold_keys(sprint_held, jump_held);
+    }
+
+    /// How the rifle is carried after the last tick.
+    #[must_use]
+    pub fn carry_pose(&self) -> CarryPose {
+        self.carry.pose(self.sprinting)
     }
 
     /// The player's state after the last tick.
@@ -660,6 +684,9 @@ impl SearchlightSim {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod carry_tests;
 
 #[cfg(test)]
 mod adversarial_tests;

@@ -106,6 +106,10 @@ pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
             items: test_items(),
             weapon: ItemId::new("test_rifle"),
         },
+        rifle_carry: CarryTuning {
+            lower_ticks: 0,
+            raise_ticks: 0,
+        },
     }
 }
 

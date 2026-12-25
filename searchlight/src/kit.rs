@@ -1033,11 +1033,10 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
         let veteran = "[enemy_veteran]\nrig = \"rig_chest\"\nweapons = { primary = { weapon = \"carbine\", magazine = \"mag_rifle\", round = \"round_slow\" } }\n";
         std::fs::write(dir.path().join("kits.toml"), format!("{items}{veteran}"))
             .expect("kits.toml is writable");
-        std::fs::copy(
-            content_root().join("player.toml"),
-            dir.path().join("player.toml"),
-        )
-        .expect("the shipped player sheet copies");
+        for file in ["player.toml", "carry.toml"] {
+            std::fs::copy(content_root().join(file), dir.path().join(file))
+                .expect("the shipped player file copies");
+        }
 
         let Err(error) = crate::tuning::shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)
         else {
@@ -1398,11 +1397,13 @@ muzzle_velocity_factor = {factor}
             magazines = [{ magazine = \"mag_rifle\", round = \"round_ball\", rounds = 0 }]\n\
             carried = [{ item = \"round_mod\", count = 5 }]\n";
         let (dir, roots) = with_mod(&items, &start_kit(2), Some(mod_items), Some(mod_kit));
-        std::fs::copy(
-            content_root().join("player.toml"),
-            dir.path().join("content").join("player.toml"),
-        )
-        .expect("the player sheet is copied beside the items");
+        for file in ["player.toml", "carry.toml"] {
+            std::fs::copy(
+                content_root().join(file),
+                dir.path().join("content").join(file),
+            )
+            .expect("the player file is copied beside the items");
+        }
         let mut config = crate::tuning::shipped(&roots, START_KIT_ID)
             .expect("the modded start kit with a carried box loads");
         let torso = dummy_hit_volumes(0)
@@ -1657,11 +1658,13 @@ muzzle_velocity_factor = {factor}
             Some(mod_items),
             Some(mod_kits),
         );
-        std::fs::copy(
-            content_root().join("player.toml"),
-            dir.path().join("content").join("player.toml"),
-        )
-        .expect("the player sheet is copied beside the items");
+        for file in ["player.toml", "carry.toml"] {
+            std::fs::copy(
+                content_root().join(file),
+                dir.path().join("content").join(file),
+            )
+            .expect("the player file is copied beside the items");
+        }
         let mut config = crate::tuning::shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)
             .expect("the modded start and enemy kits load");
         let mod_rifle = config
