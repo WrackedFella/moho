@@ -207,16 +207,17 @@ impl PhysicsWorld {
     /// falls and bounces are not braked, and boxes are never braked. On steeper ground nothing
     /// changes and the object rolls down. See [`PhysicsWorld::set_rest_slope`].
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
+    /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
+    /// onto like geometry, and any overlap shoves the object because the solver treats the
+    /// character as infinitely heavy. Rays skip loose objects because their colliders carry no
     /// tag.
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite (for a capsule or cylinder, the half height and radius), a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// finite (for a capsule or cylinder, the half height and radius), a friction, restitution
+    /// or damping that is negative or not finite, a position or velocity that is not finite, or
+    /// a rotation that is not finite or whose squared length is more than 2e-4 from 1 (glam's
+    /// `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
         let body = RigidBodyBuilder::dynamic()
@@ -286,19 +287,20 @@ impl PhysicsWorld {
         if self.rest_slope <= 0.0 {
             return;
         }
-        let pull = self.gravity.length() * self.rest_slope.tan();
+        let cut = self.gravity.length() * self.rest_slope.tan() * dt;
+        let min_alignment = self.rest_slope.cos();
         let updates: Vec<_> = self
             .loose
             .values()
             .filter_map(|loose| {
                 let radius = loose.roll_radius?;
                 let body = self.rigid_body_set.get(loose.body)?;
-                if body.is_sleeping() || !self.on_near_flat_ground(body, up) {
+                if body.is_sleeping() || !self.on_near_flat_ground(body, up, min_alignment) {
                     return None;
                 }
                 let axis = *body.rotation() * Vec3::Y;
-                let linear = brake_linear(body.linvel(), axis.cross(up), pull * dt);
-                let angular = brake_spin(body.angvel(), axis, pull * dt / radius);
+                let linear = brake_linear(body.linvel(), axis.cross(up), cut);
+                let angular = brake_spin(body.angvel(), axis, cut / radius);
                 Some((loose.body, linear, angular))
             })
             .collect();
@@ -312,8 +314,7 @@ impl PhysicsWorld {
 
     /// Whether `body` touches some surface within the rest slope of level and no contact is
     /// deep enough that the solver is still pushing it out.
-    fn on_near_flat_ground(&self, body: &RigidBody, up: Vec3) -> bool {
-        let min_alignment = self.rest_slope.cos();
+    fn on_near_flat_ground(&self, body: &RigidBody, up: Vec3, min_alignment: f32) -> bool {
         let mut grounded = false;
         for &collider in body.colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
