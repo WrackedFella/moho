@@ -1638,6 +1638,131 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_upright_capsule_spins_down_without_going_non_finite() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1 + CAPSULE_RADIUS, 0.0),
+            angular_velocity: Vec3::new(0.0, 6.0, 0.0),
+            ..LooseSpawn::new(capsule(), 0.2)
+        });
+        let mut previous = 6.0;
+
+        for tick in 1..=30 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(
+                state.position.is_finite()
+                    && state.rotation.is_finite()
+                    && state.linear_velocity.is_finite()
+                    && state.angular_velocity.is_finite(),
+                "tick {tick}: state is not finite, {state:?}"
+            );
+            let spin = (state.rotation * Vec3::Y).dot(state.angular_velocity);
+            assert!(
+                spin <= previous + 1e-4,
+                "tick {tick}: spin rose from {previous} to {spin}"
+            );
+            previous = spin;
+        }
+
+        assert!(previous <= 1.0, "the braked spin is down to {previous}");
+    }
+
+    #[test]
+    fn a_capsule_sliding_along_its_axis_is_not_braked() {
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+            rotation: lying(),
+            linear_velocity: Vec3::X,
+            ..LooseSpawn::new(capsule(), 0.2)
+        };
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        run(&mut braked, 30);
+        run(&mut free, 30);
+
+        let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+        assert!(
+            (a.linear_velocity.x - b.linear_velocity.x).abs() <= 1e-3,
+            "braked {}, free {}",
+            a.linear_velocity.x,
+            b.linear_velocity.x
+        );
+    }
+
+    #[test]
+    fn turning_the_brake_off_mid_roll_stops_the_braking_at_once() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_spawn(capsule(), CAPSULE_RADIUS, 2.0));
+        run(&mut world, 30);
+        let braked_drop = DEFAULT_REST_SLOPE.tan() * world.gravity() * DT;
+        let mut previous = horizontal_speed(&read(&world, id));
+        world.set_rest_slope(0.0);
+
+        for tick in 1..=30 {
+            world.step(DT);
+            let speed = horizontal_speed(&read(&world, id));
+            assert!(
+                previous - speed < 0.5 * braked_drop,
+                "tick {tick}: speed fell from {previous} to {speed}"
+            );
+            previous = speed;
+        }
+    }
+
+    #[test]
+    fn the_brake_never_wakes_a_sleeping_capsule() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let sleeper = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+            rotation: lying(),
+            ..LooseSpawn::new(capsule(), 0.2)
+        });
+        run(&mut world, 120);
+        let before = read(&world, sleeper);
+        assert!(before.asleep, "the capsule is asleep before the other one");
+        let roller = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_RADIUS, 0.5),
+            ..rolling_spawn(capsule(), CAPSULE_RADIUS, 2.0)
+        });
+
+        run(&mut world, 60);
+
+        let after = read(&world, sleeper);
+        assert!(after.asleep, "the brake woke the sleeper, {after:?}");
+        assert_eq!(bits(&before), bits(&after), "the sleeper moved");
+        let rolled = read(&world, roller);
+        assert!(
+            horizontal_speed(&rolled) < 1.5,
+            "the other capsule was braked, {rolled:?}"
+        );
+    }
+
+    #[test]
+    fn raising_the_rest_slope_holds_a_capsule_on_a_steeper_slope() {
+        let outcome = |rest_degrees: f32| {
+            let mut world = slope_world(6.0);
+            world.set_rest_slope(rest_degrees.to_radians());
+            let start = lying_on_slope(capsule(), 6.0);
+            let id = world.spawn_loose(&start);
+            run(&mut world, 300);
+            let state = read(&world, id);
+            ((state.position - start.position).length(), state.asleep)
+        };
+
+        let (held_moved, held_asleep) = outcome(7.0);
+        let (rolled_moved, _) = outcome(5.0);
+
+        assert!(held_moved < 0.02, "at 7 degrees it moved {held_moved} m");
+        assert!(held_asleep, "at 7 degrees it sleeps");
+        assert!(rolled_moved > 1.0, "at 5 degrees it moved {rolled_moved} m");
+    }
+
     /// Twenty objects of all shapes dropped over a 1 m square, in a seeded random order of pose.
     fn pile_spawns(seed: u64) -> Vec<LooseSpawn> {
         let shapes = all_shapes();
