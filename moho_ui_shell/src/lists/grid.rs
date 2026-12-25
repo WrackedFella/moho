@@ -1,7 +1,20 @@
 //! The geometry of grid lists: pure functions over plain numbers, no egui. Sizes are in points
 //! unless a name says cells.
 
-use super::{GridCell, GridPos, LIST_GAP, LIST_WIDTH};
+use super::{BAND, GridCell, GridPos, LIST_GAP, LIST_WIDTH, Rect};
+
+/// Space between a framed screen's frame and the window's edge, in points.
+const WINDOW_MARGIN: f32 = 16.0;
+/// Space between a frame's edge and its wells, in points.
+const FRAME_PADDING: f32 = 24.0;
+/// Space between two wells, in points.
+const WELL_GAP: f32 = 24.0;
+/// Space between a well's edge and its list, in points.
+pub(crate) const WELL_PADDING: f32 = 18.0;
+/// The height of a well's title line, in points.
+pub(crate) const TITLE_LINE: f32 = 28.0;
+/// Space between a well's title line and its body, in points.
+pub(crate) const TITLE_SPACE: f32 = 8.0;
 
 /// The smallest cell size, in points; below it a screen runs off both sides.
 pub(crate) const MIN_PITCH: f32 = 36.0;
@@ -41,8 +54,56 @@ pub(crate) fn framed_pitch(
     grid_columns: u32,
     max_cell: u16,
 ) -> f32 {
-    let _ = (window_width, rows_lists, lists, grid_columns, max_cell);
-    todo!("framed_pitch")
+    let fixed = 2.0 * WINDOW_MARGIN
+        + 2.0 * FRAME_PADDING
+        + 2.0 * WELL_PADDING * lists as f32
+        + WELL_GAP * lists.saturating_sub(1) as f32
+        + LIST_WIDTH * rows_lists as f32;
+    let mut size = f32::from(max_cell).min(window_width).floor();
+    while size > MIN_PITCH && fixed + size * grid_columns as f32 > window_width {
+        size -= 1.0;
+    }
+    size.max(MIN_PITCH)
+}
+
+/// The frame of a screen on a window `window` points across, `height` points tall at most, and the
+/// well of each list whose body is `body_widths` wide, left to right. The frame is centred and
+/// kept clear of the bands above and below; the wells fill its inside.
+pub(crate) fn framed_rects(
+    window: [f32; 2],
+    height: u16,
+    body_widths: &[f32],
+) -> (Rect, Vec<Rect>) {
+    let wells_width: f32 = body_widths
+        .iter()
+        .map(|width| width + 2.0 * WELL_PADDING)
+        .sum();
+    let gaps = WELL_GAP * body_widths.len().saturating_sub(1) as f32;
+    let width = wells_width + gaps + 2.0 * FRAME_PADDING;
+    let height = f32::from(height).min((window[1] - 2.0 * BAND).max(0.0));
+    let left = (window[0] - width) / 2.0;
+    let top = (window[1] - height) / 2.0;
+    let middle = top + height / 2.0;
+    let inner_top = (top + FRAME_PADDING).min(middle);
+    let inner_bottom = (top + height - FRAME_PADDING).max(middle);
+    let mut well_left = left + FRAME_PADDING;
+    let wells = body_widths
+        .iter()
+        .map(|body| {
+            let well_width = body + 2.0 * WELL_PADDING;
+            let well = Rect {
+                min: [well_left, inner_top],
+                max: [well_left + well_width, inner_bottom],
+            };
+            well_left += well_width + WELL_GAP;
+            well
+        })
+        .collect();
+    let frame = Rect {
+        min: [left, top],
+        max: [left + width, top + height],
+    };
+    (frame, wells)
 }
 
 /// The left edge of each column of `widths` points, side by side with the list gap between them

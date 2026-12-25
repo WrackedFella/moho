@@ -85,6 +85,7 @@ impl<A> OpenLists<A> {
         self.settle_all(size);
         let beside = self.beside();
         let drawn = match beside {
+            Beside::Actions if self.data.frame.is_some() => self.action_paint(palette, size),
             Beside::Actions | Beside::Nothing => Vec::new(),
             Beside::Pin => self.pin_paint(palette, size, measure),
             Beside::Focused => self.focused_paint(palette, size, measure),
@@ -167,15 +168,23 @@ impl<A> OpenLists<A> {
         let columns = self.columns(size);
         let view = &self.views[index];
         let area = &columns.areas[index];
-        let (left, width) = (area.left(), area.width());
+        let (mut left, mut width) = (area.left(), area.width());
+        let framed = self.data.frame.is_some();
+        let mut own_box = |at: Rect| {
+            if framed {
+                (left, width) = (at.min[0], at.max[0] - at.min[0]);
+            }
+        };
         let centre = if list.layout.is_slots() {
             let place = self.focused_place(index)?;
             let at = self.cell_box(index, &place.cell, &columns);
+            own_box(at);
             crosses(at, self.slots_band(index, &columns))
                 .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
         } else if list.layout.is_grid() {
             row.cell.as_ref().and_then(|cell| {
                 let at = self.cell_box(index, cell, &columns);
+                own_box(at);
                 crosses(at, self.grid_band(index, &columns))
                     .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
             })

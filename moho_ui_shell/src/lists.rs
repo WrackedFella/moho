@@ -531,6 +531,8 @@ fn row_in_slot<A>(list: &ItemList<A>, id: SlotId) -> Option<usize> {
 struct Columns {
     pitch: f32,
     areas: Vec<Area>,
+    /// The frame and each list's well, in list order, when the screen is framed.
+    framed: Option<(Rect, Vec<Rect>)>,
 }
 
 /// Where one list sits: its title band and, below it, its body down to the bottom band. Both span

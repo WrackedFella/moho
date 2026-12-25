@@ -90,9 +90,9 @@ impl PaintRole {
             | Self::KeyBarPanel
             | Self::TooltipPanel
             | Self::PinnedPanel
-            | Self::Frame
-            | Self::Well
             | Self::ActionPanel => [16, 16, 24, 240],
+            Self::Frame => [34, 36, 46, 245],
+            Self::Well => [14, 14, 20, 255],
             Self::KeyBarEntryGreyed | Self::SlotEmptyText | Self::TooltipValueName => {
                 [150, 150, 150, 255]
             }

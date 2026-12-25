@@ -2,9 +2,13 @@ use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
 use super::{
-    ACTION_WIDTH, ActionTarget, BAND, Held, Hit, MenuEvent, OpenActions, OpenLists, Purpose,
-    ROW_HEIGHT, Rect, TOOLTIP_GAP, inside, list_by_id, wrap,
+    ACTION_WIDTH, ActionTarget, Anchor, BAND, Columns, Held, Hit, MenuEvent, OpenActions,
+    OpenLists, PaintRole, Palette, Purpose, ROW_HEIGHT, Rect, SETTING_SIZE, ScreenText,
+    TOOLTIP_GAP, TooltipPaint, inside, list_by_id, rect_of, wrap,
 };
+
+/// How far an action list's panel reaches past its actions, in points.
+const ACTION_PANEL_GROW: f32 = 8.0;
 
 impl<A> OpenLists<A> {
     /// Whether a row's action list is open.
@@ -21,6 +25,9 @@ impl<A> OpenLists<A> {
         let count = row.actions.len();
         let columns = self.columns(size);
         let area = &columns.areas[index];
+        if self.data.frame.is_some() {
+            return Some(self.framed_action_layout(index, open.row, size, &columns));
+        }
         let left = area.left();
         let x = if index == 0 {
             left - TOOLTIP_GAP - ACTION_WIDTH
@@ -43,6 +50,105 @@ impl<A> OpenLists<A> {
         let height = ROW_HEIGHT * count as f32;
         let bottom = size[1] - BAND;
         Some((x, top.min(bottom - height).max(BAND), count))
+    }
+
+    /// Where the open action list of row `row` of list `index` is in a frame: right of the item's
+    /// own box or, with no room, left of it, and kept inside the window.
+    fn framed_action_layout(
+        &self,
+        index: usize,
+        row: usize,
+        size: [f32; 2],
+        columns: &Columns,
+    ) -> (f32, f32, usize) {
+        let list = &self.data.lists[index];
+        let item = &list.rows[row];
+        let area = &columns.areas[index];
+        let line = |top: f32| {
+            rect_of(
+                [area.left(), top],
+                [area.left() + area.width(), top + ROW_HEIGHT],
+            )
+        };
+        let boxed = match &item.cell {
+            _ if list.layout.is_slots() => item
+                .slot
+                .and_then(|id| list.layout.slot_named(id))
+                .map_or_else(
+                    || line(area.top()),
+                    |(_, place)| self.cell_box(index, &place.cell, columns),
+                ),
+            Some(cell) if list.layout.is_grid() => self.cell_box(index, cell, columns),
+            _ => {
+                line(area.top() + ROW_HEIGHT * (row as f32 - self.views[index].scroll.get() as f32))
+            }
+        };
+        let count = item.actions.len();
+        let height = ROW_HEIGHT * count as f32;
+        let right = boxed.max[0] + TOOLTIP_GAP;
+        let x = if right + ACTION_WIDTH <= size[0] {
+            right
+        } else {
+            boxed.min[0] - TOOLTIP_GAP - ACTION_WIDTH
+        };
+        let x = x.min(size[0] - ACTION_WIDTH).max(0.0);
+        let top = boxed.min[1].min(size[1] - height).max(0.0);
+        (x, top, count)
+    }
+
+    /// The open action list as a popup over the cells, in a frame: its panel and the action
+    /// texts, laid out where `action_rects` puts the hit rectangles.
+    pub(super) fn action_paint(&self, palette: &Palette, size: [f32; 2]) -> Vec<TooltipPaint> {
+        let Some(open) = self.actions else {
+            return Vec::new();
+        };
+        let Some((_, list)) = list_by_id(&self.data.lists, open.list) else {
+            return Vec::new();
+        };
+        let Some(row) = list.rows.get(open.row) else {
+            return Vec::new();
+        };
+        let rects = self.action_rects(size);
+        let (Some(first), Some(last)) = (rects.first(), rects.last()) else {
+            return Vec::new();
+        };
+        let panel = rect_of(
+            [
+                (first.min[0] - ACTION_PANEL_GROW).max(0.0),
+                (first.min[1] - ACTION_PANEL_GROW).max(0.0),
+            ],
+            [
+                (last.max[0] + ACTION_PANEL_GROW).min(size[0]),
+                (last.max[1] + ACTION_PANEL_GROW).min(size[1]),
+            ],
+        );
+        let texts = row
+            .actions
+            .iter()
+            .zip(&rects)
+            .enumerate()
+            .map(|(at, (action, rect))| ScreenText {
+                text: action.label.clone(),
+                anchor: Anchor::Left,
+                offset: [
+                    rect.min[0] + ACTION_PANEL_GROW,
+                    (rect.min[1] + rect.max[1]) / 2.0 - size[1] / 2.0,
+                ],
+                size: SETTING_SIZE,
+                color: palette.color(if at == open.focus {
+                    PaintRole::TextFocused
+                } else {
+                    PaintRole::Text
+                }),
+                clip: None,
+            })
+            .collect();
+        vec![TooltipPaint {
+            role: PaintRole::ActionPanel,
+            panel,
+            texts,
+            bars: Vec::new(),
+        }]
     }
 
     /// The rectangles of the open action list's actions, if one is open.

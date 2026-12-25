@@ -81,7 +81,7 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
         texts,
         rows,
         selection,
-        backing: _,
+        backing,
         cells,
         tooltips,
         bar,
@@ -95,17 +95,30 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     let slot = painter.add(egui::Shape::Noop);
     let selection_slot = painter.add(egui::Shape::Noop);
     let painted = crate::text::paint(ctx, texts);
-    let bounds = rows
-        .iter()
-        .map(|r| egui::Rect::from_min_max(r.min.into(), r.max.into()))
-        .chain(painted)
-        .reduce(egui::Rect::union);
-    // Clamping to the window leaves nothing to draw when everything lies off screen or the window
-    // has no area.
-    let panel = bounds.map(|b| b.expand(PANEL_MARGIN).intersect(window));
-    if let Some(panel) = panel.filter(egui::Rect::is_positive) {
-        let fill = color_of(palette, PaintRole::Panel);
-        painter.set(slot, egui::Shape::rect_filled(panel, PANEL_ROUNDING, fill));
+    if let Some(backing) = backing {
+        let fills = backing
+            .iter()
+            .map(|fill| {
+                let rect = egui::Rect::from_min_max(fill.rect.min.into(), fill.rect.max.into());
+                let [r, g, b, a] = fill.color;
+                let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+                egui::Shape::rect_filled(rect, 0.0, color)
+            })
+            .collect();
+        painter.set(slot, egui::Shape::Vec(fills));
+    } else {
+        let bounds = rows
+            .iter()
+            .map(|r| egui::Rect::from_min_max(r.min.into(), r.max.into()))
+            .chain(painted)
+            .reduce(egui::Rect::union);
+        // Clamping to the window leaves nothing to draw when everything lies off screen or the
+        // window has no area.
+        let panel = bounds.map(|b| b.expand(PANEL_MARGIN).intersect(window));
+        if let Some(panel) = panel.filter(egui::Rect::is_positive) {
+            let fill = color_of(palette, PaintRole::Panel);
+            painter.set(slot, egui::Shape::rect_filled(panel, PANEL_ROUNDING, fill));
+        }
     }
     if let Some(selection) = selection {
         let clip = egui::Rect::from_min_max(selection.clip.min.into(), selection.clip.max.into());
