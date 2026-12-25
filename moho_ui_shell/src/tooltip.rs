@@ -141,6 +141,8 @@ pub(crate) enum Side {
 /// One tooltip's backing panel and the texts drawn on it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TooltipPaint {
+    /// The role the panel fills with.
+    pub role: PaintRole,
     pub panel: Rect,
     pub texts: Vec<ScreenText>,
     pub bars: Vec<BarPaint>,
@@ -469,6 +471,7 @@ impl Block {
             }
         }
         TooltipPaint {
+            role: PaintRole::TooltipPanel,
             panel: Rect {
                 min: [span.0, top],
                 max: [span.1, top + height],

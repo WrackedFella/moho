@@ -22,6 +22,8 @@ mod hold;
 pub(crate) use hold::moved_far;
 mod layout;
 mod paint;
+#[cfg(test)]
+mod pin_tests;
 mod replace;
 mod slots;
 mod tooltips;
@@ -270,6 +272,26 @@ pub enum ActionTarget {
 pub struct RowRef<A> {
     pub item: A,
     pub list: ListId,
+}
+
+/// A tooltip the game keeps beside one row of a lists screen until it unpins it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin<A> {
+    /// The row, by item and list; the pin follows the item within that list.
+    pub at: RowRef<A>,
+    /// The pin's first line, in `TooltipCaption`, when `Some`.
+    pub caption: Option<String>,
+    pub tooltip: Tooltip,
+}
+
+/// A popup of the game's that the top lists screen draws now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Popup {
+    /// The game's pinned tooltip.
+    Pinned,
+    /// The focused row's compared tooltip.
+    Compared,
 }
 
 const LIST_WIDTH: f32 = 320.0;

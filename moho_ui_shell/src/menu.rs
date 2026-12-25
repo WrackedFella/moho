@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 
 use crate::key_bar::KeyBarEntry;
-use crate::lists::{ItemLists, ListId, OpenLists, Place, RowRef};
+use crate::lists::{ItemLists, ListId, OpenLists, Pin, Place, Popup, RowRef};
 use crate::paint_role::Palette;
 use crate::settings::{EngineSetting, EngineSettings, GameChoice, GameSlider};
 
@@ -458,6 +458,27 @@ impl<A> MenuStack<A> {
     /// The events since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<MenuEvent<A>> {
         std::mem::take(&mut self.events)
+    }
+}
+
+impl<A> MenuStack<A> {
+    /// Pins `pin` on the top lists screen, replacing any pin there. Does nothing when the top
+    /// screen is not a lists screen or its list holds no row with its item.
+    pub fn pin_tooltip(&mut self, _pin: Pin<A>)
+    where
+        A: PartialEq,
+    {
+    }
+
+    /// Removes the top lists screen's pin, if any.
+    pub fn unpin_tooltip(&mut self) {}
+
+    /// Hides the focused row's tooltip and compared tooltip until the focus moves to another row.
+    pub fn hide_focused_tooltips(&mut self) {}
+
+    /// Which of the game's popups the top lists screen draws now; `None` on a menu screen.
+    pub fn popup(&self) -> Option<Popup> {
+        None
     }
 }
 
