@@ -36,11 +36,9 @@ impl<A> OpenLists<A> {
         self.settle_all(size);
         if self.actions.is_some() {
             Beside::Actions
-        } else if self
-            .pinned
-            .as_ref()
-            .is_some_and(|pinned| self.pinned_item(pinned, size).is_some())
-        {
+        } else if self.pinned.as_ref().is_some_and(|pinned| {
+            self.pinned_item(pinned, size).is_some() && tooltip::draws(&pinned.shown())
+        }) {
             Beside::Pin
         } else if self.tips_hidden.is_some() && self.tips_hidden == self.focus_key() {
             Beside::Nothing
@@ -58,10 +56,8 @@ impl<A> OpenLists<A> {
                 let size = self.size.get();
                 self.settle_all(size);
                 let (_, row) = self.focused_item(size)?;
-                row.compared
-                    .as_ref()
-                    .filter(|compared| draws(compared))
-                    .map(|_| Popup::Compared)
+                let compared = row.compared.as_ref()?;
+                tooltip::draws(&compared_shown(compared)).then_some(Popup::Compared)
             }
         }
     }
@@ -113,12 +109,14 @@ impl<A> OpenLists<A> {
         let Some((index, item)) = self.pinned_item(pinned, size) else {
             return Vec::new();
         };
-        let tip = Shown {
-            role: Role::Inner,
-            caption: pinned.caption.as_deref(),
-            tooltip: &pinned.tooltip,
-        };
-        let mut paints = tooltip::place(item, side_of(index), &[tip], size, measure, palette);
+        let mut paints = tooltip::place(
+            item,
+            side_of(index),
+            &[pinned.shown()],
+            size,
+            measure,
+            palette,
+        );
         for paint in &mut paints {
             paint.role = PaintRole::PinnedPanel;
         }
@@ -209,11 +207,7 @@ impl<A> OpenLists<A> {
             caption: None,
             tooltip,
         });
-        let compared = row.compared.as_ref().map(|compared| Shown {
-            role: Role::Compared,
-            caption: Some(&compared.caption),
-            tooltip: &compared.tooltip,
-        });
+        let compared = row.compared.as_ref().map(compared_shown);
         let tips: Vec<Shown<'_>> = own.into_iter().chain(compared).collect();
         tooltip::place(item, side_of(index), &tips, size, measure, palette)
     }
@@ -224,9 +218,24 @@ fn side_of(index: usize) -> Side {
     if index == 0 { Side::Left } else { Side::Right }
 }
 
-/// Whether a compared tooltip has anything to draw: a caption or a part.
-fn draws(compared: &Compared) -> bool {
-    !compared.caption.is_empty() || !compared.tooltip.parts.is_empty()
+/// A compared tooltip as laid out beyond the row's own.
+fn compared_shown(compared: &Compared) -> Shown<'_> {
+    Shown {
+        role: Role::Compared,
+        caption: Some(&compared.caption),
+        tooltip: &compared.tooltip,
+    }
+}
+
+impl Pinned {
+    /// The pin's tooltip as laid out beside its row.
+    fn shown(&self) -> Shown<'_> {
+        Shown {
+            role: Role::Inner,
+            caption: self.caption.as_deref(),
+            tooltip: &self.tooltip,
+        }
+    }
 }
 
 impl<A: PartialEq> OpenLists<A> {

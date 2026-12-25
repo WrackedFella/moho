@@ -219,6 +219,12 @@ pub(crate) fn place(
         .collect()
 }
 
+/// Whether `tip` paints a panel: it has at least one line. Lines do not depend on the measure or
+/// the palette, so this holds for any of them.
+pub(crate) fn draws(tip: &Shown<'_>) -> bool {
+    Block::new(tip, &|_, _| 0.0, &Palette::default()).is_some()
+}
+
 impl Side {
     fn opposite(self) -> Self {
         match self {
