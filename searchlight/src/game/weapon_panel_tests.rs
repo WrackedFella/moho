@@ -175,6 +175,8 @@ fn knowing_the_pistol(mut config: SimConfig) -> SimConfig {
         remove_ticks: 3,
         seat_ticks: 5,
         charge_ticks: 0,
+        check_ticks: crate::test_support::TEST_CHECK_TICKS,
+        check_look_at: crate::test_support::test_look_at(),
         muzzle_velocity_factor: VelocityFactor::default(),
         muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),
     };

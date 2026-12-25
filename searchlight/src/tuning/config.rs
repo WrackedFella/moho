@@ -73,6 +73,8 @@ fn build(kit: Kit, carry: CarryConfig, rifle_carry: CarryTuning) -> SimConfig {
         remove_ticks: weapon.remove_ticks,
         seat_ticks: weapon.seat_ticks,
         charge_ticks: weapon.charge_ticks,
+        check_ticks: weapon.check_ticks,
+        check_look_at: weapon.check_look_at,
         muzzle_velocity_factor: weapon.muzzle_velocity_factor,
         muzzle: weapon.muzzle,
         convergence: SHIPPED_CONVERGENCE,
@@ -338,6 +340,8 @@ pub(super) mod tests {
             remove_ticks: 30,
             seat_ticks: 47,
             charge_ticks: 13,
+            check_ticks: 17,
+            check_look_at: searchlight_rules::CheckLookAt::try_from(0.25).unwrap(),
             muzzle_velocity_factor: VelocityFactor::default(),
             muzzle,
         };
@@ -442,6 +446,8 @@ pub(super) mod tests {
                 remove_ticks: 45,
                 seat_ticks: 75,
                 charge_ticks: 30,
+                check_ticks: 54,
+                check_look_at: searchlight_rules::CheckLookAt::try_from(0.6).unwrap(),
                 muzzle_velocity_factor: VelocityFactor::try_from(factor).unwrap(),
                 muzzle: test_muzzle(),
             },
@@ -473,6 +479,8 @@ pub(super) mod tests {
                 remove_ticks: 45,
                 seat_ticks: 75,
                 charge_ticks: 30,
+                check_ticks: 54,
+                check_look_at: searchlight_rules::CheckLookAt::try_from(0.6).unwrap(),
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: test_muzzle(),
             },
@@ -648,6 +656,8 @@ cooldown_ticks = 6
 remove_ticks = 45
 seat_ticks = 75
 charge_ticks = 30
+check_ticks = 54
+check_look_at = 0.6
 draw_ticks = 40
 muzzle_velocity_factor = 0.1
 muzzle = { side = 0.04, down = 0.10, forward = 0.657 }
@@ -740,6 +750,8 @@ cooldown_ticks = 6
 remove_ticks = 45
 seat_ticks = 75
 charge_ticks = 20
+check_ticks = 54
+check_look_at = 0.6
 draw_ticks = 28
 muzzle = { side = 0.10, down = 0.25, forward = 0.60 }
 "#;

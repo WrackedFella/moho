@@ -1,6 +1,6 @@
 //! staging
 
-use crate::fp_body::{Fist, drawn_nodes_with, frame_pose_with, posed_nodes};
+use crate::fp_body::{Fist, check_magazine_place, drawn_nodes_with, frame_pose_with, posed_nodes};
 
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
@@ -295,7 +295,7 @@ impl HeldStage {
     /// in the off hand or nowhere.
     fn place_player_rifle(&self, frame: &FramePose, world: &mut WorldMeshes, sim: &SearchlightSim) {
         self.place_reload_rifle(
-            (&self.body.model, &self.models, &self.grab),
+            (&self.body.model, &self.models, &self.grab, &self.check_grab),
             frame,
             world,
             sim,
@@ -315,6 +315,7 @@ impl HeldStage {
                 &self.enemy_body.model,
                 &self.observer_models,
                 &self.observer_grab,
+                &self.observer_check_grab,
             ),
             frame,
             world,
@@ -326,20 +327,36 @@ impl HeldStage {
     /// worked out from `models` and `grab` for that body.
     fn place_reload_rifle(
         &self,
-        (body, models, grab): (&moho_level::Model, &HeldModels, &GrabOffset),
+        (body, models, grab, check_grab): (
+            &moho_level::Model,
+            &HeldModels,
+            &GrabOffset,
+            &GrabOffset,
+        ),
         frame: &FramePose,
         world: &mut WorldMeshes,
         sim: &SearchlightSim,
     ) {
         let rifle_root = self.place_rifle(body, frame, world, None);
-        let place = magazine_place(
-            models,
-            grab,
-            frame,
-            sim.reload_view(),
-            sim.rifle().magazine().is_some(),
-            rifle_root,
-        )
+        let holds_magazine = sim.rifle().magazine().is_some();
+        let place = match sim.check_view() {
+            Some(check) => check_magazine_place(
+                models,
+                check_grab,
+                frame,
+                Some(check),
+                holds_magazine,
+                rifle_root,
+            ),
+            None => magazine_place(
+                models,
+                grab,
+                frame,
+                sim.reload_view(),
+                holds_magazine,
+                rifle_root,
+            ),
+        }
         .expect("with_held_body checked the points the magazine is placed by");
         if let Some(root) = place {
             self.magazine.place_in(world, root, None);
@@ -392,6 +409,10 @@ pub(super) struct HeldStage {
     observer_models: HeldModels,
     /// [`Self::grab`] worked out from the full body.
     observer_grab: GrabOffset,
+    /// Where the off hand holds the magazine it draws in a check.
+    check_grab: GrabOffset,
+    /// [`Self::check_grab`] worked out from the full body.
+    observer_check_grab: GrabOffset,
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
     /// The fist laid over the hands of every body drawn.
@@ -450,6 +471,10 @@ impl Stage {
             body: Arc::clone(&held.full_body),
             ..held.clone()
         };
+        let check_grab = GrabOffset::load_check(&models)
+            .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
+        let observer_check_grab = GrabOffset::load_check(&observer_models)
+            .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
         let mut next = StagedIds {
             mesh: HELD_MESH_BASE,
             texture: 0,
@@ -467,6 +492,8 @@ impl Stage {
             grab,
             observer_models,
             observer_grab,
+            check_grab,
+            observer_check_grab,
             palette: Vec::new(),
             fist: None,
         });

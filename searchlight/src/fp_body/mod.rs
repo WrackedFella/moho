@@ -21,6 +21,7 @@ mod fist_tests;
 mod gait_tests;
 #[cfg(test)]
 mod grip_tests;
+mod magazine_check;
 #[cfg(test)]
 mod reload_view_tests;
 #[cfg(test)]
@@ -40,6 +41,8 @@ pub use checks::{
     BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY, bob_check,
     bore_check,
 };
+
+pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
 
 #[cfg(test)]
 pub(crate) use fist::lay_fists;
@@ -452,12 +455,16 @@ impl GrabOffset {
     /// # Panics
     /// When the body lacks `rifle_mag_out`; [`crate::body::check`] refuses such a body.
     pub fn load(held: &HeldModels) -> Result<Self, MissingPoint> {
-        let clip = reload_clip(Stage::Remove);
+        Self::at_mark(held, reload_clip(Stage::Remove), REMOVE_GRAB)
+    }
+
+    /// The off hand's inverse times the magazine's place in the well, in `clip` at `fraction`.
+    fn at_mark(held: &HeldModels, clip: &str, fraction: f32) -> Result<Self, MissingPoint> {
         let index = held
             .body
             .clip(clip)
             .unwrap_or_else(|| panic!("the body was checked for {clip}"));
-        let time = held.body.clips()[index].duration() * REMOVE_GRAB;
+        let time = held.body.clips()[index].duration() * fraction;
         let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, time));
         let hand = off_hand(&held.body, &pose);
         let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)?;
@@ -506,6 +513,24 @@ pub fn magazine_place(
         }) => true,
         _ => false,
     };
+    place_magazine(
+        held,
+        grab,
+        pose,
+        hand_has_it,
+        (rifle_holds_magazine, rifle_root),
+    )
+}
+
+/// Where the magazine is drawn: in the off hand at `grab` from the hand when `hand_has_it`, else
+/// in the well when the rifle holds one, else nowhere.
+fn place_magazine(
+    held: &HeldModels,
+    grab: &GrabOffset,
+    pose: &FramePose,
+    hand_has_it: bool,
+    (rifle_holds_magazine, rifle_root): (bool, Affine3A),
+) -> Result<Option<Affine3A>, MissingPoint> {
     if hand_has_it {
         return Ok(Some(off_hand(&held.body, pose) * grab.0));
     }

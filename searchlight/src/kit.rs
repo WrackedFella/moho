@@ -418,6 +418,8 @@ remove_ticks = 45
 seat_ticks = 75
 muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 charge_ticks = 30
+check_ticks = 54
+check_look_at = 0.6
 "#;
 
     const OTHER_ITEMS: &str = r#"
@@ -1091,6 +1093,8 @@ remove_ticks = 45
 seat_ticks = 75
 muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 charge_ticks = 30
+check_ticks = 54
+check_look_at = 0.6
 
 [round_slow]
 class = "consumable"
@@ -1243,6 +1247,8 @@ remove_ticks = 24
 seat_ticks = 36
 muzzle = {{ side = 0.0, down = 0.1, forward = 0.4 }}
 charge_ticks = 10
+check_ticks = 54
+check_look_at = 0.6
 muzzle_velocity_factor = {factor}
 "#
         )
@@ -1732,7 +1738,7 @@ muzzle_velocity_factor = {factor}
 
         let mod_items = "[rifle_b]\nclass = \"weapon\"\nsize = [2, 5]\ncondition = 100\nweight = 3.2\nname = \"Rifle B\"\n\
             [rifle_b.weapon]\nslot = \"long_gun\"\nwell = \"rifle_b\"\nfire = \"semi_auto\"\ncooldown_ticks = 4\nremove_ticks = 12\nseat_ticks = 18\n\
-            charge_ticks = 5\nmuzzle = { side = 0.10, down = 0.29, forward = 0.87 }\n\
+            charge_ticks = 5\ncheck_ticks = 54\ncheck_look_at = 0.6\nmuzzle = { side = 0.10, down = 0.29, forward = 0.87 }\n\
             draw_ticks = 7\n\
             [mag_rifle_b]\nclass = \"gear\"\nsize = [1, 2]\nweight = 0.3\nname = \"Rifle B magazine\"\n\
             magazine = { well = \"rifle_b\", caliber = \"5.56x45\", capacity = 10, slot = \"rifle\" }\n";
@@ -1883,6 +1889,8 @@ cooldown_ticks = 6
 remove_ticks = 38
 seat_ticks = 62
 charge_ticks = 25
+check_ticks = 54
+check_look_at = 0.6
 draw_ticks = 28
 muzzle_velocity_factor = 0.1
 muzzle = { side = 0.10, down = 0.25, forward = 0.60 }

@@ -23,6 +23,7 @@ use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 
 mod body;
+mod check;
 mod enemies;
 mod enemy_bodies;
 mod hit_volumes;
@@ -116,6 +117,10 @@ pub struct SimConfig {
     pub seat_ticks: u32,
     /// Ticks charging takes, added after the seat when the chamber is empty.
     pub charge_ticks: u32,
+    /// Ticks a magazine check takes, for a weapon the config does not define.
+    pub check_ticks: u32,
+    /// The fraction of a check at which the player looks, for a weapon the config does not define.
+    pub check_look_at: CheckLookAt,
     /// How much the player's barrel scales the speed rounds leave at.
     pub muzzle_velocity_factor: VelocityFactor,
     /// Where the player's rounds leave the rifle, from the eye in the view frame.
@@ -536,6 +541,11 @@ impl SearchlightSim {
             &self.carry_tuning,
         );
         self.advance_weapon();
+        // After the step, so a sprint that starts on the look tick keeps the reading that step
+        // made. A sprint before the look cuts the check with no reading.
+        if sprinting {
+            self.cancel_check();
+        }
         if let Some(slot) = command.switch {
             self.switch_weapon(slot);
         }
@@ -544,7 +554,10 @@ impl SearchlightSim {
             self.dry_clicked = false;
         }
         let automatic_repeat = command.fire_held
-            && matches!(self.weapon, Weapon::Ready | Weapon::Reloading { .. })
+            && matches!(
+                self.weapon,
+                Weapon::Ready | Weapon::Reloading { .. } | Weapon::Checking(_)
+            )
             && self.handling().fire == FireBehaviour::FullAuto;
         if carried.may_fire && (command.fire || carried.release_pull || automatic_repeat) {
             self.pull_trigger(command.simple);
@@ -555,8 +568,7 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            self.outbox
-                .push(Feedback::MagazineCheck(self.magazine_reading()));
+            self.begin_check();
         }
 
         self.fire_enemies(&firing, command.god_mode);

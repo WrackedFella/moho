@@ -186,30 +186,7 @@ fn a_reload_begun_in_a_cooldown_blocks_pulls_until_it_ends_and_leaves_no_cooldow
 }
 
 #[test]
-fn pull_reload_and_check_in_one_tick_report_in_order_and_start_the_reload() {
-    let mut reference = SearchlightSim::new(
-        flat_floor(),
-        Vec3::ZERO,
-        &[],
-        test_config(rifle_with(10), vec![mag(30, 30)]),
-    );
-    reference.tick(&pull(), DT);
-    reference.drain_feedback();
-    reference.tick(
-        &SearchlightCommand {
-            check: true,
-            ..idle()
-        },
-        DT,
-    );
-    let Some(Feedback::MagazineCheck(before)) = reference.drain_feedback().pop() else {
-        panic!("the reference check reported no level");
-    };
-    assert_ne!(
-        before.band(),
-        Some(MagazineLevel::Full),
-        "the test needs a non-full pre-reload magazine"
-    );
+fn a_check_pressed_with_a_pull_and_a_reload_starts_nothing_because_of_the_shot_cooldown() {
     let mut sim = SearchlightSim::new(
         flat_floor(),
         Vec3::ZERO,
@@ -240,14 +217,18 @@ fn pull_reload_and_check_in_one_tick_report_in_order_and_start_the_reload() {
         ],
     );
 
-    assert_eq!(ticks[0], [Feedback::Fired, Feedback::MagazineCheck(before)]);
+    assert_eq!(
+        ticks[0],
+        [Feedback::Fired],
+        "the shot's cooldown and the reload it starts keep the check from starting"
+    );
     assert!(ticks[1..10].iter().all(Vec::is_empty), "{ticks:?}");
     assert_eq!(ticks[10], [Feedback::ReloadDone]);
     assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
 }
 
 #[test]
-fn an_instant_reload_completes_before_the_check_reads_the_level() {
+fn a_check_pressed_with_a_pull_starts_nothing_even_when_the_reload_is_instant() {
     let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
     config.remove_ticks = 0;
     config.seat_ticks = 0;
@@ -259,15 +240,15 @@ fn an_instant_reload_completes_before_the_check_reads_the_level() {
         ..idle()
     };
 
-    let ticks = run(&mut sim, &[all]);
+    let mut script = vec![all];
+    script.extend([idle(); 8]);
 
-    assert_eq!(
-        ticks[0],
-        vec![
-            Feedback::Fired,
-            Feedback::ReloadDone,
-            Feedback::MagazineCheck(MagazineReading::of(Some(&mag(30, 30)), true)),
-        ]
+    let ticks = run(&mut sim, &script);
+
+    assert_eq!(ticks[0], vec![Feedback::Fired, Feedback::ReloadDone]);
+    assert!(
+        ticks[1..].iter().all(Vec::is_empty),
+        "the shot's cooldown kept the check from starting: {ticks:?}"
     );
 }
 

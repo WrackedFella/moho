@@ -43,6 +43,9 @@ pub const fn reload_clip(stage: Stage) -> &'static str {
     }
 }
 
+/// The clip played over the upper body while the player checks the magazine.
+pub const CHECK_CLIP: &str = "rifle_check";
+
 /// The clips every body carries.
 pub const CLIPS: [&str; 14] = [
     "idle",
@@ -57,7 +60,7 @@ pub const CLIPS: [&str; 14] = [
     reload_clip(Stage::Remove),
     reload_clip(Stage::Seat),
     reload_clip(Stage::Charge),
-    "rifle_check",
+    CHECK_CLIP,
     "death",
 ];
 
