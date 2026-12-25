@@ -295,6 +295,79 @@ fn a_frame_with_nothing_queued_keeps_the_measured_atlas_for_the_next_frame() {
 }
 
 #[test]
+fn a_painted_pin_holds_its_text_and_blocks_a_press_on_the_row_beneath() {
+    use crate::lists::{Pin, Popup, RowRef};
+    use crate::menu::SETTING_SIZE;
+
+    const NOTE: &str = "A long note on the medkit that the pin must hold whole";
+    const STONE: [f64; 2] = [832.0, 72.0];
+    let size = [1280.0, 720.0];
+    let list = |id, rows| ItemList {
+        id: ListId(id),
+        title: String::new(),
+        layout: ListLayout::Rows,
+        rows,
+    };
+    let pinned_shell = || {
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(1, vec![item("Medkit", Choice::Play, vec![])]),
+                list(2, vec![item("Stone", Choice::Quit, vec![])]),
+            ],
+            back: None,
+            bar: Vec::new(),
+            input: crate::lists::InputPassing::TakeAll,
+        });
+        shell
+    };
+    let mut control = pinned_shell();
+    let mut shell = pinned_shell();
+    shell.menu_mut().pin_tooltip(Pin {
+        at: RowRef {
+            item: Choice::Play,
+            list: ListId(1),
+        },
+        caption: None,
+        tooltip: NOTE.into(),
+    });
+    let note_width = shell.text_width(NOTE, SETTING_SIZE).expect("a valid size");
+
+    shell.ui_frame([1280, 720]).expect("an open menu draws");
+    let painted = shell.menu_mut().tooltips(size, &|_, _| note_width);
+    cursor_at(&mut shell, STONE);
+    shell.route(Input::Mouse(MouseButton::Left), true, false);
+    let blocked = shell.menu_mut().take_events();
+    cursor_at(&mut control, STONE);
+    control.route(Input::Mouse(MouseButton::Left), true, false);
+    let unblocked = control.menu_mut().take_events();
+
+    assert_eq!(painted.len(), 1, "{painted:?}");
+    let panel = painted[0].panel;
+    assert!(
+        panel.max[0] - panel.min[0] >= note_width,
+        "the panel holds the whole line: {panel:?} for {note_width}"
+    );
+    assert!(panel.min[0] >= 0.0 && panel.max[0] <= size[0]);
+    assert!(
+        panel.min[0] < STONE[0] as f32 && (STONE[0] as f32) < panel.max[0],
+        "a note this long goes right of the first list, over Stone: {panel:?}"
+    );
+    assert_eq!(shell.menu_mut().popup(), Some(Popup::Pinned));
+    assert_eq!(blocked, [], "the press on the pin reaches nothing beneath");
+    assert_eq!(
+        unblocked,
+        [MenuEvent::SelectionChanged {
+            selected: Some(RowRef {
+                item: Choice::Quit,
+                list: ListId(2)
+            })
+        }],
+        "without the pin the press selects Stone"
+    );
+}
+
+#[test]
 fn text_width_of_an_empty_line_is_zero_and_bad_sizes_are_refused_before_and_after_measuring() {
     let bad_sizes = [f32::NAN, 0.0, -1.0, f32::INFINITY, f32::NEG_INFINITY];
     for measured_first in [false, true] {

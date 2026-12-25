@@ -437,13 +437,15 @@ pub(super) fn game_reading_with(
     game
 }
 
-/// Ticks `game` through one magazine check and draws the frame that sees it.
+/// Ticks `game` through one whole magazine check, so the next can start, and draws the frame
+/// that sees it.
 pub(super) fn check_the_magazine(game: &mut SearchlightGame, clock: &mut GameClock) {
     let check = SearchlightCommand {
         check: true,
         ..SearchlightCommand::default()
     };
     tick_with(game, clock, &check);
+    idle_ticks(game, clock, crate::test_support::TEST_CHECK_TICKS);
     draw_frame(game, &mut SettingsRenderer::default());
 }
 
@@ -1058,6 +1060,8 @@ pub(super) fn knowing_the_submachine_gun(
         remove_ticks: 3,
         seat_ticks: 5,
         charge_ticks: 0,
+        check_ticks: crate::test_support::TEST_CHECK_TICKS,
+        check_look_at: crate::test_support::test_look_at(),
         muzzle_velocity_factor: VelocityFactor::default(),
         muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),
     };

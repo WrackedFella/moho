@@ -9,7 +9,7 @@
 # `automation` lists live pr-review, conflicts and ci-fix runs (they need no person); a PR
 # they work on carries their names in `automation`. A PR that needs a person stays needs_human.
 # Schema 1 is the product; the page is a view of it. Item `state`, in precedence order:
-#   needs_human  `needs-human` on the issue or its PR
+#   needs_human  `needs-human` on the issue or its PR, or `awaiting-sign-off` on its PR
 #   paused       `agent-paused` on the issue
 #   running      a `Claude #<n>` run is queued or in progress
 #   in_review    an open PR closes the issue
@@ -72,7 +72,7 @@ build() {
              | ($x.reviews | map(select(.commit_id == $p.sha)) | sort_by(.submitted_at) | last) as $rv
              | {number: $p.number, title: $p.title, url: $p.html_url, draft: $p.draft, closes: closes($p.body),
                 automation: [($f.automation // [])[] | select(.pr == $p.number) | .workflow],
-                needs_human: ($p.labels | index("needs-human") != null), ci: ci($x.checks),
+                needs_human: ($p.labels | any(. == "needs-human" or . == "awaiting-sign-off")), ci: ci($x.checks),
                 review: (if $rv then {verdict: field($rv.body; "Verdict"), route: field($rv.body; "Route"), signoff: field($rv.body; "Sign-off")} else null end),
                 updated_at: $p.updated_at} ]) as $open_prs
         | ([ $f.prs[] | select(.merged_at != null) | {number, title, url: .html_url, merged_at, closes: closes(.body)} ]) as $merged

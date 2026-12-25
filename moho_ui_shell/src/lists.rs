@@ -22,6 +22,8 @@ mod hold;
 pub(crate) use hold::moved_far;
 mod layout;
 mod paint;
+#[cfg(test)]
+mod pin_tests;
 mod replace;
 mod slots;
 mod tooltips;
@@ -272,6 +274,26 @@ pub struct RowRef<A> {
     pub list: ListId,
 }
 
+/// A tooltip the game keeps beside one row of a lists screen until it unpins it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin<A> {
+    /// The row, by item and list; the pin follows the item within that list.
+    pub at: RowRef<A>,
+    /// The pin's first line, in `TooltipCaption`, when `Some`.
+    pub caption: Option<String>,
+    pub tooltip: Tooltip,
+}
+
+/// A popup of the game's that the top lists screen draws now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Popup {
+    /// The game's pinned tooltip.
+    Pinned,
+    /// The focused row's compared tooltip.
+    Compared,
+}
+
 const LIST_WIDTH: f32 = 320.0;
 const LIST_GAP: f32 = 64.0;
 /// Space between a list and the tooltip beside it.
@@ -358,8 +380,36 @@ pub(crate) struct OpenLists<A> {
     /// held to move.
     marker: GridPos,
     actions: Option<OpenActions>,
+    /// The tooltip the game pinned, if any.
+    pinned: Option<Pinned>,
+    /// The focused (list, row) when the game hid its tooltips; cleared when the focus moves off it.
+    tips_hidden: Option<(ListId, usize)>,
     /// The window size of the last layout, for the wheel, which knows none.
     size: Cell<[f32; 2]>,
+}
+
+/// The game's pinned tooltip: its row by list and index there, and what it shows.
+#[derive(Debug)]
+struct Pinned {
+    list: ListId,
+    row: usize,
+    caption: Option<String>,
+    tooltip: Tooltip,
+    /// The pin's panel as last painted; `None` until painted and while not drawn.
+    rect: Cell<Option<Rect>>,
+}
+
+/// What is drawn beside the lists: the one popup the screen shows at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    /// Nothing: the game hid the focused row's tooltips.
+    Nothing,
+    /// An action list is open and takes the place of every tooltip.
+    Actions,
+    /// The game's pin.
+    Pin,
+    /// The focused row's own tooltips.
+    Focused,
 }
 
 /// How many whole rows of `step` points fit in a window `size` points tall; at least one.
@@ -532,6 +582,8 @@ impl<A> OpenLists<A> {
             selected: None,
             marker: GridPos { column: 0, row: 0 },
             actions: None,
+            pinned: None,
+            tips_hidden: None,
             size: Cell::new(DEFAULT_SIZE),
         };
         open.skip_hidden_rows();

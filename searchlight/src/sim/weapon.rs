@@ -25,6 +25,8 @@ pub(super) enum Weapon {
     /// The weapon just taken in hand is being drawn; ready when the count of ticks left runs
     /// out. Nothing fires or reloads meanwhile.
     Drawing(u32),
+    /// The player is looking the magazine over; the look reports its level once.
+    Checking(Check),
 }
 
 /// The numbers of the weapon in hand.
@@ -36,6 +38,8 @@ pub(super) struct Handling {
     pub(super) muzzle: MuzzleOffset,
     pub(super) draw: u32,
     pub(super) fire: FireBehaviour,
+    pub(super) check_ticks: u32,
+    pub(super) check_look_at: CheckLookAt,
 }
 
 /// Which reload is running.
@@ -142,6 +146,10 @@ impl SearchlightSim {
                 self.weapon = Weapon::Ready;
                 self.outbox.push(Feedback::Drawn);
             }
+            Weapon::Checking(check) => {
+                let step = check.step();
+                self.after_check_step(step);
+            }
         }
     }
 
@@ -152,6 +160,9 @@ impl SearchlightSim {
         }
         match self.weapon {
             Weapon::Ready => {}
+            // A pull that would neither fire nor click leaves the check running.
+            Weapon::Checking(_)
+                if self.loadout.held_weapon().is_chambered() || !self.dry_clicked => {}
             Weapon::Reloading { .. } if self.loadout.held_weapon().is_chambered() => {}
             _ => return,
         }
@@ -166,7 +177,7 @@ impl SearchlightSim {
         if hands_busy(from, to, fraction >= 1.0) || between_legs {
             return;
         }
-        self.interrupt_reload();
+        self.interrupt_action();
         match self.loadout.fire() {
             Shot::Dry => {
                 if !self.dry_clicked {
@@ -275,6 +286,7 @@ impl SearchlightSim {
     /// Starts a reload of `plan`: its first stage begins this tick, and a stage of no ticks is
     /// done in the same tick.
     fn start_reload(&mut self, plan: ReloadPlan, kind: ReloadKind) {
+        self.cancel_check();
         let stages = self.handling().stages;
         self.weapon = Weapon::Reloading {
             reload: Reload::start(plan, stages),
@@ -390,7 +402,7 @@ impl SearchlightSim {
                 elapsed: reload.elapsed(),
                 ticks: reload.stage_ticks(),
             }),
-            Weapon::Ready | Weapon::Drawing(_) => None,
+            Weapon::Ready | Weapon::Drawing(_) | Weapon::Checking(_) => None,
         }
     }
 
@@ -425,6 +437,8 @@ impl SearchlightSim {
                 muzzle: def.muzzle,
                 draw: def.draw_ticks,
                 fire: def.fire,
+                check_ticks: def.check_ticks,
+                check_look_at: def.check_look_at,
             },
             None => Handling {
                 cooldown: self.cooldown_ticks,
@@ -437,6 +451,8 @@ impl SearchlightSim {
                 muzzle: config.muzzle,
                 draw: 0,
                 fire: FireBehaviour::SemiAuto,
+                check_ticks: config.check_ticks,
+                check_look_at: config.check_look_at,
             },
         }
     }
@@ -448,7 +464,7 @@ impl SearchlightSim {
         if !self.loadout.switch_to(slot) {
             return;
         }
-        self.interrupt_reload();
+        self.interrupt_action();
         self.cooldown = 0;
         match self.handling().draw {
             0 => {
@@ -498,6 +514,8 @@ mod tests {
     use crate::test_support::{
         DT, ammo_box, flat_floor, foreign_mag, mag, rifle_from, test_config, weighing,
     };
+
+    mod check_tests;
 
     fn check() -> SearchlightCommand {
         SearchlightCommand {
@@ -566,18 +584,21 @@ mod tests {
             .expect("the test magazine fits the open well");
         let mut sim = arena_sim(rifle, vec![]);
 
-        let full = run(&mut sim, &[check()]);
-        let after_shot = run(&mut sim, &[pull(), idle(), idle(), check()]);
+        let full = run(&mut sim, &looked_at_check());
+        let after_shot = run(
+            &mut sim,
+            &[pull(), idle(), idle(), check(), idle(), idle(), idle()],
+        );
 
         assert_eq!(
-            full,
-            [vec![Feedback::MagazineCheck(MagazineReading::of(
+            full.last().expect("the check ran"),
+            &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 30)),
                 true
-            ))]]
+            ))]
         );
         assert_eq!(
-            after_shot.last().expect("four ticks ran"),
+            after_shot.last().expect("seven ticks ran"),
             &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 29)),
                 true
@@ -585,18 +606,28 @@ mod tests {
         );
     }
 
+    /// A check press and the idle ticks up to and including the look tick of the test config.
+    fn looked_at_check() -> Vec<SearchlightCommand> {
+        let mut script = vec![check()];
+        script.extend(std::iter::repeat_n(
+            idle(),
+            crate::test_support::TEST_CHECK_LOOK_TICK as usize,
+        ));
+        script
+    }
+
     #[test]
     fn checking_an_empty_magazine_reports_empty_without_spending_anything() {
         let mut sim = arena_sim(rifle_with(1), vec![]);
 
-        let ticks = run(&mut sim, &[check()]);
+        let ticks = run(&mut sim, &looked_at_check());
 
         assert_eq!(
-            ticks,
-            [vec![Feedback::MagazineCheck(MagazineReading::of(
+            ticks.last().expect("the check ran"),
+            &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 0)),
                 true
-            ))]]
+            ))]
         );
         assert!(sim.rifle().is_chambered());
     }
@@ -605,11 +636,14 @@ mod tests {
     fn checking_a_magazine_fired_dry_reports_an_empty_chamber() {
         let mut sim = arena_sim(rifle_with(1), vec![]);
 
-        let ticks = run(&mut sim, &[pull(), idle(), check()]);
+        let ticks = run(
+            &mut sim,
+            &[pull(), idle(), idle(), check(), idle(), idle(), idle()],
+        );
 
         assert!(!sim.rifle().is_chambered());
         assert_eq!(
-            ticks.last().expect("three ticks ran"),
+            ticks.last().expect("seven ticks ran"),
             &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 0)),
                 false
@@ -2443,6 +2477,8 @@ mod tests {
             remove_ticks: reload_ticks / 2,
             seat_ticks: reload_ticks - reload_ticks / 2,
             charge_ticks,
+            check_ticks: crate::test_support::TEST_CHECK_TICKS,
+            check_look_at: crate::test_support::test_look_at(),
             muzzle_velocity_factor: VelocityFactor::try_from(factor).expect("a valid factor"),
             muzzle: MuzzleOffset::new(0.0, 0.0, forward).expect("a muzzle in range"),
         }

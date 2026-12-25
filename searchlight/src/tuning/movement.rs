@@ -65,6 +65,8 @@ mod tests {
                 remove_ticks: 45,
                 seat_ticks: 75,
                 charge_ticks: 30,
+                check_ticks: 54,
+                check_look_at: searchlight_rules::CheckLookAt::try_from(0.6).unwrap(),
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: test_muzzle(),
             },

@@ -351,3 +351,228 @@ fn the_grab_offset_is_taken_at_the_grab_mark_of_the_remove_clip() {
         loaded.0
     );
 }
+
+const CHECK_CLIP: &str = "rifle_check";
+
+/// The placeholder body whose `clip` is one rotation channel of `rifle_walk` turned onto the
+/// left upper arm, as [`body_whose_remove_clip_moves_the_hands`] does for the remove clip:
+/// the left hand moves while the rifle stays.
+fn body_whose_clip_moves_the_hands(clip: &str) -> Model {
+    let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+    let mut gltf = crate::test_support::Gltf::parse(&bytes);
+    let upper_arm = gltf.node("upperarm_l");
+    let animations = gltf.json["animations"].as_array_mut().expect("animations");
+    let mut walk = animations
+        .iter()
+        .find(|candidate| candidate["name"] == "rifle_walk")
+        .expect("the body walks with the rifle")
+        .clone();
+    walk["name"] = serde_json::json!(clip);
+    let channels = walk["channels"].as_array_mut().expect("channels");
+    channels.retain(|channel| channel["target"]["path"] == "rotation");
+    channels.truncate(1);
+    channels[0]["target"]["node"] = serde_json::json!(upper_arm);
+    let sampler = channels[0]["sampler"].as_u64().expect("sampler") as usize;
+    let output = walk["samplers"][sampler]["output"]
+        .as_u64()
+        .expect("output") as usize;
+    let at = animations
+        .iter()
+        .position(|candidate| candidate["name"] == clip)
+        .expect("the body has the clip");
+    animations[at] = walk;
+    let accessor = &gltf.json["accessors"][output];
+    let count = accessor["count"].as_u64().expect("count") as usize;
+    let view = &gltf.json["bufferViews"][accessor["bufferView"].as_u64().expect("view") as usize];
+    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
+        + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
+    // The swing spans 2.4 rad over the clip whatever its key count, so no sample lands on a
+    // whole turn back at the start.
+    for key in 0..count {
+        let half = key as f32 / (count - 1) as f32 * 2.4 / 2.0;
+        let quat = [half.sin(), 0.0, 0.0, half.cos()];
+        for (part, value) in quat.iter().enumerate() {
+            let at = start + (key * 4 + part) * 4;
+            gltf.bin[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    model_from(&gltf.pack(), "body.glb")
+}
+
+/// The hand-to-well offset `clip` has at `fraction` of it.
+fn hand_to_well(held: &HeldModels, clip: &str, fraction: f32) -> Affine3A {
+    let pose = clip_pose(held, clip, fraction);
+    off_hand(held, &pose).inverse() * well(held, &pose)
+}
+
+#[test]
+fn between_draw_and_reseat_the_check_holds_the_magazine_in_the_off_hand() {
+    let held = held_with_body(body_whose_clip_moves_the_hands(CHECK_CLIP));
+    let marks = check_marks();
+    assert!(
+        0.0 < marks.draw && marks.draw < marks.reseat && marks.reseat < 1.0,
+        "the magazine is drawn, then reseated, inside the clip: {marks:?}"
+    );
+    let draw_tick = (marks.draw * STAGE_TICKS as f32).round() as u32;
+    let reseat_tick = (marks.reseat * STAGE_TICKS as f32).round() as u32;
+    let grab = GrabOffset::load_check(&held).expect("the models have their points");
+    let drawn_offset = hand_to_well(&held, CHECK_CLIP, marks.draw);
+    assert!(
+        grab.0.abs_diff_eq(drawn_offset, 1e-3),
+        "the check's grab offset is the clip's at its draw mark: {:?} vs {drawn_offset:?}",
+        grab.0
+    );
+    let seen = |elapsed: u32| {
+        let pose = hand_away(&held, &clip_pose(&held, CHECK_CLIP, fraction(elapsed)));
+        let view = CheckView {
+            elapsed,
+            ticks: STAGE_TICKS,
+        };
+        let place = check_magazine_place(
+            &held,
+            &grab,
+            &pose,
+            Some(view),
+            true,
+            rifle_root(&held, &pose),
+        )
+        .expect("the models have their points");
+        (pose, place)
+    };
+    let in_the_off_hand = |pose: &FramePose| off_hand(&held, pose) * drawn_offset;
+    let middle = (draw_tick + reseat_tick) / 2;
+
+    let (start_pose, at_start) = seen(0);
+    let (before_pose, before) = seen(draw_tick / 2);
+    let (early_pose, early) = seen(draw_tick + (middle - draw_tick) / 2);
+    let (middle_pose, midway) = seen(middle);
+    let (late_pose, late) = seen(middle + (reseat_tick - middle) / 2);
+    let (after_pose, after) = seen((reseat_tick + STAGE_TICKS) / 2);
+    let (end_pose, at_end) = seen(STAGE_TICKS);
+
+    assert_same_place(
+        at_start,
+        well(&held, &start_pose),
+        "at the start the magazine is in the well",
+    );
+    assert_same_place(
+        before,
+        well(&held, &before_pose),
+        "before the draw the magazine is in the well",
+    );
+    assert_same_place(
+        early,
+        in_the_off_hand(&early_pose),
+        "after the draw it is in the off hand",
+    );
+    assert_same_place(
+        midway,
+        in_the_off_hand(&middle_pose),
+        "between draw and reseat it follows the off hand",
+    );
+    assert_same_place(
+        late,
+        in_the_off_hand(&late_pose),
+        "before the reseat it is still in the off hand",
+    );
+    assert_same_place(
+        after,
+        well(&held, &after_pose),
+        "after the reseat it is back in the well",
+    );
+    assert_same_place(
+        at_end,
+        well(&held, &end_pose),
+        "after the check, in the well",
+    );
+    assert!(
+        moved(in_the_off_hand(&middle_pose), well(&held, &middle_pose)),
+        "the hand is away from the well, so the two places differ"
+    );
+}
+
+#[test]
+fn the_magazine_leaves_the_well_on_exactly_the_draw_tick_and_returns_on_exactly_the_reseat_tick() {
+    let held = held_with_body(body_whose_clip_moves_the_hands(CHECK_CLIP));
+    let marks = check_marks();
+    let draw_tick = (marks.draw * STAGE_TICKS as f32).round() as u32;
+    let reseat_tick = (marks.reseat * STAGE_TICKS as f32).round() as u32;
+    let grab = GrabOffset::load_check(&held).expect("the models have their points");
+    let seen = |elapsed: u32| {
+        let pose = hand_away(&held, &clip_pose(&held, CHECK_CLIP, fraction(elapsed)));
+        let view = CheckView {
+            elapsed,
+            ticks: STAGE_TICKS,
+        };
+        let place = check_magazine_place(
+            &held,
+            &grab,
+            &pose,
+            Some(view),
+            true,
+            rifle_root(&held, &pose),
+        )
+        .expect("the models have their points");
+        (pose, place)
+    };
+    let in_the_hand = |pose: &FramePose| off_hand(&held, pose) * grab.0;
+
+    let (early_pose, one_early) = seen(draw_tick - 1);
+    let (draw_pose, on_draw) = seen(draw_tick);
+    let (last_pose, last_in_hand) = seen(reseat_tick - 1);
+    let (reseat_pose, on_reseat) = seen(reseat_tick);
+
+    assert_same_place(
+        one_early,
+        well(&held, &early_pose),
+        "one tick before the draw",
+    );
+    assert_same_place(on_draw, in_the_hand(&draw_pose), "on the draw tick");
+    assert_same_place(
+        last_in_hand,
+        in_the_hand(&last_pose),
+        "one tick before the reseat",
+    );
+    assert_same_place(on_reseat, well(&held, &reseat_pose), "on the reseat tick");
+    assert!(
+        moved(in_the_hand(&draw_pose), well(&held, &draw_pose))
+            && moved(in_the_hand(&reseat_pose), well(&held, &reseat_pose)),
+        "the hand is away from the well, so the two places differ"
+    );
+}
+
+#[test]
+fn a_cancelled_check_draws_the_magazine_in_the_well() {
+    let held = held_with_body(body_whose_clip_moves_the_hands(CHECK_CLIP));
+    let grab = GrabOffset::load_check(&held).expect("the models have their points");
+    let pose = hand_away(&held, &clip_pose(&held, CHECK_CLIP, 0.5));
+
+    let place = check_magazine_place(&held, &grab, &pose, None, true, rifle_root(&held, &pose))
+        .expect("the models have their points");
+
+    assert_same_place(
+        place,
+        well(&held, &pose),
+        "no check runs, the magazine seats",
+    );
+}
+
+#[test]
+fn the_shipped_check_clip_reseats_where_it_drew_the_magazine() {
+    let held = held_models();
+    let marks = check_marks();
+    assert!(
+        0.0 < marks.draw && marks.draw < marks.reseat && marks.reseat < 1.0,
+        "the magazine is drawn, then reseated, inside the clip: {marks:?}"
+    );
+
+    let drawn = hand_to_well(&held, CHECK_CLIP, marks.draw).translation;
+    let reseated = hand_to_well(&held, CHECK_CLIP, marks.reseat).translation;
+
+    let apart = drawn.distance(reseated);
+    assert!(
+        apart <= 0.01,
+        "the hand's offset to the well is {drawn:?} at the draw and {reseated:?} at the \
+         reseat: {apart} m apart"
+    );
+}

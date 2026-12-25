@@ -588,7 +588,9 @@ mod tests {
             "remove_ticks": 45,
             "seat_ticks": 75,
             "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
-            "charge_ticks": 30
+            "charge_ticks": 30,
+            "check_ticks": 54,
+            "check_look_at": 0.6
         })
     }
 
@@ -717,6 +719,8 @@ mod tests {
                 remove_ticks: 45,
                 seat_ticks: 75,
                 charge_ticks: 30,
+                check_ticks: 54,
+                check_look_at: crate::weapon::CheckLookAt::try_from(0.6).unwrap(),
                 muzzle_velocity_factor: crate::weapon::VelocityFactor::default(),
                 muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
@@ -739,11 +743,13 @@ mod tests {
         let pistol = weapon_of(json!({
             "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4, "remove_ticks": 24, "seat_ticks": 36,
             "charge_ticks": 15, "slot": "sidearm", "draw_ticks": 20, "one_handed": true,
+            "check_ticks": 54, "check_look_at": 0.6,
             "muzzle": { "side": 0.10, "down": 0.20, "forward": 0.5 }
         }));
         let rifle = weapon_of(json!({
             "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6, "remove_ticks": 45, "seat_ticks": 75,
             "charge_ticks": 30, "slot": "long_gun", "draw_ticks": 40,
+            "check_ticks": 54, "check_look_at": 0.6,
             "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
         }));
 
