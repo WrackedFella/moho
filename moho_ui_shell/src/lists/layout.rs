@@ -102,10 +102,7 @@ impl<A> OpenLists<A> {
             .map_or(1, |(_, rows)| rows);
         let area = &columns.areas[index];
         let bottom = (area.top() + rows as f32 * columns.pitch).min(area.body.max[1]);
-        rect_of(
-            [area.left(), area.top()],
-            [area.left() + area.width(), bottom],
-        )
+        rect_of([area.left(), area.top()], [area.body.max[0], bottom])
     }
 
     /// The rows of grid list `index` with a box that crosses `band`, in row order.
