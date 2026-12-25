@@ -62,6 +62,24 @@ pub(crate) fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3
     }
 }
 
+/// The dot of two unit vectors below which they count as opposite: `-1 + 2 * f32::EPSILON`,
+/// glam's own cut.
+const NEAR_OPPOSITE: f32 = -0.999_999_76;
+
+/// The shortest-arc turn from unit `from` to unit `to`.
+///
+/// [`Quat::from_rotation_arc`] returns the identity when the two dot to more than
+/// `1 - 2 * f32::EPSILON`, snapping any turn under about 7e-4 rad. The cross product keeps
+/// that small angle. Near opposite, where it vanishes, the turn is a half turn about an axis
+/// square to `from`: that axis as `xyz` with `w = 0`, so no trigonometry.
+pub(crate) fn rotation_arc(from: Vec3, to: Vec3) -> Quat {
+    let dot = from.dot(to);
+    if dot < NEAR_OPPOSITE {
+        return Quat::from_vec4(from.any_orthonormal_vector().extend(0.0));
+    }
+    Quat::from_vec4(from.cross(to).extend(1.0 + dot)).normalize()
+}
+
 /// `pivot` stays put while `turn` rotates everything else.
 fn turn_about(pivot: Vec3, turn: Quat) -> Affine3A {
     Affine3A::from_translation(pivot)
@@ -80,7 +98,7 @@ fn turn_subtree(
     arc: (Vec3, Vec3),
 ) {
     mark_subtree(model, root, mask);
-    let turn = Quat::from_rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
+    let turn = rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
     move_marked(nodes, mask, turn_about(pivot, turn));
 }
 
@@ -175,9 +193,58 @@ pub(crate) fn reach(
 #[cfg(test)]
 mod tests {
     use glam::Vec3;
+    use glam::{Affine3A, Quat};
     use proptest::prelude::*;
 
     use super::{ARM, bend_pole, direction, unit};
+    use super::{LEG, at, reach, rotation_arc};
+    use crate::{Model, ModelNode};
+
+    #[test]
+    fn rotation_arc_of_equal_vectors_is_identity() {
+        let v = Vec3::new(1.0, 2.0, -3.0).normalize();
+
+        assert_eq!(rotation_arc(v, v), Quat::IDENTITY);
+    }
+
+    #[test]
+    fn rotation_arc_of_opposite_vectors_turns_half() {
+        let turn = rotation_arc(Vec3::Y, Vec3::NEG_Y);
+
+        assert!((turn.angle_between(Quat::IDENTITY) - std::f32::consts::PI).abs() < 1e-5);
+        assert!((turn * Vec3::Y).abs_diff_eq(Vec3::NEG_Y, 1e-5));
+    }
+
+    #[test]
+    fn rotation_arc_at_exactly_the_opposite_cut_turns_onto_the_target() {
+        let cut = super::NEAR_OPPOSITE;
+        let to = Vec3::new(cut, (1.0 - cut * cut).sqrt(), 0.0);
+        assert_eq!(Vec3::X.dot(to), cut);
+
+        let turn = rotation_arc(Vec3::X, to);
+
+        assert!(
+            (turn * Vec3::X).abs_diff_eq(to, 1e-5),
+            "{:?} != {to}",
+            turn * Vec3::X
+        );
+    }
+
+    #[test]
+    fn rotation_arc_just_short_of_opposite_is_a_unit_turn_onto_the_target() {
+        for gap in [1e-3_f32, 1e-4] {
+            let to = Quat::from_rotation_x(std::f32::consts::PI - gap) * Vec3::Y;
+
+            let turn = rotation_arc(Vec3::Y, to);
+
+            assert!((turn.length() - 1.0).abs() < 1e-6, "gap {gap}: {turn:?}");
+            assert!(
+                (turn * Vec3::Y).abs_diff_eq(to, 1e-4),
+                "gap {gap}: {:?} != {to}",
+                turn * Vec3::Y
+            );
+        }
+    }
 
     proptest! {
         #[test]
@@ -194,6 +261,59 @@ mod tests {
             let want = unit(v, fallback);
             prop_assert_eq!(got.map(|g| g.to_array()), Some(want.to_array()));
         }
+    }
+
+    #[test]
+    fn rotation_arc_keeps_a_turn_below_a_thousandth_of_a_radian() {
+        let to = Quat::from_rotation_x(3e-4) * Vec3::Y;
+
+        let turn = rotation_arc(Vec3::Y, to);
+
+        assert!(
+            (turn * Vec3::Y).abs_diff_eq(to, 1e-7),
+            "{:?} != {to}",
+            turn * Vec3::Y
+        );
+    }
+
+    #[test]
+    fn reach_toward_a_goal_swung_by_4e_4_rad_lands_the_end_there_without_stretching() {
+        let (root, mid, end) = (
+            Vec3::ZERO,
+            Vec3::new(0.0, -0.4, 0.3),
+            Vec3::new(0.0, -0.8, 0.0),
+        );
+        let rests = [
+            Affine3A::from_translation(root),
+            Affine3A::from_translation(mid),
+            Affine3A::from_translation(end),
+        ];
+        let model = Model::for_tests(
+            rests
+                .iter()
+                .enumerate()
+                .map(|(index, &rest)| ModelNode {
+                    name: None,
+                    parent: index.checked_sub(1),
+                    local: index
+                        .checked_sub(1)
+                        .map_or(rest, |p| rests[p].inverse() * rest),
+                    rest,
+                })
+                .collect(),
+            Vec::new(),
+        );
+        let mut nodes = rests.to_vec();
+        let mut mask = vec![false; 3];
+        let goal = Quat::from_rotation_x(4e-4) * end;
+
+        reach(&model, &mut nodes, &mut mask, [0, 1, 2], goal, LEG);
+
+        let landed = at(&nodes, 2);
+        assert!(landed.abs_diff_eq(goal, 2e-6), "{landed} != {goal}");
+        let (upper, lower) = (at(&nodes, 1).distance(root), landed.distance(at(&nodes, 1)));
+        assert!((upper - 0.5).abs() < 2e-6, "upper {upper}");
+        assert!((lower - 0.5).abs() < 2e-6, "lower {lower}");
     }
 
     #[test]

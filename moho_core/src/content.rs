@@ -38,7 +38,7 @@ pub enum ContentError {
         /// The parser's message, carrying line and column.
         reason: String,
     },
-    /// An entry does not fit its type.
+    /// An entry does not fit its type, or its id is not one the kind allows.
     #[error("{}: \"{id}\": {reason}", file.display())]
     Invalid {
         /// The file holding the entry.
@@ -215,6 +215,33 @@ pub fn load_kind<T: DeserializeOwned>(
         entries,
         kind: kind.to_owned(),
     })
+}
+
+/// Refuses any table of `<root>/<kind>.toml`, in any root, whose id is not in `known`, so a
+/// misspelt table name is an error rather than a table nobody reads.
+///
+/// # Errors
+///
+/// [`ContentError::Invalid`] naming the file and the first unknown id.
+pub fn refuse_unknown_ids(
+    roots: &ContentRoots,
+    kind: &str,
+    known: &[&str],
+) -> Result<(), ContentError> {
+    for root in &roots.roots {
+        let file = root.path.join(format!("{kind}.toml"));
+        let Some(table) = read_table(&file)? else {
+            continue;
+        };
+        if let Some(id) = table.keys().find(|id| !known.contains(&id.as_str())) {
+            return Err(ContentError::Invalid {
+                file,
+                id: id.clone(),
+                reason: format!("unknown table, expected one of: {}", known.join(", ")),
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -642,6 +669,45 @@ mod tests {
             panic!("expected Syntax, got {error:?}");
         };
         assert_eq!(file, &mods.path().join("heavy").join("weapons.toml"));
+    }
+
+    #[test]
+    fn refuse_unknown_ids_accepts_a_file_holding_only_known_tables() {
+        let (_dir, roots) = base_with(&thing(30, "base"));
+
+        refuse_unknown_ids(&roots, "weapons", &["thing", "other"]).unwrap();
+    }
+
+    #[test]
+    fn refuse_unknown_ids_passes_when_no_root_has_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = ContentRoots::base(dir.path()).unwrap();
+
+        refuse_unknown_ids(&roots, "weapons", &["thing"]).unwrap();
+    }
+
+    #[test]
+    fn refuse_unknown_ids_names_the_mod_file_and_the_unknown_id() {
+        let (_base, roots) = base_with(&thing(30, "base"));
+        let mods = tempfile::tempdir().unwrap();
+        write_mod(
+            mods.path(),
+            "m",
+            &thing(10, "m").replace("[thing]", "[thnig]"),
+        );
+        let roots = roots.with_mods(mods.path(), &names(&["m"])).unwrap();
+
+        let error = refuse_unknown_ids(&roots, "weapons", &["thing"]).unwrap_err();
+
+        let ContentError::Invalid { file, id, reason } = &error else {
+            panic!("expected Invalid, got {error:?}");
+        };
+        assert_eq!(file, &mods.path().join("m").join("weapons.toml"));
+        assert_eq!(id, "thnig");
+        assert!(
+            reason.contains("thing"),
+            "the reason lists the known ids: {reason}"
+        );
     }
 
     #[test]
