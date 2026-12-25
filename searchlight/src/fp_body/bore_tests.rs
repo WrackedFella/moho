@@ -139,3 +139,90 @@ fn a_gait_clip_that_turns_the_bore_off_the_view_is_refused_naming_it() {
         );
     }
 }
+
+/// How far, in degrees, the rifle's bore points off the view with `held.body` standing level in
+/// the first frame of `clip`, or in its last frame when `last`.
+fn bore_degrees_in(held: &HeldModels, clip: &str, last: bool) -> f32 {
+    let body = &*held.body;
+    let run = BobRun::shipped();
+    let player = ClipPlayer::new(body, clip, Playback::Ticks(std::num::NonZeroU32::MIN))
+        .unwrap_or_else(|error| panic!("the placeholder body has {clip}: {error}"));
+    let mut animator = Animator::new(player);
+    animator.set_aim_chain(aim_chain(body));
+    if last {
+        animator.advance(body, 1.0 / crate::TICK_HZ as f32);
+    }
+    let level = Drawn {
+        yaw: 0.0,
+        pitch: 0.0,
+        eye: Vec3::Y * run.eye_height,
+        feet: Vec3::ZERO,
+        lean: Lean::default(),
+        hold: VerticalHold::Floor,
+    };
+    let pose = frame_pose(body, &animator, &level, &run.held, &run.lean);
+    let placed = rifle_transform(body, &pose, &held.rifle).expect("the models have their points");
+    let muzzle = held
+        .rifle
+        .node("muzzle")
+        .expect("the rifle has a muzzle")
+        .rest;
+    let bore = (placed * muzzle)
+        .transform_vector3(Vec3::Z)
+        .normalize_or_zero();
+    bore.dot(Vec3::Z).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+#[test]
+fn the_raise_clips_last_frame_is_within_two_degrees_of_the_view() {
+    let held = held_models();
+
+    let first = bore_degrees_in(&held, "rifle_raise", false);
+    let last = bore_degrees_in(&held, "rifle_raise", true);
+
+    assert!(
+        first > BORE_TOLERANCE_DEGREES,
+        "the raise starts lowered, {first} degrees off the view"
+    );
+    assert!(
+        last <= BORE_TOLERANCE_DEGREES,
+        "the raise ends {last} degrees off the view"
+    );
+    assert_eq!(bore_check(&held, &BobRun::shipped()), Ok(()));
+}
+
+/// The placeholder body whose `rifle_raise` is its `rifle_lower`: shouldered at the start and
+/// lowered at the end.
+fn body_whose_raise_ends_lowered() -> Model {
+    let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+    let edited = edit_glb_json(&bytes, |json| {
+        let animations = json["animations"].as_array_mut().expect("animations");
+        animations.retain(|clip| clip["name"] != "rifle_raise");
+        let lower = animations
+            .iter_mut()
+            .find(|clip| clip["name"] == "rifle_lower")
+            .expect("the placeholder body lowers the rifle");
+        lower["name"] = serde_json::json!("rifle_raise");
+    });
+    model_from(&edited, "body.glb")
+}
+
+#[test]
+fn bore_check_names_a_raise_clip_that_ends_off_the_view_at_its_last_frame() {
+    let held = held_with_body(body_whose_raise_ends_lowered());
+    let duration = held.body.clips()[held.body.clip("rifle_raise").expect("the raise")].duration();
+
+    let result = bore_check(&held, &BobRun::shipped());
+
+    let Err(BoreFault::OffView {
+        clip,
+        time,
+        degrees,
+    }) = result
+    else {
+        panic!("expected a raise off the view, got {result:?}");
+    };
+    assert_eq!(clip, "rifle_raise");
+    assert!((time - duration).abs() < 1e-3, "{time} of {duration}");
+    assert!(degrees > BORE_TOLERANCE_DEGREES, "{degrees}");
+}

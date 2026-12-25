@@ -1385,6 +1385,58 @@ mod tests {
         assert!(!missing.contains("Drink"), "{missing}");
     }
 
+    const ACTION: [&str; 3] = ["rifle_lower", "rifle_lowready", "rifle_raise"];
+
+    #[test]
+    fn a_body_missing_an_action_clip_passes_and_the_report_lists_it() {
+        for clip in ACTION {
+            let art = art_editing(&[BODY, PLAYER_BODY], |gltf| gltf.remove_clips(&[clip]));
+
+            let report = check_over(Some(art.path()))
+                .unwrap_or_else(|error| panic!("without {clip} the body is refused: {error}"));
+
+            let shown = report.to_string();
+            let missing = |name: &str| {
+                shown
+                    .lines()
+                    .filter(|line| line.contains(name) && line.contains("missing"))
+                    .count()
+            };
+            assert_eq!(missing(clip), 2, "{clip} once for each body in {shown}");
+            let placeholder = model_of(PLAYER_BODY);
+            for other in ACTION.into_iter().filter(|other| *other != clip) {
+                if placeholder.clip(other).is_some() {
+                    assert_eq!(
+                        missing(other),
+                        0,
+                        "{other} is held but the report lists it: {shown}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_action_clip_with_a_non_finite_pose_is_refused_naming_it() {
+        for file in [BODY, PLAYER_BODY] {
+            for clip in ACTION {
+                let art = art_editing(&[file], |gltf| {
+                    gltf.rename_clip("rifle_run", clip);
+                    gltf.poison_rotation_of(clip);
+                });
+
+                let message = check_over(Some(art.path()))
+                    .err()
+                    .unwrap_or_else(|| panic!("{file}: {clip} with a non-finite pose passes"))
+                    .to_string();
+
+                assert!(message.contains(file_name(file)), "{message}");
+                assert!(message.contains(&format!("clip {clip}")), "{message}");
+                assert!(message.contains("non-finite"), "{message}");
+            }
+        }
+    }
+
     #[test]
     fn a_stock_clip_with_a_non_finite_pose_is_refused_naming_it() {
         for file in [BODY, PLAYER_BODY] {

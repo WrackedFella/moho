@@ -9,6 +9,8 @@ mod attach_tests;
 mod bob_tests;
 #[cfg(test)]
 mod bore_tests;
+#[cfg(test)]
+mod carry_pose_tests;
 mod checks;
 mod fist;
 #[cfg(test)]
@@ -595,6 +597,29 @@ pub(crate) fn play_upper_body_action(
     animator
         .play_action(model, clip, Playback::Ticks(ticks), Region::From(spine))
         .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
+}
+
+/// The clip the carry plays over the upper body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpperClip {
+    /// `rifle_lower`, the rifle going down.
+    Lower,
+    /// `rifle_lowready`, the rifle held down.
+    LowReady,
+    /// `rifle_raise`, the rifle coming up.
+    Raise,
+}
+
+/// The carry clip the upper body plays: a `timed` clip (a reload or a check) keeps the upper body
+/// and gives none; else the `sprint` pose, else the `carry` pose, else none.
+#[must_use]
+pub fn upper_clip(
+    timed: bool,
+    sprint: Option<UpperClip>,
+    carry: Option<UpperClip>,
+) -> Option<UpperClip> {
+    let _ = (timed, sprint, carry);
+    todo!("pick the carry clip by priority")
 }
 
 /// Poses `animator` for a character in `state`: the clip its ground speed calls for
