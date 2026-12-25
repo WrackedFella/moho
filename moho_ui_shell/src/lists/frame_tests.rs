@@ -750,3 +750,179 @@ fn a_frame_with_no_lists_or_a_tiny_window_does_not_panic() {
         }
     }
 }
+
+fn data_framed_by(frame: Frame, lists: Vec<ItemList<u32>>) -> MenuStack<u32> {
+    let mut stack = MenuStack::new();
+    stack.push_lists(ItemLists {
+        frame: Some(frame),
+        ..lists_of(lists)
+    });
+    stack
+}
+
+#[test]
+fn a_framed_action_list_too_wide_for_either_side_is_clamped_into_the_window() {
+    let size = [300.0, 720.0];
+    let mut stack = framed(vec![grid_list(
+        1,
+        "Pack",
+        8,
+        vec![ListRow {
+            actions: vec![load(), unload()],
+            ..on_grid("Rifle", 20, gcell(3, 0, 1, 1))
+        }],
+    )]);
+    let item = cell_labelled(&stack, size, "Rifle").rect;
+    let window = rect([0.0, 0.0], size);
+
+    stack.hover(
+        [
+            (item.min[0] + item.max[0]) / 2.0,
+            (item.min[1] + item.max[1]) / 2.0,
+        ],
+        size,
+    );
+    press(&mut stack, Key::Space);
+    let actions = action_rects(&stack, size, 2);
+    let panel = action_panel(&stack, size);
+
+    assert!(
+        contains(window, panel.panel),
+        "the panel is inside: {:?}",
+        panel.panel
+    );
+    for (text, hit) in panel.texts.iter().zip(&actions) {
+        assert!(contains(window, *hit), "{hit:?} is inside the window");
+        let y = size[1] / 2.0 + text.offset[1];
+        assert!(
+            (y - (hit.min[1] + hit.max[1]) / 2.0).abs() < EPSILON,
+            "{:?} is drawn on its hit rect {hit:?}",
+            text.text
+        );
+        assert_eq!(text.anchor, Anchor::Left);
+        assert!(
+            text.offset[0] >= hit.min[0] - EPSILON && text.offset[0] <= hit.max[0] + EPSILON,
+            "{:?} is drawn on its hit rect {hit:?}",
+            text.text
+        );
+    }
+}
+
+#[test]
+fn a_scrolled_framed_grid_clips_its_cells_to_its_body() {
+    let mut items: Vec<ListRow<u32>> = (0..16u16)
+        .map(|at| on_grid(&format!("r{at}"), u32::from(at) + 1, gcell(0, at, 1, 1)))
+        .collect();
+    items.push(on_grid("Tall", 99, gcell(1, 0, 1, 5)));
+    let mut stack = framed(vec![grid_list(1, "Pack", 4, items)]);
+    let well = wells_at(&stack, SIZE)[0];
+    let [left, top] = body_origin(well);
+    let body = rect([left, top], [body_right(well), well.max[1] - WELL_PADDING]);
+    let _ = stack.texts(SIZE);
+
+    stack.scroll(3.0);
+    let cells = stack.cells(SIZE);
+    stack.click(
+        [left + 30.0, well.min[1] + WELL_PADDING + 14.0],
+        SIZE,
+        false,
+    );
+    let on_the_title = stack.take_events();
+
+    assert!(
+        cells.iter().any(|cell| cell.rect.min[1] < top),
+        "a cell passes above the body: {cells:?}"
+    );
+    for cell in &cells {
+        assert!(
+            contains(body, cell.clip),
+            "{:?}'s clip {:?} is outside the body {body:?}",
+            cell.label,
+            cell.clip
+        );
+        if cell.rect.min[1] < top {
+            assert_eq!(cell.clip.min[1], top, "{:?} is cut at the body", cell.label);
+        }
+    }
+    assert_eq!(on_the_title, [pressed_empty(None)]);
+}
+
+#[test]
+fn a_framed_tooltip_in_the_last_well_stays_on_screen_at_the_right_edge() {
+    let size = [450.0, 720.0];
+    for words in [20, 30] {
+        let tip = "x".repeat(words);
+        let mut stack = framed(vec![
+            grid_list(1, "A", 2, vec![]),
+            grid_list(
+                2,
+                "B",
+                8,
+                vec![ListRow {
+                    tooltip: Some(Tooltip::from(tip.as_str())),
+                    ..on_grid("Rifle", 20, gcell(7, 0, 1, 1))
+                }],
+            ),
+        ]);
+        let item = cell_labelled(&stack, size, "Rifle").rect;
+
+        stack.hover(
+            [
+                (item.min[0] + item.max[0]) / 2.0,
+                (item.min[1] + item.max[1]) / 2.0,
+            ],
+            size,
+        );
+        let paints = stack.tooltips(size, &ten);
+
+        assert_eq!(paints.len(), 1, "{words} characters");
+        for paint in &paints {
+            assert!(
+                paint.panel.min[0] >= 0.0 && paint.panel.max[0] <= size[0],
+                "{words} characters: the panel {:?} is on screen",
+                paint.panel
+            );
+            for text in &paint.texts {
+                let x = match text.anchor {
+                    Anchor::Left => text.offset[0],
+                    Anchor::Right => size[0] + text.offset[0],
+                    other => panic!("unexpected anchor {other:?}"),
+                };
+                assert!(
+                    (0.0..=size[0]).contains(&x),
+                    "{words} characters: the text starts at {x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_frames_wells_stay_inside_it_for_any_height_and_window() {
+    for height in [0, 5, 100, 65535] {
+        for size in [[1280.0, 720.0], [1280.0, 100.0], [1280.0, 0.0]] {
+            let stack = data_framed_by(
+                Frame {
+                    height,
+                    ..Frame::default()
+                },
+                three_lists(),
+            );
+
+            let fills = backing_at(&stack, size);
+
+            let frame = fills[0].rect;
+            assert!(frame.max[1] >= frame.min[1], "{height} at {size:?}");
+            for well in fills.iter().skip(1).map(|fill| fill.rect) {
+                assert!(
+                    well.max[1] >= well.min[1] && well.max[0] >= well.min[0],
+                    "a well with a negative size: {well:?} ({height} at {size:?})"
+                );
+                assert!(
+                    contains(frame, well),
+                    "{well:?} is outside the frame {frame:?} ({height} at {size:?})"
+                );
+            }
+        }
+    }
+}

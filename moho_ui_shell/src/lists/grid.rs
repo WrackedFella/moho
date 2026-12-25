@@ -345,6 +345,23 @@ mod tests {
     }
 
     #[test]
+    fn framed_cells_are_never_under_the_floor_for_a_tiny_cap_or_window() {
+        for (window, max_cell) in [
+            (1280.0, 0),
+            (1280.0, 20),
+            (1280.0, 35),
+            (0.0, 60),
+            (0.0, 0),
+            (10.0, 60),
+        ] {
+            let size = framed_pitch(window, 1, 3, 25, max_cell);
+
+            assert_eq!(size, MIN_PITCH, "window {window}, cap {max_cell}");
+        }
+        assert!(framed_pitch(1280.0, 0, 0, 0, 60).is_finite());
+    }
+
+    #[test]
     fn pitch_without_grid_columns_is_the_ceiling() {
         assert_eq!(pitch(1280.0, 2, 1, 0), MAX_PITCH);
     }
