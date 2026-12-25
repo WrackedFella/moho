@@ -160,6 +160,48 @@ fn sprinting_before_the_look_cancels_the_check_with_no_readout() {
 }
 
 #[test]
+fn a_sprint_on_the_look_tick_keeps_the_reading() {
+    let (mut sim, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+    let mut script = vec![check(), idle(), idle(), sprinting_now()];
+    script.extend([idle(); 8]);
+
+    let shown = show(&mut sim, &model, &script);
+
+    assert_eq!(
+        shown[LOOK].feedback,
+        [level_of(9)],
+        "the sprint's tick is the look"
+    );
+    assert_eq!(checks_reported(&shown), 1, "reported once");
+    assert_eq!(sim.check_view(), None, "the sprint ends the check");
+}
+
+#[test]
+fn a_sprint_on_the_tick_before_the_look_gives_no_reading() {
+    let (mut sim, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+    let mut script = vec![check(), idle(), sprinting_now()];
+    script.extend([idle(); 8]);
+
+    let shown = show(&mut sim, &model, &script);
+
+    assert!(!any_check_reported(&shown), "the look never came");
+    assert_eq!(sim.check_view(), None, "the sprint ends the check");
+}
+
+#[test]
+fn a_reload_with_nothing_to_reload_keeps_a_check_running() {
+    let (mut sim, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+    let mut script = vec![check(), idle(), reload()];
+    script.extend([idle(); 8]);
+
+    let shown = show(&mut sim, &model, &script);
+
+    assert_eq!(checks_reported(&shown), 1, "the check still reads its look");
+    assert_eq!(shown[LOOK].clip(), Some(CHECK), "the check's clip plays on");
+    assert_eq!(sim.check_view(), None, "the check ends on its own");
+}
+
+#[test]
 fn a_reload_during_a_check_cancels_it_and_starts_the_reload() {
     let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
     let mut script = vec![check(), idle(), reload()];

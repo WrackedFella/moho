@@ -60,6 +60,8 @@ fn full_auto_with(rounds: u32) -> SimConfig {
             remove_ticks: 4,
             seat_ticks: 6,
             charge_ticks: 0,
+            check_ticks: 54,
+            check_look_at: CheckLookAt::try_from(0.6).expect("a fraction"),
             muzzle_velocity_factor: VelocityFactor::default(),
             muzzle: MuzzleOffset::new(0.0, 0.0, 0.87).expect("a muzzle in range"),
         },
