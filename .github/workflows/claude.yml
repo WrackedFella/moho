@@ -348,7 +348,7 @@ jobs:
           fi
           body=$(printf '%s\n\n%s\n\n%s' \
             "Paused: needs a human answer" \
-            "1. The run ended without a pull request ($RUN_URL). Its denied commands are listed in the run summary. $pushed Proposed default: continue from the work branch." \
+            "1. The run ended without a pull request ($RUN_URL). No question is open: it stopped before shipping, and any commands it was denied are listed in the run summary, so Resume needs no answer. $pushed Proposed default: continue from the work branch." \
             "Post a comment starting with \`Resume\` to restart the run. Other comments don't restart it.")
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$body" || true
           gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label agent-paused || true
