@@ -4130,6 +4130,84 @@ mod tests {
                 .any(|shot| shot.reach() > capped.tan() * 1.001)
         );
     }
+
+    /// Ticks one round of a load takes in the shipped tuning.
+    const TAKEN_LOAD_TICKS: usize = crate::tuning::LOAD_TICKS as usize;
+
+    #[test]
+    fn a_taken_smg_equips_loads_and_fires_full_auto_until_empty() {
+        let mut sim = taking_sim(&["smg", "mag_smg", "round_pistol_ball"]);
+        take(&mut sim, &["smg", "mag_smg", "round_pistol_ball"]);
+        sim.drain_feedback();
+        let [Item::Weapon(_), Item::Magazine(_), Item::AmmoBox(_)] = sim.loadout().inventory()
+        else {
+            panic!("the three takes: {:?}", sim.loadout().inventory());
+        };
+
+        sim.tick(&loading(Source::Inventory(1), 2), DT);
+        idle_for(&mut sim, 30 * TAKEN_LOAD_TICKS + 10);
+        let loaded = magazine_at(&sim, 1).rounds();
+        sim.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            }),
+            DT,
+        );
+        sim.tick(&switching(WeaponSlot::Secondary), DT);
+        idle_for(&mut sim, 40);
+        sim.tick(
+            &asking(InventoryCommand::HandReload {
+                from: Source::Inventory(0),
+            }),
+            DT,
+        );
+        idle_for(&mut sim, 110);
+        sim.drain_feedback();
+        let ticks = run(&mut sim, &trigger_held_for(30 * 6 + 20));
+
+        assert_eq!(loaded, 30, "the whole box went into the magazine");
+        let gun = sim.loadout().held_weapon();
+        assert_eq!(gun.item(), Some(&ItemId::new("smg")), "the smg is in hand");
+        let fired = ticks_with(&ticks, &Feedback::Fired);
+        assert_eq!(
+            fired.len(),
+            30,
+            "one chambered round and 29 from the magazine: {fired:?}"
+        );
+        assert!(
+            fired.windows(2).all(|pair| pair[1] - pair[0] == 6),
+            "one round every 6-tick cooldown on a held trigger: {fired:?}"
+        );
+        assert_eq!(gun.magazine().unwrap().rounds(), 0);
+        assert!(!gun.is_chambered());
+        assert!(
+            ticks_with(&ticks, &Feedback::Dry).len() == 1,
+            "a held trigger clicks once on the empty gun"
+        );
+    }
+
+    #[test]
+    fn a_taken_weapon_arrives_empty_and_cannot_fire_until_loaded() {
+        let mut sim = taking_sim(&["smg"]);
+        take(&mut sim, &["smg"]);
+        sim.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            }),
+            DT,
+        );
+        sim.tick(&switching(WeaponSlot::Secondary), DT);
+        idle_for(&mut sim, 40);
+        sim.drain_feedback();
+
+        let ticks = run(&mut sim, &trigger_held_for(10));
+
+        let gun = sim.loadout().held_weapon();
+        assert_eq!(gun.item(), Some(&ItemId::new("smg")));
+        assert_eq!(gun.magazine().unwrap().rounds(), 0);
+        assert!(ticks_with(&ticks, &Feedback::Fired).is_empty(), "{ticks:?}");
+        assert_eq!(ticks_with(&ticks, &Feedback::Dry).len(), 1, "{ticks:?}");
+    }
 }
 
 #[cfg(test)]

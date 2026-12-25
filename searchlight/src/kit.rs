@@ -25,14 +25,37 @@ pub enum KitLoadError {
         #[source]
         source: KitError,
     },
-    /// A round the level's controls give does not launch from the player's weapons.
-    #[error("round \"{round}\" given by the level's controls: {source}")]
+    /// A round the player can hold, from a kit or the level's controls, does not launch from the
+    /// player's weapons or from a weapon the level's controls give.
+    #[error("round \"{round}\" held alongside the level's given weapons: {source}")]
     Given {
         /// The given round.
         round: ItemId,
         /// What is wrong with it.
         #[source]
         source: KitError,
+    },
+    /// A weapon the level's controls give has no magazine item of its well.
+    #[error(
+        "weapon \"{weapon}\" given by the level's controls: no magazine item fits a {well} well"
+    )]
+    GivenWeaponWithoutMagazine {
+        /// The given weapon.
+        weapon: ItemId,
+        /// The well no magazine item fits.
+        well: MagazineWell,
+    },
+    /// A weapon the level's controls give takes a magazine of a caliber no round item has.
+    #[error(
+        "weapon \"{weapon}\" given by the level's controls: magazine \"{magazine}\" takes {caliber} and no round item has it"
+    )]
+    GivenWeaponWithoutRound {
+        /// The given weapon.
+        weapon: ItemId,
+        /// The magazine item its well takes.
+        magazine: ItemId,
+        /// The caliber no round item has.
+        caliber: Caliber,
     },
 }
 
@@ -166,7 +189,7 @@ pub fn check_enemy_launch(
     enemy: &str,
     rounds: &BTreeMap<ItemId, RoundStats>,
 ) -> Result<(), KitLoadError> {
-    launch_failure(catalogue, rounds)?.map_or(Ok(()), |(_, source)| {
+    launch_failure(catalogue, rounds, &[])?.map_or(Ok(()), |(_, source)| {
         Err(KitLoadError::Kit {
             kit: enemy.to_owned(),
             source,
@@ -174,8 +197,22 @@ pub fn check_enemy_launch(
     })
 }
 
-/// Checks every round `rounds` that a level's controls give against the player's weapons, as
-/// [`check_enemy_launch`] does for an enemy kit's.
+/// A weapon a level's controls give, with the magazine item it arrives with.
+#[derive(Clone, Debug)]
+pub struct GivenWeapon {
+    /// The weapon item.
+    pub weapon: ItemId,
+    /// The weapon's definition.
+    pub def: FirearmDef,
+    /// The lowest-id magazine item of the weapon's well.
+    pub magazine: ItemId,
+    /// The caliber that magazine takes.
+    pub caliber: Caliber,
+}
+
+/// Checks every round `rounds` that a level's controls give against the player's weapons and
+/// against the weapons `weapons` that they give, as [`check_enemy_launch`] does for an enemy
+/// kit's.
 ///
 /// # Errors
 ///
@@ -184,22 +221,30 @@ pub fn check_enemy_launch(
 pub fn check_given_launch(
     catalogue: &Catalogue,
     rounds: &BTreeMap<ItemId, RoundStats>,
+    weapons: &[GivenWeapon],
 ) -> Result<(), KitLoadError> {
-    launch_failure(catalogue, rounds)?.map_or(Ok(()), |(round, source)| {
+    launch_failure(catalogue, rounds, weapons)?.map_or(Ok(()), |(round, source)| {
         Err(KitLoadError::Given { round, source })
     })
 }
 
-/// The first round of `rounds` a weapon of the player launches badly, with why.
+/// The first round of `rounds` a weapon of the player, or a given weapon of `given`, launches
+/// badly, with why.
 fn launch_failure(
     catalogue: &Catalogue,
     rounds: &BTreeMap<ItemId, RoundStats>,
+    given: &[GivenWeapon],
 ) -> Result<Option<(ItemId, KitError)>, ContentError> {
     let items = &catalogue.items;
     for (round, stats) in rounds {
         let ItemKind::Round(spec) = &items.require(round.as_str())?.kind else {
             continue;
         };
+        for gift in given.iter().filter(|gift| gift.caliber == spec.caliber) {
+            if let Err(source) = check_launch(&gift.weapon, &gift.def, round, stats) {
+                return Ok(Some((round.clone(), source)));
+            }
+        }
         for slot in WeaponSlot::ALL {
             let Some(gun) = catalogue.kit.loadout.weapon(slot) else {
                 continue;
@@ -265,6 +310,51 @@ impl Catalogue {
         ids.iter()
             .map(|id| Ok((id.clone(), self.items.require(id.as_str())?.clone())))
             .collect()
+    }
+
+    /// The weapons among `gives`, each with the lowest-id magazine item of its well.
+    /// `defined` holds the definition of every give.
+    ///
+    /// # Errors
+    ///
+    /// [`KitLoadError::GivenWeaponWithoutMagazine`] when no magazine item fits a weapon's well;
+    /// [`KitLoadError::GivenWeaponWithoutRound`] when no round item has the caliber of that
+    /// magazine.
+    pub fn given_weapons(
+        &self,
+        defined: &BTreeMap<ItemId, ItemDef>,
+        gives: &[ItemId],
+    ) -> Result<Vec<GivenWeapon>, KitLoadError> {
+        let mut weapons = Vec::new();
+        for id in gives {
+            let Some(ItemKind::Weapon(weapon)) = defined.get(id).map(|def| &def.kind) else {
+                continue;
+            };
+            let (magazine, spec) =
+                magazine_for_well(self.items.iter(), &weapon.well).ok_or_else(|| {
+                    KitLoadError::GivenWeaponWithoutMagazine {
+                        weapon: id.clone(),
+                        well: weapon.well.clone(),
+                    }
+                })?;
+            let has_round = self.items.iter().any(
+                |(_, def)| matches!(&def.kind, ItemKind::Round(round) if round.caliber == spec.caliber),
+            );
+            if !has_round {
+                return Err(KitLoadError::GivenWeaponWithoutRound {
+                    weapon: id.clone(),
+                    magazine,
+                    caliber: spec.caliber.clone(),
+                });
+            }
+            weapons.push(GivenWeapon {
+                weapon: id.clone(),
+                def: weapon.clone(),
+                magazine,
+                caliber: spec.caliber.clone(),
+            });
+        }
+        Ok(weapons)
     }
 }
 
@@ -1757,6 +1847,70 @@ muzzle_velocity_factor = {factor}
             sim.loadout().held_weapon().magazine().unwrap().rounds(),
             10,
             "the magazine loaded from rifle rounds reloaded into the mod rifle"
+        );
+    }
+
+    /// The shipped content with `items` as its `items.toml`, in a temporary folder.
+    fn shipped_content_with_items(items: &str) -> (tempfile::TempDir, ContentRoots) {
+        let dir = tempfile::tempdir().expect("a temporary content folder");
+        std::fs::write(dir.path().join("items.toml"), items).expect("items");
+        for file in ["kits.toml", "player.toml", "carry.toml"] {
+            std::fs::copy(content_root().join(file), dir.path().join(file))
+                .expect("the shipped file copies");
+        }
+        let roots = ContentRoots::base(dir.path()).expect("the copied content");
+        (dir, roots)
+    }
+
+    #[test]
+    fn a_given_smgs_round_that_launches_badly_from_its_barrel_is_refused() {
+        let shipped =
+            std::fs::read_to_string(content_root().join("items.toml")).expect("items.toml");
+        // A second SMG on a 0.1 barrel that no kit holds, so only the level's give meets it.
+        let slow_smg = r#"
+[smg_slow]
+name = "Slow submachine gun"
+class = "weapon"
+size = [2, 3]
+weight = 2.8
+condition = 100
+
+[smg_slow.weapon]
+well = "smg"
+slot = "long_gun"
+fire = "full_auto"
+cooldown_ticks = 6
+remove_ticks = 38
+seat_ticks = 62
+charge_ticks = 25
+draw_ticks = 28
+muzzle_velocity_factor = 0.1
+muzzle = { side = 0.10, down = 0.25, forward = 0.60 }
+"#;
+        let (_dir, roots) = shipped_content_with_items(&format!("{shipped}\n{slow_smg}"));
+        let load = |weapon: &str| {
+            let gives = [ItemId::new(weapon), ItemId::new("round_pistol_ball")];
+            crate::tuning::shipped_with_gives(&roots, START_KIT_ID, ENEMY_KIT_ID, &gives)
+        };
+
+        let fine = load("smg");
+        let slowed = load("smg_slow");
+
+        assert!(fine.is_ok(), "{:?}", fine.err());
+        let Err(error) = slowed else {
+            panic!("a 9x19 round a 0.1 SMG barrel slows to 38 m/s loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    round: given,
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                } if *weapon == ItemId::new("smg_slow")
+                    && *round == ItemId::new("round_pistol_ball")
+                    && *given == ItemId::new("round_pistol_ball")
+            ),
+            "{error:?}"
         );
     }
 }
