@@ -1764,6 +1764,50 @@ mod tests {
         assert!(rolled_moved > 1.0, "at 5 degrees it moved {rolled_moved} m");
     }
 
+    #[test]
+    fn a_capsule_spawned_before_the_box_it_lands_on_stops_on_top_of_it() {
+        const HALF: Vec3 = Vec3::new(0.5, 0.1, 0.5);
+        let top = 2.0 * HALF.y + CAPSULE_RADIUS;
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_spawn(capsule(), top + 0.3, 0.3));
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, HALF.y, 0.0),
+            ..LooseSpawn::new(cuboid(HALF), 5.0)
+        });
+
+        run(&mut world, 300);
+
+        let loose_pairs: Vec<_> = world
+            .narrow_phase
+            .contact_pairs()
+            .filter(|pair| {
+                [pair.collider1, pair.collider2]
+                    .iter()
+                    .all(|handle| world.collider_set[*handle].parent().is_some())
+            })
+            .collect();
+        assert!(!loose_pairs.is_empty(), "the capsule touches the box");
+        assert!(
+            loose_pairs
+                .iter()
+                .all(|pair| world.collider_set[pair.collider1]
+                    .shape()
+                    .as_capsule()
+                    .is_some()),
+            "the capsule is the first collider of its contact with the box"
+        );
+        let state = read(&world, id);
+        assert!(state.asleep, "the capsule is asleep, {state:?}");
+        assert!(
+            state.position.x.abs() <= HALF.x && state.position.z.abs() <= HALF.z,
+            "the capsule is still over the box, {state:?}"
+        );
+        assert!(
+            (state.position.y - top).abs() <= 0.001,
+            "the capsule rests on the box top, {state:?}"
+        );
+    }
+
     /// Twenty objects of all shapes dropped over a 1 m square, in a seeded random order of pose.
     fn pile_spawns(seed: u64) -> Vec<LooseSpawn> {
         let shapes = all_shapes();
