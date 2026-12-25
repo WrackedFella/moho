@@ -988,5 +988,54 @@ mod tests {
             );
             assert_eq!(on_an_empty_slot, [], "an empty slot has no row to show");
         }
+
+        #[test]
+        fn a_compared_tooltip_with_no_line_is_not_a_popup() {
+            use crate::tooltip::TooltipPart;
+
+            let blank = Compared {
+                caption: String::new(),
+                tooltip: Tooltip {
+                    parts: vec![
+                        TooltipPart::Text("\n".to_owned()),
+                        TooltipPart::Values(vec![]),
+                    ],
+                },
+            };
+            let mut stack = bandage_stack(ListRow {
+                tooltip: None,
+                compared: Some(blank),
+                ..bandage(None)
+            });
+
+            stack.hover(on_bandage(), SIZE);
+            let drawn = shown(&stack);
+
+            assert_eq!(drawn, [], "no panel is painted");
+            assert_eq!(stack.popup(), None, "so no popup is reported");
+        }
+
+        #[test]
+        fn a_pin_that_paints_nothing_does_not_hide_the_focused_rows_tooltips() {
+            use crate::lists::{ListId, Pin, Popup, RowRef};
+
+            let mut stack = bandage_stack(bandage(versus("Worn", "Gauze")));
+            stack.pin_tooltip(Pin {
+                at: RowRef {
+                    item: 1,
+                    list: ListId(1),
+                },
+                caption: Some(String::new()),
+                tooltip: "".into(),
+            });
+
+            stack.hover(on_bandage(), SIZE);
+            let drawn = shown(&stack);
+
+            assert_eq!(drawn.len(), 2, "the row's own tooltip and the compared one");
+            assert_eq!(lines(&drawn[0]), ["Stops bleeding."]);
+            assert_eq!(lines(&drawn[1]), ["Worn", "Gauze"]);
+            assert_eq!(stack.popup(), Some(Popup::Compared));
+        }
     }
 }
