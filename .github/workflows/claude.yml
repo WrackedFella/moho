@@ -187,6 +187,9 @@ jobs:
           # The Stop hook's push and pause fall back to the job's own token once the action's
           # expires, an hour in (devflow D0098).
           DEVFLOW_RESCUE_TOKEN: ${{ github.token }}
+          # A diff-scoped `just mutants` ran up to 36 minutes in CI; the default ceiling of 10
+          # minutes would push it to the background of a run that ends its turn first.
+          BASH_MAX_TIMEOUT_MS: "3000000"
           # Telemetry pilot. Metrics and API events only; the content gates
           # (OTEL_LOG_USER_PROMPTS, OTEL_LOG_TOOL_DETAILS, ...) stay unset because the repository
           # is public. Short runs flush on a short interval; cumulative suits Prometheus backends.
