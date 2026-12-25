@@ -238,7 +238,7 @@ fn each_framed_grids_cells_and_title_stay_in_its_well() {
         assert_eq!(text.anchor, Anchor::Left, "{title} is left-aligned");
         assert_eq!(text.size, SETTING_SIZE, "{title}");
         assert!(
-            (SIZE[0] / 2.0 + text.offset[0] - (well.min[0] + WELL_PADDING)).abs() < EPSILON,
+            (text.offset[0] - (well.min[0] + WELL_PADDING)).abs() < EPSILON,
             "{title} starts at its well's padding: {text:?}"
         );
         assert!(
@@ -365,7 +365,8 @@ fn a_framed_action_list_sits_beside_its_row_inside_the_window() {
     );
     for (text, rect) in panel.texts.iter().zip(&actions) {
         let y = SIZE[1] / 2.0 + text.offset[1];
-        let x = SIZE[0] / 2.0 + text.offset[0];
+        assert_eq!(text.anchor, Anchor::Left, "{:?} is left-aligned", text.text);
+        let x = text.offset[0];
         assert!(
             (y - (rect.min[1] + rect.max[1]) / 2.0).abs() < EPSILON,
             "{:?} is drawn on its hit rect {rect:?}",
@@ -662,7 +663,7 @@ fn a_framed_tooltip_sits_beside_the_focused_items_box() {
         "left of the box, as the list is first"
     );
     assert!(
-        (SIZE[0] / 2.0 + tip.offset[0] - (item.min[0] - 16.0)).abs() < EPSILON,
+        (SIZE[0] + tip.offset[0] - (item.min[0] - 16.0)).abs() < EPSILON,
         "16 points off the box itself, not off the list's edge {}: {tip:?}",
         well.min[0]
     );
