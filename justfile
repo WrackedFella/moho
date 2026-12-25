@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test sign-off-label-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -165,6 +165,26 @@ review-gate-test:
     grep -qF "NON_CODE: '$want'" .github/workflows/pr-review.yml \
         || { echo "review-gate: NON_CODE in pr-review.yml differs from scripts/review-gate.sh" >&2; exit 1; }
     echo "review-gate: OK"
+
+# Self-test of when an approve gets or loses `needs-human`.
+sign-off-label-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    while read -r want verdict signoff previous labelled; do
+        [[ $previous == - ]] && previous=""
+        got="$(scripts/sign-off-label.sh decide "$verdict" "$signoff" "$previous" "$labelled")"
+        [[ $got == "$want" ]] || { echo "sign-off-label [$verdict $signoff '$previous' $labelled]: expected $want, got $got" >&2; exit 1; }
+    done <<'CASES'
+    add approve human - false
+    none approve human - true
+    none reject human - false
+    none approve agent - false
+    none approve agent human false
+    remove approve agent human true
+    none approve agent agent true
+    none approve agent - true
+    CASES
+    echo "sign-off-label: OK"
 
 # Self-test of the carried-verdict comparison: the same change after a merge of `dev`
 # (new blob ids, shifted lines) carries; a different change does not.
