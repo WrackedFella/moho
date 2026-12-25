@@ -454,7 +454,7 @@ fn a_press_right_press_or_hover_on_the_painted_pin_changes_nothing_beneath() {
         quiet(stack.take_events()),
     );
     stack.click(over(0, 2, 1), SIZE, false);
-    let beside_it = quiet(stack.take_events());
+    let beside_it = stack.take_events();
 
     assert!(
         pin_panel.min[0] < on_stone[0]
