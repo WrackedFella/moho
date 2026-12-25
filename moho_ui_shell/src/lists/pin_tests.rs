@@ -9,6 +9,7 @@ use super::fixtures::{
     on_grid, over, over_cell, press, quiet, row, row_y, rows_named, selected, stack_of, unload,
     y_of,
 };
+use super::fixtures::{gear_parts, in_slot, slots_list};
 use super::{ListId, ListRow, Pin, Popup, RowRef};
 use crate::menu::MenuStack;
 use crate::paint_role::PaintRole;
@@ -589,6 +590,52 @@ fn a_stale_pin_rect_does_not_swallow_pointer_input_while_an_action_list_is_open(
     assert_eq!(after_hover, (true, None), "a hover does not close it");
     assert_eq!(blocked_again, "Rifle", "the repainted pin blocks again");
     assert_eq!(events_again, []);
+}
+
+#[test]
+fn a_pin_on_a_grid_row_without_a_cell_does_not_count_and_hides_nothing() {
+    let mut stack = stack_of(vec![
+        grid_list(
+            1,
+            "Inventory",
+            8,
+            vec![
+                ListRow {
+                    tooltip: Some("Semi-auto.".into()),
+                    ..on_grid("Rifle", 1, gcell(0, 0, 2, 1))
+                },
+                row("Medkit", None, Some("Heals."), 2),
+            ],
+        ),
+        grid_list(2, "Crate", 8, vec![]),
+    ]);
+
+    stack.pin_tooltip(pin(2, 1, Some("Details"), "Pinned note"));
+
+    assert_eq!(stack.popup(), None);
+    assert_eq!(shown(&stack), [lines_of(&["Semi-auto."])]);
+}
+
+#[test]
+fn a_pin_on_a_slots_row_without_a_known_slot_does_not_count_and_hides_nothing() {
+    for gadget in [
+        row("Gadget", None, Some("Odd."), 9),
+        in_slot("Gadget", 9, 99),
+    ] {
+        let mut stack = stack_of(vec![
+            list(
+                1,
+                "Carried",
+                vec![row("Rifle", None, Some("Semi-auto."), 1)],
+            ),
+            slots_list(2, "Gear", gear_parts(), vec![gadget]),
+        ]);
+
+        stack.pin_tooltip(pin(9, 2, None, "Pinned note"));
+
+        assert_eq!(stack.popup(), None);
+        assert_eq!(shown(&stack), [lines_of(&["Semi-auto."])]);
+    }
 }
 
 proptest! {

@@ -32,9 +32,15 @@ impl<A> OpenLists<A> {
 
     /// What is drawn beside the lists; paint and `popup` both read it, so they cannot disagree.
     fn beside(&self) -> Beside {
+        let size = self.size.get();
+        self.settle_all(size);
         if self.actions.is_some() {
             Beside::Actions
-        } else if self.pinned.is_some() {
+        } else if self
+            .pinned
+            .as_ref()
+            .is_some_and(|pinned| self.pinned_item(pinned, size).is_some())
+        {
             Beside::Pin
         } else if self.tips_hidden.is_some() && self.tips_hidden == self.focus_key() {
             Beside::Nothing
