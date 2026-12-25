@@ -540,6 +540,14 @@ impl SearchlightSim {
             },
             &self.carry_tuning,
         );
+        if let Some(body) = &mut self.held_body {
+            crate::fp_body::play_carry_pose(
+                &body.model,
+                &mut body.animator,
+                self.carry.pose(sprinting),
+                &self.carry_tuning,
+            );
+        }
         self.advance_weapon();
         // After the step, so a sprint that starts on the look tick keeps the reading that step
         // made. A sprint before the look cuts the check with no reading.

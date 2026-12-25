@@ -68,6 +68,10 @@ pub const CLIPS: [&str; 14] = [
 /// the required `rifle_walk`, and a body without one plays its neighbours over that band.
 pub const GAIT_CLIPS: [&str; 3] = ["rifle_jog_slow", "rifle_jog", "rifle_run"];
 
+/// The carry clips a body may lack: the rifle lowered, held at low-ready and raised, played over
+/// the upper body. A body without them keeps the rifle shouldered and the report lists them.
+pub const ACTION_CLIPS: [&str; 3] = ["rifle_lower", "rifle_lowready", "rifle_raise"];
+
 /// The stock Universal Animation Library clips a body may carry, unedited: the pistol set, the
 /// two turns and the drink. Each present one is played through like the required clips; a body
 /// without them, such as the placeholders, is still usable and the report lists what it holds.
@@ -172,6 +176,17 @@ fn write_stock(f: &mut fmt::Formatter<'_>, model: &Model) -> fmt::Result {
     Ok(())
 }
 
+/// The report lines for the action clips `model` lacks, one each.
+fn write_actions(f: &mut fmt::Formatter<'_>, model: &Model) -> fmt::Result {
+    for clip in ACTION_CLIPS
+        .into_iter()
+        .filter(|clip| model.clip(clip).is_none())
+    {
+        writeln!(f, "  action clip missing: {clip}")?;
+    }
+    Ok(())
+}
+
 /// The report lines for the gait clips of one body: those missing first, then the strides.
 fn write_gaits(f: &mut fmt::Formatter<'_>, gaits: &Gaits) -> fmt::Result {
     let held = [HeldClip::JogSlow, HeldClip::Jog, HeldClip::Run];
@@ -268,6 +283,7 @@ impl fmt::Display for BodyReport {
                 CLIPS.join(", ")
             )?;
             write_stock(f, model)?;
+            write_actions(f, model)?;
             write_gaits(f, gaits)?;
         }
         writeln!(f, "{HEAD}: {}", self.head.display())?;
@@ -450,7 +466,7 @@ fn check_rig(file: &'static str, path: &Path) -> Result<(Model, Humanoid), BodyE
             play_clip(file, &model, clip)?;
         }
     }
-    for clip in STOCK_CLIPS {
+    for clip in ACTION_CLIPS.into_iter().chain(STOCK_CLIPS) {
         if model.clip(clip).is_some() {
             play_clip(file, &model, clip)?;
         }
@@ -1383,6 +1399,58 @@ mod tests {
         let missing = report_line_naming(&shown, "stock clips missing");
         assert!(missing.contains("Pistol_Idle_Loop"), "{missing}");
         assert!(!missing.contains("Drink"), "{missing}");
+    }
+
+    const ACTION: [&str; 3] = ["rifle_lower", "rifle_lowready", "rifle_raise"];
+
+    #[test]
+    fn a_body_missing_an_action_clip_passes_and_the_report_lists_it() {
+        for clip in ACTION {
+            let art = art_editing(&[BODY, PLAYER_BODY], |gltf| gltf.remove_clips(&[clip]));
+
+            let report = check_over(Some(art.path()))
+                .unwrap_or_else(|error| panic!("without {clip} the body is refused: {error}"));
+
+            let shown = report.to_string();
+            let missing = |name: &str| {
+                shown
+                    .lines()
+                    .filter(|line| line.contains(name) && line.contains("missing"))
+                    .count()
+            };
+            assert_eq!(missing(clip), 2, "{clip} once for each body in {shown}");
+            let placeholder = model_of(PLAYER_BODY);
+            for other in ACTION.into_iter().filter(|other| *other != clip) {
+                if placeholder.clip(other).is_some() {
+                    assert_eq!(
+                        missing(other),
+                        0,
+                        "{other} is held but the report lists it: {shown}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_action_clip_with_a_non_finite_pose_is_refused_naming_it() {
+        for file in [BODY, PLAYER_BODY] {
+            for clip in ACTION {
+                let art = art_editing(&[file], |gltf| {
+                    gltf.rename_clip("rifle_run", clip);
+                    gltf.poison_rotation_of(clip);
+                });
+
+                let message = check_over(Some(art.path()))
+                    .err()
+                    .unwrap_or_else(|| panic!("{file}: {clip} with a non-finite pose passes"))
+                    .to_string();
+
+                assert!(message.contains(file_name(file)), "{message}");
+                assert!(message.contains(&format!("clip {clip}")), "{message}");
+                assert!(message.contains("non-finite"), "{message}");
+            }
+        }
     }
 
     #[test]

@@ -202,6 +202,23 @@ def hold_rifle(spine_deg=0.0, root=(0.0, 0.0, 0.0)):
     return pose
 
 
+LOW_READY_DEGREES = 35.0
+
+
+def hold_rifle_lowered(degrees):
+    """The rifle held at the ready, then pitched muzzle-down by `degrees` about the right grip: the
+    right wrist stays on GRIP_R, both hands turn with the rifle, and the left wrist follows so
+    `hold_l` stays on the rifle's grip_l. At 0 degrees it is `hold_rifle(0)`."""
+    turn = euler_x(degrees)
+    grip_l = add(GRIP_R, quat_rotate(turn, sub(RIFLE_GRIP_L, HOLD_L)))
+    pose = {"spine_01": IDENTITY}
+    pose.update(arm_to("r", GRIP_R, (-1.0, -1.0, 0.0)))
+    pose.update(arm_to("l", grip_l, (1.0, -1.0, -0.3)))
+    for hand in ("hand_r", "hand_l"):
+        pose[hand] = quat_mul(pose[hand], turn)
+    return pose
+
+
 def hold_rifle_braced(root):
     """The rifle held where hold_rifle holds it, the shoulders lowered with the pelvis to `root`."""
     pose = {"spine_01": IDENTITY, "root": root}
@@ -351,6 +368,11 @@ CLIPS = (
     ("rifle_mag_in", 1.0, 5, lambda t: hold_rifle(-6.0 * math.sin(math.pi * t))),
     ("rifle_charge", 1.0, 5, lambda t: hold_rifle(4.0 * math.sin(2 * math.pi * t))),
     ("rifle_check", 1.0, 5, lambda t: hold_rifle(8.0 * math.sin(math.pi * t))),
+    # The carry poses: the rifle going down to low-ready, held there, and coming back up to the
+    # `rifle_idle` pose (the raise's last frame is the shouldered pose the bore is checked on).
+    ("rifle_lower", 0.3, 5, lambda t: hold_rifle_lowered(LOW_READY_DEGREES * t)),
+    ("rifle_lowready", 1.0, 3, lambda t: hold_rifle_lowered(LOW_READY_DEGREES)),
+    ("rifle_raise", 0.3, 5, lambda t: hold_rifle_lowered(LOW_READY_DEGREES * (1.0 - t))),
     ("death", 1.2, 13, death),
 )
 # A jog and a run have both feet off the ground between strides.
