@@ -89,8 +89,10 @@ impl<A: Clone> OpenLists<A> {
     ///
     /// With nothing held, a press on an item selects and focuses it and starts a pending grab,
     /// which `hover` or the release turns into a drag; a press on the empty space of a list
-    /// clears the selection, and one outside every list changes nothing. A press with a row held
-    /// places it on the list column under the point, and keeps the selection.
+    /// clears the selection, and one outside every list changes nothing. Either of those two ends
+    /// with a `PressedEmpty` naming the list, or none; so does a press on a list's empty space
+    /// during a target pick, which keeps waiting. A press with a row held places it on the list
+    /// column under the point, and keeps the selection.
     ///
     /// A `double` press on a row selects it, lets go of any hold and picks that row's first
     /// action.
@@ -100,6 +102,9 @@ impl<A: Clone> OpenLists<A> {
         size: [f32; 2],
         double: bool,
     ) -> Vec<MenuEvent<A>> {
+        if self.on_pin(point) {
+            return Vec::new();
+        }
         self.grab = None;
         if self.actions.is_some() {
             let at = self.action_at(point, size);
@@ -111,7 +116,7 @@ impl<A: Clone> OpenLists<A> {
             return Vec::new();
         }
         let Some(hit) = self.hit(point, size) else {
-            return Vec::new();
+            return vec![MenuEvent::PressedEmpty { list: None }];
         };
         if double && let Some(row) = hit.row {
             self.held = None;
@@ -121,12 +126,17 @@ impl<A: Clone> OpenLists<A> {
             events.extend(self.pick_action());
             return events;
         }
-        if self.held.is_some() {
+        let empty = MenuEvent::PressedEmpty {
+            list: Some(self.data.lists[hit.list].id),
+        };
+        if let Some(held) = &self.held {
+            let picking = matches!(held.purpose, Purpose::Action { .. });
             let placed = self.press_on(hit.list, hit.row, Self::place_of(&hit, None));
-            return placed.into_iter().collect();
+            let waiting = picking && hit.row.is_none();
+            return placed.into_iter().chain(waiting.then_some(empty)).collect();
         }
         let Some(row) = hit.row else {
-            return self.select(None).into_iter().collect();
+            return self.select(None).into_iter().chain([empty]).collect();
         };
         self.set_focus(hit.list, row);
         let origin = self.data.lists[hit.list].rows[row]
@@ -162,7 +172,12 @@ impl<A: Clone> OpenLists<A> {
         if !self.holding_to_move() {
             return None;
         }
-        let Some(hit) = self.hit(point, size) else {
+        let hit = if self.on_pin(point) {
+            None
+        } else {
+            self.hit(point, size)
+        };
+        let Some(hit) = hit else {
             self.release();
             return None;
         };
@@ -273,11 +288,11 @@ mod tests {
         focused_cells, focused_labels, gcell, gear_parts, gear_stack, gear_stack_with, grid_list,
         hold, in_slot, is_shown, list, lists_of, load, magazine, marked, marked_cells, marker,
         marker_box, moves, on_grid, over, over_cell, over_in, over_slot, placements, placing_stack,
-        pos, press, presses, quiet, rb_stack, rect, rig, row, row_y, rows_named, selected,
-        slot_part, slots_list, stack_of, unload, with_back, with_corners, y_of,
+        pos, press, pressed_empty, presses, quiet, rb_stack, rect, rig, row, row_y, rows_named,
+        selected, slot_part, slots_list, stack_of, unload, with_back, with_corners, y_of,
     };
     use super::super::{
-        CellPaint, Corners, ItemList, ItemLists, ListId, ListRow, PanelPart, SlotId,
+        CellPaint, Corners, ItemList, ItemLists, ListId, ListRow, PanelPart, Pin, SlotId,
     };
     use crate::menu::MenuStack;
     use crate::text::Anchor;
@@ -855,7 +870,10 @@ mod tests {
             "hovering an empty cell keeps the focus"
         );
         assert_eq!(clicked_empty, on_b, "a click there picks nothing up");
-        assert_eq!(stack.take_events(), []);
+        assert_eq!(
+            stack.take_events(),
+            [pressed_empty(Some(1)), pressed_empty(Some(1))]
+        );
     }
 
     #[test]
@@ -1533,7 +1551,7 @@ mod tests {
         assert!(!after_space, "Space opens nothing on a row the grid hides");
         assert!(!after_all);
         assert_eq!(stack.cells(SIZE), []);
-        assert_eq!(stack.take_events(), []);
+        assert_eq!(stack.take_events(), [pressed_empty(Some(1))]);
     }
 
     #[test]
@@ -2057,11 +2075,22 @@ mod tests {
             let selecting = stack.take_events();
             stack.left_release(item, SIZE);
             stack.click(empty, SIZE, false);
+            let MenuEvent::SelectionChanged {
+                selected: Some(selected_row),
+            } = &selects
+            else {
+                unreachable!("every case selects a row")
+            };
+            let in_list = Some(selected_row.list);
 
-            assert_eq!(selecting, [selects], "{layout}: the item is selected");
+            assert_eq!(
+                selecting,
+                std::slice::from_ref(&selects),
+                "{layout}: the item is selected"
+            );
             assert_eq!(
                 stack.take_events(),
-                [cleared()],
+                [cleared(), MenuEvent::PressedEmpty { list: in_list }],
                 "{layout}: empty space clears"
             );
             assert_eq!(stack.selection_paint(SIZE), None, "{layout}: no fill");
@@ -2081,7 +2110,15 @@ mod tests {
         stack.click([640.0, row_y(1)], SIZE, false);
         stack.click([300.0, 700.0], SIZE, false);
 
-        assert_eq!(stack.take_events(), [], "the game is told nothing");
+        assert_eq!(
+            stack.take_events(),
+            [
+                pressed_empty(None),
+                pressed_empty(None),
+                pressed_empty(None)
+            ],
+            "the game is told only of the empty presses"
+        );
         assert_eq!(stack.selection_paint(SIZE), fill, "the fill stays");
         assert!(fill.is_some(), "a row was selected to begin with");
     }
@@ -2435,5 +2472,274 @@ mod tests {
             "the press placed the row and selected nothing"
         );
         assert_eq!(stack.selection_paint(SIZE), fill);
+    }
+
+    #[test]
+    fn a_press_in_the_title_band_a_column_gap_or_no_column_is_pressed_empty_in_no_list() {
+        let mut stack = rb_stack();
+
+        for point in [
+            [300.0, 30.0],
+            [640.0, row_y(1)],
+            [100.0, row_y(1)],
+            [300.0, 700.0],
+        ] {
+            stack.click(point, SIZE, false);
+            let events = stack.take_events();
+
+            assert_eq!(events, [pressed_empty(None)], "{point:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_below_the_last_row_is_pressed_empty_in_that_list() {
+        let mut stack = rb_stack();
+
+        stack.click(over(0, 2, 5), SIZE, false);
+        let first = stack.take_events();
+        stack.click(over(1, 2, 5), SIZE, false);
+        let second = stack.take_events();
+
+        assert_eq!(first, [pressed_empty(Some(7))]);
+        assert_eq!(second, [pressed_empty(Some(8))]);
+    }
+
+    #[test]
+    fn a_press_on_a_row_grid_item_or_filled_slot_is_not_empty() {
+        let cases = [
+            (
+                "rows",
+                rb_stack(),
+                over(0, 2, 1),
+                selected(11, 7),
+                over(0, 2, 5),
+                7,
+            ),
+            (
+                "one cell item",
+                placing_stack(),
+                over_cell(INVENTORY_LEFT, CELL, 4, 0),
+                selected(2, 10),
+                over_cell(INVENTORY_LEFT, CELL, 6, 1),
+                10,
+            ),
+            (
+                "tail of a wide item",
+                placing_stack(),
+                over_cell(INVENTORY_LEFT, CELL, 3, 0),
+                selected(1, 10),
+                over_cell(INVENTORY_LEFT, CELL, 6, 1),
+                10,
+            ),
+            (
+                "filled slot",
+                gear_stack(),
+                over_slot(1, 1),
+                selected(10, 40),
+                over_slot(1, 0),
+                40,
+            ),
+        ];
+
+        for (layout, mut stack, item, selects, empty, list) in cases {
+            stack.click(item, SIZE, false);
+            let pressed = stack.take_events();
+            stack.left_release(item, SIZE);
+            stack.click(item, SIZE, true);
+            let doubled = stack.take_events();
+            stack.click(empty, SIZE, false);
+            let control = stack.take_events();
+
+            assert_eq!(pressed, [selects], "{layout}: the press selects only");
+            assert!(
+                !doubled
+                    .iter()
+                    .any(|event| matches!(event, MenuEvent::PressedEmpty { .. })),
+                "{layout}: a double press on the item: {doubled:?}"
+            );
+            assert_eq!(
+                control,
+                [cleared(), pressed_empty(Some(list))],
+                "{layout}: the empty space beside it is empty"
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_on_the_painted_pin_is_not_empty() {
+        let measure = |text: &str, _: f32| text.chars().count() as f32 * 10.0;
+        let pinned = || {
+            let mut stack = rb_stack();
+            stack.pin_tooltip(Pin {
+                at: RowRef {
+                    item: 10,
+                    list: ListId(7),
+                },
+                caption: None,
+                tooltip: "x".repeat(40).as_str().into(),
+            });
+            stack
+        };
+        let mut stack = pinned();
+        let panel = stack.tooltips(SIZE, &measure)[0].panel;
+        let on_pin = [
+            (panel.min[0] + panel.max[0]) / 2.0,
+            (panel.min[1] + panel.max[1]) / 2.0,
+        ];
+        let mut control = rb_stack();
+
+        control.click(on_pin, SIZE, false);
+        let without_the_pin = control.take_events();
+        stack.click(on_pin, SIZE, false);
+        let on_the_pin = stack.take_events();
+        stack.click([100.0, row_y(1)], SIZE, false);
+        let beside_it = stack.take_events();
+
+        assert_ne!(without_the_pin, [], "the point is over a list or empty");
+        assert_eq!(on_the_pin, [], "the pin takes the press");
+        assert_eq!(beside_it, [pressed_empty(None)], "off the pin it is empty");
+    }
+
+    #[test]
+    fn a_press_on_or_outside_an_open_action_list_is_not_empty() {
+        let opened = || {
+            let mut stack = rb_stack();
+            stack.right_click(over(0, 2, 0), SIZE);
+            stack.take_events();
+            stack
+        };
+        let mut picking = opened();
+        let mut closing = opened();
+        let mut closing_outside_lists = opened();
+
+        picking.click([172.0, row_y(1)], SIZE, false);
+        closing.click(over(1, 2, 5), SIZE, false);
+        closing_outside_lists.click([100.0, 30.0], SIZE, false);
+        closing.click(over(1, 2, 5), SIZE, false);
+
+        assert_eq!(
+            picking.take_events(),
+            [action_picked(UNLOAD, 10, 7, None)],
+            "picking an action"
+        );
+        assert_eq!(
+            closing.take_events(),
+            [pressed_empty(Some(8))],
+            "the first press only closed the list, the second is empty"
+        );
+        assert_eq!(
+            closing_outside_lists.take_events(),
+            [],
+            "closing press outside every list"
+        );
+    }
+
+    #[test]
+    fn a_press_outside_every_list_keeps_the_selection_and_is_pressed_empty() {
+        let mut stack = rb_stack();
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        let fill = stack.selection_paint(SIZE);
+        stack.take_events();
+
+        stack.click([300.0, 30.0], SIZE, false);
+
+        assert_eq!(stack.take_events(), [pressed_empty(None)]);
+        assert_eq!(stack.selection_paint(SIZE), fill, "the fill stays");
+        assert!(fill.is_some(), "a row was selected to begin with");
+    }
+
+    #[test]
+    fn a_press_outside_every_list_with_a_key_hold_keeps_the_hold_and_is_pressed_empty() {
+        let mut stack = rb_stack();
+        hold(&mut stack, over(0, 2, 0));
+        stack.take_events();
+
+        stack.click([300.0, 30.0], SIZE, false);
+
+        assert_eq!(stack.take_events(), [pressed_empty(None)]);
+        assert_eq!(marked(&stack), ["» Magazine"], "the row is still held");
+    }
+
+    #[test]
+    fn a_press_on_an_empty_grid_cell_or_empty_slot_is_pressed_empty_in_that_list() {
+        let cases = [
+            (
+                "grid cell",
+                placing_stack(),
+                over_cell(INVENTORY_LEFT, CELL, 6, 1),
+                10,
+            ),
+            (
+                "second grid",
+                placing_stack(),
+                over_cell(CRATE_LEFT, CELL, 3, 0),
+                20,
+            ),
+            ("empty slot", gear_stack(), over_slot(1, 0), 40),
+            ("gap between slots", gear_stack(), over_slot(0, 0), 40),
+        ];
+
+        for (layout, mut stack, at, list) in cases {
+            stack.click(at, SIZE, false);
+
+            assert_eq!(stack.take_events(), [pressed_empty(Some(list))], "{layout}");
+        }
+    }
+
+    #[test]
+    fn a_press_on_empty_list_space_sends_selection_cleared_then_pressed_empty() {
+        let mut stack = rb_stack();
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        stack.take_events();
+
+        stack.click(over(1, 2, 5), SIZE, false);
+
+        assert_eq!(
+            stack.take_events(),
+            [cleared(), pressed_empty(Some(8))],
+            "the clear first, the press last"
+        );
+    }
+
+    #[test]
+    fn a_press_placing_a_key_held_row_on_empty_list_space_is_a_move_not_empty() {
+        let mut stack = rb_stack();
+        hold(&mut stack, over(0, 2, 0));
+        stack.take_events();
+
+        stack.click(over(1, 2, 5), SIZE, false);
+        let placing = stack.take_events();
+        stack.click(over(1, 2, 5), SIZE, false);
+        let after = stack.take_events();
+
+        assert_eq!(
+            placing,
+            [MenuEvent::MoveRequested {
+                item: 10,
+                from: ListId(7),
+                to: ListId(8),
+                at: None,
+            }],
+            "the press placed the row there"
+        );
+        assert_eq!(after, [pressed_empty(Some(8))], "nothing is held any more");
+    }
+
+    #[test]
+    fn a_press_on_empty_list_space_during_a_target_pick_is_pressed_empty_and_the_pick_waits() {
+        let mut stack = rb_stack();
+        stack.right_click(over(0, 2, 0), SIZE);
+        press(&mut stack, Key::Enter);
+        stack.take_events();
+
+        stack.click(over(1, 2, 5), SIZE, false);
+
+        assert_eq!(stack.take_events(), [pressed_empty(Some(8))]);
+        assert!(
+            is_shown(&stack.texts(SIZE), PICKING_LOAD_FROM_MAGAZINE),
+            "the pick goes on"
+        );
     }
 }

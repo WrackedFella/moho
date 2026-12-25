@@ -116,8 +116,8 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     for cell in cells {
         paint_cell(&painter, cell);
     }
-    let fill = color_of(palette, PaintRole::TooltipPanel);
     for tooltip in tooltips {
+        let fill = color_of(palette, tooltip.role);
         let rect = egui::Rect::from_min_max(tooltip.panel.min.into(), tooltip.panel.max.into());
         painter.rect_filled(rect, PANEL_ROUNDING, fill);
         for bar in &tooltip.bars {

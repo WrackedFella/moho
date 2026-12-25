@@ -15,10 +15,14 @@ mod tests {
 
     use super::super::fixtures::{
         COLOR, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, focused_labels, is_shown, list,
-        lists_of, marked, over, press, presses, rig_and_backpack, row, rows_named,
+        lists_of, marked, over, press, pressed_empty, presses, rig_and_backpack, row, rows_named,
     };
     use super::super::{ItemList, ItemLists, ListId, Rect, RowRef};
     use crate::menu::{MenuEvent, MenuStack, RowNode, RowRole};
+    /// The middle of the second of two bar entries on `SIZE`.
+    const CLOSE_ENTRY: [f32; 2] = [736.0, 692.0];
+    /// A point in the bottom band left of both bar entries, under no list.
+    const BESIDE_ENTRIES: [f32; 2] = [300.0, 692.0];
     /// The middle of the first of two bar entries on `SIZE`: 192 wide from x 448, in the 32-point
     /// strip centred in the bottom band.
     const FIRST_ENTRY: [f32; 2] = [544.0, 692.0];
@@ -132,6 +136,61 @@ mod tests {
                 .iter()
                 .all(|cell| cell.color == COLOR && cell.width == 1.0)
         );
+    }
+
+    #[test]
+    fn a_press_on_a_bar_entry_greyed_or_not_is_not_empty() {
+        let mut greyed_bar = details_and_close();
+        greyed_bar[0].greyed = true;
+        let mut live = barred_stack(rig_and_backpack(), details_and_close());
+        let mut greyed = barred_stack(rig_and_backpack(), greyed_bar);
+
+        live.click(FIRST_ENTRY, SIZE, false);
+        let on_live = live.take_events();
+        greyed.click(FIRST_ENTRY, SIZE, false);
+        let on_greyed = greyed.take_events();
+        greyed.click(CLOSE_ENTRY, SIZE, false);
+        let on_close = greyed.take_events();
+        greyed.click(BESIDE_ENTRIES, SIZE, false);
+        let beside = greyed.take_events();
+
+        assert_eq!(on_live, [bar_chosen(DETAILS, Some((10, 7)))]);
+        assert_eq!(
+            on_greyed,
+            [],
+            "a greyed entry takes the press, tells nothing"
+        );
+        assert_eq!(on_close, [bar_chosen(CLOSE, Some((10, 7)))]);
+        assert_eq!(
+            beside,
+            [pressed_empty(None)],
+            "a press beside the entries is empty"
+        );
+    }
+
+    #[test]
+    fn a_press_in_the_bottom_band_between_bar_entries_or_on_a_hidden_entry_is_pressed_empty_in_no_list()
+     {
+        let mut hidden_bar = details_and_close();
+        hidden_bar[0].hidden = true;
+        let mut stack = barred_stack(rig_and_backpack(), details_and_close());
+        let mut hidden = barred_stack(rig_and_backpack(), hidden_bar);
+
+        stack.click(BESIDE_ENTRIES, SIZE, false);
+        stack.click([900.0, 692.0], SIZE, false);
+        let between = stack.take_events();
+        hidden.click([500.0, 692.0], SIZE, false);
+        let on_hidden = hidden.take_events();
+        hidden.click([640.0, 692.0], SIZE, false);
+        let on_lone = hidden.take_events();
+
+        assert_eq!(between, [pressed_empty(None), pressed_empty(None)]);
+        assert_eq!(
+            on_hidden,
+            [pressed_empty(None)],
+            "no click on a hidden entry"
+        );
+        assert_eq!(on_lone, [bar_chosen(CLOSE, Some((10, 7)))]);
     }
 
     #[test]

@@ -13,6 +13,7 @@ fn a_tooltips_bars_paint_over_its_panel_as_track_then_fill_then_spans() {
         color,
     };
     let tip = crate::tooltip::TooltipPaint {
+        role: PaintRole::TooltipPanel,
         panel: row([900.0, 300.0], [1100.0, 356.0]),
         texts: Vec::new(),
         bars: vec![BarPaint {
@@ -66,6 +67,7 @@ fn tooltip_texts_do_not_widen_the_menu_panel() {
     let rows = [row([520.0, 300.0], [760.0, 356.0])];
     let bar = bar_stack(2).bar_cells(size);
     let tip = crate::tooltip::TooltipPaint {
+        role: PaintRole::TooltipPanel,
         panel: row([900.0, 300.0], [1100.0, 356.0]),
         texts: vec![ScreenText {
             text: "Tip".to_owned(),
@@ -132,4 +134,46 @@ fn tooltip_texts_do_not_widen_the_menu_panel() {
     assert!(tip_panels[0].0 < tip_text, "the text is on its panel");
     assert!(tip_text < bar_panel, "the key bar is over the tooltip");
     assert!(bar_panel < first_entry);
+}
+
+#[test]
+fn the_pin_fills_with_pinned_panel_and_hover_tooltips_with_tooltip_panel() {
+    const TIP_FILL: [u8; 4] = [7, 8, 9, 255];
+    const PIN_FILL: [u8; 4] = [70, 80, 90, 255];
+    let size = [1280.0, 720.0];
+    let hover = crate::tooltip::TooltipPaint {
+        role: PaintRole::TooltipPanel,
+        panel: row([100.0, 100.0], [300.0, 156.0]),
+        texts: Vec::new(),
+        bars: Vec::new(),
+    };
+    let pin = crate::tooltip::TooltipPaint {
+        role: PaintRole::PinnedPanel,
+        panel: row([900.0, 300.0], [1100.0, 356.0]),
+        texts: Vec::new(),
+        bars: Vec::new(),
+    };
+    let tips = [hover.clone(), pin.clone()];
+    let mut palette = Palette::default();
+    palette.set(PaintRole::TooltipPanel, TIP_FILL);
+    palette.set(PaintRole::PinnedPanel, PIN_FILL);
+
+    let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
+        paint_screen(ctx, &palette, &[], &[], &[], &tips, &[]);
+    });
+    let (plain, _) = shapes_of(screen(size[0], size[1]), |ctx| {
+        paint_screen(ctx, &Palette::default(), &[], &[], &[], &tips, &[]);
+    });
+
+    let hover_panels = fills_of(&shapes, TIP_FILL);
+    let pin_panels = fills_of(&shapes, PIN_FILL);
+    assert_eq!(hover_panels.len(), 1, "{shapes:?}");
+    assert_eq!(hover_panels[0].1, egui_rect(hover.panel));
+    assert_eq!(pin_panels.len(), 1, "{shapes:?}");
+    assert_eq!(pin_panels[0].1, egui_rect(pin.panel));
+    assert_eq!(
+        fills_of(&plain, PaintRole::TooltipPanel.default_color()).len(),
+        2,
+        "unset, the pin looks like a tooltip: {plain:?}"
+    );
 }

@@ -445,4 +445,193 @@ mod tests {
         );
         assert_eq!(closed_again, closed);
     }
+
+    mod pins {
+        use super::*;
+        use crate::lists::{ItemList, ListLayout, ListRow, Pin};
+
+        fn ten(text: &str, _size: f32) -> f32 {
+            text.chars().count() as f32 * 10.0
+        }
+
+        /// "Carried" (list 10: Rifle 1, Medkit 2) beside "Crate" (list 20: Stone 5); each row's
+        /// tooltip reads "Tip" and its label.
+        fn numbered() -> ItemLists<u32> {
+            let list = |id: u32, rows: &[(&str, u32)]| ItemList {
+                id: ListId(id),
+                title: String::new(),
+                layout: ListLayout::Rows,
+                rows: rows
+                    .iter()
+                    .map(|(label, item)| ListRow {
+                        tooltip: Some(format!("Tip {label}").into()),
+                        ..ListRow::new(*label, *item)
+                    })
+                    .collect(),
+            };
+            ItemLists {
+                lists: vec![
+                    list(10, &[("Rifle", 1), ("Medkit", 2)]),
+                    list(20, &[("Stone", 5)]),
+                ],
+                ..ItemLists::default()
+            }
+        }
+
+        fn numbered_stack() -> MenuStack<u32> {
+            let mut stack = MenuStack::new();
+            stack.push_lists(numbered());
+            stack
+        }
+
+        fn pinned<A>(item: A, list: u32, caption: &str, text: &str) -> Pin<A> {
+            Pin {
+                at: crate::lists::RowRef {
+                    item,
+                    list: ListId(list),
+                },
+                caption: Some(caption.to_owned()),
+                tooltip: text.into(),
+            }
+        }
+
+        fn lines(stack: &MenuStack<u32>) -> Vec<Vec<String>> {
+            stack
+                .tooltips(SIZE, &ten)
+                .iter()
+                .map(|paint| paint.texts.iter().map(|text| text.text.clone()).collect())
+                .collect()
+        }
+
+        fn lines_of(texts: &[&str]) -> Vec<String> {
+            texts.iter().map(|text| (*text).to_owned()).collect()
+        }
+
+        fn back_screen() -> MenuScreen<u32> {
+            MenuScreen {
+                items: vec![MenuItem::Button {
+                    label: "Back".to_owned(),
+                    action: 0,
+                }],
+                ..MenuScreen::default()
+            }
+        }
+
+        #[test]
+        fn unpin_tooltip_removes_the_pin() {
+            let mut stack = numbered_stack();
+            stack.pin_tooltip(pinned(1, 10, "Details", "Note"));
+            let pinned_lines = lines(&stack);
+
+            stack.unpin_tooltip();
+            let unpinned = (lines(&stack), stack.popup());
+            stack.unpin_tooltip();
+            let again = (lines(&stack), stack.popup());
+
+            assert_eq!(pinned_lines, [lines_of(&["Details", "Note"])]);
+            assert_eq!(unpinned, (vec![lines_of(&["Tip Rifle"])], None));
+            assert_eq!(again, unpinned, "unpinning with no pin changes nothing");
+        }
+
+        #[test]
+        fn pinning_an_item_its_list_does_not_hold_changes_nothing() {
+            let mut stack = numbered_stack();
+            let before = (lines(&stack), stack.popup());
+
+            stack.pin_tooltip(pinned(99, 10, "Details", "Note"));
+            stack.pin_tooltip(pinned(5, 10, "Details", "Note"));
+            stack.pin_tooltip(pinned(1, 77, "Details", "Note"));
+            let refused = (lines(&stack), stack.popup());
+            stack.pin_tooltip(pinned(2, 10, "Kept", "Note"));
+            stack.pin_tooltip(pinned(99, 10, "Details", "Other"));
+            let kept = (lines(&stack), stack.popup());
+
+            assert_eq!(before, (vec![lines_of(&["Tip Rifle"])], None));
+            assert_eq!(refused, before, "Stone is in list 20, not list 10");
+            assert_eq!(
+                kept,
+                (
+                    vec![lines_of(&["Kept", "Note"])],
+                    Some(crate::lists::Popup::Pinned)
+                ),
+                "a refused pin leaves the pin there"
+            );
+        }
+
+        #[test]
+        fn a_second_pin_replaces_the_first() {
+            let mut stack = numbered_stack();
+
+            stack.pin_tooltip(pinned(1, 10, "First", "One"));
+            stack.pin_tooltip(pinned(2, 10, "Second", "Two"));
+            let both_pinned = lines(&stack);
+            stack.unpin_tooltip();
+            let none_left = lines(&stack);
+
+            assert_eq!(both_pinned, [lines_of(&["Second", "Two"])]);
+            assert_eq!(none_left, [lines_of(&["Tip Rifle"])], "one unpin clears it");
+        }
+
+        #[test]
+        fn pin_hide_and_popup_do_nothing_on_a_menu_screen() {
+            let mut stack = stack_of(main_screen());
+
+            stack.pin_tooltip(pinned(Act::Play, 10, "Details", "Note"));
+            stack.hide_focused_tooltips();
+            stack.unpin_tooltip();
+            let on_the_menu = (stack.popup(), stack.tooltips(SIZE, &ten).len());
+            stack.push_lists(lists_of_acts([2, 1]));
+            let on_the_lists = (stack.popup(), stack.tooltips(SIZE, &ten).len());
+
+            assert_eq!(on_the_menu, (None, 0));
+            assert_eq!(
+                on_the_lists,
+                (None, 0),
+                "the pin did not wait for a lists screen"
+            );
+            stack.pop();
+            assert_eq!(stack.top(), Some(&main_screen()));
+        }
+
+        #[test]
+        fn a_pin_hides_under_a_pushed_screen_and_goes_when_its_screen_pops() {
+            let mut stack = numbered_stack();
+            stack.pin_tooltip(pinned(1, 10, "Details", "Note"));
+            let pinned_state = |stack: &MenuStack<u32>| (lines(stack), stack.popup());
+            let showing = (
+                vec![lines_of(&["Details", "Note"])],
+                Some(crate::lists::Popup::Pinned),
+            );
+
+            let before = pinned_state(&stack);
+            stack.push(back_screen());
+            let under_a_menu = pinned_state(&stack);
+            stack.pop();
+            let menu_gone = pinned_state(&stack);
+            stack.push_lists(numbered());
+            let under_lists = pinned_state(&stack);
+            stack.pop();
+            let lists_gone = pinned_state(&stack);
+            stack.pop();
+            stack.push_lists(numbered());
+            let new_screen = pinned_state(&stack);
+            stack.pin_tooltip(pinned(1, 10, "Details", "Note"));
+            stack.clear();
+            stack.push_lists(numbered());
+            let after_clear = pinned_state(&stack);
+
+            assert_eq!(before, showing);
+            assert_eq!(under_a_menu, (vec![], None));
+            assert_eq!(menu_gone, showing, "popping shows it again");
+            assert_eq!(
+                under_lists,
+                (vec![lines_of(&["Tip Rifle"])], None),
+                "the screen over it has no pin"
+            );
+            assert_eq!(lists_gone, showing);
+            let fresh = (vec![lines_of(&["Tip Rifle"])], None);
+            assert_eq!(new_screen, fresh, "the pin went with its screen");
+            assert_eq!(after_clear, fresh, "clear removes it too");
+        }
+    }
 }

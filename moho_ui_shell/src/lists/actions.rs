@@ -87,6 +87,9 @@ impl<A> OpenLists<A> {
     /// A right press at `point`: closes the actions, lets go of a held row, or focuses the row
     /// under `point` and opens its actions.
     pub(crate) fn right_click(&mut self, point: [f32; 2], size: [f32; 2]) {
+        if self.on_pin(point) {
+            return;
+        }
         self.grab = None;
         if self.actions.take().is_some() {
             return;
@@ -177,8 +180,8 @@ mod tests {
         COLOR, FOCUS, LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, UNEQUIP, UNLOAD, acting,
         action, action_picked, backpack, bandage, find, focused, focused_labels, gear_stack,
         gear_stack_with, in_slot, is_shown, list, lists_of, load, magazine, marked, marked_cells,
-        over, over_slot, press, presses, quiet, rb_stack, rig, rig_and_backpack, row, row_y,
-        selected, shape, stack_of, tip_texts, unequip, unload, with_back, y_of,
+        over, over_slot, press, pressed_empty, presses, quiet, rb_stack, rig, rig_and_backpack,
+        row, row_y, selected, shape, stack_of, tip_texts, unequip, unload, with_back, y_of,
     };
     use super::super::{ItemLists, ListRow};
     use crate::menu::MenuStack;
@@ -780,7 +783,17 @@ mod tests {
         let picking = vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()];
         assert_eq!(started, picking);
         assert_eq!(on_empty_list, (picking.clone(), vec![]));
-        assert_eq!(on_no_row, (picking, vec![]));
+        assert_eq!(
+            on_no_row,
+            (
+                picking,
+                vec![
+                    pressed_empty(Some(9)),
+                    pressed_empty(None),
+                    pressed_empty(Some(7))
+                ]
+            )
+        );
         assert_eq!(
             placed,
             (vec![], vec![action_picked(LOAD, 10, 7, Some((11, 7)))])
@@ -1136,7 +1149,7 @@ mod tests {
             "the item is selected once, then its first action is picked"
         );
         assert_eq!(marked_cells(&stack), Vec::<String>::new());
-        assert_eq!(on_an_empty_slot.take_events(), []);
+        assert_eq!(on_an_empty_slot.take_events(), [pressed_empty(Some(40))]);
         assert_eq!(marked_cells(&on_an_empty_slot), Vec::<String>::new());
     }
 

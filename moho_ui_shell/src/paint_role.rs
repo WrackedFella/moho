@@ -41,6 +41,8 @@ pub enum PaintRole {
     TooltipText,
     /// The caption that heads a compared tooltip.
     TooltipCaption,
+    /// The panel behind the tooltip the game pins; it looks like `TooltipPanel` until recoloured.
+    PinnedPanel,
     /// The track of a tooltip's stat bar.
     StatTrack,
     /// The fill of a tooltip's stat bar.
@@ -78,7 +80,9 @@ impl PaintRole {
             }
             Self::TextWarning => [255, 120, 80, 255],
             Self::Dim => [0, 0, 0, 153],
-            Self::Panel | Self::KeyBarPanel | Self::TooltipPanel => [16, 16, 24, 240],
+            Self::Panel | Self::KeyBarPanel | Self::TooltipPanel | Self::PinnedPanel => {
+                [16, 16, 24, 240]
+            }
             Self::KeyBarEntryGreyed | Self::SlotEmptyText | Self::TooltipValueName => {
                 [150, 150, 150, 255]
             }

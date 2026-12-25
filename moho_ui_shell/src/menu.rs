@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 
 use crate::key_bar::KeyBarEntry;
-use crate::lists::{ItemLists, ListId, OpenLists, Place, RowRef};
+use crate::lists::{ItemLists, ListId, OpenLists, Pin, Place, Popup, RowRef};
 use crate::paint_role::Palette;
 use crate::settings::{EngineSetting, EngineSettings, GameChoice, GameSlider};
 
@@ -155,6 +155,11 @@ pub enum MenuEvent<A> {
     /// means nothing is. Sent for every change, whatever caused it (a press, an arrow, or
     /// `set_lists` moving or dropping the selected item); never for a change of index alone.
     SelectionChanged { selected: Option<RowRef<A>> },
+    /// A left press on the open item lists landed on nothing the screen acts on. `list` names the
+    /// list whose empty space it hit (below a rows list's last row, a grid cell or band with no
+    /// item, a slots gap or an empty slot); `None` is outside every list (the title band, the
+    /// bottom band away from the bar's entries, gaps between columns, no column).
+    PressedEmpty { list: Option<ListId> },
 }
 
 /// An axis-aligned rectangle in logical points from the window's top left.
@@ -458,6 +463,41 @@ impl<A> MenuStack<A> {
     /// The events since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<MenuEvent<A>> {
         std::mem::take(&mut self.events)
+    }
+}
+
+impl<A> MenuStack<A> {
+    /// Pins `pin` on the top lists screen, replacing any pin there. Does nothing when the top
+    /// screen is not a lists screen or its list holds no row with its item.
+    pub fn pin_tooltip(&mut self, pin: Pin<A>)
+    where
+        A: PartialEq,
+    {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.pin(pin);
+        }
+    }
+
+    /// Removes the top lists screen's pin, if any.
+    pub fn unpin_tooltip(&mut self) {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.unpin();
+        }
+    }
+
+    /// Hides the focused row's tooltip and compared tooltip until the focus moves to another row.
+    pub fn hide_focused_tooltips(&mut self) {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.hide_focused_tooltips();
+        }
+    }
+
+    /// Which of the game's popups the top lists screen draws now; `None` on a menu screen.
+    pub fn popup(&self) -> Option<Popup> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.popup(),
+            _ => None,
+        }
     }
 }
 
