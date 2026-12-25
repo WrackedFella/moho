@@ -639,6 +639,17 @@ impl UpperClip {
         }
     }
 
+    /// How the clip plays: the low-ready hold loops; the lower and the raise run across the
+    /// tuning's ticks.
+    fn playback(self, tuning: &CarryTuning) -> Playback {
+        let ticks = match self {
+            Self::Lower => tuning.lower_ticks,
+            Self::Raise => tuning.raise_ticks,
+            Self::LowReady => 0,
+        };
+        NonZeroU32::new(ticks).map_or(Playback::Loop, Playback::Ticks)
+    }
+
     /// The clip a rifle drawn as `pose` plays: none when shouldered or sprint-lowered.
     fn of_carry(pose: CarryPose) -> Option<Self> {
         match pose {
@@ -662,9 +673,9 @@ pub(crate) fn play_carry_pose(
 ) {
     let playing = animator.action();
     let carry_playing = playing.is_some_and(|action| {
-        ACTION_CLIPS
-            .iter()
-            .any(|name| model.clip(name) == Some(action.clip()))
+        model.clips()[action.clip()]
+            .name()
+            .is_some_and(|name| ACTION_CLIPS.contains(&name))
     });
     let timed = playing.is_some() && !carry_playing;
     let Some(wanted) = upper_clip(timed, None, UpperClip::of_carry(pose)) else {
@@ -680,13 +691,7 @@ pub(crate) fn play_carry_pose(
     if playing.is_some_and(|action| action.clip() == clip) {
         return;
     }
-    let ticks = match wanted {
-        UpperClip::Lower => tuning.lower_ticks,
-        UpperClip::Raise => tuning.raise_ticks,
-        UpperClip::LowReady => 0,
-    };
-    let playback = NonZeroU32::new(ticks).map_or(Playback::Loop, Playback::Ticks);
-    play_upper_body(model, animator, name, playback);
+    play_upper_body(model, animator, name, wanted.playback(tuning));
 }
 
 /// Poses `animator` for a character in `state`: the clip its ground speed calls for
