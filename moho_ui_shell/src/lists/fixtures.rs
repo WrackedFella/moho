@@ -118,6 +118,13 @@ pub(super) fn cleared() -> MenuEvent<u32> {
     MenuEvent::SelectionChanged { selected: None }
 }
 
+/// The event for a press on the empty space of list `list`, or outside every list for `None`.
+pub(super) fn pressed_empty(list: Option<u32>) -> MenuEvent<u32> {
+    MenuEvent::PressedEmpty {
+        list: list.map(ListId),
+    }
+}
+
 /// A drag on a window `size` points across: a press at `from`, the pointer moving to `to`, and the
 /// button let go there.
 pub(super) fn drag_in(stack: &mut MenuStack<u32>, size: [f32; 2], from: [f32; 2], to: [f32; 2]) {

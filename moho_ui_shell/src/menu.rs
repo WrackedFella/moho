@@ -155,6 +155,11 @@ pub enum MenuEvent<A> {
     /// means nothing is. Sent for every change, whatever caused it (a press, an arrow, or
     /// `set_lists` moving or dropping the selected item); never for a change of index alone.
     SelectionChanged { selected: Option<RowRef<A>> },
+    /// A left press on the open item lists landed on nothing the screen acts on. `list` names the
+    /// list whose empty space it hit (below a rows list's last row, a grid cell or band with no
+    /// item, a slots gap or an empty slot); `None` is outside every list (the title band, the
+    /// bottom band away from the bar's entries, gaps between columns, no column).
+    PressedEmpty { list: Option<ListId> },
 }
 
 /// An axis-aligned rectangle in logical points from the window's top left.
