@@ -500,6 +500,11 @@ impl SearchlightGame {
     }
 }
 
+/// Whether the key's toggle latch changed this tick: a press or a release edge.
+fn latch_edge(frame: &ActionFrame<SearchlightAction>, action: SearchlightAction) -> bool {
+    frame.pressed(action) || frame.released(action)
+}
+
 /// The carry request the low-ready key made this tick. A toggle-mode key's press edge is its
 /// latch changing, so each change is one `Toggle`; a hold-mode key lowers on press and raises
 /// on release. A hold-mode tick with any edge follows the key's level at the tick's end, so a tap
@@ -509,7 +514,7 @@ fn low_ready_request(
     mode: ActionMode,
 ) -> Option<CarryRequest> {
     let action = SearchlightAction::LowReady;
-    let edge = frame.pressed(action) || frame.released(action);
+    let edge = latch_edge(frame, action);
     match mode {
         ActionMode::Toggle => edge.then_some(CarryRequest::Toggle),
         ActionMode::Hold => edge.then_some(if frame.held(action) {
@@ -562,9 +567,7 @@ impl Game for SearchlightGame {
         self.walking = match self.input.bindings().mode(SearchlightAction::Walk) {
             ActionMode::Hold => frame.held(SearchlightAction::Walk),
             ActionMode::Toggle => {
-                let edge = frame.pressed(SearchlightAction::Walk)
-                    || frame.released(SearchlightAction::Walk);
-                self.walking != (edge && !host_cleared_latch)
+                self.walking != (latch_edge(&frame, SearchlightAction::Walk) && !host_cleared_latch)
             }
         };
         self.look_scale = if self.aiming {
