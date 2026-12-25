@@ -1,7 +1,7 @@
 //! What a [`MenuStack`] draws: the text and rectangles of its top screen.
 
 use crate::key_bar::entry_text;
-use crate::lists::CellPaint;
+use crate::lists::{CellPaint, FillPaint};
 use crate::paint_role::PaintRole;
 use crate::settings::Control;
 use crate::text::{Anchor, ScreenText};
@@ -116,6 +116,15 @@ impl<A> MenuStack<A> {
         match self.screens.last() {
             Some(Layer::Lists(open)) => open.cells(&self.palette, size),
             _ => Vec::new(),
+        }
+    }
+
+    /// The fill behind the selected item of the top lists screen on a window `size` points
+    /// across; `None` on any other screen or with nothing selected in view.
+    pub(crate) fn selection_paint(&self, size: [f32; 2]) -> Option<FillPaint> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.selection_paint(size),
+            _ => None,
         }
     }
 

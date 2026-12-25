@@ -1,9 +1,24 @@
 use std::cell::Cell;
 
 use super::{
-    Grab, GridPos, Held, ItemLists, OpenActions, OpenLists, Purpose, View, ids_are_unique,
-    last_index, list_by_id,
+    Grab, GridPos, Held, ItemList, ItemLists, ListId, MenuEvent, OpenActions, OpenLists, Purpose,
+    Selected, View, ids_are_unique, last_index, list_by_id,
 };
+
+/// Where row `row` of list `list` in `old` sits in `new`: the first row of the same list holding
+/// its item, and that list. `None` when the list, the row or the item is gone from it.
+fn follow<'a, A: PartialEq>(
+    old: &ItemLists<A>,
+    new: &'a ItemLists<A>,
+    list: ListId,
+    row: usize,
+) -> Option<(usize, &'a ItemList<A>)> {
+    let (_, before) = list_by_id(&old.lists, list)?;
+    let item = &before.rows.get(row)?.item;
+    let (_, now) = list_by_id(&new.lists, list)?;
+    let at = now.rows.iter().position(|row| row.item == *item)?;
+    Some((at, now))
+}
 
 impl<A> OpenLists<A> {
     /// Moves the focus of each grid off a row with no cell, which the grid does not show, to the
@@ -39,13 +54,19 @@ impl<A> OpenLists<A> {
 
     /// Replaces the data. Each list keeps its focused row (clamped) and scroll by id, the focus
     /// stays on its list while the id is present, and the hold stays while its list and a row
-    /// with the held item remain.
-    pub(crate) fn replace(&mut self, data: ItemLists<A>)
+    /// with the held item remain. The selection follows its item within its own list; when the
+    /// item is gone from it, the selection clears and the event says so.
+    pub(crate) fn replace(&mut self, data: ItemLists<A>) -> Option<MenuEvent<A>>
     where
         A: PartialEq,
     {
         debug_assert!(ids_are_unique(&data), "list ids are unique on a screen");
         let old = std::mem::replace(&mut self.data, data);
+        let was_selected = self.selected.take();
+        self.selected = was_selected.and_then(|selected| {
+            let (row, _) = follow(&old, &self.data, selected.list, selected.row)?;
+            Some(Selected { row, ..selected })
+        });
         let old_views = std::mem::take(&mut self.views);
         self.views = self
             .data
@@ -101,10 +122,7 @@ impl<A> OpenLists<A> {
             );
         let held = self.held.take();
         self.held = held.and_then(|held| {
-            let (_, before) = list_by_id(&old.lists, held.list)?;
-            let item = &before.rows.get(held.row)?.item;
-            let (_, now) = list_by_id(&self.data.lists, held.list)?;
-            let row = now.rows.iter().position(|row| row.item == *item)?;
+            let (row, now) = follow(&old, &self.data, held.list, held.row)?;
             let mut purpose = held.purpose;
             if let Purpose::Action { action, label } = &mut purpose {
                 let current = now.rows[row].actions.iter().find(|a| a.action == *action)?;
@@ -117,7 +135,10 @@ impl<A> OpenLists<A> {
             })
         });
         self.grab = self.grab.take().and_then(|grab| {
-            let held = self.held.as_ref()?;
+            let Some(held) = self.held.as_ref() else {
+                let (row, _) = follow(&old, &self.data, grab.list, grab.row)?;
+                return Some(Grab { row, ..grab });
+            };
             matches!(held.purpose, Purpose::Move).then_some(Grab {
                 row: held.row,
                 ..grab
@@ -151,6 +172,8 @@ impl<A> OpenLists<A> {
                 row: self.marker.row.min(last_index(height)),
             };
         }
+        (was_selected.is_some() && self.selected.is_none())
+            .then_some(MenuEvent::SelectionChanged { selected: None })
     }
 }
 
@@ -165,6 +188,7 @@ mod tests {
         marker_box, moves, on_grid, over, over_cell, placements, press, presses, row, row_y,
         rows_named, slot_part, slots_list, stack_of, with_back, y_of,
     };
+    use super::super::fixtures::{cleared, selected};
     use super::super::{ListId, ListRow, PanelPart};
     use crate::menu::{MenuEvent, MenuStack};
     #[test]
@@ -382,7 +406,7 @@ mod tests {
         stack.set_lists(with_back(Vec::new(), 97));
         let emptied = stack.texts(SIZE);
         press(&mut stack, Key::Escape);
-        let escaped_again = stack.take_events();
+        let escaped_again = super::super::fixtures::quiet(stack.take_events());
         stack.set_lists(with_back(vec![list(1, "A", rows_named("a", 2, 10))], 98));
 
         assert_eq!(drawn, []);
@@ -634,6 +658,79 @@ mod tests {
             focused_cells(&stack),
             ["B"],
             "the focus follows the slot's id, not its index"
+        );
+    }
+
+    /// Two lists, `a` (list 1) with `first` and `b` (list 2) with `second`, as items.
+    fn two_lists_of(first: &[u32], second: &[u32]) -> super::super::ItemLists<u32> {
+        let rows = |items: &[u32]| -> Vec<ListRow<u32>> {
+            items
+                .iter()
+                .map(|item| row(&format!("i{item}"), None, None, *item))
+                .collect()
+        };
+        lists_of(vec![list(1, "A", rows(first)), list(2, "B", rows(second))])
+    }
+
+    fn two_lists_stack(first: &[u32], second: &[u32]) -> MenuStack<u32> {
+        let mut stack = MenuStack::new();
+        stack.push_lists(two_lists_of(first, second));
+        stack
+    }
+
+    #[test]
+    fn set_lists_without_the_selected_item_clears_it_and_tells_the_game() {
+        let mut stack = two_lists_stack(&[10, 11, 12], &[20]);
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        let before = (stack.take_events(), stack.selection_paint(SIZE).is_some());
+
+        stack.set_lists(two_lists_of(&[10, 12], &[20]));
+
+        assert_eq!(before, (vec![selected(11, 1)], true));
+        assert_eq!(
+            stack.take_events(),
+            [cleared()],
+            "the game is told the selection cleared"
+        );
+        assert_eq!(
+            stack.selection_paint(SIZE),
+            None,
+            "no row draws as selected"
+        );
+    }
+
+    #[test]
+    fn set_lists_with_the_selected_item_at_another_index_keeps_it_silently() {
+        let mut stack = two_lists_stack(&[10, 11, 12], &[20]);
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        stack.take_events();
+
+        stack.set_lists(two_lists_of(&[11, 10, 12], &[20]));
+
+        assert_eq!(stack.take_events(), [], "the game is told nothing");
+        assert_eq!(
+            stack.selection_paint(SIZE).map(|fill| fill.rect),
+            Some(super::super::rect_of([288.0, 56.0], [608.0, 88.0])),
+            "the fill follows the item to the first row"
+        );
+    }
+
+    #[test]
+    fn set_lists_with_the_selected_item_only_in_another_list_clears_it_and_tells_the_game() {
+        let mut stack = two_lists_stack(&[10, 11, 12], &[20]);
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        stack.take_events();
+
+        stack.set_lists(two_lists_of(&[10, 12], &[20, 11]));
+
+        assert_eq!(stack.take_events(), [cleared()]);
+        assert_eq!(
+            stack.selection_paint(SIZE),
+            None,
+            "the selection does not follow its item to another list"
         );
     }
 }

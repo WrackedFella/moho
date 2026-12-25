@@ -338,7 +338,7 @@ mod tests {
         stack.left_release([150.0, TOP + CELL + 24.0], SIZE);
 
         assert!(tooltip_shown, "the tooltip is beside the grid");
-        assert_eq!(stack.take_events(), []);
+        assert_eq!(super::super::fixtures::quiet(stack.take_events()), []);
         assert_eq!(marked_cells(&stack), Vec::<String>::new());
         assert_eq!(marker_box(&stack), None);
     }
