@@ -84,7 +84,8 @@ pub(super) fn presses(stack: &mut MenuStack<u32>, key: Key, times: usize) {
     }
 }
 
-/// The move requests since the last call; any other event but a selection change fails the test.
+/// The move requests since the last call; any other event but a selection change or a press on
+/// empty space fails the test.
 pub(super) fn moves(stack: &mut MenuStack<u32>) -> Vec<Moved> {
     quiet(stack.take_events())
         .into_iter()
@@ -95,11 +96,17 @@ pub(super) fn moves(stack: &mut MenuStack<u32>) -> Vec<Moved> {
         .collect()
 }
 
-/// `events` without the selection changes, for tests about what else the player's input did.
+/// `events` without the selection changes and presses on empty space, for tests about what else
+/// the player's input did.
 pub(super) fn quiet(events: Vec<MenuEvent<u32>>) -> Vec<MenuEvent<u32>> {
     events
         .into_iter()
-        .filter(|event| !matches!(event, MenuEvent::SelectionChanged { .. }))
+        .filter(|event| {
+            !matches!(
+                event,
+                MenuEvent::SelectionChanged { .. } | MenuEvent::PressedEmpty { .. }
+            )
+        })
         .collect()
 }
 
