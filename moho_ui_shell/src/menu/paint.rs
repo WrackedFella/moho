@@ -140,7 +140,8 @@ impl<A> MenuStack<A> {
 
     /// The tooltips of the focused row of the top lists screen on a window `size` points across,
     /// the row's own first; `measure` is the width the shell draws a line of text at. Empty on
-    /// any other screen, while an action list is open and when the focused row has none.
+    /// any other screen and when the focused row has none; while an action list is open, empty on
+    /// a strip and the action panel on a framed screen.
     pub(crate) fn tooltips(
         &self,
         size: [f32; 2],

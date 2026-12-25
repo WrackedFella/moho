@@ -74,8 +74,8 @@ impl<A> OpenLists<A> {
     }
 
     /// The tooltips on a window `size` points across: the pin, or the focused row's own and its
-    /// compared one beyond it; none while an action list is open or when there is nothing to
-    /// show. `measure` is the width the shell draws a line of text at.
+    /// compared one beyond it; while an action list is open, none on a strip and the action
+    /// panel on a framed screen; none when there is nothing to show. `measure` is the width the shell draws a line of text at.
     pub(crate) fn tooltips(
         &self,
         palette: &Palette,

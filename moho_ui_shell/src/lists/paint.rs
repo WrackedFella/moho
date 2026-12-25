@@ -31,8 +31,9 @@ impl<A> OpenLists<A> {
         )
     }
 
-    /// The text of every list on a window `size` points across: each title in the top band and
-    /// the visible rows.
+    /// The text of every list on a window `size` points across: each title in the top band, or in
+    /// its well's title line on a framed screen (none for an empty title), and the visible rows.
+    /// A framed screen's action labels are in its tooltips, not here.
     pub(crate) fn texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
         self.settle_all(size);
         let columns = self.columns(size);

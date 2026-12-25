@@ -535,8 +535,8 @@ struct Columns {
     framed: Option<(Rect, Vec<Rect>)>,
 }
 
-/// Where one list sits: its title band and, below it, its body down to the bottom band. Both span
-/// the list's column.
+/// Where one list sits: its title band and, below it, its body down to the bottom band, or to the
+/// well's padding on a framed screen. Both span the list's column.
 #[derive(Clone, Copy)]
 struct Area {
     title: Rect,
