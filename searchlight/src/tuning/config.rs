@@ -656,6 +656,8 @@ cooldown_ticks = 6
 remove_ticks = 45
 seat_ticks = 75
 charge_ticks = 30
+check_ticks = 54
+check_look_at = 0.6
 draw_ticks = 40
 muzzle_velocity_factor = 0.1
 muzzle = { side = 0.04, down = 0.10, forward = 0.657 }
@@ -748,6 +750,8 @@ cooldown_ticks = 6
 remove_ticks = 45
 seat_ticks = 75
 charge_ticks = 20
+check_ticks = 54
+check_look_at = 0.6
 draw_ticks = 28
 muzzle = { side = 0.10, down = 0.25, forward = 0.60 }
 "#;
