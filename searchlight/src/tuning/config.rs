@@ -717,7 +717,7 @@ muzzle = { side = 0.04, down = 0.10, forward = 0.657 }
         let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
         let dir = tempfile::tempdir().expect("a temporary content folder");
         std::fs::write(dir.path().join("items.toml"), format!("{items}\n{extra}")).expect("items");
-        for file in ["kits.toml", "player.toml"] {
+        for file in ["kits.toml", "player.toml", "carry.toml"] {
             std::fs::copy(shipped.join(file), dir.path().join(file)).expect("the file copies");
         }
         let roots = ContentRoots::base(dir.path()).expect("the copied content");
