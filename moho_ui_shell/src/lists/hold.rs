@@ -132,13 +132,11 @@ impl<A: Clone> OpenLists<A> {
         if let Some(held) = &self.held {
             let picking = matches!(held.purpose, Purpose::Action { .. });
             let placed = self.press_on(hit.list, hit.row, Self::place_of(&hit, None));
-            let waiting = picking && hit.row.is_none() && placed.is_none();
+            let waiting = picking && hit.row.is_none();
             return placed.into_iter().chain(waiting.then_some(empty)).collect();
         }
         let Some(row) = hit.row else {
-            let mut events: Vec<_> = self.select(None).into_iter().collect();
-            events.push(empty);
-            return events;
+            return self.select(None).into_iter().chain([empty]).collect();
         };
         self.set_focus(hit.list, row);
         let origin = self.data.lists[hit.list].rows[row]
