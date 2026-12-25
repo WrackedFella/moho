@@ -251,6 +251,9 @@ jobs:
         id: claude
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          # The same Bash ceiling as claude.yml's orchestrate job, so a replay can keep a
+          # long `just mutants` run in the foreground.
+          BASH_MAX_TIMEOUT_MS: "3000000"
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
