@@ -539,6 +539,87 @@ fn a_lower_priority_pose_resumes_when_the_higher_one_ends() {
     assert_eq!(upper_clip(false, None, None), None);
 }
 
+#[test]
+fn every_state_of_upper_clip_follows_the_ranks_timed_sprint_carry_none() {
+    let clips = [
+        None,
+        Some(UpperClip::Lower),
+        Some(UpperClip::LowReady),
+        Some(UpperClip::Raise),
+    ];
+    for timed in [false, true] {
+        for sprint in clips {
+            for carry in clips {
+                // Each input that is on, with its rank and the clip it would give; a timed clip
+                // gives no carry clip, it keeps the upper body.
+                let on = [
+                    (timed, 3, None),
+                    (sprint.is_some(), 2, sprint),
+                    (carry.is_some(), 1, carry),
+                ];
+                let expected = on
+                    .into_iter()
+                    .filter(|(is_on, ..)| *is_on)
+                    .max_by_key(|(_, rank, _)| *rank)
+                    .and_then(|(_, _, clip)| clip);
+
+                assert_eq!(
+                    upper_clip(timed, sprint, carry),
+                    expected,
+                    "timed {timed}, sprint {sprint:?}, carry {carry:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sprint_from_low_ready_drops_the_looping_lowready_clip() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, config(30, vec![]));
+
+    let ticks = observe(&mut sim, &model, &[idle(), sprint(), sprint()]);
+
+    assert_eq!(ticks[0].clip(), Some(LOWREADY));
+    for (index, tick) in ticks.iter().enumerate().skip(1) {
+        assert_eq!(tick.pose, CarryPose::SprintLow, "tick {index}");
+        assert_eq!(tick.clip(), None, "tick {index}");
+    }
+}
+
+#[test]
+fn firing_with_no_raise_ticks_drops_the_looping_lowready_clip_on_that_tick() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, tuned(LOWER_TICKS, 0, 30, vec![]));
+
+    let ticks = observe(&mut sim, &model, &[idle(), press()]);
+
+    assert_eq!(ticks[0].clip(), Some(LOWREADY));
+    assert_eq!(ticks[1].pose, CarryPose::Shouldered);
+    assert_eq!(ticks[1].clip(), None);
+}
+
+#[test]
+fn a_raise_with_no_raise_ticks_mid_lowering_drops_the_unfinished_lower_clip() {
+    let model = player_body();
+    let mut sim = settled(&model, tuned(LOWER_TICKS, 0, 30, vec![]));
+
+    let ticks = observe(
+        &mut sim,
+        &model,
+        &[
+            requesting(CarryRequest::Lower),
+            requesting(CarryRequest::Raise),
+        ],
+    );
+
+    assert_eq!(ticks[0].pose, CarryPose::Lowering);
+    assert_eq!(ticks[0].clip(), Some(LOWER));
+    assert!(!ticks[0].shown.as_ref().expect("lowering").finished);
+    assert_eq!(ticks[1].pose, CarryPose::Shouldered);
+    assert_eq!(ticks[1].clip(), None);
+}
+
 /// `config` with the carry tuned to `lower` and `raise` ticks.
 fn tuned(lower: u32, raise: u32, rounds: u32, spares: Vec<Magazine>) -> SimConfig {
     let mut config = config(rounds, spares);

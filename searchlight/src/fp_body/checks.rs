@@ -344,7 +344,8 @@ pub(super) fn check_clips(
 
 /// Plays each rifle clip of `held.body` through its loop at level pitch, standing, with no lean
 /// and no bob, and checks the rifle placed in the hand. On `rifle_idle`, `rifle_walk` and the gait
-/// clips the body has (`rifle_jog_slow`, `rifle_jog`, `rifle_run`): the bore (the muzzle's +Z)
+/// clips the body has (`rifle_jog_slow`, `rifle_jog`, `rifle_run`), and on the last frame only of
+/// `rifle_raise` when it has it (the frame the first round leaves from): the bore (the muzzle's +Z)
 /// never points more than [`BORE_TOLERANCE_DEGREES`] off the view, and the muzzle never moves more
 /// than [`MUZZLE_SWAY`] from where it was at another moment of the clip. The sim fires from one
 /// fixed muzzle offset, so a clip that breaks either draws rounds leaving somewhere other than the
