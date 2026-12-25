@@ -24,10 +24,10 @@ impl<A> OpenLists<A> {
         let row = list.rows.get(open.row)?;
         let count = row.actions.len();
         let columns = self.columns(size);
-        let area = &columns.areas[index];
         if self.data.frame.is_some() {
             return Some(self.framed_action_layout(index, open.row, size, &columns));
         }
+        let area = &columns.areas[index];
         let left = area.left();
         let x = if index == 0 {
             left - TOOLTIP_GAP - ACTION_WIDTH
