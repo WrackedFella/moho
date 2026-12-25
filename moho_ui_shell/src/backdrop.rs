@@ -4,7 +4,7 @@ use crate::lists::{CellPaint, CornerText, FillPaint};
 use crate::menu::{BAND, Rect};
 use crate::paint_role::{PaintRole, Palette};
 use crate::text::ScreenText;
-use crate::tooltip::TooltipPaint;
+use crate::tooltip::{Fill, TooltipPaint};
 
 /// Space between the outermost row or text and the panel's edge, in points.
 const PANEL_MARGIN: f32 = 16.0;
@@ -55,6 +55,7 @@ pub(crate) fn paint_screen(
         texts,
         rows,
         selection: None,
+        backing: None,
         cells,
         tooltips,
         bar,
@@ -63,11 +64,12 @@ pub(crate) fn paint_screen(
 }
 
 /// What a menu screen paints, back to front: the `selection` fill goes after the panel and before
-/// the cells and texts' boxes.
+/// the cells and texts' boxes. `backing`, when `Some`, is painted in order in the panel's place.
 pub(crate) struct Layers<'a> {
     pub texts: &'a [ScreenText],
     pub rows: &'a [Rect],
     pub selection: Option<&'a FillPaint>,
+    pub backing: Option<&'a [Fill]>,
     pub cells: &'a [CellPaint],
     pub tooltips: &'a [TooltipPaint],
     pub bar: &'a [CellPaint],
@@ -79,6 +81,7 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
         texts,
         rows,
         selection,
+        backing: _,
         cells,
         tooltips,
         bar,

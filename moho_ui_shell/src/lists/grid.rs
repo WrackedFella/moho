@@ -30,6 +30,21 @@ pub(crate) fn pitch(window_width: f32, rows_lists: usize, gaps: usize, grid_colu
         .clamp(MIN_PITCH, MAX_PITCH)
 }
 
+/// The cell size of every grid on a framed screen: the largest whole-point size, at most
+/// `max_cell`, at which the frame fits a window `window_width` points across with its margins,
+/// given `rows_lists` rows lists, `lists` lists in all and `grid_columns` columns of grids and
+/// panels; never under [`MIN_PITCH`].
+pub(crate) fn framed_pitch(
+    window_width: f32,
+    rows_lists: usize,
+    lists: usize,
+    grid_columns: u32,
+    max_cell: u16,
+) -> f32 {
+    let _ = (window_width, rows_lists, lists, grid_columns, max_cell);
+    todo!("framed_pitch")
+}
+
 /// The left edge of each column of `widths` points, side by side with the list gap between them
 /// and centred on a window `window_width` points across.
 pub(crate) fn column_lefts(window_width: f32, widths: &[f32]) -> Vec<f32> {
@@ -201,6 +216,71 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The width a frame needs at cell size `size`, margins included: 16 either side of the
+    /// frame, 24 padding inside it, a well 36 wider than its body per list and 24 between wells.
+    fn frame_needs(size: f32, rows_lists: usize, lists: usize, grid_columns: u32) -> f32 {
+        2.0 * 16.0
+            + 2.0 * 24.0
+            + 36.0 * lists as f32
+            + 24.0 * lists.saturating_sub(1) as f32
+            + 320.0 * rows_lists as f32
+            + size * grid_columns as f32
+    }
+
+    proptest! {
+        #[test]
+        fn framed_cells_are_the_largest_that_fit_between_36_and_the_games_cap(
+            window in 300u32..4000,
+            rows_lists in 0usize..4,
+            more_lists in 1usize..5,
+            columns in 1u32..80,
+            max_cell in 36u16..=90,
+        ) {
+            let window = window as f32;
+            let lists = rows_lists + more_lists;
+
+            let size = framed_pitch(window, rows_lists, lists, columns, max_cell);
+
+            prop_assert_eq!(size, size.floor(), "whole points");
+            prop_assert!((MIN_PITCH..=f32::from(max_cell)).contains(&size), "{size}");
+            if size > MIN_PITCH {
+                let needs = frame_needs(size, rows_lists, lists, columns);
+                prop_assert!(needs <= window, "{needs} points of {window}");
+            }
+            if size < f32::from(max_cell) {
+                let one_more = frame_needs(size + 1.0, rows_lists, lists, columns);
+                prop_assert!(
+                    one_more > window || size == MIN_PITCH,
+                    "a larger cell would still fit"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn framed_cells_of_the_three_list_screen_are_41_at_1280_and_the_cap_when_wider() {
+        // Slots 6, a grid of 14 and a grid of 5: 25 columns in three wells.
+        let at = |window, max_cell| framed_pitch(window, 0, 3, 25, max_cell);
+
+        assert_eq!(at(1280.0, 60), 41.0);
+        assert_eq!(at(1920.0, 60), 60.0);
+        assert_eq!(at(3440.0, 60), 60.0);
+        assert_eq!(at(1920.0, 50), 50.0, "the game's cap holds");
+        assert_eq!(
+            at(500.0, 60),
+            MIN_PITCH,
+            "too narrow: the floor, running off"
+        );
+    }
+
+    #[test]
+    fn framed_cells_count_a_rows_list_as_320_points_and_no_columns() {
+        // One rows list and a grid of 10 columns in two wells: 32 + 48 + 72 + 24 + 320 + 10 cells.
+        let size = framed_pitch(1000.0, 1, 2, 10, 60);
+
+        assert_eq!(size, 50.0);
     }
 
     #[test]

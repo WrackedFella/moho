@@ -280,6 +280,7 @@ impl<G, A> UiShell<G, A> {
                     texts: &self.menu.texts(size),
                     rows: &self.menu.visible_rows(size),
                     selection: self.menu.selection_paint(size).as_ref(),
+                    backing: self.menu.backing(size).as_deref(),
                     cells: &self.menu.cells(size),
                     tooltips: &self.menu.tooltips(size, &measure),
                     bar: &self.menu.bar_cells(size),

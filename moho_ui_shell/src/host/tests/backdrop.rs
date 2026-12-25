@@ -52,6 +52,7 @@ fn a_selected_row_is_filled_in_the_selection_colour_over_the_panel() {
         back: None,
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
+        frame: None,
     });
     let unselected = shell.ui_frame([1280, 720]).expect("an open menu draws");
 
@@ -187,6 +188,7 @@ fn tooltip_panels_hold_their_painted_text() {
         back: None,
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
+        frame: None,
     });
     shell
         .menu_mut()

@@ -45,6 +45,7 @@ pub fn loot_lists<'a>(
         back: Some(MenuAction::Back),
         bar: Vec::new(),
         input: InputPassing::TakeAll,
+        ..ItemLists::default()
     }
 }
 

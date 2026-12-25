@@ -36,6 +36,7 @@ fn lists_shell() -> UiShell<Cmd, Choice> {
         back: None,
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
+        frame: None,
     });
     shell
 }
@@ -156,6 +157,7 @@ fn two_lists(first: Vec<ListRow<Choice>>, second: Vec<ListRow<Choice>>) -> ItemL
         back: None,
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
+        frame: None,
     }
 }
 
@@ -316,6 +318,7 @@ fn a_right_click_on_a_list_row_opens_its_actions() {
             back: None,
             bar: Vec::new(),
             input: crate::lists::InputPassing::TakeAll,
+            frame: None,
         });
         shell
     };

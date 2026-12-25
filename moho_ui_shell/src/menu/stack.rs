@@ -404,6 +404,7 @@ mod tests {
             back: Some(Act::Back),
             bar: Vec::new(),
             input: crate::lists::InputPassing::TakeAll,
+            frame: None,
         });
         let closed = stack.visible_rows(SIZE);
 
