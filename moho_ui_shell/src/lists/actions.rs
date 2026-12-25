@@ -87,6 +87,9 @@ impl<A> OpenLists<A> {
     /// A right press at `point`: closes the actions, lets go of a held row, or focuses the row
     /// under `point` and opens its actions.
     pub(crate) fn right_click(&mut self, point: [f32; 2], size: [f32; 2]) {
+        if self.on_pin(point) {
+            return;
+        }
         self.grab = None;
         if self.actions.take().is_some() {
             return;

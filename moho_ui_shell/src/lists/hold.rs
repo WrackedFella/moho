@@ -100,6 +100,9 @@ impl<A: Clone> OpenLists<A> {
         size: [f32; 2],
         double: bool,
     ) -> Vec<MenuEvent<A>> {
+        if self.on_pin(point) {
+            return Vec::new();
+        }
         self.grab = None;
         if self.actions.is_some() {
             let at = self.action_at(point, size);
@@ -162,7 +165,12 @@ impl<A: Clone> OpenLists<A> {
         if !self.holding_to_move() {
             return None;
         }
-        let Some(hit) = self.hit(point, size) else {
+        let hit = if self.on_pin(point) {
+            None
+        } else {
+            self.hit(point, size)
+        };
+        let Some(hit) = hit else {
             self.release();
             return None;
         };

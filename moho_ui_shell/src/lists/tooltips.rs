@@ -1,12 +1,81 @@
+use std::cell::Cell;
+
 use super::{
-    BAND, OpenLists, Palette, ROW_HEIGHT, Role, Shown, Side, TooltipPaint, crosses, rect_of,
-    tooltip,
+    BAND, Beside, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT, Rect, Role,
+    Shown, Side, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
 };
+use crate::paint_role::PaintRole;
 
 impl<A> OpenLists<A> {
-    /// The tooltips of the focused row on a window `size` points across, the row's own first and
-    /// its compared one beyond it; none while an action list is open or when the row has none.
-    /// `measure` is the width the shell draws a line of text at.
+    /// The focused (list, row), or `None` when the focused list has no focused row.
+    pub(super) fn focus_key(&self) -> Option<(ListId, usize)> {
+        let list = self.data.lists.get(self.focus)?;
+        Some((list.id, self.focus_row(self.focus)?))
+    }
+
+    /// Shows the tooltips the game hid again once the focus is on another row.
+    pub(super) fn note_focus(&mut self) {
+        if self.tips_hidden.is_some() && self.tips_hidden != self.focus_key() {
+            self.tips_hidden = None;
+        }
+    }
+
+    /// Removes the pin, if any.
+    pub(crate) fn unpin(&mut self) {
+        self.pinned = None;
+    }
+
+    /// Hides the focused row's tooltips until the focus moves to another row.
+    pub(crate) fn hide_focused_tooltips(&mut self) {
+        self.tips_hidden = self.focus_key();
+    }
+
+    /// What is drawn beside the lists; paint and `popup` both read it, so they cannot disagree.
+    fn beside(&self) -> Beside {
+        if self.actions.is_some() {
+            Beside::Actions
+        } else if self.pinned.is_some() {
+            Beside::Pin
+        } else if self.tips_hidden.is_some() && self.tips_hidden == self.focus_key() {
+            Beside::Nothing
+        } else {
+            Beside::Focused
+        }
+    }
+
+    /// Which of the game's popups is drawn now.
+    pub(crate) fn popup(&self) -> Option<Popup> {
+        match self.beside() {
+            Beside::Actions | Beside::Nothing => None,
+            Beside::Pin => Some(Popup::Pinned),
+            Beside::Focused => {
+                let size = self.size.get();
+                self.settle_all(size);
+                let (_, row) = self.focused_item(size)?;
+                row.compared
+                    .as_ref()
+                    .filter(|compared| {
+                        !compared.caption.is_empty() || !compared.tooltip.parts.is_empty()
+                    })
+                    .map(|_| Popup::Compared)
+            }
+        }
+    }
+
+    /// Whether `point` is on the pin's panel as last painted. The pin is a surface: a point on it
+    /// reaches nothing beneath.
+    pub(super) fn on_pin(&self, point: [f32; 2]) -> bool {
+        self.actions.is_none()
+            && self
+                .pinned
+                .as_ref()
+                .and_then(|pinned| pinned.rect.get())
+                .is_some_and(|rect| super::inside(rect, point))
+    }
+
+    /// The tooltips on a window `size` points across: the pin, or the focused row's own and its
+    /// compared one beyond it; none while an action list is open or when there is nothing to
+    /// show. `measure` is the width the shell draws a line of text at.
     pub(crate) fn tooltips(
         &self,
         palette: &Palette,
@@ -14,20 +83,92 @@ impl<A> OpenLists<A> {
         measure: &dyn Fn(&str, f32) -> f32,
     ) -> Vec<TooltipPaint> {
         self.settle_all(size);
+        let drawn = match self.beside() {
+            Beside::Actions | Beside::Nothing => Vec::new(),
+            Beside::Pin => self.pin_paint(palette, size, measure),
+            Beside::Focused => self.focused_paint(palette, size, measure),
+        };
+        if let Some(pinned) = &self.pinned {
+            let panel = (self.beside() == Beside::Pin)
+                .then(|| drawn.first().map(|paint| paint.panel))
+                .flatten();
+            pinned.rect.set(panel);
+        }
+        drawn
+    }
+
+    /// The pin laid out beside its row, in the pinned panel role; empty when its row is gone.
+    fn pin_paint(
+        &self,
+        palette: &Palette,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Vec<TooltipPaint> {
+        let Some(pinned) = &self.pinned else {
+            return Vec::new();
+        };
+        let Some((index, item)) = self.pinned_item(pinned, size) else {
+            return Vec::new();
+        };
+        let tip = Shown {
+            role: Role::Inner,
+            caption: pinned.caption.as_deref(),
+            tooltip: &pinned.tooltip,
+        };
+        let side = if index == 0 { Side::Left } else { Side::Right };
+        let mut paints = tooltip::place(item, side, &[tip], size, measure, palette);
+        for paint in &mut paints {
+            paint.role = PaintRole::PinnedPanel;
+        }
+        paints
+    }
+
+    /// The list index and the item rect of the pinned row, moved vertically into its list's band
+    /// when the row is scrolled out of view.
+    fn pinned_item(&self, pinned: &Pinned, size: [f32; 2]) -> Option<(usize, Rect)> {
+        let (index, list) = list_by_id(&self.data.lists, pinned.list)?;
+        let row = list.rows.get(pinned.row)?;
+        let columns = self.columns(size);
+        let (left, width) = (columns.lefts[index], columns.widths[index]);
+        let rows_band = rect_of([left, BAND], [left + width, size[1] - BAND]);
+        let (item, band) = if list.layout.is_slots() {
+            let (_, place) = list.layout.slot_named(row.slot?)?;
+            (
+                self.cell_box(index, &place.cell, &columns),
+                self.slots_band(index, size, &columns),
+            )
+        } else if list.layout.is_grid() {
+            (
+                self.cell_box(index, row.cell.as_ref()?, &columns),
+                self.grid_band(index, size, &columns),
+            )
+        } else {
+            let top =
+                BAND + ROW_HEIGHT * (pinned.row as f32 - self.views[index].scroll.get() as f32);
+            (
+                rect_of([left, top], [left + width, top + ROW_HEIGHT]),
+                rows_band,
+            )
+        };
+        let height = item.max[1] - item.min[1];
+        let top = item.min[1].min(band.max[1] - height).max(band.min[1]);
+        Some((
+            index,
+            rect_of([item.min[0], top], [item.max[0], top + height]),
+        ))
+    }
+
+    /// The focused row and the rect of its item in view, as the focused row's tooltips go beside
+    /// it; `None` when the focused list has no row there or it is scrolled out of view.
+    fn focused_item(&self, size: [f32; 2]) -> Option<(Rect, &ListRow<A>)> {
         let index = self.focus;
-        let (Some(list), None) = (self.data.lists.get(index), self.actions) else {
-            return Vec::new();
-        };
-        let Some(row) = self.focus_row(index).map(|row| &list.rows[row]) else {
-            return Vec::new();
-        };
+        let list = self.data.lists.get(index)?;
+        let row = self.focus_row(index).map(|row| &list.rows[row])?;
         let columns = self.columns(size);
         let view = &self.views[index];
         let (left, width) = (columns.lefts[index], columns.widths[index]);
         let centre = if list.layout.is_slots() {
-            let Some(place) = self.focused_place(index) else {
-                return Vec::new();
-            };
+            let place = self.focused_place(index)?;
             let at = self.cell_box(index, &place.cell, &columns);
             crosses(at, self.slots_band(index, size, &columns))
                 .then(|| at.min[1].max(BAND) + ROW_HEIGHT / 2.0)
@@ -42,13 +183,25 @@ impl<A> OpenLists<A> {
                 BAND + ROW_HEIGHT * (view.focus - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0
             })
         };
-        let Some(centre) = centre else {
-            return Vec::new();
-        };
+        let centre = centre?;
         let item = rect_of(
             [left, centre - ROW_HEIGHT / 2.0],
             [left + width, centre + ROW_HEIGHT / 2.0],
         );
+        Some((item, row))
+    }
+
+    /// The focused row's own tooltip and its compared one beyond it.
+    fn focused_paint(
+        &self,
+        palette: &Palette,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Vec<TooltipPaint> {
+        let Some((item, row)) = self.focused_item(size) else {
+            return Vec::new();
+        };
+        let index = self.focus;
         let own = row.tooltip.as_ref().map(|tooltip| Shown {
             role: Role::Inner,
             caption: None,
@@ -62,6 +215,25 @@ impl<A> OpenLists<A> {
         let tips: Vec<Shown<'_>> = own.into_iter().chain(compared).collect();
         let side = if index == 0 { Side::Left } else { Side::Right };
         tooltip::place(item, side, &tips, size, measure, palette)
+    }
+}
+
+impl<A: PartialEq> OpenLists<A> {
+    /// Pins `pin`, replacing any pin; does nothing when its list holds no row with its item.
+    pub(crate) fn pin(&mut self, pin: Pin<A>) {
+        let Some((_, list)) = list_by_id(&self.data.lists, pin.at.list) else {
+            return;
+        };
+        let Some(row) = list.rows.iter().position(|row| row.item == pin.at.item) else {
+            return;
+        };
+        self.pinned = Some(Pinned {
+            list: pin.at.list,
+            row,
+            caption: pin.caption,
+            tooltip: pin.tooltip,
+            rect: Cell::new(None),
+        });
     }
 }
 

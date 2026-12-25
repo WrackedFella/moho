@@ -464,21 +464,35 @@ impl<A> MenuStack<A> {
 impl<A> MenuStack<A> {
     /// Pins `pin` on the top lists screen, replacing any pin there. Does nothing when the top
     /// screen is not a lists screen or its list holds no row with its item.
-    pub fn pin_tooltip(&mut self, _pin: Pin<A>)
+    pub fn pin_tooltip(&mut self, pin: Pin<A>)
     where
         A: PartialEq,
     {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.pin(pin);
+        }
     }
 
     /// Removes the top lists screen's pin, if any.
-    pub fn unpin_tooltip(&mut self) {}
+    pub fn unpin_tooltip(&mut self) {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.unpin();
+        }
+    }
 
     /// Hides the focused row's tooltip and compared tooltip until the focus moves to another row.
-    pub fn hide_focused_tooltips(&mut self) {}
+    pub fn hide_focused_tooltips(&mut self) {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.hide_focused_tooltips();
+        }
+    }
 
     /// Which of the game's popups the top lists screen draws now; `None` on a menu screen.
     pub fn popup(&self) -> Option<Popup> {
-        None
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.popup(),
+            _ => None,
+        }
     }
 }
 
