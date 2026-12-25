@@ -5,7 +5,7 @@
 
 use super::test_fixtures::*;
 use super::*;
-use crate::test_support::{long_floor, test_config};
+use crate::test_support::{DT, long_floor, test_config};
 
 const WALK: f32 = 2.3;
 const JOG: f32 = 4.0;
@@ -122,6 +122,39 @@ fn a_sprint_press_while_walking_leaves_a_crouched_player_crouched() {
         (ground_speed(&sim) - SPRINT).abs() < 0.1,
         "then it sprints, got {}",
         ground_speed(&sim)
+    );
+}
+
+#[test]
+fn a_sprint_held_while_dead_and_walking_is_a_fresh_press_once_walk_ends() {
+    let mut sim = crouched_on(long_floor());
+    sim.kill_player();
+    let restart_walking = SearchlightCommand {
+        restart: true,
+        ..walking(0.0, 0.0, true)
+    };
+    sim.tick(&restart_walking, DT);
+    assert!(sim.is_standing(), "the restart stood the player up");
+
+    let crouch_with_sprint_held = SearchlightCommand {
+        crouch: true,
+        sprint: true,
+        ..SearchlightCommand::default()
+    };
+    sim.tick(&crouch_with_sprint_held, DT);
+    hold(
+        &mut sim,
+        &SearchlightCommand {
+            sprint: true,
+            ..SearchlightCommand::default()
+        },
+        CROUCH_TICKS + SETTLE_TICKS,
+    );
+
+    assert_eq!(
+        sim.player().stance,
+        moho_physics::Stance::Stand,
+        "the sprint held through the dead walking tick was masked, so it presses afresh"
     );
 }
 

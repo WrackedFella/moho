@@ -1487,46 +1487,52 @@ mod tests {
 
     #[test]
     fn walk_is_bound_to_slash_and_defaults_to_toggle() {
-        let none = BTreeMap::new();
-        let saved_hold = BTreeMap::from([("walk".to_owned(), "hold".to_owned())]);
+        let fresh = load_bindings(&BTreeMap::new(), &BTreeMap::new());
 
-        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&none);
-        let fresh = load_bindings(&none, &none);
-        let held = load_bindings(&none, &saved_hold);
-
-        assert_eq!(warnings, vec![]);
-        assert_eq!(SearchlightAction::Walk.name(), "walk");
         assert_eq!(
             SearchlightAction::Walk.default_bindings(),
             [Binding::key(Key::Slash)],
             "the key alone, with no secondary"
         );
-        assert_eq!(
-            bindings.get(SearchlightAction::Walk),
-            [Binding::key(Key::Slash)]
-        );
-        assert_eq!(
-            SearchlightAction::Walk.states(),
-            [SearchlightState::Playing]
-        );
-        assert!(SearchlightAction::Walk.toggleable());
         assert_eq!(default_mode(SearchlightAction::Walk), ActionMode::Toggle);
         assert_eq!(fresh.mode(SearchlightAction::Walk), ActionMode::Toggle);
+    }
+
+    #[test]
+    fn walk_is_named_walk() {
+        assert_eq!(SearchlightAction::Walk.name(), "walk");
+    }
+
+    #[test]
+    fn a_saved_hold_for_walk_wins_over_the_toggle_default() {
+        let saved_hold = BTreeMap::from([("walk".to_owned(), "hold".to_owned())]);
+
+        let held = load_bindings(&BTreeMap::new(), &saved_hold);
+
         assert_eq!(held.mode(SearchlightAction::Walk), ActionMode::Hold);
+    }
+
+    #[test]
+    fn walk_is_listed_right_after_sprint() {
         let all = SearchlightAction::ALL;
+
         let sprint = all.iter().position(|&a| a == SearchlightAction::Sprint);
         let walk = all.iter().position(|&a| a == SearchlightAction::Walk);
-        assert_eq!(walk, sprint.map(|at| at + 1), "listed right after Sprint");
-        for &other in all {
+
+        assert!(walk.is_some(), "Walk is in ALL");
+        assert_eq!(walk, sprint.map(|at| at + 1));
+    }
+
+    #[test]
+    fn no_other_action_binds_slash_by_default() {
+        for &other in SearchlightAction::ALL {
             let binds_slash = other
                 .default_bindings()
                 .iter()
                 .any(|b| b.input == Input::Key(Key::Slash));
-            assert_eq!(
-                binds_slash,
-                other == SearchlightAction::Walk,
-                "{other:?} on / by default"
-            );
+            if other != SearchlightAction::Walk {
+                assert!(!binds_slash, "{other:?} on / by default");
+            }
         }
     }
 

@@ -106,6 +106,12 @@ fn a_toggled_walk_outlasts_the_inventory_the_pause_menu_and_the_console() {
     assert_eq!(game.screen, Screen::Playing);
     let after_the_inventory = game.command().walk;
 
+    game.open_character();
+    assert_eq!(game.screen, Screen::Character);
+    let under_the_character_screen = game.command().walk;
+    game.enter_play();
+    let after_the_character_screen = game.command().walk;
+
     game.pause();
     game.command();
     game.enter_play();
@@ -121,10 +127,12 @@ fn a_toggled_walk_outlasts_the_inventory_the_pause_menu_and_the_console() {
         [
             under_the_inventory,
             after_the_inventory,
+            under_the_character_screen,
+            after_the_character_screen,
             after_the_pause_menu,
             after_the_console
         ],
-        [true, true, true, true]
+        [true; 6]
     );
     slash(&mut game, true);
     let one_press_later = game.command().walk;
