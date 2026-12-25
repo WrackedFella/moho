@@ -116,7 +116,8 @@ mod tests {
             "name": "Weapon", "class": "weapon", "size": [2, 4], "weight": 2.0,
             "weapon": {
                 "well": well, "fire": "semi_auto", "cooldown_ticks": 6, "remove_ticks": 38, "seat_ticks": 62,
-                "charge_ticks": 10, "check_ticks": 54, "check_look_at": 0.6, "slot": slot, "draw_ticks": 12,
+                "charge_ticks": 10, "slot": slot, "draw_ticks": 12,
+                "check_ticks": 54, "check_look_at": 0.6,
                 "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
             }
         }))
