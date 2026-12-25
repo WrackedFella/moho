@@ -2820,3 +2820,69 @@ fn giving_reports_the_item_and_count_once() {
         }]
     );
 }
+
+fn rifle_slots(sim: &SearchlightSim) -> usize {
+    let rig = sim.rig();
+    (0..rig.slots().len())
+        .filter(|&slot| rig.slot_kind(slot) == Some(&SlotKind::new("rifle")))
+        .count()
+}
+
+#[test]
+fn wearing_a_taken_assault_rig_gives_five_rifle_slots() {
+    let mut sim = taking_sim(&["rig_assault"]);
+    let before = rifle_slots(&sim);
+    take(&mut sim, &["rig_assault"]);
+
+    sim.tick(&wearing(0), DT);
+
+    assert_eq!(before, 3, "the chest rig the start kit wears");
+    assert_eq!(sim.rig().item(), &ItemId::new("rig_assault"));
+    assert_eq!(rifle_slots(&sim), 5);
+    assert_eq!(
+        sim.loadout().inventory().first(),
+        Some(&Item::Rig(ItemId::new("rig_chest"))),
+        "the chest rig took the assault rig's place in the inventory"
+    );
+}
+
+#[test]
+fn wearing_a_taken_backpack_raises_carry_capacity() {
+    let mut sim = taking_sim(&["backpack_large"]);
+    let before = sim.carry_sheet().capacity;
+    take(&mut sim, &["backpack_large"]);
+
+    sim.tick(&wearing(0), DT);
+
+    assert_eq!(
+        sim.loadout().backpack(),
+        Some(&ItemId::new("backpack_large"))
+    );
+    assert_eq!(
+        sim.loadout().inventory(),
+        [Item::Other(ItemId::new("backpack_small"))],
+        "the small backpack took the large one's place"
+    );
+    let after = sim.carry_sheet().capacity;
+    assert!(after > before, "capacity {before} kg then {after} kg");
+}
+
+#[test]
+fn using_the_ap_post_twice_adds_two_full_boxes() {
+    let mut sim = taking_sim(&["round_rifle_ap"]);
+    let ap = ItemId::new("round_rifle_ap");
+
+    take(&mut sim, &["round_rifle_ap"]);
+    take(&mut sim, &["round_rifle_ap"]);
+
+    let boxes: Vec<(&ItemId, u32)> = sim
+        .loadout()
+        .inventory()
+        .iter()
+        .map(|item| match item {
+            Item::AmmoBox(held) => (held.round(), held.count()),
+            other => panic!("a take of rounds gives a box: {other:?}"),
+        })
+        .collect();
+    assert_eq!(boxes, [(&ap, 20), (&ap, 20)]);
+}

@@ -477,6 +477,29 @@ pub(super) fn loading_sim(
     SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
 }
 
+/// A sim on a flat floor with the shipped start kit and the definitions of `gives`, as the
+/// proving ground launches with them.
+pub(super) fn taking_sim(gives: &[&str]) -> SearchlightSim {
+    let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+        .expect("the shipped content");
+    let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
+    let config = crate::tuning::shipped_with_gives(
+        &roots,
+        crate::kit::START_KIT_ID,
+        crate::kit::ENEMY_KIT_ID,
+        &gives,
+    )
+    .expect("the shipped content and the gives load");
+    SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
+}
+
+/// Takes one of each of `items`, as using each one's post once does.
+pub(super) fn take(sim: &mut SearchlightSim, items: &[&str]) {
+    for item in items {
+        sim.give(&ItemId::new(*item), std::num::NonZeroU32::MIN);
+    }
+}
+
 pub(super) fn idle_for(sim: &mut SearchlightSim, ticks: usize) {
     run(sim, &vec![idle(); ticks]);
 }
