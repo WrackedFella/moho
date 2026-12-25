@@ -68,6 +68,10 @@ pub const CLIPS: [&str; 14] = [
 /// the required `rifle_walk`, and a body without one plays its neighbours over that band.
 pub const GAIT_CLIPS: [&str; 3] = ["rifle_jog_slow", "rifle_jog", "rifle_run"];
 
+/// The carry clips a body may lack: the rifle lowered, held at low-ready and raised, played over
+/// the upper body. A body without them keeps the rifle shouldered and the report lists them.
+pub const ACTION_CLIPS: [&str; 3] = ["rifle_lower", "rifle_lowready", "rifle_raise"];
+
 /// The stock Universal Animation Library clips a body may carry, unedited: the pistol set, the
 /// two turns and the drink. Each present one is played through like the required clips; a body
 /// without them, such as the placeholders, is still usable and the report lists what it holds.
@@ -172,6 +176,17 @@ fn write_stock(f: &mut fmt::Formatter<'_>, model: &Model) -> fmt::Result {
     Ok(())
 }
 
+/// The report lines for the action clips `model` lacks, one each.
+fn write_actions(f: &mut fmt::Formatter<'_>, model: &Model) -> fmt::Result {
+    for clip in ACTION_CLIPS
+        .into_iter()
+        .filter(|clip| model.clip(clip).is_none())
+    {
+        writeln!(f, "  action clip missing: {clip}")?;
+    }
+    Ok(())
+}
+
 /// The report lines for the gait clips of one body: those missing first, then the strides.
 fn write_gaits(f: &mut fmt::Formatter<'_>, gaits: &Gaits) -> fmt::Result {
     let held = [HeldClip::JogSlow, HeldClip::Jog, HeldClip::Run];
@@ -268,6 +283,7 @@ impl fmt::Display for BodyReport {
                 CLIPS.join(", ")
             )?;
             write_stock(f, model)?;
+            write_actions(f, model)?;
             write_gaits(f, gaits)?;
         }
         writeln!(f, "{HEAD}: {}", self.head.display())?;
@@ -450,7 +466,7 @@ fn check_rig(file: &'static str, path: &Path) -> Result<(Model, Humanoid), BodyE
             play_clip(file, &model, clip)?;
         }
     }
-    for clip in STOCK_CLIPS {
+    for clip in ACTION_CLIPS.into_iter().chain(STOCK_CLIPS) {
         if model.clip(clip).is_some() {
             play_clip(file, &model, clip)?;
         }

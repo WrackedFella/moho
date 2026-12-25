@@ -29,6 +29,7 @@ mod reload_view_tests;
 #[cfg(test)]
 mod test_fixtures;
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
@@ -51,7 +52,9 @@ pub(crate) use fist::lay_fists;
 pub use fist::{FingerBones, Fist, FistError, finger_bones, finger_report};
 pub(crate) use fist::{lay_fists_for, posed_nodes};
 
-use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, reload_clip};
+use crate::body::{
+    ACTION_CLIPS, BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, reload_clip,
+};
 
 /// How near the eye, in metres of view depth, the body's skin may come where a view can see it:
 /// 5 mm past the game's 0.05 m near plane, so the view never cuts the body open.
@@ -593,9 +596,14 @@ pub(crate) fn play_upper_body_action(
     clip: &str,
     ticks: std::num::NonZeroU32,
 ) {
+    play_upper_body(model, animator, clip, Playback::Ticks(ticks));
+}
+
+/// Plays `clip` over the upper body of `animator`, from the spine down, as `playback` says.
+fn play_upper_body(model: &Model, animator: &mut Animator, clip: &str, playback: Playback) {
     let spine = bone(model, Bone::Spine);
     animator
-        .play_action(model, clip, Playback::Ticks(ticks), Region::From(spine))
+        .play_action(model, clip, playback, Region::From(spine))
         .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
 }
 
@@ -618,8 +626,67 @@ pub fn upper_clip(
     sprint: Option<UpperClip>,
     carry: Option<UpperClip>,
 ) -> Option<UpperClip> {
-    let _ = (timed, sprint, carry);
-    todo!("pick the carry clip by priority")
+    if timed { None } else { sprint.or(carry) }
+}
+
+impl UpperClip {
+    /// The clip name: the asset contract with the art.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Lower => ACTION_CLIPS[0],
+            Self::LowReady => ACTION_CLIPS[1],
+            Self::Raise => ACTION_CLIPS[2],
+        }
+    }
+
+    /// The clip a rifle drawn as `pose` plays: none when shouldered or sprint-lowered.
+    fn of_carry(pose: CarryPose) -> Option<Self> {
+        match pose {
+            CarryPose::Lowering => Some(Self::Lower),
+            CarryPose::LowReady => Some(Self::LowReady),
+            CarryPose::Raising => Some(Self::Raise),
+            CarryPose::Shouldered | CarryPose::SprintLow => None,
+        }
+    }
+}
+
+/// Plays the carry clip for a rifle drawn as `pose` over the upper body of `animator`: `rifle_lower`
+/// and `rifle_raise` once across the tuning's ticks, `rifle_lowready` looped, each started when the
+/// pose enters it and left running after. A timed action (a reload or a check) keeps the upper
+/// body, and the pose resumes after it. A body without the clips keeps the rifle shouldered.
+pub(crate) fn play_carry_pose(
+    model: &Model,
+    animator: &mut Animator,
+    pose: CarryPose,
+    tuning: &CarryTuning,
+) {
+    let playing = animator.action();
+    let carry_playing = playing.is_some_and(|action| {
+        ACTION_CLIPS
+            .iter()
+            .any(|name| model.clip(name) == Some(action.clip()))
+    });
+    let timed = playing.is_some() && !carry_playing;
+    let Some(wanted) = upper_clip(timed, None, UpperClip::of_carry(pose)) else {
+        if carry_playing && playing.is_some_and(|action| !action.is_finished(model)) {
+            animator.cancel_action();
+        }
+        return;
+    };
+    let name = wanted.name();
+    let Some(clip) = model.clip(name) else {
+        return;
+    };
+    if playing.is_some_and(|action| action.clip() == clip) {
+        return;
+    }
+    let ticks = match wanted {
+        UpperClip::Lower => tuning.lower_ticks,
+        UpperClip::Raise => tuning.raise_ticks,
+        UpperClip::LowReady => 0,
+    };
+    let playback = NonZeroU32::new(ticks).map_or(Playback::Loop, Playback::Ticks);
+    play_upper_body(model, animator, name, playback);
 }
 
 /// Poses `animator` for a character in `state`: the clip its ground speed calls for

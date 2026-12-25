@@ -202,12 +202,16 @@ pub(super) struct ListedClip {
     name: &'static str,
     /// Whether the body must have the clip; a body without an optional one is not refused.
     required: bool,
+    /// Whether only the clip's last frame is checked: a clip that starts off the shouldered pose
+    /// and ends on it.
+    last_frame_only: bool,
 }
 
 const fn needed(name: &'static str) -> ListedClip {
     ListedClip {
         name,
         required: true,
+        last_frame_only: false,
     }
 }
 
@@ -215,17 +219,29 @@ const fn if_present(name: &'static str) -> ListedClip {
     ListedClip {
         name,
         required: false,
+        last_frame_only: false,
+    }
+}
+
+/// An optional clip whose last frame, not the whole clip, is checked.
+const fn last_frame_if_present(name: &'static str) -> ListedClip {
+    ListedClip {
+        name,
+        required: false,
+        last_frame_only: true,
     }
 }
 
 /// The base rifle clips the bore and the grip are checked over: the shouldered, aimed pose that
-/// low-ready and every other held pose layers over. The gaits are checked when the body has them.
-pub(super) const BORE_CLIPS: [ListedClip; 5] = [
+/// low-ready and every other held pose layers over. The gaits are checked when the body has them,
+/// and so is the last frame of the raise, which the first round leaves from.
+pub(super) const BORE_CLIPS: [ListedClip; 6] = [
     needed("rifle_idle"),
     needed("rifle_walk"),
     if_present("rifle_jog_slow"),
     if_present("rifle_jog"),
     if_present("rifle_run"),
+    last_frame_if_present("rifle_raise"),
 ];
 
 /// The shouldered clips checked for the grip only: the crouch holds the rifle shouldered, but its
@@ -405,14 +421,29 @@ pub(super) fn check_listed(
             assert!(!listed.required, "the body was checked for {clip}");
             continue;
         };
-        let player = ClipPlayer::new(body, clip, Playback::Loop)
+        let duration = body.clips()[index].duration();
+        let playback = if listed.last_frame_only {
+            Playback::Once
+        } else {
+            Playback::Loop
+        };
+        let player = ClipPlayer::new(body, clip, playback)
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
         let mut animator = Animator::new(player);
         animator.set_aim_chain(aim_chain(body));
-        let ticks = (body.clips()[index].duration() / dt).ceil().max(1.0) as u32;
+        let ticks = if listed.last_frame_only {
+            animator.advance(body, duration);
+            1
+        } else {
+            (duration / dt).ceil().max(1.0) as u32
+        };
         let mut spots = Vec::new();
         for tick in 0..ticks {
-            let time = tick as f32 * dt;
+            let time = if listed.last_frame_only {
+                duration
+            } else {
+                tick as f32 * dt
+            };
             let pose = frame_pose(body, &animator, &level, &run.held, &run.lean);
             let placed = rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
                 panic!("the models were checked for their points: {error}")
