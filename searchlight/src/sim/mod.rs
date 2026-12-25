@@ -528,7 +528,7 @@ impl SearchlightSim {
 
         self.sprinting = sprinting;
         if sprinting {
-            self.interrupt_action();
+            self.interrupt_reload();
         }
         let carried = self.carry.step(
             &CarryInput {
@@ -541,6 +541,11 @@ impl SearchlightSim {
             &self.carry_tuning,
         );
         self.advance_weapon();
+        // After the step, so a sprint that starts on the look tick keeps the reading that step
+        // made. A sprint before the look cuts the check with no reading.
+        if sprinting {
+            self.cancel_check();
+        }
         if let Some(slot) = command.switch {
             self.switch_weapon(slot);
         }
