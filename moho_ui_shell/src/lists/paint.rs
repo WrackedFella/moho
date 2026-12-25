@@ -1,8 +1,7 @@
 use super::{
-    ACTION_WIDTH, Anchor, BAND, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint,
-    GridCell, HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose,
-    ROW_HEIGHT, ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id,
-    row_in_slot,
+    ACTION_WIDTH, Anchor, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint, GridCell,
+    HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
+    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, row_in_slot,
 };
 
 impl<A> OpenLists<A> {
@@ -23,22 +22,23 @@ impl<A> OpenLists<A> {
         };
         let mut texts = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
-            let left = columns.lefts[index];
-            let width = columns.widths[index];
+            let area = &columns.areas[index];
+            let left = area.left();
             let view = &self.views[index];
             texts.push(text(
                 list.title.clone(),
                 Anchor::Center,
-                left + width / 2.0 - size[0] / 2.0,
-                BAND / 2.0,
+                left + area.width() / 2.0 - size[0] / 2.0,
+                (area.title.min[1] + area.title.max[1]) / 2.0,
                 ROW_SIZE,
                 normal,
             ));
             if list.layout.is_grid() || list.layout.is_slots() {
                 continue;
             }
-            for row in self.visible(index, size) {
-                let y = BAND + ROW_HEIGHT * (row - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0;
+            for row in self.visible(index, &columns) {
+                let y =
+                    area.top() + ROW_HEIGHT * (row - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0;
                 let focused = index == self.focus && row == view.focus;
                 let color = if focused { focus } else { normal };
                 let item = &list.rows[row];
@@ -89,13 +89,13 @@ impl<A> OpenLists<A> {
         let mut cells = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
             if list.layout.is_slots() {
-                self.slot_cells(palette, index, size, &columns, &mut cells);
+                self.slot_cells(palette, index, &columns, &mut cells);
                 continue;
             }
             if !list.layout.is_grid() {
                 continue;
             }
-            let band = self.grid_band(index, size, &columns);
+            let band = self.grid_band(index, &columns);
             for row in self.grid_rows_in_view(index, band, &columns) {
                 let Some(cell) = &list.rows[row].cell else {
                     continue;
@@ -145,12 +145,11 @@ impl<A> OpenLists<A> {
         &self,
         palette: &Palette,
         index: usize,
-        size: [f32; 2],
         columns: &Columns,
         cells: &mut Vec<CellPaint>,
     ) {
         let list = &self.data.lists[index];
-        let band = self.slots_band(index, size, columns);
+        let band = self.slots_band(index, columns);
         let mut slots_seen = 0;
         for part in list.layout.parts() {
             let rect = self.cell_box(index, part.cell(), columns);
@@ -220,20 +219,21 @@ impl<A> OpenLists<A> {
         if list.layout.is_slots() {
             let (_, place) = list.layout.slot_named(row.slot?)?;
             let rect = self.cell_box(index, &place.cell, &columns);
-            return boxed(rect, self.slots_band(index, size, &columns));
+            return boxed(rect, self.slots_band(index, &columns));
         }
         if list.layout.is_grid() {
             let rect = self.cell_box(index, row.cell.as_ref()?, &columns);
-            return boxed(rect, self.grid_band(index, size, &columns));
+            return boxed(rect, self.grid_band(index, &columns));
         }
-        if !self.visible(index, size).contains(&selected.row) {
+        if !self.visible(index, &columns).contains(&selected.row) {
             return None;
         }
-        let top = BAND + ROW_HEIGHT * (selected.row - self.views[index].scroll.get()) as f32;
-        let left = columns.lefts[index];
+        let area = &columns.areas[index];
+        let top = area.top() + ROW_HEIGHT * (selected.row - self.views[index].scroll.get()) as f32;
+        let left = area.left();
         let rect = Rect {
             min: [left, top],
-            max: [left + columns.widths[index], top + ROW_HEIGHT],
+            max: [left + area.width(), top + ROW_HEIGHT],
         };
         Some(FillPaint { rect, clip: rect })
     }
