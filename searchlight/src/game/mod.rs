@@ -214,7 +214,7 @@ pub struct SearchlightGame {
     /// Whether the window has focus; look is sampled only while it does.
     focused: bool,
     /// The host released every input (focus lost, window mode changed) since the last command, so
-    /// a toggle latch it cleared is not a press of the low-ready key.
+    /// a toggle latch it cleared is not a press of the low-ready or Walk key.
     latch_cleared_by_host: bool,
     /// Walk is on: a toggled Walk flips on each latch edge and outlasts screens, a held one
     /// follows the key.
