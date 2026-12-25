@@ -40,14 +40,17 @@ impl<A> MenuStack<A> {
         }
     }
 
-    /// Each key bar entry of the top screen with its box on a window `size` points across and
-    /// tall, in bar order.
+    /// Each shown key bar entry of the top screen with its box on a window `size` points across
+    /// and tall, in bar order.
     pub(super) fn bar_boxes(
         &self,
         size: [f32; 2],
     ) -> impl Iterator<Item = (Rect, &KeyBarEntry<A>)> {
         let bar = self.bar();
-        entry_rects(bar.len(), size).into_iter().zip(bar)
+        entry_rects(shown_entries(bar).count(), size)
+            .into_iter()
+            .zip(shown_entries(bar))
+            .map(|(rect, (_, entry))| (rect, entry))
     }
 
     /// The boxes of the top screen's key bar entries on a window `size` points across and tall,
@@ -79,26 +82,37 @@ impl<A> MenuStack<A> {
         if !self.bar_is_live() {
             return None;
         }
-        entry_rects(self.bar().len(), size).iter().position(|rect| {
-            point[0] >= rect.min[0]
-                && point[0] < rect.max[0]
-                && point[1] >= rect.min[1]
-                && point[1] < rect.max[1]
-        })
+        let bar = self.bar();
+        let under = entry_rects(shown_entries(bar).count(), size)
+            .iter()
+            .position(|rect| {
+                point[0] >= rect.min[0]
+                    && point[0] < rect.max[0]
+                    && point[1] >= rect.min[1]
+                    && point[1] < rect.max[1]
+            })?;
+        shown_entries(bar).nth(under).map(|(at, _)| at)
     }
+}
+
+/// The entries of `bar` it draws, in bar order, with their index in `bar`: the hidden ones take
+/// no box.
+fn shown_entries<A>(bar: &[KeyBarEntry<A>]) -> impl Iterator<Item = (usize, &KeyBarEntry<A>)> {
+    bar.iter().enumerate().filter(|(_, entry)| !entry.hidden)
 }
 
 impl<A: Clone> MenuStack<A> {
     /// The event of choosing entry `at` of the top screen's key bar; `None` for a greyed entry.
     pub(super) fn bar_event(&self, at: usize) -> Option<MenuEvent<A>> {
         let entry = self.bar().get(at).filter(|entry| !entry.greyed)?;
-        let focused = match self.screens.last() {
-            Some(Layer::Lists(open)) => open.focused_row(),
-            _ => None,
+        let (focused, selected) = match self.screens.last() {
+            Some(Layer::Lists(open)) => (open.focused_row(), open.selected_ref()),
+            _ => (None, None),
         };
         Some(MenuEvent::BarChosen {
             action: entry.action.clone(),
             focused,
+            selected,
         })
     }
 
@@ -168,6 +182,7 @@ mod tests {
             label: label.to_owned(),
             bindings,
             greyed: false,
+            hidden: false,
             action,
         }
     }
@@ -191,6 +206,7 @@ mod tests {
         MenuEvent::BarChosen {
             action,
             focused: None,
+            selected: None,
         }
     }
 
@@ -416,6 +432,7 @@ mod tests {
             [MenuEvent::BarChosen {
                 action: Bind::Reset,
                 focused: None,
+                selected: None,
             }],
             "the bar is live again once the capture ended"
         );
@@ -544,6 +561,7 @@ mod tests {
             [MenuEvent::BarChosen {
                 action: Act::Play,
                 focused: None,
+                selected: None,
             }]
         );
     }
@@ -752,5 +770,56 @@ mod tests {
             assert_eq!(&nodes[nodes.len() - 2..].len(), &2, "{size:?}");
             assert_eq!(nodes[nodes.len() - 1].label, "Close [Tab]", "{size:?}");
         }
+    }
+
+    #[test]
+    fn a_bar_choice_on_a_menu_screen_names_no_selection() {
+        let mut stack = stack_of(bar_screen(sort_and_close()));
+
+        press(&mut stack, Key::ArrowDown);
+        press(&mut stack, Key::T);
+        stack.click(SORT_POINT, SIZE, false);
+
+        assert_eq!(
+            bar_choices(&mut stack),
+            [bar_chosen(Act::Play), bar_chosen(Act::Play)],
+            "no focused row and no selected row"
+        );
+    }
+
+    #[test]
+    fn a_hidden_entry_on_a_menu_screen_is_not_drawn_clicked_or_given_width_but_its_key_chooses_it()
+    {
+        let mut sort = bar_entry("Sort", vec![Binding::key(Key::T)], Act::Play);
+        sort.hidden = true;
+        let close = bar_entry("Close", vec![Binding::key(Key::Tab)], Act::Back);
+        let mut stack = stack_of(bar_screen(vec![sort, close]));
+
+        let cells = stack.bar_cells(SIZE);
+        let nodes = stack.row_nodes(SIZE);
+        stack.click(LONE_POINT, SIZE, false);
+        let by_click = bar_choices(&mut stack);
+        press(&mut stack, Key::T);
+        let by_key = bar_choices(&mut stack);
+
+        assert_eq!(cells.len(), 1, "{cells:?}");
+        assert_eq!(
+            cells[0].rect,
+            Rect {
+                min: [544.0, 676.0],
+                max: [736.0, 708.0],
+            },
+            "Close sits where a lone entry does"
+        );
+        assert_eq!(
+            nodes
+                .iter()
+                .filter(|node| node.label.starts_with("Sort"))
+                .count(),
+            0,
+            "no node for the hidden entry"
+        );
+        assert_eq!(by_click, [bar_chosen(Act::Back)]);
+        assert_eq!(by_key, [bar_chosen(Act::Play)]);
     }
 }

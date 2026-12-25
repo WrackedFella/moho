@@ -89,6 +89,7 @@ impl<A> OpenLists<A> {
             }
             return;
         }
+        self.promote_grab(point);
         let Some(hit) = self.hit(point, size) else {
             return;
         };
@@ -148,10 +149,10 @@ impl<A: Clone> OpenLists<A> {
         }
         match input {
             Input::Key(Key::Space) if !repeat && self.held.is_none() => self.open_actions(),
-            Input::Key(Key::ArrowDown) => self.arrow(Direction::Down),
-            Input::Key(Key::ArrowUp) => self.arrow(Direction::Up),
-            Input::Key(Key::ArrowLeft) => self.arrow(Direction::Left),
-            Input::Key(Key::ArrowRight) => self.arrow(Direction::Right),
+            Input::Key(Key::ArrowDown) => return self.arrow_selecting(Direction::Down),
+            Input::Key(Key::ArrowUp) => return self.arrow_selecting(Direction::Up),
+            Input::Key(Key::ArrowLeft) => return self.arrow_selecting(Direction::Left),
+            Input::Key(Key::ArrowRight) => return self.arrow_selecting(Direction::Right),
             Input::Key(Key::Enter) if !repeat => {
                 let row = self.focus_row(self.focus);
                 let at = if !self.holding_to_move() {
@@ -164,6 +165,7 @@ impl<A: Clone> OpenLists<A> {
                 return self.press_on(self.focus, row, at);
             }
             Input::Key(Key::Escape) if !repeat => {
+                self.grab = None;
                 return if self.held.is_some() {
                     self.release();
                     None
@@ -175,6 +177,20 @@ impl<A: Clone> OpenLists<A> {
             _ => {}
         }
         None
+    }
+
+    /// An arrow key (see `arrow`), then, with nothing held, the focused row of the focused list is
+    /// selected, or the selection clears when there is none.
+    fn arrow_selecting(&mut self, direction: Direction) -> Option<MenuEvent<A>> {
+        self.arrow(direction);
+        if self.held.is_some() {
+            return None;
+        }
+        let list = self.data.lists.get(self.focus)?;
+        let row = self
+            .focus_row(self.focus)
+            .filter(|&row| !list.layout.is_grid() || list.rows[row].cell.is_some());
+        self.select(row.map(|row| (self.focus, row)))
     }
 
     fn step_row(&mut self, forward: bool) {
@@ -295,9 +311,10 @@ mod tests {
         CELL, COLOR, FOCUS, SIZE, TOP, box_of, boxes, cell_labels, cell_of, corner_text, find,
         focused, focused_cells, focused_labels, gcell, gear_parts, gear_stack_with, grid_list,
         in_slot, is_shown, list, lists_of, marked, moves, on_grid, over, over_cell, over_slot,
-        press, presses, rect, row, row_y, rows_named, slot_part, slots_list, stack_of,
+        press, presses, rb_stack, rect, row, row_y, rows_named, slot_part, slots_list, stack_of,
         with_corners, y_of,
     };
+    use super::super::fixtures::{cleared, selected};
     use super::super::{Corners, ItemLists, ListId};
     use crate::menu::MenuStack;
     use crate::text::Anchor;
@@ -952,5 +969,129 @@ mod tests {
             (top, bottom),
             (vec!["Helmet".to_owned()], vec!["Backpack".to_owned()])
         );
+    }
+
+    #[test]
+    fn down_selects_the_row_it_focuses() {
+        let mut stack = rb_stack();
+
+        press(&mut stack, Key::ArrowDown);
+        let down = stack.take_events();
+        press(&mut stack, Key::ArrowDown);
+        let wrapped = stack.take_events();
+        press(&mut stack, Key::ArrowRight);
+        let across = stack.take_events();
+
+        assert_eq!(down, [selected(11, 7)], "the second row of the first list");
+        assert_eq!(wrapped, [selected(10, 7)]);
+        assert_eq!(across, [selected(20, 8)], "the next list's focused row");
+        assert_eq!(
+            stack.selection_paint(SIZE).map(|fill| fill.rect),
+            Some(rect([672.0, 56.0], [992.0, 88.0]))
+        );
+    }
+
+    #[test]
+    fn an_arrow_onto_an_empty_list_or_slot_clears_the_selection() {
+        let mut lists = stack_of(vec![
+            list(1, "A", rows_named("a", 2, 10)),
+            list(2, "B", Vec::new()),
+        ]);
+        let mut slots = stack_of(vec![slots_list(
+            1,
+            "Gear",
+            vec![
+                slot_part(1, (0, 0), (1, 1), "Helmet (empty)"),
+                slot_part(2, (1, 0), (1, 1), "Armor (empty)"),
+            ],
+            vec![in_slot("Vest", 10, 2)],
+        )]);
+
+        press(&mut lists, Key::ArrowDown);
+        let selecting = lists.take_events();
+        press(&mut lists, Key::ArrowRight);
+        let onto_the_empty_list = lists.take_events();
+        press(&mut lists, Key::ArrowLeft);
+        let back = lists.take_events();
+        press(&mut slots, Key::ArrowRight);
+        let onto_the_vest = slots.take_events();
+        press(&mut slots, Key::ArrowLeft);
+        let onto_the_empty_slot = slots.take_events();
+
+        assert_eq!(selecting, [selected(11, 1)]);
+        assert_eq!(onto_the_empty_list, [cleared()]);
+        assert_eq!(
+            back,
+            [selected(11, 1)],
+            "its focused row is still the second"
+        );
+        assert_eq!(onto_the_vest, [selected(10, 1)]);
+        assert_eq!(onto_the_empty_slot, [cleared()]);
+        assert_eq!(slots.selection_paint(SIZE), None);
+    }
+
+    #[test]
+    fn hover_over_other_rows_moves_focus_and_keeps_the_selection_silently() {
+        let mut stack = rb_stack();
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        let fill = stack.selection_paint(SIZE);
+        stack.take_events();
+
+        stack.hover(over(1, 2, 1), SIZE);
+        let on_the_flask = focused_labels(&stack);
+        stack.hover(over(0, 2, 0), SIZE);
+        let on_the_magazine = focused_labels(&stack);
+        stack.hover(over(1, 2, 7), SIZE);
+
+        assert_eq!(on_the_flask, "Flask,1");
+        assert_eq!(on_the_magazine, "Magazine,2");
+        assert_eq!(stack.take_events(), [], "the game is told nothing");
+        assert_eq!(stack.selection_paint(SIZE), fill, "the fill stays");
+        assert!(fill.is_some());
+    }
+
+    #[test]
+    fn arrows_while_holding_keep_the_selection() {
+        let mut stack = rb_stack();
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        let fill = stack.selection_paint(SIZE);
+        stack.take_events();
+
+        press(&mut stack, Key::Enter);
+        for key in [
+            Key::ArrowDown,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowLeft,
+        ] {
+            press(&mut stack, key);
+        }
+
+        assert_eq!(stack.take_events(), [], "the arrows stepped the hold");
+        assert_eq!(stack.selection_paint(SIZE), fill);
+        assert!(fill.is_some());
+    }
+
+    #[test]
+    fn space_enter_escape_the_wheel_and_a_right_press_keep_the_selection() {
+        let mut stack = rb_stack();
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        let fill = stack.selection_paint(SIZE);
+        stack.take_events();
+
+        press(&mut stack, Key::Space);
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::Escape);
+        stack.scroll(1.0);
+        stack.right_click(over(0, 2, 0), SIZE);
+        press(&mut stack, Key::Escape);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(stack.selection_paint(SIZE), fill);
+        assert!(fill.is_some());
     }
 }

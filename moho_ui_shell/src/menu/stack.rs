@@ -93,13 +93,15 @@ impl<A> MenuStack<A> {
 
     /// Replaces the top lists screen's data, keeping each list's focused row (clamped) and scroll
     /// by [`ListId`](crate::lists::ListId), the focused list while its id is present and a held row while its list and
-    /// item remain; does nothing when the top screen is not a lists screen.
+    /// item remain, and the selection while its item stays in its own list; a selection that
+    /// clears is reported by `SelectionChanged` with the next `take_events`. Does nothing when the
+    /// top screen is not a lists screen.
     pub fn set_lists(&mut self, lists: ItemLists<A>)
     where
         A: PartialEq,
     {
         if let Some(Layer::Lists(open)) = self.screens.last_mut() {
-            open.replace(lists);
+            self.events.extend(open.replace(lists));
         }
     }
 
@@ -294,6 +296,38 @@ mod tests {
         assert_eq!(repeat_and_release, []);
         assert_eq!(no_back, []);
         assert!(stack.top_lists().is_some(), "no hidden pop");
+    }
+
+    #[test]
+    fn set_lists_with_unchanged_data_after_a_selection_event_sends_nothing() {
+        let selection = |item: Act, list: u32| MenuEvent::SelectionChanged {
+            selected: Some(crate::lists::RowRef {
+                item,
+                list: ListId(list),
+            }),
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(lists_of_acts([2, 2]));
+
+        press(&mut stack, Key::ArrowDown);
+        let selecting = stack.take_events();
+        stack.set_lists(lists_of_acts([2, 2]));
+        stack.set_lists(lists_of_acts([2, 2]));
+        let unchanged = stack.take_events();
+        stack.set_lists(lists_of_acts([0, 2]));
+        let dropped = stack.take_events();
+        stack.set_lists(lists_of_acts([0, 2]));
+        stack.set_lists(lists_of_acts([0, 2]));
+        let after_the_clear = stack.take_events();
+
+        assert_eq!(selecting, [selection(Act::Play, 10)]);
+        assert_eq!(unchanged, [], "the same data changes no selection");
+        assert_eq!(
+            dropped,
+            [MenuEvent::SelectionChanged { selected: None }],
+            "the list lost its rows: the game is told once"
+        );
+        assert_eq!(after_the_clear, [], "answering the clear changes nothing");
     }
 
     #[test]
