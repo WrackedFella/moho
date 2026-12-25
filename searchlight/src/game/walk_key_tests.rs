@@ -140,6 +140,20 @@ fn a_toggled_walk_outlasts_the_inventory_the_pause_menu_and_the_console() {
 }
 
 #[test]
+fn console_opened_and_closed_within_one_tick_keeps_a_toggled_walk() {
+    let mut game = toggled_on();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    let opened = game.route_input(&mut ctx, BACKTICK, true, false);
+    let closed = game.route_input(&mut ctx, BACKTICK, true, false);
+    let next = game.command().walk;
+
+    assert_eq!((opened, closed), (Routing::Opened, Routing::Closed));
+    assert!(next, "a toggled Walk outlasts the console");
+}
+
+#[test]
 fn losing_focus_does_not_flip_a_toggled_walk() {
     let mut game = toggled_on();
     let clock = GameClock::default();
