@@ -86,6 +86,8 @@ mod low_ready_key_tests;
 #[cfg(test)]
 mod read_checks;
 #[cfg(test)]
+mod scatter_tests;
+#[cfg(test)]
 mod shipped_arena_tests;
 #[cfg(test)]
 mod staging_tests;
@@ -191,6 +193,20 @@ impl Screen {
 /// The mode the window opens in for a saved `mode`: both fullscreen kinds open borderless.
 pub fn start_window_mode(mode: moho_core::prefs::WindowMode) -> WindowMode {
     moho_ui_shell::runtime_window_mode(mode)
+}
+
+/// The seed of every level's scatter layout: one layout per level file.
+pub const SCATTER_SEED: u64 = 0;
+
+/// The first mesh id of scatter piece parts, clear of the other bases.
+pub const SCATTER_MESH_BASE: u64 = 7 << 32;
+
+/// A scatter rule's piece could not be set up.
+#[derive(Debug, thiserror::Error)]
+#[error("scatter piece `{model}`: {reason}")]
+pub struct ScatterSetupError {
+    pub model: String,
+    pub reason: String,
 }
 
 /// The FPS prototype's game: one level's rules and the input that drives it.
@@ -382,6 +398,21 @@ impl SearchlightGame {
         self.stage
             .add_named_arena(meshes, material_names, dummy_spawns, mirrors, water);
         self
+    }
+
+    /// Scatters the arena's `rules` over its surfaces and draws the pieces; call after
+    /// [`Self::with_named_arena`].
+    ///
+    /// # Errors
+    /// [`ScatterSetupError`] when a rule's piece model cannot be loaded.
+    pub fn with_scatter(
+        self,
+        rules: &moho_core::content::Definitions<moho_level::ScatterRule>,
+        arena: &crate::arena::Arena,
+        assets: &moho_core::assets::AssetRoots,
+    ) -> Result<Self, ScatterSetupError> {
+        let _ = (rules, arena, assets);
+        todo!("build the scatter field and set it on the scene")
     }
 
     pub fn sim(&self) -> &SearchlightSim {
