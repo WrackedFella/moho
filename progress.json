@@ -1,0 +1,1518 @@
+{
+  "automation": [],
+  "counts": {
+    "done": 39,
+    "in_review": 3,
+    "needs_human": 1,
+    "paused": 2,
+    "queued": 34
+  },
+  "generated_at": "2026-12-26T20:32:51Z",
+  "items": [
+    {
+      "closed_at": "2026-12-26T20:28:00Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1573
+          ],
+          "merged_at": "2026-12-26T20:27:59Z",
+          "number": 1578,
+          "title": "fix(searchlight): weapon panel shows the stages a cut reload still owes (FPS-F24-17)",
+          "url": "https://github.com/WrackedFella/moho/pull/1578"
+        }
+      ],
+      "number": 1573,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F24-17] After a cut reload the weapon panel shows which stages are left",
+      "updated_at": "2026-12-26T20:28:00Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1573"
+    },
+    {
+      "closed_at": "2026-12-26T17:36:39Z",
+      "labels": [
+        "line:fps"
+      ],
+      "merged_prs": [],
+      "number": 1560,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F19-17] Item effect icons setting",
+      "updated_at": "2026-12-26T17:36:39Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1560"
+    },
+    {
+      "closed_at": "2026-12-25T21:47:27Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1553
+          ],
+          "merged_at": "2026-12-25T21:47:26Z",
+          "number": 1557,
+          "title": "refactor(ui_shell): lay out each item list in an area of its own (ENG-F18-46)",
+          "url": "https://github.com/WrackedFella/moho/pull/1557"
+        }
+      ],
+      "number": 1553,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-46] Each list on an item screen is laid out in an area of its own",
+      "updated_at": "2026-12-25T21:47:27Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1553"
+    },
+    {
+      "closed_at": "2026-12-26T16:54:25Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1541
+          ],
+          "merged_at": "2026-12-26T16:54:25Z",
+          "number": 1558,
+          "title": "feat(ui_shell): an item screen sits centred in a frame, each list in a well (ENG-F18-39)",
+          "url": "https://github.com/WrackedFella/moho/pull/1558"
+        }
+      ],
+      "number": 1541,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-39] An item screen sits centred in a frame, its lists in columns with wells",
+      "updated_at": "2026-12-26T16:54:26Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1541"
+    },
+    {
+      "closed_at": "2026-12-26T16:54:03Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1528
+          ],
+          "merged_at": "2026-12-26T16:54:02Z",
+          "number": 1552,
+          "title": "feat(searchlight): a Walk key holds the player to walking pace (FPS-F4-17)",
+          "url": "https://github.com/WrackedFella/moho/pull/1552"
+        }
+      ],
+      "number": 1528,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F4-17] A Walk key holds the player to walking pace",
+      "updated_at": "2026-12-26T16:54:03Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1528"
+    },
+    {
+      "closed_at": "2026-12-22T14:49:50Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1494
+          ],
+          "merged_at": "2026-12-22T14:49:48Z",
+          "number": 1500,
+          "title": "test(searchlight): build the shipped arena's water the way the game does",
+          "url": "https://github.com/WrackedFella/moho/pull/1500"
+        }
+      ],
+      "number": 1494,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F31-05] A test builds the shipped arena's water the way the game does",
+      "updated_at": "2026-12-22T14:49:50Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1494"
+    },
+    {
+      "closed_at": "2026-12-25T17:40:44Z",
+      "labels": [
+        "follow-up"
+      ],
+      "merged_prs": [],
+      "number": 1492,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "searchlight lists an unused toml dependency (from FPS-F24-14)",
+      "updated_at": "2026-12-25T17:40:44Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1492"
+    },
+    {
+      "closed_at": "2026-12-25T17:40:42Z",
+      "labels": [
+        "bug",
+        "follow-up"
+      ],
+      "merged_prs": [],
+      "number": 1486,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "player.toml loads unknown tables silently (a mod's [cary] typo is dropped)",
+      "updated_at": "2026-12-25T17:40:42Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1486"
+    },
+    {
+      "closed_at": "2026-12-26T19:54:25Z",
+      "labels": [
+        "line:engine",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1465
+          ],
+          "merged_at": "2026-12-26T19:54:24Z",
+          "number": 1575,
+          "title": "feat(physics): ray reaches loose objects and push_loose at a point (ENG-F48-08)",
+          "url": "https://github.com/WrackedFella/moho/pull/1575"
+        }
+      ],
+      "number": 1465,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F48-08] A ray reports loose objects and a push at a point moves one",
+      "updated_at": "2026-12-26T19:54:25Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1465"
+    },
+    {
+      "closed_at": "2026-12-25T18:19:22Z",
+      "labels": [
+        "line:engine",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1457
+          ],
+          "merged_at": "2026-12-25T18:19:22Z",
+          "number": 1503,
+          "title": "feat(moho_level): seeded per-cell scatter placement (ENG-F52-01)",
+          "url": "https://github.com/WrackedFella/moho/pull/1503"
+        }
+      ],
+      "number": 1457,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F52-01] A level's scatter rule yields the same pieces every run",
+      "updated_at": "2026-12-25T18:19:23Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1457"
+    },
+    {
+      "closed_at": "2026-12-25T19:36:49Z",
+      "labels": [
+        "line:fps",
+        "agent-ready",
+        "agent-paused"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1439
+          ],
+          "merged_at": "2026-12-25T19:36:48Z",
+          "number": 1517,
+          "title": "feat(searchlight): the rifle is drawn lowered at low-ready (FPS-F24-15)",
+          "url": "https://github.com/WrackedFella/moho/pull/1517"
+        }
+      ],
+      "number": 1439,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F24-15] The rifle is drawn lowered at low-ready",
+      "updated_at": "2026-12-25T19:37:44Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1439"
+    },
+    {
+      "closed_at": "2026-12-25T17:40:19Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1438
+          ],
+          "merged_at": "2026-12-25T17:40:18Z",
+          "number": 1484,
+          "title": "feat(searchlight): firing at low-ready or while sprinting waits for the raise (FPS-F24-14)",
+          "url": "https://github.com/WrackedFella/moho/pull/1484"
+        }
+      ],
+      "number": 1438,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F24-14] Firing at low-ready or while sprinting waits for the raise",
+      "updated_at": "2026-12-25T17:40:19Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1438"
+    },
+    {
+      "closed_at": "2026-12-21T17:21:29Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1437,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F24-13] The player lowers the rifle with B, in hold or toggle mode, and can rebind it",
+      "updated_at": "2026-12-21T17:21:29Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1437"
+    },
+    {
+      "closed_at": "2026-12-20T18:32:58Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [],
+      "number": 1436,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F31-04] The arena's mirror is always declared, and only valid planes reach the renderer",
+      "updated_at": "2026-12-20T18:32:58Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1436"
+    },
+    {
+      "closed_at": "2026-12-20T03:23:10Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1434,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F28-08] Tuning constants live by system",
+      "updated_at": "2026-12-20T03:23:10Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1434"
+    },
+    {
+      "closed_at": "2026-12-20T03:59:41Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1433,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F28-07] The first-person body's checks and tests live by behaviour",
+      "updated_at": "2026-12-20T03:59:41Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1433"
+    },
+    {
+      "closed_at": "2026-12-20T18:34:17Z",
+      "labels": [
+        "line:fps"
+      ],
+      "merged_prs": [],
+      "number": 1419,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F12-16] The body carries the stock pistol, turn and use clips, unmodified",
+      "updated_at": "2026-12-20T18:34:17Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1419"
+    },
+    {
+      "closed_at": "2026-12-21T16:15:39Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1418,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F8-23] Hands with no authored pose close to a fist",
+      "updated_at": "2026-12-21T16:15:39Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1418"
+    },
+    {
+      "closed_at": "2026-12-21T15:32:30Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1410,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F24-11] A console toggle shows the held weapon's state at the screen's side",
+      "updated_at": "2026-12-26T20:14:15Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1410"
+    },
+    {
+      "closed_at": "2026-12-25T17:13:28Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M3"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1366
+          ],
+          "merged_at": "2026-12-25T17:13:26Z",
+          "number": 1490,
+          "title": "fix(moho_level): a planted foot turns to a target tilted by any angle",
+          "url": "https://github.com/WrackedFella/moho/pull/1490"
+        }
+      ],
+      "number": 1366,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F39-14] A planted foot turns to a target surface tilted by any angle, however small",
+      "updated_at": "2026-12-25T17:13:29Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1366"
+    },
+    {
+      "closed_at": "2026-12-20T17:25:51Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1350,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F28-03] Each game-loop system lives in its own module",
+      "updated_at": "2026-12-20T17:25:51Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1350"
+    },
+    {
+      "closed_at": "2026-12-25T17:40:34Z",
+      "labels": [
+        "line:fps",
+        "agent-ready",
+        "agent-queued"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1344
+          ],
+          "merged_at": "2026-12-25T17:40:33Z",
+          "number": 1498,
+          "title": "feat(searchlight): the proving ground's armoury hands out every item (FPS-F10-11)",
+          "url": "https://github.com/WrackedFella/moho/pull/1498"
+        }
+      ],
+      "number": 1344,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F10-11] The proving ground's armoury hands out every weapon, magazine, ammo box and piece of gear",
+      "updated_at": "2026-12-25T17:40:34Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1344"
+    },
+    {
+      "closed_at": "2026-12-21T16:52:49Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [],
+      "number": 1291,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-37] A screen over a running game passes on the inputs it does not use",
+      "updated_at": "2026-12-21T16:52:49Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1291"
+    },
+    {
+      "closed_at": "2026-12-22T14:41:16Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1284
+          ],
+          "merged_at": "2026-12-22T14:41:14Z",
+          "number": 1493,
+          "title": "feat(searchlight): the eye and body stand on the floor in every stance (FPS-F8-20)",
+          "url": "https://github.com/WrackedFella/moho/pull/1493"
+        }
+      ],
+      "number": 1284,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F8-20] The player's eye and body stand on the floor in every stance",
+      "updated_at": "2026-12-22T14:41:16Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1284"
+    },
+    {
+      "closed_at": "2026-12-25T19:36:31Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1282
+          ],
+          "merged_at": "2026-12-25T19:36:30Z",
+          "number": 1516,
+          "title": "feat(ui_shell): a press on empty space reaches the game (ENG-F18-36)",
+          "url": "https://github.com/WrackedFella/moho/pull/1516"
+        }
+      ],
+      "number": 1282,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-36] A press on empty space reaches the game",
+      "updated_at": "2026-12-25T19:36:31Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1282"
+    },
+    {
+      "closed_at": "2026-12-25T18:57:48Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1281
+          ],
+          "merged_at": "2026-12-25T18:57:47Z",
+          "number": 1506,
+          "title": "feat(ui_shell): the game pins and hides an item screen's tooltips (ENG-F18-35)",
+          "url": "https://github.com/WrackedFella/moho/pull/1506"
+        }
+      ],
+      "number": 1281,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-35] The game pins and hides an item screen's tooltips",
+      "updated_at": "2026-12-25T18:57:48Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1281"
+    },
+    {
+      "closed_at": "2026-12-25T17:10:11Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1275
+          ],
+          "merged_at": "2026-12-25T17:10:10Z",
+          "number": 1489,
+          "title": "feat(ui_shell): clicking a row selects it and the game is told (ENG-F18-34)",
+          "url": "https://github.com/WrackedFella/moho/pull/1489"
+        }
+      ],
+      "number": 1275,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-34] Clicking a row selects it and the game is told",
+      "updated_at": "2026-12-25T17:10:52Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1275"
+    },
+    {
+      "closed_at": "2026-12-25T20:56:49Z",
+      "labels": [
+        "line:fps"
+      ],
+      "merged_prs": [],
+      "number": 1270,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F19-12] Details pins the tooltip; Close and a click dismiss popups first",
+      "updated_at": "2026-12-25T20:56:49Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1270"
+    },
+    {
+      "closed_at": "2026-12-19T23:03:19Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [],
+      "number": 1249,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-28] Slots sit under the game's captions",
+      "updated_at": "2026-12-20T01:53:37Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1249"
+    },
+    {
+      "closed_at": "2026-12-21T17:07:07Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [],
+      "number": 1245,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F18-29] A tooltip shows stat bars, a row of values and a condition bar",
+      "updated_at": "2026-12-21T17:07:07Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1245"
+    },
+    {
+      "closed_at": "2026-12-20T17:23:56Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1230,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F28-02] Each sim system lives in its own module",
+      "updated_at": "2026-12-20T17:23:56Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1230"
+    },
+    {
+      "closed_at": "2026-12-21T17:04:06Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2",
+        "agent-paused",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1203,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F56-04] A character's hands follow a held item's grip points while the game moves it",
+      "updated_at": "2026-12-21T17:04:06Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1203"
+    },
+    {
+      "closed_at": "2026-12-21T19:46:55Z",
+      "labels": [
+        "bug",
+        "line:engine",
+        "agent-ready",
+        "follow-up"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1193
+          ],
+          "merged_at": "2026-12-21T19:46:54Z",
+          "number": 1488,
+          "title": "fix(moho_level): foot target up of any finite non-zero length orients the sole (#1193)",
+          "url": "https://github.com/WrackedFella/moho/pull/1488"
+        }
+      ],
+      "number": 1193,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "Foot target up shorter than 1e-12 is silently replaced by +Y (moho_level/src/anim/feet.rs)",
+      "updated_at": "2026-12-21T19:46:55Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1193"
+    },
+    {
+      "closed_at": "2026-12-20T17:27:10Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1186,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F24-09] The rifle's carry rule decides when it can fire",
+      "updated_at": "2026-12-20T17:27:10Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1186"
+    },
+    {
+      "closed_at": "2026-12-25T18:19:45Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "follow-up"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1014
+          ],
+          "merged_at": "2026-12-25T18:19:44Z",
+          "number": 1485,
+          "title": "docs(wiki): layered_pose multi-root and play_action NodeOutOfRange",
+          "url": "https://github.com/WrackedFella/moho/pull/1485"
+        }
+      ],
+      "number": 1014,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "wiki: layered_pose 'from as the root' holds only for a single-root rig",
+      "updated_at": "2026-12-25T18:19:45Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1014"
+    },
+    {
+      "closed_at": "2026-12-25T18:40:07Z",
+      "labels": [
+        "line:fps",
+        "agent-ready",
+        "agent-queued"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            969
+          ],
+          "merged_at": "2026-12-25T18:40:05Z",
+          "number": 1499,
+          "title": "feat(searchlight): checking the magazine takes time and shows in the hands (FPS-F8-04)",
+          "url": "https://github.com/WrackedFella/moho/pull/1499"
+        }
+      ],
+      "number": 969,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F8-04] Checking the magazine shows in the hands",
+      "updated_at": "2026-12-25T18:40:07Z",
+      "url": "https://github.com/WrackedFella/moho/issues/969"
+    },
+    {
+      "closed_at": "2026-12-26T16:57:28Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "agent-paused"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            781
+          ],
+          "merged_at": "2026-12-26T16:57:27Z",
+          "number": 1504,
+          "title": "test(moho_physics): fifty resting objects sleep; loose_arena benchmark (ENG-F48-06)",
+          "url": "https://github.com/WrackedFella/moho/pull/1504"
+        }
+      ],
+      "number": 781,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F48-06] Fifty resting objects cost close to nothing",
+      "updated_at": "2026-12-26T16:57:28Z",
+      "url": "https://github.com/WrackedFella/moho/issues/781"
+    },
+    {
+      "closed_at": "2026-12-22T02:30:05Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            488
+          ],
+          "merged_at": "2026-12-22T02:30:04Z",
+          "number": 1480,
+          "title": "feat(renderer): water reflects, refracts and tints by depth (ENG-F31-03)",
+          "url": "https://github.com/WrackedFella/moho/pull/1480"
+        }
+      ],
+      "number": 488,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F31-03] Water reflects, refracts and tints by depth",
+      "updated_at": "2026-12-22T02:30:05Z",
+      "url": "https://github.com/WrackedFella/moho/issues/488"
+    },
+    {
+      "closed_at": "2026-12-20T03:21:40Z",
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [],
+      "number": 487,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[ENG-F31-02] Glossy floors reflect what's on screen",
+      "updated_at": "2026-12-20T03:21:40Z",
+      "url": "https://github.com/WrackedFella/moho/issues/487"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1572,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "passing",
+          "closes": [
+            1572,
+            1405
+          ],
+          "draft": false,
+          "needs_human": false,
+          "number": 1577,
+          "review": {
+            "route": "none",
+            "signoff": "agent",
+            "verdict": "approve"
+          },
+          "title": "feat(searchlight): seat the reload magazine cleanly and leave time to cut the charge [FPS-F8-25]",
+          "updated_at": "2026-12-26T20:08:37Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1577"
+        }
+      ],
+      "run": null,
+      "state": "in_review",
+      "title": "[FPS-F8-25] A reload seats the magazine cleanly and leaves time to cut it before the charge",
+      "updated_at": "2026-12-26T19:51:52Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1572"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1459,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "none",
+          "closes": [
+            1459
+          ],
+          "draft": false,
+          "needs_human": false,
+          "number": 1576,
+          "review": null,
+          "title": "feat(moho_level): scatter rules mix pieces, sizes and a slope limit (ENG-F52-03)",
+          "updated_at": "2026-12-26T20:17:04Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1576"
+        }
+      ],
+      "run": null,
+      "state": "in_review",
+      "title": "[ENG-F52-03] A rule mixes pieces, sizes and a slope limit; a level has several rules",
+      "updated_at": "2026-12-26T19:40:05Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1459"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "follow-up"
+      ],
+      "merged_prs": [],
+      "number": 1405,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "passing",
+          "closes": [
+            1572,
+            1405
+          ],
+          "draft": false,
+          "needs_human": false,
+          "number": 1577,
+          "review": {
+            "route": "none",
+            "signoff": "agent",
+            "verdict": "approve"
+          },
+          "title": "feat(searchlight): seat the reload magazine cleanly and leave time to cut the charge [FPS-F8-25]",
+          "updated_at": "2026-12-26T20:08:37Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1577"
+        }
+      ],
+      "run": null,
+      "state": "in_review",
+      "title": "[FPS-F8-03 follow-up] Magazine grab reads REMOVE_GRAB directly instead of grab_mark(clip)",
+      "updated_at": "2026-12-26T19:51:52Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1405"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1535,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "passing",
+          "closes": [
+            1535
+          ],
+          "draft": false,
+          "needs_human": true,
+          "number": 1571,
+          "review": {
+            "route": "none",
+            "signoff": "human",
+            "verdict": "approve"
+          },
+          "title": "feat(searchlight): a magazine keeps loading while the player moves other items (FPS-F6-11)",
+          "updated_at": "2026-12-26T19:43:05Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1571"
+        }
+      ],
+      "run": null,
+      "state": "needs_human",
+      "title": "[FPS-F6-11] A magazine keeps loading while the player moves other items",
+      "updated_at": "2026-12-26T17:47:00Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1535"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2",
+        "agent-paused"
+      ],
+      "merged_prs": [],
+      "number": 1542,
+      "prs": [],
+      "run": null,
+      "state": "paused",
+      "title": "[ENG-F18-40] The frame and each list have a header line with text and a bar",
+      "updated_at": "2026-12-26T19:20:33Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1542"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "agent-paused"
+      ],
+      "merged_prs": [],
+      "number": 1458,
+      "prs": [],
+      "run": null,
+      "state": "paused",
+      "title": "[ENG-F52-02] Scatter pieces draw cheaply and fade with distance",
+      "updated_at": "2026-12-26T19:18:53Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1458"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1567,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F19-18] Effect icons take their item category's colour",
+      "updated_at": "2026-12-26T19:14:21Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1567"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1566,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-13] Place or clear one gameplay piece by hand",
+      "updated_at": "2026-12-26T19:21:30Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1566"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "M2",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1562,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F18-48] A game's UI keeps its layout at every window size and only scales",
+      "updated_at": "2026-12-26T19:21:23Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1562"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "M2",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1554,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F18-47] A pinned tooltip expands in the Details card's column",
+      "updated_at": "2026-12-26T19:21:16Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1554"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1550,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F19-15] More on a grid shows what every item does, with a see-through fade over each cell",
+      "updated_at": "2026-12-26T19:14:22Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1550"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1549,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F19-14] The player presses More to expand the focused card, and More again or Esc folds it",
+      "updated_at": "2026-12-26T19:14:24Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1549"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "M2",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1547,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F18-45] A row of tabs switches what a screen, list or card shows",
+      "updated_at": "2026-12-26T19:21:08Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1547"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "M2",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1546,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F18-44] A cell shows an overlay of an icon and a few words",
+      "updated_at": "2026-12-26T19:21:01Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1546"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "M2",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1545,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F18-43] A focused card or list shows a prompt the player can choose",
+      "updated_at": "2026-12-26T19:20:54Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1545"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "M2",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1544,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F18-42] A column stacks lists and a Details card that follows the focus",
+      "updated_at": "2026-12-26T19:20:47Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1544"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "M2",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1543,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F18-41] A grid shows gridlines, empty rows and a scrollbar",
+      "updated_at": "2026-12-26T19:20:40Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1543"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "bug",
+        "line:engine",
+        "follow-up",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1511,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "Scatter: an infinite density_scale places nothing instead of counting as MAX_DENSITY_SCALE",
+      "updated_at": "2026-12-26T19:55:42Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1511"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1481,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-11] Scatter sways in the wind",
+      "updated_at": "2026-12-26T18:58:34Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1481"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1476,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-10] Baked props spawn as loose objects that rest until knocked",
+      "updated_at": "2026-12-26T19:20:19Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1476"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1475,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-09] Soft pieces slow a walker and block sight, but not shots",
+      "updated_at": "2026-12-26T19:20:11Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1475"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1474,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-08] Cosmetic scatter carries on past the fade band as a thinner far tier",
+      "updated_at": "2026-12-26T19:20:04Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1474"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1473,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-07] Baked pieces are drawn anywhere in the level",
+      "updated_at": "2026-12-26T19:19:57Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1473"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1472,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-06] Baked solid pieces block movement, shots and sight and shape the navmesh",
+      "updated_at": "2026-12-26T19:19:50Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1472"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1471,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-05] A level's gameplay scatter is baked into the level file",
+      "updated_at": "2026-12-26T19:19:43Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1471"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1470,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F53-04] Detail switch distances follow the scatter detail setting",
+      "updated_at": "2026-12-26T19:19:36Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1470"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1469,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F53-03] A model past its last detail level draws as its impostor",
+      "updated_at": "2026-12-26T19:19:29Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1469"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1468,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F53-02] A model is baked into an octahedral impostor",
+      "updated_at": "2026-12-26T19:19:21Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1468"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1467,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F53-01] A model picks a detail level by its size on screen, with a margin and the zoom",
+      "updated_at": "2026-12-26T19:19:14Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1467"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1466,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F34-01] Walking into a loose prop shoves it",
+      "updated_at": "2026-12-26T19:55:42Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1466"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1460,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[ENG-F52-04] Scatter density and fade distance follow the graphics preset",
+      "updated_at": "2026-12-26T19:19:00Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1460"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1207,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F6-08] The player drags an ammo box onto a magazine to load it",
+      "updated_at": "2026-12-25T19:32:58Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1207"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1157,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F8-11] A quick reload shows in the hands, and the old magazine leaves the hand to the floor",
+      "updated_at": "2026-12-26T19:14:26Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1157"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1041,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F7-11] Holding interact puts on a weapon or piece of gear from the world",
+      "updated_at": "2026-12-26T19:14:27Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1041"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 815,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F17-05] The player sees where save and load will be",
+      "updated_at": "2026-12-26T19:14:29Z",
+      "url": "https://github.com/WrackedFella/moho/issues/815"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 814,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F17-04] The player picks a level from the main menu",
+      "updated_at": "2026-12-26T19:14:31Z",
+      "url": "https://github.com/WrackedFella/moho/issues/814"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 743,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F10-05] The tester uses a testing cell with checkpoints",
+      "updated_at": "2026-12-26T19:14:33Z",
+      "url": "https://github.com/WrackedFella/moho/issues/743"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 632,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F24-05] A fast reload drops the old magazine, and picking it up returns it to the rig",
+      "updated_at": "2026-12-26T19:14:34Z",
+      "url": "https://github.com/WrackedFella/moho/issues/632"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 628,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F9-04] Dropped items fall, tumble and settle before they are picked up",
+      "updated_at": "2026-12-26T19:14:36Z",
+      "url": "https://github.com/WrackedFella/moho/issues/628"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 626,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F9-03] The player drops an item, it lies where it fell, and looking at it picks it up",
+      "updated_at": "2026-12-26T19:14:38Z",
+      "url": "https://github.com/WrackedFella/moho/issues/626"
+    }
+  ],
+  "open_prs_without_issue": [
+    {
+      "automation": [],
+      "ci": "passing",
+      "closes": [],
+      "draft": false,
+      "needs_human": false,
+      "number": 1574,
+      "review": null,
+      "title": "fix(ci-fix): load again by restarting dead runs from a second workflow",
+      "updated_at": "2026-12-26T19:35:24Z",
+      "url": "https://github.com/WrackedFella/moho/pull/1574"
+    }
+  ],
+  "repo": "WrackedFella/moho",
+  "schema": 1
+}
