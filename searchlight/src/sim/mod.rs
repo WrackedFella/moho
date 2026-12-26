@@ -746,3 +746,6 @@ mod feet_tests;
 
 #[cfg(test)]
 mod walk_tests;
+
+#[cfg(test)]
+mod load_follow_tests;
