@@ -444,14 +444,8 @@ impl Loadout {
                 self.inventory[from] = Item::Rig(old_rig.item().clone());
                 self.inventory
                     .extend(magazines.into_iter().map(Item::Magazine));
-                if matches!(
-                    self.loading,
-                    Some(RunningLoad {
-                        magazine: Source::MagazineSlot(_),
-                        ..
-                    })
-                ) {
-                    self.loading = None;
+                if matches!(self.loading(), Some(Source::MagazineSlot(_))) {
+                    self.stop_load();
                 }
                 Ok(Worn::Rig)
             }
