@@ -17,6 +17,8 @@ mod bar;
 #[cfg(test)]
 mod fixtures;
 mod focus;
+#[cfg(test)]
+mod frame_tests;
 mod grid;
 mod hold;
 pub(crate) use hold::moved_far;
@@ -45,6 +47,9 @@ pub struct ItemLists<A> {
     pub bar: Vec<KeyBarEntry<A>>,
     /// What the screen does with the inputs it does not use.
     pub input: InputPassing,
+    /// The frame the lists are drawn in, each in a well; `None` draws them as a strip under the
+    /// window's top band.
+    pub frame: Option<Frame>,
 }
 
 impl<A> Default for ItemLists<A> {
@@ -54,6 +59,26 @@ impl<A> Default for ItemLists<A> {
             back: None,
             bar: Vec::new(),
             input: InputPassing::TakeAll,
+            frame: None,
+        }
+    }
+}
+
+/// The size of a framed item screen. Its width follows from its lists.
+// not Eq: a frame will carry float fields
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    /// The largest cell size, in points; cells shrink below it to fit the window.
+    pub max_cell: u16,
+    /// The height in points, cut to the window less the band above and below.
+    pub height: u16,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            max_cell: 60,
+            height: 780,
         }
     }
 }
@@ -506,10 +531,12 @@ fn row_in_slot<A>(list: &ItemList<A>, id: SlotId) -> Option<usize> {
 struct Columns {
     pitch: f32,
     areas: Vec<Area>,
+    /// The frame and each list's well, in list order, when the screen is framed.
+    framed: Option<(Rect, Vec<Rect>)>,
 }
 
-/// Where one list sits: its title band and, below it, its body down to the bottom band. Both span
-/// the list's column.
+/// Where one list sits: its title band and, below it, its body down to the bottom band, or to the
+/// well's padding on a framed screen. Both span the list's column.
 #[derive(Clone, Copy)]
 struct Area {
     title: Rect,

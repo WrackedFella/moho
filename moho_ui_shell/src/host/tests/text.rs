@@ -318,6 +318,7 @@ fn a_painted_pin_holds_its_text_and_blocks_a_press_on_the_row_beneath() {
             back: None,
             bar: Vec::new(),
             input: crate::lists::InputPassing::TakeAll,
+            frame: None,
         });
         shell
     };

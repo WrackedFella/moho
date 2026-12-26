@@ -31,7 +31,7 @@ pub use image::{ScreenImage, ScreenImageError, ScreenImageId};
 pub use key_bar::KeyBarEntry;
 pub use layers::UiLayers;
 pub use lists::{
-    ActionTarget, Caption, CornerText, Corners, GridCell, GridPos, InputPassing, ItemList,
+    ActionTarget, Caption, CornerText, Corners, Frame, GridCell, GridPos, InputPassing, ItemList,
     ItemLists, ListId, ListLayout, ListRow, PanelPart, Pin, Place, Popup, RowAction, RowRef,
     SlotId, SlotPlace,
 };

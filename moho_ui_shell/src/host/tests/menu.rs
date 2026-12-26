@@ -419,6 +419,7 @@ fn over_play_screen(input: crate::lists::InputPassing) -> ItemLists<Choice> {
             action: Choice::Quit,
         }],
         input,
+        frame: None,
     }
 }
 

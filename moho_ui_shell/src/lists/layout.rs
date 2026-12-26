@@ -5,6 +5,26 @@ use super::{
     Rect, crosses, fitting, grid, inside, max_scroll, rect_of, row_in_slot, slots, step_of,
 };
 
+/// The area of a list in `well`: its title line, when it has a title, then its body.
+fn framed_area(well: Rect, titled: bool) -> Area {
+    let (left, right) = (
+        well.min[0] + grid::WELL_PADDING,
+        well.max[0] - grid::WELL_PADDING,
+    );
+    let top = well.min[1] + grid::WELL_PADDING;
+    let (title_bottom, body_top) = if titled {
+        let line = top + grid::TITLE_LINE;
+        (line, line + grid::TITLE_SPACE)
+    } else {
+        (top, top)
+    };
+    let bottom = (well.max[1] - grid::WELL_PADDING).max(body_top);
+    Area {
+        title: rect_of([left, top], [right, title_bottom]),
+        body: rect_of([left, body_top], [right, bottom]),
+    }
+}
+
 impl<A> OpenLists<A> {
     /// The columns of the screen on a window `size` points across.
     pub(super) fn columns(&self, size: [f32; 2]) -> Columns {
@@ -22,12 +42,21 @@ impl<A> OpenLists<A> {
             .iter()
             .filter(|list| matches!(list.layout, ListLayout::Rows))
             .count();
-        let pitch = grid::pitch(
-            size[0],
-            rows_lists,
-            lists.len().saturating_sub(1),
-            grid_columns + panel_columns,
-        );
+        let pitch = match &self.data.frame {
+            Some(frame) => grid::framed_pitch(
+                size[0],
+                rows_lists,
+                lists.len(),
+                grid_columns + panel_columns,
+                frame.max_cell,
+            ),
+            None => grid::pitch(
+                size[0],
+                rows_lists,
+                lists.len().saturating_sub(1),
+                grid_columns + panel_columns,
+            ),
+        };
         let widths: Vec<f32> = lists
             .iter()
             .map(|list| {
@@ -37,6 +66,19 @@ impl<A> OpenLists<A> {
                     .map_or(LIST_WIDTH, |w| w as f32 * pitch)
             })
             .collect();
+        if let Some(frame) = &self.data.frame {
+            let (outline, wells) = grid::framed_rects(size, frame.height, &widths);
+            let areas = wells
+                .iter()
+                .zip(lists)
+                .map(|(well, list)| framed_area(*well, !list.title.is_empty()))
+                .collect();
+            return Columns {
+                pitch,
+                areas,
+                framed: Some((outline, wells)),
+            };
+        }
         let areas = grid::column_lefts(size[0], &widths)
             .into_iter()
             .zip(widths)
@@ -45,7 +87,11 @@ impl<A> OpenLists<A> {
                 body: rect_of([left, BAND], [left + width, size[1] - BAND]),
             })
             .collect();
-        Columns { pitch, areas }
+        Columns {
+            pitch,
+            areas,
+            framed: None,
+        }
     }
 
     /// The top of grid row `row` of list `index`, scroll included.
@@ -71,9 +117,36 @@ impl<A> OpenLists<A> {
         )
     }
 
+    /// The box of row `row` of list `index`, before clipping: its cell on a grid, its slot's cell
+    /// on a slots panel, else its line of the list.
+    pub(super) fn item_box(&self, index: usize, row: usize, columns: &Columns) -> Rect {
+        let list = &self.data.lists[index];
+        let item = &list.rows[row];
+        let area = &columns.areas[index];
+        let line = |top: f32| {
+            rect_of(
+                [area.left(), top],
+                [area.left() + area.width(), top + ROW_HEIGHT],
+            )
+        };
+        match &item.cell {
+            _ if list.layout.is_slots() => item
+                .slot
+                .and_then(|id| list.layout.slot_named(id))
+                .map_or_else(
+                    || line(area.top()),
+                    |(_, place)| self.cell_box(index, &place.cell, columns),
+                ),
+            Some(cell) if list.layout.is_grid() => self.cell_box(index, cell, columns),
+            _ => {
+                line(area.top() + ROW_HEIGHT * (row as f32 - self.views[index].scroll.get() as f32))
+            }
+        }
+    }
+
     /// The visible band of grid list `index`: its column from the top band down to its last row
     /// or the bottom band. It reaches further right when an item runs past the grid's width, so
-    /// that the item is drawn where the game put it.
+    /// that the item is drawn where the game put it; in a frame it stops at the body.
     pub(super) fn grid_band(&self, index: usize, columns: &Columns) -> Rect {
         let (last_row, last_column) = self.data.lists[index]
             .rows
@@ -89,7 +162,11 @@ impl<A> OpenLists<A> {
         let area = &columns.areas[index];
         let bottom = (area.top() + (last_row + 1) as f32 * columns.pitch).min(area.body.max[1]);
         let left = area.left();
-        let right = (left + last_column as f32 * columns.pitch).max(left + area.width());
+        let right = if columns.framed.is_some() {
+            area.body.max[0]
+        } else {
+            (left + last_column as f32 * columns.pitch).max(left + area.width())
+        };
         rect_of([left, area.top()], [right, bottom])
     }
 

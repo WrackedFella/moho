@@ -108,6 +108,7 @@ pub fn gear_lists_in_hand<'a>(
         back: Some(MenuAction::Back),
         bar: Vec::new(),
         input: InputPassing::TakeAll,
+        ..ItemLists::default()
     }
 }
 

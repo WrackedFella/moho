@@ -74,8 +74,8 @@ impl<A> OpenLists<A> {
     }
 
     /// The tooltips on a window `size` points across: the pin, or the focused row's own and its
-    /// compared one beyond it; none while an action list is open or when there is nothing to
-    /// show. `measure` is the width the shell draws a line of text at.
+    /// compared one beyond it; while an action list is open, none on a strip and the action
+    /// panel on a framed screen; none when there is nothing to show. `measure` is the width the shell draws a line of text at.
     pub(crate) fn tooltips(
         &self,
         palette: &Palette,
@@ -85,6 +85,7 @@ impl<A> OpenLists<A> {
         self.settle_all(size);
         let beside = self.beside();
         let drawn = match beside {
+            Beside::Actions if self.data.frame.is_some() => self.action_paint(palette, size),
             Beside::Actions | Beside::Nothing => Vec::new(),
             Beside::Pin => self.pin_paint(palette, size, measure),
             Beside::Focused => self.focused_paint(palette, size, measure),
@@ -163,19 +164,22 @@ impl<A> OpenLists<A> {
     fn focused_item(&self, size: [f32; 2]) -> Option<(Rect, &ListRow<A>)> {
         let index = self.focus;
         let list = self.data.lists.get(index)?;
-        let row = self.focus_row(index).map(|row| &list.rows[row])?;
+        let row_at = self.focus_row(index)?;
+        let row = &list.rows[row_at];
         let columns = self.columns(size);
         let view = &self.views[index];
         let area = &columns.areas[index];
-        let (left, width) = (area.left(), area.width());
+        let at = self.item_box(index, row_at, &columns);
+        let (mut left, mut width) = (area.left(), area.width());
+        if self.data.frame.is_some() && (list.layout.is_slots() || list.layout.is_grid()) {
+            (left, width) = (at.min[0], at.max[0] - at.min[0]);
+        }
         let centre = if list.layout.is_slots() {
-            let place = self.focused_place(index)?;
-            let at = self.cell_box(index, &place.cell, &columns);
+            self.focused_place(index)?;
             crosses(at, self.slots_band(index, &columns))
                 .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
         } else if list.layout.is_grid() {
-            row.cell.as_ref().and_then(|cell| {
-                let at = self.cell_box(index, cell, &columns);
+            row.cell.as_ref().and_then(|_| {
                 crosses(at, self.grid_band(index, &columns))
                     .then(|| at.min[1].max(area.top()) + ROW_HEIGHT / 2.0)
             })

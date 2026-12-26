@@ -55,6 +55,12 @@ pub enum PaintRole {
     TooltipValueName,
     /// The fill behind the selected row, cell or slot.
     Selection,
+    /// The frame an item screen's lists sit in.
+    Frame,
+    /// The well behind one list of a framed item screen.
+    Well,
+    /// The panel behind a framed screen's action list.
+    ActionPanel,
     /// A role the game names itself.
     Game(GameRole),
 }
@@ -80,9 +86,13 @@ impl PaintRole {
             }
             Self::TextWarning => [255, 120, 80, 255],
             Self::Dim => [0, 0, 0, 153],
-            Self::Panel | Self::KeyBarPanel | Self::TooltipPanel | Self::PinnedPanel => {
-                [16, 16, 24, 240]
-            }
+            Self::Panel
+            | Self::KeyBarPanel
+            | Self::TooltipPanel
+            | Self::PinnedPanel
+            | Self::ActionPanel => [16, 16, 24, 240],
+            Self::Frame => [34, 36, 46, 245],
+            Self::Well => [14, 14, 20, 255],
             Self::KeyBarEntryGreyed | Self::SlotEmptyText | Self::TooltipValueName => {
                 [150, 150, 150, 255]
             }

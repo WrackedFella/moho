@@ -1,12 +1,39 @@
 use super::{
     ACTION_WIDTH, Anchor, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint, GridCell,
     HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
-    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, row_in_slot,
+    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, rect_of,
+    row_in_slot,
 };
+use crate::text::ScreenRect;
+use crate::tooltip::Fill;
+
+/// `rect` as the clip of a text.
+fn screen_rect(rect: Rect) -> ScreenRect {
+    ScreenRect {
+        min: rect.min,
+        max: rect.max,
+    }
+}
 
 impl<A> OpenLists<A> {
-    /// The text of every list on a window `size` points across: each title in the top band and
-    /// the visible rows.
+    /// What a framed screen paints behind its lists, in paint order: the frame, then each list's
+    /// well; `None` without a frame.
+    pub(crate) fn backing(&self, palette: &Palette, size: [f32; 2]) -> Option<Vec<Fill>> {
+        let (frame, wells) = self.columns(size).framed?;
+        let fill = |rect, role| Fill {
+            rect,
+            color: palette.color(role),
+        };
+        Some(
+            std::iter::once(fill(frame, PaintRole::Frame))
+                .chain(wells.into_iter().map(|well| fill(well, PaintRole::Well)))
+                .collect(),
+        )
+    }
+
+    /// The text of every list on a window `size` points across: each title in the top band, or in
+    /// its well's title line on a framed screen (none for an empty title), and the visible rows.
+    /// A framed screen's action labels are in its tooltips, not here.
     pub(crate) fn texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
         self.settle_all(size);
         let columns = self.columns(size);
@@ -20,19 +47,37 @@ impl<A> OpenLists<A> {
             color,
             clip: None,
         };
+        let framed = self.data.frame.is_some();
         let mut texts = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
             let area = &columns.areas[index];
             let left = area.left();
             let view = &self.views[index];
-            texts.push(text(
-                list.title.clone(),
-                Anchor::Center,
-                left + area.width() / 2.0 - size[0] / 2.0,
-                (area.title.min[1] + area.title.max[1]) / 2.0,
-                ROW_SIZE,
-                normal,
-            ));
+            if framed {
+                if !list.title.is_empty() {
+                    let line = area.title;
+                    texts.push(ScreenText {
+                        clip: Some(screen_rect(line)),
+                        ..text(
+                            list.title.clone(),
+                            Anchor::Left,
+                            line.min[0],
+                            (line.min[1] + line.max[1]) / 2.0,
+                            SETTING_SIZE,
+                            normal,
+                        )
+                    });
+                }
+            } else {
+                texts.push(text(
+                    list.title.clone(),
+                    Anchor::Center,
+                    left + area.width() / 2.0 - size[0] / 2.0,
+                    (area.title.min[1] + area.title.max[1]) / 2.0,
+                    ROW_SIZE,
+                    normal,
+                ));
+            }
             if list.layout.is_grid() || list.layout.is_slots() {
                 continue;
             }
@@ -43,18 +88,34 @@ impl<A> OpenLists<A> {
                 let color = if focused { focus } else { normal };
                 let item = &list.rows[row];
                 let label = self.row_label(list, row);
-                texts.push(text(label, Anchor::Left, left, y, SETTING_SIZE, color));
+                let cut = |text: ScreenText| {
+                    if !framed {
+                        return text;
+                    }
+                    let line = rect_of(
+                        [left, y - ROW_HEIGHT / 2.0],
+                        [left + area.width(), y + ROW_HEIGHT / 2.0],
+                    );
+                    ScreenText {
+                        clip: Some(screen_rect(line)),
+                        ..text
+                    }
+                };
+                texts.push(cut(text(label, Anchor::Left, left, y, SETTING_SIZE, color)));
                 if let Some(count) = item.count {
-                    texts.push(text(
+                    texts.push(cut(text(
                         count.to_string(),
                         Anchor::Right,
                         left + LIST_WIDTH - size[0],
                         y,
                         SETTING_SIZE,
                         color,
-                    ));
+                    )));
                 }
             }
+        }
+        if framed {
+            return texts;
         }
         if let (Some(open), Some((x, top, _))) = (self.actions, self.action_layout(size))
             && let Some((index, list)) = list_by_id(&self.data.lists, open.list)
