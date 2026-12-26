@@ -129,8 +129,8 @@ impl<A> OpenLists<A> {
         self.texts_with(palette, size, true)
     }
 
-    /// [`texts`](Self::texts) without the headers' texts, which paint through [`headers`](Self::headers) cut at their
-    /// widest width.
+    /// [`texts`](Self::texts) without the headers' texts, which paint through
+    /// [`headers`](Self::headers) so they can be cut at their widest width.
     pub(crate) fn body_texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
         self.texts_with(palette, size, false)
     }

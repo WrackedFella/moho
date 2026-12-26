@@ -104,8 +104,8 @@ pub(crate) struct HeaderPaint {
     pub bars: Vec<BarPaint>,
 }
 
-/// The height a header takes over a title line `line` points tall: nothing when empty, the line,
-/// and an 18-point line more when it has a within line.
+/// The height a header takes over a title line `line` points tall: nothing when empty, else the
+/// line plus the within line when it has one.
 pub(crate) fn height(header: &Header, line: f32) -> f32 {
     if header.is_empty() {
         0.0
