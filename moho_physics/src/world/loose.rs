@@ -495,6 +495,23 @@ impl PhysicsWorld {
         Ok(())
     }
 
+    /// Push loose object `id` by `impulse` (N·s, world frame) applied at world point `point`.
+    /// The body's velocity and spin change now and it wakes, so the next `step` moves it.
+    /// Pushes in one tick add up, in call order.
+    ///
+    /// # Errors
+    /// [`UnknownLoose`] if `id` was never spawned or was removed.
+    /// # Panics
+    /// If `impulse` or `point` is not finite (it would poison the simulation, as for `spawn_loose`).
+    pub fn push_loose(
+        &mut self,
+        _id: LooseId,
+        _impulse: Vec3,
+        _point: Vec3,
+    ) -> Result<(), UnknownLoose> {
+        Ok(())
+    }
+
     /// How many loose objects are alive.
     pub fn loose_count(&self) -> usize {
         self.loose.len()

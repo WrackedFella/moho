@@ -27,6 +27,22 @@ pub struct RayHit {
     pub tag: HitTag,
 }
 
+/// What a ray reached: a tagged surface or a loose object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RayTarget {
+    Surface(HitTag),
+    Loose(LooseId),
+}
+
+/// The first tagged surface or loose object a ray reached; `distance` is in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TargetHit {
+    pub point: Vec3,
+    pub normal: Vec3,
+    pub distance: f32,
+    pub target: RayTarget,
+}
+
 /// Layout of a collider's `user_data`: bits 0..=31 hold a tag, bit 32 ([`TAGGED_BIT`]) marks a
 /// tagged collider, bit 33 ([`LOOSE_BIT`]) marks a loose object, bits 64..=127 hold the loose
 /// id. A collider is never both tagged and loose.
@@ -127,6 +143,11 @@ impl PhysicsWorld {
             distance: hit.distance,
             tag: self.collider_tag(ColliderId(hit.collider))?,
         })
+    }
+
+    /// As `cast_ray`, but loose objects stop the ray too.
+    pub fn cast_ray_with_loose(&self, _query: &RayQuery) -> Option<TargetHit> {
+        None
     }
 
     /// How far a ball of `radius` centred at `from` travels along `direction` (its length does

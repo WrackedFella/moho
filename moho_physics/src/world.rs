@@ -22,7 +22,7 @@ pub use loose::{
     LooseId, LoosePose, LoosePoses, LooseRecord, LooseRecords, LooseShape, LooseSpawn, LooseState,
     RestoreLooseError, UnknownLoose,
 };
-pub use query::{HitTag, RayHit, RayQuery};
+pub use query::{HitTag, RayHit, RayQuery, RayTarget, TargetHit};
 
 pub struct PhysicsWorld {
     gravity: Vector,
