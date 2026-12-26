@@ -2100,6 +2100,7 @@ dependencies = [
 name = "moho_physics"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "glam 0.33.12",
  "moho_core",
  "moho_physics",
