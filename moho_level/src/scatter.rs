@@ -61,6 +61,13 @@ pub enum Interaction {
 pub struct ScatterPiece {
     /// Model path the game resolves.
     pub model: String,
+    /// Relative share of the rule's pieces this one takes; finite and above 0.
+    #[serde(default = "default_weight")]
+    pub weight: f32,
+}
+
+fn default_weight() -> f32 {
+    1.0
 }
 
 /// Why a rule was refused.
@@ -128,6 +135,16 @@ impl ScatterRule {
     /// The pieces the rule places.
     pub fn pieces(&self) -> &[ScatterPiece] {
         &self.pieces
+    }
+
+    /// The uniform scale range each placed piece draws from.
+    pub fn size(&self) -> std::ops::RangeInclusive<f32> {
+        1.0..=1.0
+    }
+
+    /// The steepest surface, in degrees from horizontal, the rule places on.
+    pub fn max_slope_degrees(&self) -> f32 {
+        90.0
     }
 
     /// What the placed pieces do to the sim.
@@ -686,3 +703,6 @@ impl Stream {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rule_tests;

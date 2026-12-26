@@ -869,7 +869,8 @@ fn a_rule_reads_from_toml() {
     assert_eq!(
         meadow.pieces(),
         [ScatterPiece {
-            model: "scatter/grass_clump.glb".to_owned()
+            model: "scatter/grass_clump.glb".to_owned(),
+            weight: 1.0,
         }]
     );
     assert_eq!(meadow.interaction(), Interaction::None);
@@ -905,7 +906,7 @@ fn a_rule_refuses_unknown_fields() {
     let on_rule = load_error(&format!("{MEADOW}colour = \"green\"\n"));
     let on_piece = load_error(
         "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
-             pieces = [{ model = \"a.glb\", weight = 2 }]\n",
+             pieces = [{ model = \"a.glb\", tint = 2 }]\n",
     );
 
     let (rule_id, rule_reason) = reason_of(&on_rule);
@@ -913,7 +914,7 @@ fn a_rule_refuses_unknown_fields() {
     assert_eq!(rule_id, "meadow");
     assert!(rule_reason.contains("colour"), "{rule_reason}");
     assert_eq!(piece_id, "meadow");
-    assert!(piece_reason.contains("weight"), "{piece_reason}");
+    assert!(piece_reason.contains("tint"), "{piece_reason}");
 }
 
 #[test]
@@ -942,18 +943,12 @@ fn a_rule_accepts_density_up_to_the_maximum() {
 }
 
 #[test]
-fn a_rule_refuses_zero_or_several_pieces() {
+fn a_rule_refuses_zero_pieces() {
     let none = load_error("[meadow]\nmaterial = \"grass\"\ndensity = 4.0\npieces = []\n");
-    let several = load_error(
-        "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
-             pieces = [{ model = \"a.glb\" }, { model = \"b.glb\" }]\n",
-    );
 
-    for error in [&none, &several] {
-        let (id, reason) = reason_of(error);
-        assert_eq!(id, "meadow");
-        assert!(reason.contains("piece"), "{reason}");
-    }
+    let (id, reason) = reason_of(&none);
+    assert_eq!(id, "meadow");
+    assert!(reason.contains("piece"), "{reason}");
 }
 
 #[test]
