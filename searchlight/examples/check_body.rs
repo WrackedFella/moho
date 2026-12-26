@@ -1,7 +1,8 @@
 //! Checks the character body of an art folder over the placeholders:
 //! `cargo run -p searchlight --example check_body -- <art folder>`.
 //! With no folder it checks the placeholders alone. After the body check it runs the head bob
-//! check on the player's body, then the bore, grip and seat checks on the held models. Exits non-zero when the body is refused.
+//! check on the player's body, then the bore, grip and seat checks on the held models. Exits
+//! non-zero when the body is refused.
 
 use std::error::Error;
 use std::io::Write;
