@@ -94,6 +94,8 @@ mod test_fixtures;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod walk_key_tests;
+#[cfg(test)]
 mod weapon_panel_tests;
 
 use self::audio::CalloutSounds;
@@ -211,9 +213,14 @@ pub struct SearchlightGame {
     lean_side: Option<LeanSide>,
     /// Whether the window has focus; look is sampled only while it does.
     focused: bool,
-    /// The host released every input (focus lost, window mode changed) since the last command, so
-    /// a toggle latch it cleared is not a press of the low-ready key.
+    /// The host released every input (focus lost, window mode changed, the console opened) since
+    /// the last command, so a toggle latch it cleared is not a press of the low-ready or Walk key:
+    /// neither a toggled low-ready nor a toggled Walk flips when the console opens and closes
+    /// within one tick.
     latch_cleared_by_host: bool,
+    /// Walk is on: a toggled Walk flips on each latch edge and outlasts screens, a held one
+    /// follows the key.
+    walking: bool,
     stage: Stage,
     /// The views the main menu cuts between behind itself.
     menu_feed: MenuFeed,
@@ -308,6 +315,7 @@ impl SearchlightGame {
             lean_side: None,
             focused: true,
             latch_cleared_by_host: false,
+            walking: false,
             stage: Stage::new(),
             menu_feed: MenuFeed::new(Vec::new()),
             god_mode: false,
@@ -442,7 +450,11 @@ impl SearchlightGame {
         match routing {
             // A key held as the console opened would otherwise stay held: its release goes to
             // the console.
-            Routing::Opened => self.input.release_all(),
+            // The release is the host's, not a press of a latch key, so the latch ignores it.
+            Routing::Opened => {
+                self.input.release_all();
+                self.latch_cleared_by_host = true;
+            }
             Routing::Console | Routing::Closed => {}
             Routing::Menu
                 if self.screen == Screen::Inventory
@@ -494,6 +506,11 @@ impl SearchlightGame {
     }
 }
 
+/// Whether the key's toggle latch changed this tick: a press or a release edge.
+fn latch_edge(frame: &ActionFrame<SearchlightAction>, action: SearchlightAction) -> bool {
+    frame.pressed(action) || frame.released(action)
+}
+
 /// The carry request the low-ready key made this tick. A toggle-mode key's press edge is its
 /// latch changing, so each change is one `Toggle`; a hold-mode key lowers on press and raises
 /// on release. A hold-mode tick with any edge follows the key's level at the tick's end, so a tap
@@ -503,7 +520,7 @@ fn low_ready_request(
     mode: ActionMode,
 ) -> Option<CarryRequest> {
     let action = SearchlightAction::LowReady;
-    let edge = frame.pressed(action) || frame.released(action);
+    let edge = latch_edge(frame, action);
     match mode {
         ActionMode::Toggle => edge.then_some(CarryRequest::Toggle),
         ActionMode::Hold => edge.then_some(if frame.held(action) {
@@ -520,6 +537,7 @@ impl Game for SearchlightGame {
     fn command(&mut self) -> SearchlightCommand {
         self.apply_console_commands();
         let host_cleared_latch = std::mem::take(&mut self.latch_cleared_by_host);
+        let walk_mode = self.input.bindings().mode(SearchlightAction::Walk);
         // The paused loop asks every frame and drops the command; ending the tick would
         // consume the look the frames showed and snap the view back. Edges are dropped
         // instead, so a press made as the console opened does not act when it closes.
@@ -527,6 +545,10 @@ impl Game for SearchlightGame {
             self.input.discard_edges();
             self.lean_side = None;
             self.aiming = false;
+            // A held key was released with the input; a toggled Walk lives on in the game.
+            if walk_mode == ActionMode::Hold {
+                self.walking = false;
+            }
             // The inventory screen leaves the world running: it keeps the host levels and sends
             // what the player asked of it, and nothing the player's hands would do.
             return if self.screen.is_overlay() && !self.loop_paused() {
@@ -548,6 +570,12 @@ impl Game for SearchlightGame {
             None
         } else {
             low_ready_request(&frame, low_ready_mode)
+        };
+        self.walking = match walk_mode {
+            ActionMode::Hold => frame.held(SearchlightAction::Walk),
+            ActionMode::Toggle => {
+                self.walking != (latch_edge(&frame, SearchlightAction::Walk) && !host_cleared_latch)
+            }
         };
         self.look_scale = if self.aiming {
             look_scale(self.zoom)

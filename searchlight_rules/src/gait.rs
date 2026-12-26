@@ -13,13 +13,13 @@ pub enum Gait {
 
 impl Gait {
     /// The gait of a move with `forward` and `right` input (forward positive, right positive)
-    /// while `sprinting`: a negative `forward` is a [`Gait::Walk`] whatever else holds, so
-    /// back-diagonals walk; otherwise `sprinting` makes it a [`Gait::Sprint`] and else a
-    /// [`Gait::Jog`]. `right` does not change the gait. `sprinting` is the already-permitted
-    /// sprint, not the raw key.
+    /// while `sprinting` and `walking`: a negative `forward`, or `walking`, is a [`Gait::Walk`]
+    /// whatever else holds, so back-diagonals walk; otherwise `sprinting` makes it a
+    /// [`Gait::Sprint`] and else a [`Gait::Jog`]. `right` does not change the gait. `sprinting`
+    /// is the already-permitted sprint, not the raw key.
     #[must_use]
-    pub fn of(forward: f32, _right: f32, sprinting: bool) -> Gait {
-        if forward < 0.0 {
+    pub fn of(forward: f32, _right: f32, sprinting: bool, walking: bool) -> Gait {
+        if forward < 0.0 || walking {
             Gait::Walk
         } else if sprinting {
             Gait::Sprint
@@ -61,7 +61,7 @@ mod tests {
             for right in RIGHTS {
                 for sprinting in [false, true] {
                     assert_eq!(
-                        Gait::of(forward, right, sprinting),
+                        Gait::of(forward, right, sprinting, false),
                         Gait::Walk,
                         "({forward}, {right}) sprinting {sprinting}"
                     );
@@ -81,12 +81,12 @@ mod tests {
             (0.5, -0.5),
         ] {
             assert_eq!(
-                Gait::of(forward, right, false),
+                Gait::of(forward, right, false, false),
                 Gait::Jog,
                 "({forward}, {right})"
             );
             assert_eq!(
-                Gait::of(forward, right, true),
+                Gait::of(forward, right, true, false),
                 Gait::Sprint,
                 "({forward}, {right})"
             );
@@ -96,9 +96,27 @@ mod tests {
     #[test]
     fn zero_forward_is_not_backward() {
         for forward in [0.0, -0.0] {
-            assert_eq!(Gait::of(forward, 1.0, false), Gait::Jog);
-            assert_eq!(Gait::of(forward, -1.0, true), Gait::Sprint);
+            assert_eq!(Gait::of(forward, 1.0, false, false), Gait::Jog);
+            assert_eq!(Gait::of(forward, -1.0, true, false), Gait::Sprint);
         }
+    }
+
+    #[test]
+    fn walking_walks_whatever_the_direction_or_sprint() {
+        for forward in [-1.0, -0.0, 0.0, 0.5, 1.0] {
+            for right in RIGHTS {
+                for sprinting in [false, true] {
+                    assert_eq!(
+                        Gait::of(forward, right, sprinting, true),
+                        Gait::Walk,
+                        "({forward}, {right}) sprinting {sprinting}"
+                    );
+                }
+            }
+        }
+        assert_eq!(Gait::of(1.0, 0.0, false, false), Gait::Jog);
+        assert_eq!(Gait::of(1.0, 0.0, true, false), Gait::Sprint);
+        assert_eq!(Gait::of(-1.0, 0.0, true, false), Gait::Walk);
     }
 
     #[test]

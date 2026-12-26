@@ -28,6 +28,7 @@ pub enum SearchlightAction {
     Inventory,
     Character,
     Sprint,
+    Walk,
     Crouch,
     Prone,
     Aim,
@@ -73,6 +74,7 @@ impl Action for SearchlightAction {
         SearchlightAction::Inventory,
         SearchlightAction::Character,
         SearchlightAction::Sprint,
+        SearchlightAction::Walk,
         SearchlightAction::Crouch,
         SearchlightAction::Prone,
         SearchlightAction::Aim,
@@ -109,6 +111,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Inventory => "inventory",
             SearchlightAction::Character => "character",
             SearchlightAction::Sprint => "sprint",
+            SearchlightAction::Walk => "walk",
             SearchlightAction::Crouch => "crouch",
             SearchlightAction::Prone => "prone",
             SearchlightAction::Aim => "aim",
@@ -138,6 +141,7 @@ impl Action for SearchlightAction {
             }
             SearchlightAction::Character => const { &[Binding::key(Key::K)] },
             SearchlightAction::Sprint => const { &[Binding::key(Key::Shift)] },
+            SearchlightAction::Walk => const { &[Binding::key(Key::Slash)] },
             SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
             SearchlightAction::Prone => const { &[Binding::key(Key::Z)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
@@ -153,6 +157,7 @@ impl Action for SearchlightAction {
             self,
             SearchlightAction::LeanLeft
                 | SearchlightAction::LeanRight
+                | SearchlightAction::Walk
                 | SearchlightAction::LowReady
         )
     }
@@ -191,7 +196,7 @@ pub fn look_from(saved: f32, smoothing: bool, invert_y: bool) -> LookSettings {
 /// The mode `action` starts in.
 pub fn default_mode(action: SearchlightAction) -> ActionMode {
     match action {
-        SearchlightAction::LowReady => ActionMode::Toggle,
+        SearchlightAction::LowReady | SearchlightAction::Walk => ActionMode::Toggle,
         _ => ActionMode::Hold,
     }
 }
@@ -282,6 +287,9 @@ pub struct SearchlightCommand {
     pub lean: Option<LeanSide>,
     /// The sprint input is held: a level, read every tick, not a press edge.
     pub sprint: bool,
+    /// Walk is on, after its key's mode: a level, read every tick, that holds any move to the
+    /// walk speed and masks sprint.
+    pub walk: bool,
     /// The crouch input went down this tick: a press edge, which the sim turns into the stance
     /// the player wants.
     pub crouch: bool,
@@ -367,6 +375,7 @@ impl SearchlightCommand {
             load_ticks: None,
             lean: None,
             sprint: frame.held(SearchlightAction::Sprint),
+            walk: false,
             crouch: frame.pressed(SearchlightAction::Crouch),
             prone: frame.pressed(SearchlightAction::Prone),
             use_pressed: frame.pressed(SearchlightAction::Use),
@@ -1026,6 +1035,7 @@ mod tests {
             [
                 SearchlightAction::LeanLeft,
                 SearchlightAction::LeanRight,
+                SearchlightAction::Walk,
                 SearchlightAction::LowReady
             ]
         );
@@ -1246,7 +1256,7 @@ mod tests {
     const BOTH: &[SearchlightState] = &[SearchlightState::Playing, SearchlightState::Container];
 
     /// The states each action acts in, written out, not read from `states()`.
-    const STATE_TABLE: [(SearchlightAction, &[SearchlightState]); 22] = [
+    const STATE_TABLE: [(SearchlightAction, &[SearchlightState]); 23] = [
         (SearchlightAction::MoveForward, PLAYING),
         (SearchlightAction::MoveBack, PLAYING),
         (SearchlightAction::MoveLeft, PLAYING),
@@ -1262,6 +1272,7 @@ mod tests {
         (SearchlightAction::Inventory, BOTH),
         (SearchlightAction::Character, PLAYING),
         (SearchlightAction::Sprint, PLAYING),
+        (SearchlightAction::Walk, PLAYING),
         (SearchlightAction::Crouch, PLAYING),
         (SearchlightAction::Prone, PLAYING),
         (SearchlightAction::Aim, PLAYING),
@@ -1320,7 +1331,7 @@ mod tests {
 
     #[test]
     fn a_bindings_section_saved_before_states_loads_unchanged() {
-        let saved: [(&str, &str, &[Key]); 21] = [
+        let saved: [(&str, &str, &[Key]); 22] = [
             ("move_forward", "A", &[Key::A]),
             ("move_back", "B", &[Key::B]),
             ("move_left", "C", &[Key::C]),
@@ -1336,6 +1347,7 @@ mod tests {
             ("inventory", "M, N", &[Key::M, Key::N]),
             ("character", "O", &[Key::O]),
             ("sprint", "P", &[Key::P]),
+            ("walk", "W", &[Key::W]),
             ("crouch", "Q", &[Key::Q]),
             ("prone", "R", &[Key::R]),
             ("aim", "S", &[Key::S]),
@@ -1477,6 +1489,57 @@ mod tests {
     }
 
     #[test]
+    fn walk_is_bound_to_slash_and_defaults_to_toggle() {
+        let fresh = load_bindings(&BTreeMap::new(), &BTreeMap::new());
+
+        assert_eq!(
+            SearchlightAction::Walk.default_bindings(),
+            [Binding::key(Key::Slash)],
+            "the key alone, with no secondary"
+        );
+        assert_eq!(default_mode(SearchlightAction::Walk), ActionMode::Toggle);
+        assert_eq!(fresh.mode(SearchlightAction::Walk), ActionMode::Toggle);
+    }
+
+    #[test]
+    fn walk_is_named_walk() {
+        assert_eq!(SearchlightAction::Walk.name(), "walk");
+    }
+
+    #[test]
+    fn a_saved_hold_for_walk_wins_over_the_toggle_default() {
+        let saved_hold = BTreeMap::from([("walk".to_owned(), "hold".to_owned())]);
+
+        let held = load_bindings(&BTreeMap::new(), &saved_hold);
+
+        assert_eq!(held.mode(SearchlightAction::Walk), ActionMode::Hold);
+    }
+
+    #[test]
+    fn walk_is_listed_right_after_sprint() {
+        let all = SearchlightAction::ALL;
+
+        let sprint = all.iter().position(|&a| a == SearchlightAction::Sprint);
+        let walk = all.iter().position(|&a| a == SearchlightAction::Walk);
+
+        assert!(walk.is_some(), "Walk is in ALL");
+        assert_eq!(walk, sprint.map(|at| at + 1));
+    }
+
+    #[test]
+    fn no_other_action_binds_slash_by_default() {
+        for &other in SearchlightAction::ALL {
+            let binds_slash = other
+                .default_bindings()
+                .iter()
+                .any(|b| b.input == Input::Key(Key::Slash));
+            if other != SearchlightAction::Walk {
+                assert!(!binds_slash, "{other:?} on / by default");
+            }
+        }
+    }
+
+    #[test]
     fn low_ready_defaults_to_toggle_and_a_saved_hold_wins() {
         let none = BTreeMap::new();
         let saved_hold = BTreeMap::from([("low_ready".to_owned(), "hold".to_owned())]);
@@ -1493,7 +1556,7 @@ mod tests {
             ActionMode::Toggle
         );
         for &other in SearchlightAction::ALL {
-            if other != SearchlightAction::LowReady {
+            if other != SearchlightAction::LowReady && other != SearchlightAction::Walk {
                 assert_eq!(default_mode(other), ActionMode::Hold, "{other:?}");
                 assert_eq!(fresh.mode(other), ActionMode::Hold, "{other:?} loaded");
             }

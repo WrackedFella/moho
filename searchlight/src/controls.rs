@@ -350,6 +350,7 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::Inventory => "Inventory",
         SearchlightAction::Character => "Character",
         SearchlightAction::Sprint => "Sprint",
+        SearchlightAction::Walk => "Walk",
         SearchlightAction::Crouch => "Crouch",
         SearchlightAction::Prone => "Prone",
         SearchlightAction::Aim => "Aim",
@@ -1007,7 +1008,10 @@ mod tests {
             ActionMode::Toggle
         );
         for &action in SearchlightAction::ALL {
-            let expected = if action == SearchlightAction::LowReady {
+            let expected = if matches!(
+                action,
+                SearchlightAction::LowReady | SearchlightAction::Walk
+            ) {
                 ActionMode::Toggle
             } else {
                 ActionMode::Hold

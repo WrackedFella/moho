@@ -171,7 +171,7 @@ mod tests {
         let mut config = test_config(rifle_with(5), vec![]);
         config.move_settings.max_speed = crate::tuning::SHIPPED_JOG_SPEED;
         config.sprint_speed = crate::tuning::SHIPPED_SPRINT_SPEED;
-        config.backpedal_speed = crate::tuning::SHIPPED_BACKPEDAL_SPEED;
+        config.walk_speed = crate::tuning::SHIPPED_WALK_SPEED;
         config
     }
 
@@ -270,7 +270,7 @@ mod tests {
 
         hold(&mut sim, &backwards, 150);
 
-        assert_moving_at(&sim, crate::tuning::SHIPPED_BACKPEDAL_SPEED);
+        assert_moving_at(&sim, crate::tuning::SHIPPED_WALK_SPEED);
         assert_plays_at_its_stride_rate(&sim, &model, "rifle_walk");
     }
 
