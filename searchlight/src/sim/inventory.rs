@@ -50,8 +50,6 @@ impl CarrySheet {
 /// A magazine being loaded from an ammo box, one round per load time.
 #[derive(Clone, Debug)]
 pub(super) struct Loading {
-    pub(super) magazine: Source,
-    pub(super) from: usize,
     pub(super) ticks_left: u32,
 }
 
@@ -90,16 +88,20 @@ impl SearchlightSim {
             tracing::debug!(?magazine, from, "load ignored while looting");
             return;
         }
-        let items = &self.config().carry.items;
-        if let Err(refused) = self.loadout.check_load(magazine, from, |id| items.get(id)) {
+        let items = &self.origin.1.carry.items;
+        if let Err(refused) = self.loadout.begin_load(magazine, from, |id| items.get(id)) {
             tracing::debug!(%refused, ?magazine, from, "load refused");
             return;
         }
         self.loading = Some(Loading {
-            magazine,
-            from,
             ticks_left: load_ticks,
         });
+    }
+
+    /// Ends the load, if one runs.
+    pub(super) fn stop_loading(&mut self) {
+        self.loading = None;
+        self.loadout.stop_load();
     }
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
@@ -110,6 +112,7 @@ impl SearchlightSim {
             return;
         };
         if !matches!(self.loot, LootState::Idle) {
+            self.stop_loading();
             return;
         }
         if load.ticks_left > 1 {
@@ -118,22 +121,19 @@ impl SearchlightSim {
             return;
         }
         let items = &self.origin.1.carry.items;
-        match self
-            .loadout
-            .load_one(load.magazine, load.from, |id| items.get(id))
-        {
-            Ok(LoadStep::Loaded) => {
+        match self.loadout.step_load(|id| items.get(id)) {
+            Some(Ok(LoadStep::Loaded)) => {
                 load.ticks_left = load_ticks;
                 self.loading = Some(load);
             }
-            Ok(LoadStep::MagazineFull | LoadStep::BoxEmptied) => {}
-            Err(refused) => tracing::debug!(%refused, "load refused"),
+            Some(Ok(LoadStep::MagazineFull | LoadStep::BoxEmptied)) | None => {}
+            Some(Err(refused)) => tracing::debug!(%refused, "load refused"),
         }
     }
 
     /// The magazine being loaded from an ammo box, if one is.
     pub fn loading(&self) -> Option<Source> {
-        self.loading.as_ref().map(|load| load.magazine)
+        self.loadout.loading()
     }
 
     /// Moves one item for the player, the body being looted taking part only while it lies

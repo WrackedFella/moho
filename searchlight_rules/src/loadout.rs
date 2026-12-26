@@ -10,6 +10,7 @@ use crate::item::{ItemDef, ItemId, ItemKind, RigSpec, SlotKind};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
 use crate::weapon::WeaponSlotKind;
+use std::cmp::Ordering;
 use thiserror::Error;
 
 /// What a successful wear changed.
@@ -161,6 +162,15 @@ pub struct Loadout {
     inventory: Vec<Item>,
     /// The magazine in the player's hand during a hand reload.
     staged: Option<Magazine>,
+    /// The load running, by the places it holds; kept right whenever an item leaves the player.
+    loading: Option<RunningLoad>,
+}
+
+/// The places a running load holds: the magazine and the box's inventory index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RunningLoad {
+    magazine: Source,
+    from: usize,
 }
 
 impl Loadout {
@@ -188,6 +198,7 @@ impl Loadout {
             backpack: None,
             inventory: Vec::new(),
             staged: None,
+            loading: None,
         }
     }
 
@@ -434,6 +445,9 @@ impl Loadout {
                 self.inventory[from] = Item::Rig(old_rig.item().clone());
                 self.inventory
                     .extend(magazines.into_iter().map(Item::Magazine));
+                if matches!(self.loading(), Some(Source::MagazineSlot(_))) {
+                    self.stop_load();
+                }
                 Ok(Worn::Rig)
             }
             Gear::Backpack(id) => {
@@ -441,7 +455,7 @@ impl Loadout {
                 match self.backpack.replace(id) {
                     Some(old) => self.inventory[from] = Item::Other(old),
                     None => {
-                        self.inventory.remove(from);
+                        self.remove_from_inventory(from);
                     }
                 }
                 Ok(Worn::Backpack)
@@ -484,7 +498,7 @@ impl Loadout {
             .expect("check_load found the box")
             .take_one();
         if !more {
-            self.inventory.remove(from);
+            self.remove_from_inventory(from);
             return Ok(LoadStep::BoxEmptied);
         }
         Ok(if full {
@@ -522,6 +536,82 @@ impl Loadout {
             return Err(LoadRefused::Full);
         }
         Ok(())
+    }
+
+    /// Starts a load of `magazine` from the box at inventory index `from`, replacing any load
+    /// before it. The load holds both places until it ends: an item leaving the player ahead of
+    /// one moves its index, and one leaving that is the magazine or the box ends the load.
+    ///
+    /// # Errors
+    ///
+    /// The [`LoadRefused`] that [`Self::check_load`] gives. A refused begin changes nothing, a
+    /// running load included.
+    pub fn begin_load<'a>(
+        &mut self,
+        magazine: Source,
+        from: usize,
+        lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    ) -> Result<(), LoadRefused> {
+        self.check_load(magazine, from, lookup)?;
+        self.loading = Some(RunningLoad { magazine, from });
+        Ok(())
+    }
+
+    /// Loads one round of the running load through [`Self::load_one`]; `None` when no load runs.
+    /// The load ends on a full magazine, an emptied box or a refusal.
+    pub fn step_load<'a>(
+        &mut self,
+        lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    ) -> Option<Result<LoadStep, LoadRefused>> {
+        let RunningLoad { magazine, from } = self.loading?;
+        let step = self.load_one(magazine, from, lookup);
+        if step != Ok(LoadStep::Loaded) {
+            self.loading = None;
+        }
+        Some(step)
+    }
+
+    /// The place of the magazine being loaded, if a load runs.
+    #[must_use]
+    pub fn loading(&self) -> Option<Source> {
+        self.loading.map(|load| load.magazine)
+    }
+
+    /// Ends the running load, if any.
+    pub fn stop_load(&mut self) {
+        self.loading = None;
+    }
+
+    /// Removes the inventory item at `index`, keeping the running load right: it ends when the
+    /// item is its magazine or box, and an index after `index` drops by one.
+    fn remove_from_inventory(&mut self, index: usize) -> Item {
+        let item = self.inventory.remove(index);
+        // `None` is the removed item's own place, which ends the load.
+        let shifted = |place: usize| match place.cmp(&index) {
+            Ordering::Less => Some(place),
+            Ordering::Equal => None,
+            Ordering::Greater => Some(place - 1),
+        };
+        self.loading = self.loading.and_then(|load| {
+            Some(RunningLoad {
+                from: shifted(load.from)?,
+                magazine: match load.magazine {
+                    Source::Inventory(held) => Source::Inventory(shifted(held)?),
+                    other => other,
+                },
+            })
+        });
+        item
+    }
+
+    /// Ends the running load when its magazine sat in rig slot `slot`, which just emptied.
+    fn slot_emptied(&mut self, slot: usize) {
+        if self
+            .loading
+            .is_some_and(|load| load.magazine == Source::MagazineSlot(slot))
+        {
+            self.loading = None;
+        }
     }
 
     /// The magazine in the inventory or a rig slot that `source` names; `None` for a place that
@@ -597,8 +687,12 @@ impl Loadout {
     /// Taking a body's rig yields the rig alone; its magazines join the body's carried items.
     fn take(&mut self, body: Option<&mut Remains>, from: Source) -> Option<Item> {
         match from {
-            Source::Inventory(index) => Some(self.inventory.remove(index)),
-            Source::MagazineSlot(index) => self.rig.take_slot(index).map(Item::Magazine),
+            Source::Inventory(index) => Some(self.remove_from_inventory(index)),
+            Source::MagazineSlot(index) => {
+                let magazine = self.rig.take_slot(index).map(Item::Magazine);
+                self.slot_emptied(index);
+                magazine
+            }
             Source::BodyCarried(index) => Some(body?.carried.remove(index)),
             Source::BodyMagazineSlot(index) => {
                 body?.rig.as_mut()?.take_slot(index).map(Item::Magazine)
@@ -687,6 +781,7 @@ impl Loadout {
         if rifle.seat(spare).is_err() {
             unreachable!("take_next only yields magazines that fit the rifle");
         }
+        self.slot_emptied(slot);
         Some(slot)
     }
 
@@ -2913,6 +3008,516 @@ mod tests {
 
         assert!(!seated);
         assert_eq!(loadout, before);
+    }
+
+    fn all_defs() -> BTreeMap<ItemId, ItemDef> {
+        let mut all = ammo_defs();
+        all.extend(wear_defs());
+        all.extend(armed_defs());
+        all.insert(id("pack2"), pack_def(serde_json::json!([])));
+        all
+    }
+
+    fn slotted(rounds: u32) -> Magazine {
+        mag_of("slotted", "rifle", 30, rounds)
+    }
+
+    /// The rounds of the magazine named `name`, in the inventory or a rig slot.
+    fn rounds_of(loadout: &Loadout, name: &str) -> Option<u32> {
+        let in_pack = loadout.inventory().iter().filter_map(|item| match item {
+            Item::Magazine(m) => Some(m),
+            _ => None,
+        });
+        in_pack
+            .chain(loadout.rig().magazines())
+            .find(|m| m.item().as_str() == name)
+            .map(Magazine::rounds)
+    }
+
+    #[test]
+    fn a_rig_swap_ends_a_slot_load_and_keeps_an_inventory_load() {
+        let defs = all_defs();
+        let mut in_slot = loadout(mag_of("held", "rifle", 30, 10), &[Some(slotted(10))])
+            .with_inventory(vec![Item::Rig(id("rig_five")), box_item("ball", 10)]);
+        let mut in_pack = player(
+            &[None],
+            vec![
+                Item::Rig(id("rig_five")),
+                partial("loading", 10),
+                box_item("ball", 10),
+            ],
+        );
+        in_slot
+            .begin_load(Source::MagazineSlot(0), 1, |item| defs.get(item))
+            .expect("a slot magazine loads from the box");
+        in_pack
+            .begin_load(Source::Inventory(1), 2, |item| defs.get(item))
+            .expect("an inventory magazine loads from the box");
+        assert_eq!(in_slot.loading(), Some(Source::MagazineSlot(0)));
+
+        let slot_worn = in_slot.wear(|item| defs.get(item), 0);
+        let pack_worn = in_pack.wear(|item| defs.get(item), 0);
+        let step = in_pack.step_load(|item| defs.get(item));
+
+        assert_eq!(slot_worn, Ok(Worn::Rig));
+        assert_eq!(pack_worn, Ok(Worn::Rig));
+        assert_eq!(in_slot.loading(), None, "the slot emptied under the load");
+        assert_eq!(
+            in_slot.inventory(),
+            [
+                Item::Rig(id("rig")),
+                box_item("ball", 10),
+                Item::Magazine(slotted(10))
+            ],
+            "the magazine kept the rounds it had"
+        );
+        assert_eq!(step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(in_pack.loading(), Some(Source::Inventory(1)));
+        assert_eq!(
+            in_pack.inventory(),
+            [
+                Item::Rig(id("rig")),
+                partial_loaded("loading", 10, "ball", 1),
+                box_item("ball", 9)
+            ],
+            "the same magazine took a round from the same box"
+        );
+    }
+
+    #[test]
+    fn a_load_follows_both_places_when_an_earlier_item_leaves() {
+        let defs = all_defs();
+        let mut remains = Remains::default();
+        let mut in_pack = player(
+            &[None],
+            vec![
+                bandage(),
+                partial("loading", 10),
+                bandage(),
+                box_item("ball", 10),
+            ],
+        );
+        let mut in_slot = loadout(mag_of("held", "rifle", 30, 10), &[Some(slotted(10))])
+            .with_inventory(vec![bandage(), bandage(), box_item("ball", 10)]);
+        in_pack
+            .begin_load(Source::Inventory(1), 3, |item| defs.get(item))
+            .expect("loads");
+        in_slot
+            .begin_load(Source::MagazineSlot(0), 2, |item| defs.get(item))
+            .expect("loads");
+
+        in_pack
+            .move_item(Some(&mut remains), Source::Inventory(0), Place::Body)
+            .expect("a bandage moves");
+        let after_first = in_pack.loading();
+        in_pack
+            .move_item(Some(&mut remains), Source::Inventory(1), Place::Body)
+            .expect("a bandage moves");
+        let pack_step = in_pack.step_load(|item| defs.get(item));
+        in_slot
+            .move_item(Some(&mut remains), Source::Inventory(0), Place::Body)
+            .expect("a bandage moves");
+        let slot_step = in_slot.step_load(|item| defs.get(item));
+
+        assert_eq!(after_first, Some(Source::Inventory(0)));
+        assert_eq!(pack_step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(
+            in_pack.inventory(),
+            [
+                partial_loaded("loading", 10, "ball", 1),
+                box_item("ball", 9)
+            ]
+        );
+        assert_eq!(slot_step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(in_slot.loading(), Some(Source::MagazineSlot(0)));
+        assert_eq!(rounds_of(&in_slot, "slotted"), Some(11));
+        assert_eq!(in_slot.inventory(), [bandage(), box_item("ball", 9)]);
+    }
+
+    #[test]
+    fn moving_the_box_ends_the_load() {
+        let defs = all_defs();
+        let in_pack = || player(&[None], vec![partial("loading", 10), box_item("ball", 10)]);
+        let in_slot = || {
+            loadout(mag_of("held", "rifle", 30, 10), &[Some(slotted(10))])
+                .with_inventory(vec![box_item("ball", 10)])
+        };
+        let cases = [
+            (
+                "the box to the body",
+                in_pack(),
+                Source::Inventory(0),
+                Source::Inventory(1),
+                Place::Body,
+                "loading",
+            ),
+            (
+                "the box to the end of the inventory",
+                in_pack(),
+                Source::Inventory(0),
+                Source::Inventory(1),
+                Place::Inventory,
+                "loading",
+            ),
+            (
+                "the box to the body, magazine in a slot",
+                in_slot(),
+                Source::MagazineSlot(0),
+                Source::Inventory(0),
+                Place::Body,
+                "slotted",
+            ),
+            (
+                "the magazine into a slot",
+                in_pack(),
+                Source::Inventory(0),
+                Source::Inventory(0),
+                Place::MagazineSlots,
+                "loading",
+            ),
+            (
+                "the magazine out of a slot",
+                in_slot(),
+                Source::MagazineSlot(0),
+                Source::MagazineSlot(0),
+                Place::Inventory,
+                "slotted",
+            ),
+        ];
+
+        for (label, mut loadout, magazine, moved, to, name) in cases {
+            let box_at = loadout
+                .inventory()
+                .iter()
+                .position(|item| matches!(item, Item::AmmoBox(_)))
+                .expect("the box is in the inventory");
+            loadout
+                .begin_load(magazine, box_at, |item| defs.get(item))
+                .expect("loads");
+            assert_eq!(loadout.loading(), Some(magazine), "{label}: began");
+            let mut remains = Remains::default();
+
+            loadout
+                .move_item(Some(&mut remains), moved, to)
+                .expect("the move is allowed");
+            let step = loadout.step_load(|item| defs.get(item));
+
+            assert_eq!(loadout.loading(), None, "{label}");
+            assert_eq!(step, None, "{label}: nothing steps");
+            assert_eq!(rounds_of(&loadout, name), Some(10), "{label}: rounds kept");
+        }
+    }
+
+    #[test]
+    fn a_first_backpack_shifts_a_load_after_it_and_a_swapped_one_does_not() {
+        let defs = all_defs();
+        let bare = || {
+            Loadout::new(
+                rifle_with(mag_of("held", "rifle", 30, 10)),
+                Rig::new(id("rig"), &crate::test_support::rig_spec(&[("rifle", 3)])),
+            )
+        };
+        let mut first = bare().with_inventory(vec![
+            Item::Other(id("pack")),
+            partial("loading", 10),
+            box_item("ball", 10),
+        ]);
+        let mut after = bare().with_inventory(vec![
+            partial("loading", 10),
+            box_item("ball", 10),
+            Item::Other(id("pack")),
+        ]);
+        let mut swapped = bare().with_backpack(id("pack")).with_inventory(vec![
+            Item::Other(id("pack2")),
+            partial("loading", 10),
+            box_item("ball", 10),
+        ]);
+        first
+            .begin_load(Source::Inventory(1), 2, |item| defs.get(item))
+            .expect("loads");
+        after
+            .begin_load(Source::Inventory(0), 1, |item| defs.get(item))
+            .expect("loads");
+        swapped
+            .begin_load(Source::Inventory(1), 2, |item| defs.get(item))
+            .expect("loads");
+
+        first.wear(|item| defs.get(item), 0).expect("wears");
+        after.wear(|item| defs.get(item), 2).expect("wears");
+        swapped.wear(|item| defs.get(item), 0).expect("wears");
+        let steps = [&mut first, &mut after, &mut swapped]
+            .map(|loadout| loadout.step_load(|item| defs.get(item)));
+
+        assert_eq!(first.loading(), Some(Source::Inventory(0)));
+        assert_eq!(after.loading(), Some(Source::Inventory(0)));
+        assert_eq!(swapped.loading(), Some(Source::Inventory(1)));
+        assert_eq!(steps, [Some(Ok(LoadStep::Loaded)); 3]);
+        assert_eq!(
+            first.inventory(),
+            [
+                partial_loaded("loading", 10, "ball", 1),
+                box_item("ball", 9)
+            ]
+        );
+        assert_eq!(
+            after.inventory(),
+            [
+                partial_loaded("loading", 10, "ball", 1),
+                box_item("ball", 9)
+            ]
+        );
+        assert_eq!(
+            swapped.inventory(),
+            [
+                Item::Other(id("pack")),
+                partial_loaded("loading", 10, "ball", 1),
+                box_item("ball", 9)
+            ]
+        );
+    }
+
+    /// Every magazine and box but the load's own, by name and by hundreds of rounds, with
+    /// the rounds each holds.
+    fn the_others(
+        loadout: &Loadout,
+        remains: &Remains,
+        load_magazine: &str,
+        load_box: u32,
+    ) -> BTreeMap<String, u32> {
+        let mut seen = BTreeMap::new();
+        let items = loadout.inventory().iter().chain(&remains.carried);
+        for item in items {
+            match item {
+                Item::Magazine(m) => {
+                    seen.insert(format!("mag {}", m.item()), m.rounds());
+                }
+                Item::AmmoBox(b) => {
+                    seen.insert(format!("box {}", b.count().div_ceil(100)), b.count());
+                }
+                _ => {}
+            }
+        }
+        let rigs = std::iter::once(loadout.rig()).chain(remains.rig.as_ref());
+        for m in rigs.flat_map(Rig::magazines) {
+            seen.insert(format!("mag {}", m.item()), m.rounds());
+        }
+        seen.remove(&format!("mag {load_magazine}"));
+        seen.remove(&format!("box {load_box}"));
+        seen
+    }
+
+    proptest! {
+        #[test]
+        fn a_load_never_changes_a_magazine_or_box_it_did_not_begin_with(
+            mag_pick in 0usize..3,
+            box_pick in 0usize..2,
+            has_pack in any::<bool>(),
+            ops in proptest::collection::vec((0u8..4, 0usize..10, 0u8..6, 0u8..3), 0..24),
+        ) {
+            let defs = all_defs();
+            let mut loadout = loadout(
+                mag_of("held", "rifle", 30, 10),
+                &[Some(mag_of("s0", "rifle", 30, 7)), None, None],
+            )
+            .with_inventory(vec![
+                Item::Rig(id("rig_five")),
+                bandage(),
+                partial("m0", 10),
+                Item::AmmoBox(crate::test_support::ammo_box_of("ball", 100, 1000)),
+                partial("m1", 5),
+                Item::Other(id("pack2")),
+                Item::AmmoBox(crate::test_support::ammo_box_of("ball", 200, 1000)),
+                Item::Weapon(side_pistol("p")),
+                bandage(),
+            ]);
+            if has_pack {
+                loadout = loadout.with_backpack(id("pack"));
+            }
+            let mut remains = Remains {
+                carried: vec![bandage(), partial("b0", 3)],
+                ..Remains::default()
+            };
+            let (magazine, name) = [
+                (Source::Inventory(2), "m0"),
+                (Source::Inventory(4), "m1"),
+                (Source::MagazineSlot(0), "s0"),
+            ][mag_pick];
+            let (box_at, box_key) = [(3, 1), (6, 2)][box_pick];
+            loadout
+                .begin_load(magazine, box_at, |item| defs.get(item))
+                .expect("the load begins");
+            prop_assert_eq!(loadout.loading(), Some(magazine));
+            let expected = the_others(&loadout, &remains, name, box_key);
+
+            for (op, index, kind, place) in ops {
+                let was_loading = loadout.loading().is_some();
+                match op {
+                    0 => {
+                        let _ = loadout.move_item(
+                            Some(&mut remains),
+                            source_of(kind, index),
+                            place_of(place),
+                        );
+                    }
+                    1 => {
+                        let _ = loadout.wear(|item| defs.get(item), index);
+                    }
+                    2 => {
+                        let from = if place == 0 {
+                            Source::Inventory(index)
+                        } else {
+                            Source::BodyCarried(index % 3)
+                        };
+                        let _ = loadout.equip(Some(&mut remains), from, |item| defs.get(item));
+                    }
+                    _ => {
+                        let step = loadout.step_load(|item| defs.get(item));
+                        prop_assert_eq!(step.is_some(), was_loading);
+                    }
+                }
+
+                prop_assert_eq!(the_others(&loadout, &remains, name, box_key), expected.clone());
+                if let Some(source) = loadout.loading() {
+                    prop_assert_eq!(
+                        loadout.magazine(source).map(|m| m.item().as_str()),
+                        Some(name),
+                        "a running load names the magazine it began with"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_load_ends_when_its_magazine_fills() {
+        let defs = all_defs();
+        let mut loadout = player(&[None], vec![partial("m", 29), box_item("ball", 10)]);
+        loadout
+            .begin_load(Source::Inventory(0), 1, |item| defs.get(item))
+            .expect("loads");
+        assert_eq!(loadout.loading(), Some(Source::Inventory(0)));
+
+        let step = loadout.step_load(|item| defs.get(item));
+        let after = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(step, Some(Ok(LoadStep::MagazineFull)));
+        assert_eq!(loadout.loading(), None);
+        assert_eq!(after, None, "nothing is left to step");
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 29, "ball", 1), box_item("ball", 9)]
+        );
+    }
+
+    #[test]
+    fn an_earlier_inventory_item_leaving_shifts_the_box_and_not_a_slot_magazine() {
+        let defs = all_defs();
+        let mut loadout = loadout(
+            mag_of("held", "rifle", 30, 10),
+            &[None, Some(mag_of("slotted", "rifle", 30, 10))],
+        )
+        .with_inventory(vec![bandage(), bandage(), box_item("ball", 10)]);
+        loadout
+            .begin_load(Source::MagazineSlot(1), 2, |item| defs.get(item))
+            .expect("loads");
+        let mut remains = Remains::default();
+
+        loadout
+            .move_item(Some(&mut remains), Source::Inventory(0), Place::Body)
+            .expect("a bandage moves");
+        let kept = loadout.loading();
+        let step = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(kept, Some(Source::MagazineSlot(1)));
+        assert_eq!(step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(rounds_of(&loadout, "slotted"), Some(11));
+        assert_eq!(loadout.inventory(), [bandage(), box_item("ball", 9)]);
+    }
+
+    #[test]
+    fn seating_from_a_slot_ends_a_load_of_that_slot_only() {
+        let defs = all_defs();
+        let build = || {
+            let mut loadout = loadout(
+                mag_of("held", "rifle", 30, 10),
+                &[
+                    Some(mag_of("first", "rifle", 30, 10)),
+                    Some(mag_of("second", "rifle", 30, 10)),
+                ],
+            )
+            .with_inventory(vec![box_item("ball", 10)]);
+            loadout.stow_magazine();
+            loadout
+        };
+        let mut probe = build();
+        let seated = probe.seat_from_rig().expect("a magazine seats");
+        let other = 1 - seated;
+
+        for (label, load_slot, running) in [
+            ("the seated slot", seated, None),
+            ("the other", other, Some(Source::MagazineSlot(other))),
+        ] {
+            let mut loadout = build();
+            loadout
+                .begin_load(Source::MagazineSlot(load_slot), 0, |item| defs.get(item))
+                .expect("loads");
+
+            let slot = loadout.seat_from_rig();
+
+            assert_eq!(slot, Some(seated), "{label}");
+            assert_eq!(loadout.loading(), running, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_refused_begin_leaves_the_running_load_as_it_was() {
+        let defs = all_defs();
+        let mut loadout = player(&[None], vec![partial("m", 10), box_item("ball", 10)]);
+        loadout
+            .begin_load(Source::Inventory(0), 1, |item| defs.get(item))
+            .expect("loads");
+
+        let past_the_end = loadout.begin_load(Source::Inventory(0), 9, |item| defs.get(item));
+        let not_a_box = loadout.begin_load(Source::Inventory(0), 0, |item| defs.get(item));
+        let step = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(past_the_end, Err(LoadRefused::NoSuchItem));
+        assert_eq!(not_a_box, Err(LoadRefused::NotABox));
+        assert_eq!(loadout.loading(), Some(Source::Inventory(0)));
+        assert_eq!(step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 10, "ball", 1), box_item("ball", 9)]
+        );
+    }
+
+    #[test]
+    fn a_first_backpack_between_the_magazine_and_the_box_shifts_only_the_box() {
+        let defs = all_defs();
+        let mut loadout = Loadout::new(
+            rifle_with(mag_of("held", "rifle", 30, 10)),
+            Rig::new(id("rig"), &crate::test_support::rig_spec(&[("rifle", 3)])),
+        )
+        .with_inventory(vec![
+            partial("m", 10),
+            Item::Other(id("pack")),
+            box_item("ball", 10),
+        ]);
+        loadout
+            .begin_load(Source::Inventory(0), 2, |item| defs.get(item))
+            .expect("loads");
+
+        let worn = loadout.wear(|item| defs.get(item), 1);
+        let kept = loadout.loading();
+        let step = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(worn, Ok(Worn::Backpack));
+        assert_eq!(kept, Some(Source::Inventory(0)));
+        assert_eq!(step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 10, "ball", 1), box_item("ball", 9)]
+        );
     }
 
     mod stage_effects {
