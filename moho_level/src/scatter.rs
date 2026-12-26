@@ -306,6 +306,39 @@ struct ActiveRule {
     least_upness: f64,
 }
 
+impl ActiveRule {
+    fn of(id: &str, rule: &ScatterRule) -> Self {
+        let mut total = 0.0;
+        let cumulative_weights = rule
+            .pieces()
+            .iter()
+            .map(|piece| {
+                total += f64::from(piece.weight);
+                total
+            })
+            .collect();
+        Self {
+            id: id.to_owned(),
+            id_hash: fnv1a(id),
+            material: rule.material().to_owned(),
+            density: rule.density(),
+            cumulative_weights,
+            size: [*rule.size().start(), *rule.size().end()],
+            least_upness: f64::from(rule.max_slope_degrees()).to_radians().cos() - SLOPE_TOLERANCE,
+        }
+    }
+
+    /// The piece a draw `u` in `[0, 1)` picks: pieces own stretches of `[0, 1)` as long as
+    /// their share of the total weight.
+    fn choose_piece(&self, u: f32) -> usize {
+        let last = self.cumulative_weights.len() - 1;
+        let target = f64::from(u) * self.cumulative_weights[last];
+        self.cumulative_weights
+            .partition_point(|&upto| upto <= target)
+            .min(last)
+    }
+}
+
 /// One triangle of one surface clipped to one cell, for one rule.
 struct Patch {
     rule: usize,
@@ -337,23 +370,7 @@ impl ScatterField {
         let mut skipped = Vec::new();
         for (id, rule) in by_id {
             if rule.interaction() == Interaction::None {
-                active.push(ActiveRule {
-                    id: id.to_owned(),
-                    id_hash: fnv1a(id),
-                    material: rule.material().to_owned(),
-                    density: rule.density(),
-                    cumulative_weights: rule
-                        .pieces()
-                        .iter()
-                        .scan(0.0, |total, piece| {
-                            *total += f64::from(piece.weight);
-                            Some(*total)
-                        })
-                        .collect(),
-                    size: [*rule.size().start(), *rule.size().end()],
-                    least_upness: f64::from(rule.max_slope_degrees()).to_radians().cos()
-                        - SLOPE_TOLERANCE,
-                });
+                active.push(ActiveRule::of(id, rule));
             } else {
                 skipped.push(id.to_owned());
             }
@@ -540,18 +557,6 @@ fn scale_between([min, max]: [f32; 2], u: f32) -> f32 {
 
 /// Placed instances by rule index and piece index.
 type Merged = BTreeMap<(usize, usize), Vec<ScatterInstance>>;
-
-impl ActiveRule {
-    /// The piece a draw `u` in `[0, 1)` picks: pieces own stretches of `[0, 1)` as long as
-    /// their share of the total weight.
-    fn choose_piece(&self, u: f32) -> usize {
-        let last = self.cumulative_weights.len() - 1;
-        let target = f64::from(u) * self.cumulative_weights[last];
-        self.cumulative_weights
-            .partition_point(|&upto| upto <= target)
-            .min(last)
-    }
-}
 
 /// The triangles a convex polygon fans into from its first vertex, with their areas.
 struct Fans {
