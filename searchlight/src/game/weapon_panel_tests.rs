@@ -399,13 +399,16 @@ fn a_cut_reload_shows_idle_and_the_true_magazine_and_chamber() {
         assert_eq!(before.len(), 10, "{case}: the panel before the cut");
         assert_eq!(after.len(), 10, "{case}: the panel after the cut");
         assert_eq!(before[1].0, format!("Stage: {stage_name}"), "{case}");
-        assert_eq!(after[1].0, "Stage: idle", "{case}");
+        let (after_stage, after_tones) = match case {
+            "seat, fire" => (
+                "Stage: idle, next: seat",
+                [Tone::White, Tone::Grey, Tone::Grey],
+            ),
+            _ => ("Stage: idle", [Tone::White, Tone::White, Tone::White]),
+        };
+        assert_eq!(after[1].0, after_stage, "{case}");
         assert_eq!(after[2].0, "Progress: -", "{case}");
-        assert_eq!(
-            stage_tones(&after),
-            [Tone::White, Tone::White, Tone::White],
-            "{case}"
-        );
+        assert_eq!(stage_tones(&after), after_tones, "{case}");
         let expected: Vec<String> = match case {
             "remove, sprint" => rifle_rows(
                 "Stage: idle",
@@ -414,7 +417,7 @@ fn a_cut_reload_shows_idle_and_the_true_magazine_and_chamber() {
                 "Next: test_round",
             ),
             "seat, fire" => rifle_rows(
-                "Stage: idle",
+                "Stage: idle, next: seat",
                 ["Magazine: none", "Rounds: -"],
                 "Chamber: empty",
                 "Next: none",
@@ -442,12 +445,17 @@ fn a_cut_reload_shows_idle_and_the_true_magazine_and_chamber() {
             assert_eq!(
                 back_texts,
                 rifle_rows(
-                    "Stage: idle",
+                    "Stage: idle, next: charge",
                     ["Magazine: test_mag", "Rounds: 30 of 30"],
                     "Chamber: empty",
                     "Next: test_round",
                 ),
                 "the cut left the seated magazine and the empty chamber"
+            );
+            assert_eq!(
+                stage_tones(&back),
+                [Tone::White, Tone::White, Tone::Grey],
+                "only the charge is still owed"
             );
         }
     }
