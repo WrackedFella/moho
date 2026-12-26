@@ -675,7 +675,7 @@ fn the_stage_list_reads_right_when_the_panel_saw_the_reload_start_without_a_fram
             "a seat-only reload",
             true,
             Stage::Seat,
-            ["1 -", "2 seat", "3 -"],
+            ["1 remove", "2 seat", "3 -"],
         ),
         (
             "a tactical reload at seat",
