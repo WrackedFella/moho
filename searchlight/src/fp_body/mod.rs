@@ -27,6 +27,8 @@ mod magazine_check;
 #[cfg(test)]
 mod reload_view_tests;
 #[cfg(test)]
+mod seat_check_tests;
+#[cfg(test)]
 mod test_fixtures;
 
 use std::num::NonZeroU32;
@@ -41,8 +43,8 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 pub use checks::{
-    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY, bob_check,
-    bore_check,
+    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY,
+    SEAT_TOLERANCE, SeatFault, bob_check, bore_check, seat_check,
 };
 
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};

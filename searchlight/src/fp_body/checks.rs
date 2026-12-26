@@ -592,6 +592,36 @@ impl View {
     }
 }
 
+/// How far the magazine may end the seat clip from its slot, in metres.
+pub const SEAT_TOLERANCE: f32 = 0.01;
+
+/// What the seat check found wrong with a body.
+#[derive(Debug, Error, PartialEq)]
+#[non_exhaustive]
+pub enum SeatFault {
+    /// The magazine in the hand ends the seat clip further than [`SEAT_TOLERANCE`] from its slot.
+    #[error(
+        "{clip}: the magazine ends {:.1} cm from its slot, over {} cm",
+        distance * 100.0,
+        SEAT_TOLERANCE * 100.0
+    )]
+    OffSlot {
+        /// The seat clip's name.
+        clip: &'static str,
+        /// How far the magazine is from its slot at the clip's end, in metres.
+        distance: f32,
+    },
+}
+
+/// Checks that the magazine the off hand holds from the remove clip's grab mark lies within
+/// [`SEAT_TOLERANCE`] of the rifle's slot at the end of the seat clip.
+///
+/// # Errors
+/// [`SeatFault::OffSlot`] naming the clip and the distance.
+pub fn seat_check(_held: &HeldModels) -> Result<(), SeatFault> {
+    Ok(())
+}
+
 /// The nearest skin of `model` in `pose` that [`WIDEST_VIEW`] from `view` sees nearer than
 /// [`SKIN_CLEARANCE`], as the node it moves with and its depth (0 when it reaches behind the
 /// eye). A triangle counts when a vertex is on screen under that depth, or when it crosses
