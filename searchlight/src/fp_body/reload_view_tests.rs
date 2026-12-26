@@ -576,3 +576,74 @@ fn the_shipped_check_clip_reseats_where_it_drew_the_magazine() {
          reseat: {apart} m apart"
     );
 }
+
+#[test]
+fn the_marks_are_the_ones_the_art_closes_the_hand_on() {
+    let marks = check_marks();
+
+    assert_eq!(grab_mark(REMOVE_CLIP), Some(0.30));
+    assert_eq!(marks.draw, 0.20);
+    assert_eq!(marks.reseat, 0.80);
+}
+
+#[test]
+fn a_clip_with_no_mark_has_no_grab_mark() {
+    assert_eq!(grab_mark(SEAT_CLIP), None);
+    assert_eq!(grab_mark(CHECK_CLIP), None);
+}
+
+#[test]
+fn the_old_magazine_is_in_the_well_one_tick_before_the_art_marks_the_grab_and_in_the_hand_on_it() {
+    let held = held_models();
+    let grab_tick = (0.30 * STAGE_TICKS as f32).round() as u32;
+    let before = hand_away(
+        &held,
+        &clip_pose(&held, REMOVE_CLIP, fraction(grab_tick - 1)),
+    );
+    let at = hand_away(&held, &clip_pose(&held, REMOVE_CLIP, fraction(grab_tick)));
+
+    let one_early = placed(&held, &before, view(Stage::Remove, grab_tick - 1), true);
+    let on_the_mark = placed(&held, &at, view(Stage::Remove, grab_tick), true);
+
+    assert_same_place(one_early, well(&held, &before), "one tick before 0.30");
+    assert_same_place(on_the_mark, in_the_hand(&held, &at), "at 0.30");
+}
+
+#[test]
+fn the_check_takes_the_magazine_at_a_fifth_of_the_clip_and_returns_it_at_four_fifths() {
+    let held = held_with_body(body_whose_clip_moves_the_hands(CHECK_CLIP));
+    let grab = GrabOffset::load_check(&held).expect("the models have their points");
+    let draw_tick = (0.20 * STAGE_TICKS as f32).round() as u32;
+    let reseat_tick = (0.80 * STAGE_TICKS as f32).round() as u32;
+    let seen = |elapsed: u32| {
+        let pose = hand_away(&held, &clip_pose(&held, CHECK_CLIP, fraction(elapsed)));
+        let view = CheckView {
+            elapsed,
+            ticks: STAGE_TICKS,
+        };
+        let place = check_magazine_place(
+            &held,
+            &grab,
+            &pose,
+            Some(view),
+            true,
+            rifle_root(&held, &pose),
+        )
+        .expect("the models have their points");
+        (pose, place)
+    };
+
+    let (early_pose, one_early) = seen(draw_tick - 1);
+    let (draw_pose, on_draw) = seen(draw_tick);
+    let (last_pose, last_in_hand) = seen(reseat_tick - 1);
+    let (reseat_pose, on_reseat) = seen(reseat_tick);
+
+    assert_same_place(one_early, well(&held, &early_pose), "one tick before 0.20");
+    assert_same_place(on_draw, off_hand(&held, &draw_pose) * grab.0, "at 0.20");
+    assert_same_place(
+        last_in_hand,
+        off_hand(&held, &last_pose) * grab.0,
+        "one tick before 0.80",
+    );
+    assert_same_place(on_reseat, well(&held, &reseat_pose), "at 0.80");
+}
