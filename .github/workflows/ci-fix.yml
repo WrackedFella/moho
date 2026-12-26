@@ -10,7 +10,7 @@ name: CI fix
 # a head whose CI failed; the "CI fix round" comment is how that workflow tells.
 on:
   workflow_run:
-    workflows: [CI, CI fix]
+    workflows: [CI]
     types: [completed]
 
 # CI runs name the failed CI run; a CI fix run repeats that name so a restart can find its PR.
