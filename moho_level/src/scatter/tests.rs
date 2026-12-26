@@ -943,15 +943,6 @@ fn a_rule_accepts_density_up_to_the_maximum() {
 }
 
 #[test]
-fn a_rule_refuses_zero_pieces() {
-    let none = load_error("[meadow]\nmaterial = \"grass\"\ndensity = 4.0\npieces = []\n");
-
-    let (id, reason) = reason_of(&none);
-    assert_eq!(id, "meadow");
-    assert!(reason.contains("piece"), "{reason}");
-}
-
-#[test]
 fn a_rule_refuses_a_missing_required_field() {
     for text in [
         "[meadow]\ndensity = 4.0\npieces = [{ model = \"a.glb\" }]\n",

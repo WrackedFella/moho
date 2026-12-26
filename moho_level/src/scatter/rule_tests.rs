@@ -34,11 +34,18 @@ fn flat_quad(origin: Vec3, width: f32, depth: f32) -> WorldMesh {
 
 /// A 20 m x 20 m quad over x and z in `0..20`, rotated about the X axis by `degrees`.
 fn sloped_quad(degrees: f32) -> WorldMesh {
+    sloped_quad_with(degrees, FRONT)
+}
+
+const FRONT: [u32; 6] = [0, 2, 1, 0, 3, 2];
+const REVERSED: [u32; 6] = [0, 1, 2, 0, 2, 3];
+
+fn sloped_quad_with(degrees: f32, indices: [u32; 6]) -> WorldMesh {
     let (sin, cos) = degrees.to_radians().sin_cos();
     let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]]
         .map(|[x, z]: [f32; 2]| [x, -z * sin, z * cos])
         .to_vec();
-    mesh_of(corners, vec![0, 2, 1, 0, 3, 2])
+    mesh_of(corners, indices.to_vec())
 }
 
 /// A 20 m x 20 m grass quad beside a 20 m x 20 m gravel quad; both straddle cell borders.
@@ -104,6 +111,10 @@ fn place(fixture: &Fixture, rules: &Definitions<ScatterRule>, seed: u64) -> Vec<
     ScatterField::new(fixture.surfaces(), rules.iter(), seed, 1.0).place_all()
 }
 
+fn instances_of(sets: &[PieceSet]) -> impl Iterator<Item = &ScatterInstance> {
+    sets.iter().flat_map(|set| set.instances.iter())
+}
+
 fn count(sets: &[PieceSet]) -> usize {
     sets.iter().map(|set| set.instances.len()).sum()
 }
@@ -141,6 +152,31 @@ fn pieces_mix_by_weight() {
         (0.70..=0.80).contains(&share),
         "A share {share} outside [0.70, 0.80]"
     );
+    let single = place(&fixture, &rules_of_one_piece("meadow", "grass", 4.0), 7);
+    assert_eq!(
+        count(&sets),
+        count(&single),
+        "the piece draw must not change the count"
+    );
+    assert_eq!(
+        position_bits(&sets),
+        position_bits(&single),
+        "the piece draw must not move any piece"
+    );
+}
+
+fn rules_of_one_piece(id: &str, material: &str, density: f32) -> Definitions<ScatterRule> {
+    rules(&rule_toml(id, material, density, "", GRASS_PIECES))
+}
+
+fn position_bits(sets: &[PieceSet]) -> Vec<[u32; 3]> {
+    let mut all: Vec<[u32; 3]> = sets
+        .iter()
+        .flat_map(|set| set.instances.iter())
+        .map(|i| i.position.to_array().map(f32::to_bits))
+        .collect();
+    all.sort_unstable();
+    all
 }
 
 #[test]
@@ -189,19 +225,17 @@ proptest! {
             &format!("size = [{min:?}, {max:?}]"),
             GRASS_PIECES,
         ));
-        let range = rules.get("meadow").expect("meadow").size();
-        let (lo, hi) = (*range.start(), *range.end());
 
         let sets = place(&fixture, &rules, seed);
 
         prop_assert!(count(&sets) > 0);
         // Rounding in `min + u * (max - min)` may land one step past `max`.
-        let slack = hi * 1e-6;
+        let slack = max * 1e-6;
         for set in &sets {
             for instance in &set.instances {
                 prop_assert!(
-                    instance.scale >= lo - slack && instance.scale <= hi + slack,
-                    "scale {} outside [{lo}, {hi}]",
+                    instance.scale >= min - slack && instance.scale <= max + slack,
+                    "scale {} outside [{min}, {max}]",
                     instance.scale
                 );
             }
@@ -214,8 +248,13 @@ fn slope_limit_keeps_pieces_off_steep_ground() {
     let text = rule_toml("meadow", "grass", 4.0, "max_slope = 30.0", GRASS_PIECES);
     let rules = rules(&text);
 
-    for (angle, expect_pieces) in [(10.0, true), (30.0, true), (45.0, false)] {
-        let quad = sloped_quad(angle);
+    for (angle, indices, expect_pieces) in [
+        (10.0, FRONT, true),
+        (10.0, REVERSED, true),
+        (30.0, FRONT, true),
+        (45.0, FRONT, false),
+    ] {
+        let quad = sloped_quad_with(angle, indices);
         let surfaces = vec![ScatterSurface {
             key: 1,
             mesh: &quad,
@@ -234,12 +273,10 @@ fn slope_limit_keeps_pieces_off_steep_ground() {
 
 #[test]
 fn a_looser_slope_limit_keeps_pieces_on_the_same_steep_ground() {
-    let rules = rules(&rule_toml(
-        "meadow",
-        "grass",
-        4.0,
-        "max_slope = 60.0",
-        GRASS_PIECES,
+    let rules = rules(&format!(
+        "{}{}",
+        rule_toml("tight", "grass", 4.0, "max_slope = 30.0", GRASS_PIECES),
+        rule_toml("loose", "grass", 4.0, "max_slope = 60.0", GRASS_PIECES),
     ));
     let quad = sloped_quad(45.0);
     let surfaces = vec![ScatterSurface {
@@ -248,9 +285,20 @@ fn a_looser_slope_limit_keeps_pieces_on_the_same_steep_ground() {
         material: "grass",
     }];
 
-    let placed = count(&ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all());
+    let sets = ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all();
 
-    assert!(placed > 100, "45 degrees under a 60 degree limit: {placed}");
+    let of_rule = |id| {
+        sets_of_rule(&sets, id)
+            .iter()
+            .map(|s| s.instances.len())
+            .sum::<usize>()
+    };
+    assert!(
+        of_rule("loose") > 100,
+        "60 degree limit: {}",
+        of_rule("loose")
+    );
+    assert_eq!(of_rule("tight"), 0, "30 degree limit on 45 degree ground");
 }
 
 #[test]
@@ -307,19 +355,13 @@ fn adding_a_gravel_rule_keeps_every_grass_piece() {
     let alone = place(&fixture, &rules(&grass_rule), 7);
     let both = rules(&format!(
         "{grass_rule}{}",
-        rule_toml(
-            "shingle",
-            "gravel",
-            4.0,
-            "",
-            "{ model = \"scatter/b.glb\" }"
-        )
+        rule_toml("bank", "gravel", 4.0, "", "{ model = \"scatter/b.glb\" }")
     ));
 
     let with_gravel = place(&fixture, &both, 7);
 
     assert!(count(&alone) > 0);
-    assert!(!sets_of_rule(&with_gravel, "shingle").is_empty());
+    assert!(!sets_of_rule(&with_gravel, "bank").is_empty());
     assert_eq!(
         sets_of_rule(&alone, "meadow"),
         sets_of_rule(&with_gravel, "meadow")
@@ -338,13 +380,28 @@ fn a_rule_without_the_new_fields_places_as_before() {
         "{ model = \"scatter/a.glb\", weight = 1.0 }",
     ));
 
+    let steep = sloped_quad(80.0);
+    let place_with_steep = |rules: &Definitions<ScatterRule>| {
+        let mut surfaces = fixture.surfaces();
+        surfaces.push(ScatterSurface {
+            key: 3,
+            mesh: &steep,
+            material: "grass",
+        });
+        ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all()
+    };
+
     let rule = plain.get("meadow").expect("meadow");
-    let from_plain = place(&fixture, &plain, 7);
-    let from_explicit = place(&fixture, &explicit, 7);
+    let from_plain = place_with_steep(&plain);
+    let from_explicit = place_with_steep(&explicit);
 
     assert_eq!(rule.size(), 1.0..=1.0);
     assert!((rule.max_slope_degrees() - 90.0).abs() < f32::EPSILON);
     assert!(count(&from_plain) > 0);
+    assert!(
+        instances_of(&from_plain).any(|i| i.position.y < -1.0),
+        "pieces should land on the 80 degree surface"
+    );
     assert_eq!(from_plain, from_explicit);
     assert!(
         from_plain
@@ -367,13 +424,21 @@ fn two_rules_on_one_material_add_their_densities() {
     let meadow = sets_of_rule(&sets, "meadow");
     let weeds = sets_of_rule(&sets, "weeds");
     assert!(!meadow.is_empty() && !weeds.is_empty());
-    assert_ne!(meadow, weeds, "each rule places independently");
-    let expected = 4.0 * 20.0 * 20.0;
-    let placed = count(&sets) as f32;
-    assert!(
-        (placed - expected).abs() <= expected * 0.10,
-        "placed {placed}, expected {expected} +/- 10%"
+    let meadow_sets: Vec<PieceSet> = meadow.into_iter().cloned().collect();
+    let weeds_sets: Vec<PieceSet> = weeds.into_iter().cloned().collect();
+    assert_ne!(
+        position_bits(&meadow_sets),
+        position_bits(&weeds_sets),
+        "each rule places independently"
     );
+    let expected = 2.0 * 20.0 * 20.0;
+    for (id, sets) in [("meadow", &meadow_sets), ("weeds", &weeds_sets)] {
+        let placed = count(sets) as f32;
+        assert!(
+            (placed - expected).abs() <= expected * 0.10,
+            "{id} placed {placed}, expected {expected} +/- 10%"
+        );
+    }
 }
 
 #[test]
@@ -453,6 +518,36 @@ fn accepts_the_inclusive_bounds_of_size_slope_and_weight() {
 
         assert!(loaded.is_ok(), "{extra}: {:?}", loaded.err());
     }
+    let tiny_weight = rule_toml(
+        "meadow",
+        "grass",
+        4.0,
+        "",
+        "{ model = \"scatter/a.glb\", weight = 1e-6 }",
+    );
+
+    let loaded = load(&tiny_weight);
+
+    assert!(loaded.is_ok(), "weight 1e-6: {:?}", loaded.err());
+}
+
+#[test]
+fn a_rule_reads_its_size_slope_and_weights_from_toml() {
+    let defs = rules(&rule_toml(
+        "meadow",
+        "grass",
+        4.0,
+        "size = [0.8, 1.2]\nmax_slope = 30.0",
+        "{ model = \"scatter/a.glb\", weight = 3.0 }, { model = \"scatter/b.glb\" }",
+    ));
+
+    let rule = defs.get("meadow").expect("meadow");
+
+    assert_eq!(rule.size(), 0.8..=1.2);
+    assert!((rule.max_slope_degrees() - 30.0).abs() < f32::EPSILON);
+    assert_eq!(rule.pieces().len(), 2);
+    assert!((rule.pieces()[0].weight - 3.0).abs() < f32::EPSILON);
+    assert!((rule.pieces()[1].weight - 1.0).abs() < f32::EPSILON);
 }
 
 #[test]
