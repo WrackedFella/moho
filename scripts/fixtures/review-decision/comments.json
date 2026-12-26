@@ -1,0 +1,8 @@
+[
+  {
+    "created_at": "2026-01-01T11:00:00Z",
+    "author_association": "OWNER",
+    "user": { "type": "User" },
+    "body": "Decision (2026-01-01): keep the launch point."
+  }
+]
