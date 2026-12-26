@@ -521,8 +521,7 @@ impl ScatterField {
             let yaw = (stream.next_f32() * TAU).min(TAU.next_down());
             let rank = stream.next_f32();
             let piece = rule.choose_piece(stream.next_f32());
-            let [min, max] = rule.size;
-            let scale = min + stream.next_f32() * (max - min);
+            let scale = scale_between(rule.size, stream.next_f32());
             out.push((
                 piece,
                 ScatterInstance {
@@ -534,6 +533,11 @@ impl ScatterField {
             ));
         }
     }
+}
+
+/// The scale a draw `u` in `[0, 1)` gives in `[min, max]`.
+fn scale_between([min, max]: [f32; 2], u: f32) -> f32 {
+    min + u * (max - min)
 }
 
 /// Placed instances by rule index and piece index.

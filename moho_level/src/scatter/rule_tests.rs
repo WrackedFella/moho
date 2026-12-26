@@ -208,6 +208,75 @@ fn every_scale_lies_in_the_size_range() {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(20_000))]
+
+    #[test]
+    fn proptest_scale_between_never_leaves_its_bounds(
+        min in 0.001f32..=100.0,
+        span in 0.0f32..=1.0,
+    ) {
+        let max = (min + span * (100.0 - min)).clamp(min, 100.0);
+        let step = 1.0 / 16_777_216.0;
+
+        for u in [0.0, step, 0.5, 1.0 - step] {
+            let scale = scale_between([min, max], u);
+
+            prop_assert!(
+                min <= scale && scale <= max,
+                "u {u} gave {scale} outside [{min}, {max}]"
+            );
+        }
+    }
+}
+
+#[test]
+fn scale_between_keeps_the_largest_draw_inside_named_ranges() {
+    let top = 1.0 - 1.0 / 16_777_216.0;
+
+    for range in [
+        [0.1, 100.0],
+        [0.8, 1.2],
+        [0.001, 100.0],
+        [1.0, 100.0],
+        [0.3, 0.7],
+    ] {
+        let scale = scale_between(range, top);
+
+        assert!(
+            range[0] <= scale && scale <= range[1],
+            "{range:?} gave {scale}"
+        );
+    }
+}
+
+#[test]
+fn three_equal_weights_split_pieces_in_thirds() {
+    let fixture = Fixture::new();
+    let rules = rules(&rule_toml(
+        "meadow",
+        "grass",
+        4.0,
+        "",
+        "{ model = \"scatter/a.glb\" }, { model = \"scatter/b.glb\" }, \
+         { model = \"scatter/c.glb\" }",
+    ));
+
+    let sets = place(&fixture, &rules, 7);
+
+    let total = count(&sets) as f32;
+    let indices: Vec<usize> = sets.iter().map(|set| set.piece).collect();
+    assert_eq!(indices, [0, 1, 2], "one set per piece, in index order");
+    for set in &sets {
+        let share = set.instances.len() as f32 / total;
+        assert!(
+            (share - 1.0 / 3.0).abs() <= 0.05,
+            "piece {} holds {share}",
+            set.piece
+        );
+    }
+}
+
+proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
     #[test]
