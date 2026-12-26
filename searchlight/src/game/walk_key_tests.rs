@@ -53,6 +53,27 @@ fn a_second_press_returns_the_jog() {
 }
 
 #[test]
+fn several_taps_in_one_tick_flip_walk_only_when_odd() {
+    // (walking before, taps inside one tick)
+    let rows = [(false, 2), (true, 2), (false, 3), (true, 3)];
+
+    let after = rows.map(|(before, taps)| {
+        let mut game = if before {
+            toggled_on()
+        } else {
+            game_with_walk(ActionMode::Toggle)
+        };
+        for _ in 0..taps {
+            slash(&mut game, true);
+            slash(&mut game, false);
+        }
+        game.command().walk
+    });
+
+    assert_eq!(after, [false, true, true, false]);
+}
+
+#[test]
 fn in_hold_mode_walk_follows_the_key() {
     let mut game = game_with_walk(ActionMode::Hold);
     game.input_mut().key(Key::W, true);

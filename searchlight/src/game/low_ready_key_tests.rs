@@ -154,6 +154,19 @@ fn the_new_fields_change_no_sim_state_until_the_sim_reads_them() {
 }
 
 #[test]
+fn two_taps_in_one_tick_leave_the_weapon_as_it_was() {
+    let mut game = game_with_low_ready(ActionMode::Toggle);
+
+    b(&mut game, true);
+    b(&mut game, false);
+    b(&mut game, true);
+    b(&mut game, false);
+    let request = game.command().low_ready;
+
+    assert_eq!(request, None);
+}
+
+#[test]
 fn in_hold_mode_a_tap_inside_one_tick_ends_raised() {
     let mut game = game_with_low_ready(ActionMode::Hold);
 
