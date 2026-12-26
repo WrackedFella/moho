@@ -103,11 +103,18 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     let header_texts: Vec<_> = headers
         .iter()
         .flat_map(|header| &header.texts)
-        .map(|shown| (&shown.text, shown.widest))
+        .map(|shown| (&shown.text, shown.cut.then_some(shown.widest)))
         .collect();
     painted.extend(crate::text::paint_cut(ctx, &header_texts));
     for bar in headers.iter().flat_map(|header| &header.bars) {
         paint_bar(&painter, bar);
+        let flats = [&bar.track, &bar.fill]
+            .into_iter()
+            .chain(&bar.spans)
+            .chain(&bar.marks);
+        painted.extend(
+            flats.map(|flat| egui::Rect::from_min_max(flat.rect.min.into(), flat.rect.max.into())),
+        );
     }
     if let Some(backing) = backing {
         let fills = backing

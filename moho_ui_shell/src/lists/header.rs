@@ -95,6 +95,9 @@ pub(crate) struct HeaderBox {
 pub(crate) struct HeaderText {
     pub text: ScreenText,
     pub widest: f32,
+    /// Whether the painter cuts the text at `widest`. A value is never cut: it shows whole, and
+    /// its `widest` is only its measured width.
+    pub cut: bool,
 }
 
 /// A header laid out.
@@ -165,6 +168,7 @@ pub(crate) fn layout(
                 above,
             ),
             widest: width,
+            cut: true,
         });
     }
     let value_text = |text: &str| {
@@ -191,6 +195,7 @@ pub(crate) fn layout(
             value_texts.push(HeaderText {
                 text: value,
                 widest: shown,
+                cut: false,
             });
         }
         Some(HeaderValue::Bar(bar)) => {
@@ -201,6 +206,7 @@ pub(crate) fn layout(
                 value_texts.push(HeaderText {
                     text: value,
                     widest: shown,
+                    cut: false,
                 });
             }
             let title_width = if header.title.is_empty() {
@@ -234,6 +240,7 @@ pub(crate) fn layout(
                 line,
             ),
             widest: (title_edge - line.min[0]).max(0.0),
+            cut: true,
         });
     }
     paint.texts.extend(value_texts);

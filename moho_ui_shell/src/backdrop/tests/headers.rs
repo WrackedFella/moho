@@ -1,5 +1,7 @@
 use super::*;
-use crate::lists::{Frame, Header, HeaderValue, ItemList, ItemLists, ListId, ListLayout};
+use crate::lists::{
+    Frame, Header, HeaderPaint, HeaderValue, ItemList, ItemLists, ListId, ListLayout,
+};
 use crate::tooltip::{BarMark, Fraction, StatBar};
 
 const SIZE: [f32; 2] = [1280.0, 720.0];
@@ -112,6 +114,83 @@ fn headers_paint_over_the_backing_a_long_title_cut_with_an_ellipsis_and_the_valu
         texts.iter().any(|(_, text)| *text == "Base"),
         "the frame's title is painted: {texts:?}"
     );
+}
+
+#[test]
+fn a_value_is_never_cut_even_where_the_measure_fell_short_of_the_painted_width() {
+    let stack = framed_with_headers();
+    let short = |_: &str, _: f32| 1.0;
+    let backing = stack.backing(SIZE);
+
+    let (shapes, _) = shapes_of(screen(SIZE[0], SIZE[1]), |ctx| {
+        paint_layers(
+            ctx,
+            stack.palette(),
+            &Layers {
+                texts: &[],
+                rows: &[],
+                selection: None,
+                backing: backing.as_deref(),
+                headers: &stack.headers(SIZE, &short),
+                cells: &[],
+                tooltips: &[],
+                bar: &[],
+            },
+        );
+    });
+
+    for value in ["1.8 / 3.0 kg", "45 %"] {
+        let shape = shapes
+            .iter()
+            .find(|shape| text_string(shape) == Some(value))
+            .unwrap_or_else(|| panic!("{value:?} is painted"));
+        assert!(
+            !galley_of(shape).expect("a text shape").elided,
+            "{value:?} shows whole"
+        );
+    }
+}
+
+#[test]
+fn a_header_whose_only_content_is_a_bar_gets_a_panel_around_it() {
+    let bar = crate::tooltip::BarPaint {
+        track: crate::tooltip::Fill {
+            rect: row([300.0, 100.0], [420.0, 108.0]),
+            color: PaintRole::StatTrack.default_color(),
+        },
+        fill: crate::tooltip::Fill {
+            rect: row([300.0, 100.0], [360.0, 108.0]),
+            color: PaintRole::StatFill.default_color(),
+        },
+        spans: Vec::new(),
+        marks: Vec::new(),
+    };
+    let header = HeaderPaint {
+        texts: Vec::new(),
+        bars: vec![bar],
+    };
+
+    let (shapes, _) = shapes_of(screen(SIZE[0], SIZE[1]), |ctx| {
+        paint_layers(
+            ctx,
+            &Palette::default(),
+            &Layers {
+                texts: &[],
+                rows: &[],
+                selection: None,
+                backing: None,
+                headers: std::slice::from_ref(&header),
+                cells: &[],
+                tooltips: &[],
+                bar: &[],
+            },
+        );
+    });
+
+    let panels = fills_of(&shapes, PaintRole::Panel.default_color());
+    assert_eq!(panels.len(), 1, "{shapes:?}");
+    let expected = egui_rect(row([284.0, 84.0], [436.0, 124.0]));
+    assert_eq!(panels[0].1, expected, "the bar grown by the margin");
 }
 
 #[test]

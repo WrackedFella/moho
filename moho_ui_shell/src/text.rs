@@ -154,14 +154,17 @@ pub(crate) fn paint(ctx: &egui::Context, texts: &[ScreenText]) -> Vec<egui::Rect
         .collect()
 }
 
-/// Paints `texts` like [`paint`], each one cut with an ellipsis where it would pass its widest
-/// width in points, and returns the rectangle each one occupies.
-pub(crate) fn paint_cut(ctx: &egui::Context, texts: &[(&ScreenText, f32)]) -> Vec<egui::Rect> {
+/// Paints `texts` like [`paint`], each one with a widest width in points cut with an ellipsis
+/// where it would pass it, and returns the rectangle each one occupies.
+pub(crate) fn paint_cut(
+    ctx: &egui::Context,
+    texts: &[(&ScreenText, Option<f32>)],
+) -> Vec<egui::Rect> {
     let painter = ctx.layer_painter(screen_layer());
     let screen = ctx.content_rect();
     texts
         .iter()
-        .map(|(t, widest)| paint_one(&painter, screen, t, Some(*widest)))
+        .map(|(shown, widest)| paint_one(&painter, screen, shown, *widest))
         .collect()
 }
 

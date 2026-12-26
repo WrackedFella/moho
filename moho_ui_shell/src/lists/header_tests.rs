@@ -578,6 +578,30 @@ fn a_tooltip_bar_draws_its_marks() {
 }
 
 #[test]
+fn titles_and_within_lines_are_cut_but_values_are_never() {
+    let header = Header {
+        title: "Ammo case".to_owned(),
+        within: vec!["Inventory".to_owned()],
+        value: Some(bar(0.5, "1.8 kg", Vec::new())),
+    };
+    let text_value = Header {
+        value: Some(HeaderValue::Text("1.8 kg".to_owned())),
+        ..header.clone()
+    };
+    let at = list_line(100.0, 50.0, 320.0);
+
+    for shown in [&header, &text_value] {
+        let paint = laid(shown, &at, &ten);
+
+        assert!(text_named(&paint, "Ammo case").cut, "the title is cut");
+        assert!(text_named(&paint, "Inventory").cut, "so is the within line");
+        let value = text_named(&paint, "1.8 kg");
+        assert!(!value.cut, "the value shows whole: {value:?}");
+        assert!(value.widest >= 60.0);
+    }
+}
+
+#[test]
 fn a_within_of_only_empty_names_is_an_empty_header() {
     let at = list_line(100.0, 50.0, 320.0);
     for within in [vec![String::new()], vec![String::new(), String::new()]] {

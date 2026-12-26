@@ -98,6 +98,7 @@ impl<A> OpenLists<A> {
                                 clip: None,
                             },
                             widest: area.width(),
+                            cut: true,
                         }],
                         bars: Vec::new(),
                     };
