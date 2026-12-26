@@ -262,7 +262,9 @@ jobs:
           github_token: ${{ github.token }}
           plugin_marketplaces: ${{ env.DEVFLOW_MARKETPLACE }}
           plugins: ${{ env.DEVFLOW_PLUGIN }}
-          display_report: true
+          # A replay's report passes the 1 MiB step summary limit, and GitHub then drops it
+          # whole, so it is off; the Score step writes the record, denials and final report.
+          display_report: false
           # The Resume job redispatches cut-off replays as github-actions[bot]; only a
           # workflow in this repository or a writer can dispatch, so allow that bot.
           allowed_bots: github-actions
@@ -375,6 +377,10 @@ jobs:
             jq . <<<"$record"
             echo '```'
             if [ -f "$EXECUTION_FILE" ]; then
+              echo
+              echo "Denied commands:"
+              echo
+              jq -r '.[] | select(.type == "result") | .permission_denials[]? | "- `\(.tool_name)`: \((.tool_input.command // .tool_input.file_path // "") | tostring | .[0:200])"' "$EXECUTION_FILE"
               echo
               echo "Final report:"
               echo
