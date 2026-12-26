@@ -113,13 +113,19 @@ fn assert_near(actual: Vec3, expected: Vec3) {
 
 #[test]
 fn a_ray_with_loose_reports_the_can_and_its_point() {
-    let (world, can) = can_and_wall(5.0);
+    let mut world = PhysicsWorld::new();
+    world.set_gravity(0.0);
+    world.set_world_mesh(WorldMeshId(1), &wall(5.0), WALL_TAG);
+    let decoy = world.spawn_loose(&can_at(4.0));
+    let target = world.spawn_loose(&can_at(3.0));
+    world.step(DT);
 
     let hit = world
         .cast_ray_with_loose(&along_x())
         .expect("the can is in range");
 
-    assert_eq!(hit.target, RayTarget::Loose(can));
+    assert_ne!(target, decoy);
+    assert_eq!(hit.target, RayTarget::Loose(target));
     assert_near(hit.point, Vec3::new(2.9, 0.0, 0.0));
     assert!(
         (hit.distance - 2.9).abs() < EPS,
@@ -195,13 +201,18 @@ fn a_ray_with_loose_ignores_the_named_character() {
 }
 
 #[test]
-fn rejects_a_zero_direction() {
+fn an_invalid_direction_hits_nothing() {
     let (world, can) = can_and_wall(5.0);
     let bad_directions = [
         Vec3::ZERO,
         Vec3::new(f32::NAN, 0.0, 0.0),
         Vec3::new(f32::INFINITY, 0.0, 0.0),
         Vec3::new(1.0, 0.0, f32::NAN),
+    ];
+    let bad_origins = [
+        Vec3::new(f32::NAN, 0.0, 0.0),
+        Vec3::new(0.0, f32::INFINITY, 0.0),
+        Vec3::new(0.0, 0.0, f32::NEG_INFINITY),
     ];
 
     let control = world.cast_ray_with_loose(&along_x());
@@ -214,13 +225,58 @@ fn rejects_a_zero_direction() {
         });
         assert_eq!(hit, None, "direction {direction:?}");
     }
-    for max_distance in [0.0, -1.0, f32::NAN] {
+    for origin in bad_origins {
+        let hit = world.cast_ray_with_loose(&RayQuery {
+            origin,
+            ..along_x()
+        });
+        assert_eq!(hit, None, "origin {origin:?}");
+    }
+}
+
+#[test]
+fn a_non_positive_or_nan_max_distance_hits_nothing() {
+    let (world, can) = can_and_wall(5.0);
+
+    let control = world.cast_ray_with_loose(&along_x());
+
+    assert_eq!(control.map(|hit| hit.target), Some(RayTarget::Loose(can)));
+    for max_distance in [0.0, -1.0, f32::NEG_INFINITY, f32::NAN] {
         let hit = world.cast_ray_with_loose(&RayQuery {
             max_distance,
             ..along_x()
         });
         assert_eq!(hit, None, "max_distance {max_distance}");
     }
+}
+
+#[test]
+fn max_distance_limits_a_ray_with_loose() {
+    let (world, can) = can_and_wall(5.0);
+
+    let short = world.cast_ray_with_loose(&RayQuery {
+        max_distance: 2.0,
+        ..along_x()
+    });
+    let long = world.cast_ray_with_loose(&RayQuery {
+        max_distance: 3.5,
+        ..along_x()
+    });
+
+    assert_eq!(short, None, "the can is beyond max_distance");
+    assert_eq!(long.map(|hit| hit.target), Some(RayTarget::Loose(can)));
+}
+
+#[test]
+fn untagged_colliders_do_not_stop_a_ray_with_loose() {
+    let (mut world, can) = can_and_wall(5.0);
+    world.add_character(Vec3::new(1.0, 0.0, 0.0));
+    world.add_dynamic_sphere(Vec3::new(2.0, 0.0, 0.0), 0.3);
+    world.step(DT);
+
+    let hit = world.cast_ray_with_loose(&along_x());
+
+    assert_eq!(hit.map(|hit| hit.target), Some(RayTarget::Loose(can)));
 }
 
 /// A weightless world holding one 1 kg box at the origin.
@@ -265,10 +321,13 @@ fn an_off_centre_push_moves_along_it_and_spins() {
 
 #[test]
 fn a_central_push_does_not_spin() {
-    let (mut world, id) = weightless_box();
+    let mut world = PhysicsWorld::new();
+    world.set_gravity(0.0);
+    let centre = Vec3::new(0.0, 1.0, 0.0);
+    let id = world.spawn_loose(&box_at(centre));
 
     world
-        .push_loose(id, Vec3::new(2.0, 0.0, 0.0), Vec3::ZERO)
+        .push_loose(id, Vec3::new(2.0, 0.0, 0.0), centre)
         .expect("the object is alive");
     world.step(DT);
     let after = state(&world, id);
@@ -279,6 +338,27 @@ fn a_central_push_does_not_spin() {
         "spin {:?}",
         after.angular_velocity
     );
+}
+
+#[test]
+fn a_push_goes_only_to_the_named_object() {
+    let mut world = PhysicsWorld::new();
+    world.set_gravity(0.0);
+    let pushed = world.spawn_loose(&box_at(Vec3::ZERO));
+    let bystander_spawn = box_at(Vec3::new(3.0, 0.0, 0.0));
+    let bystander = world.spawn_loose(&bystander_spawn);
+
+    world
+        .push_loose(pushed, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 0.05, 0.0))
+        .expect("the object is alive");
+    world.step(DT);
+    let moved = state(&world, pushed);
+    let untouched = state(&world, bystander);
+
+    assert_near(moved.linear_velocity, Vec3::new(2.0, 0.0, 0.0));
+    assert_eq!(untouched.linear_velocity, Vec3::ZERO);
+    assert_eq!(untouched.angular_velocity, Vec3::ZERO);
+    assert_eq!(untouched.position, bystander_spawn.position);
 }
 
 #[test]
