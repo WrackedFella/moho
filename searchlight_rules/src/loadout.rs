@@ -3326,6 +3326,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_load_ends_when_its_magazine_fills() {
+        let defs = all_defs();
+        let mut loadout = player(&[None], vec![partial("m", 29), box_item("ball", 10)]);
+        loadout
+            .begin_load(Source::Inventory(0), 1, |item| defs.get(item))
+            .expect("loads");
+        assert_eq!(loadout.loading(), Some(Source::Inventory(0)));
+
+        let step = loadout.step_load(|item| defs.get(item));
+        let after = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(step, Some(Ok(LoadStep::MagazineFull)));
+        assert_eq!(loadout.loading(), None);
+        assert_eq!(after, None, "nothing is left to step");
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 29, "ball", 1), box_item("ball", 9)]
+        );
+    }
+
     mod stage_effects {
         use super::*;
         use crate::reload::{Reload, ReloadPlan, Stage, StageTicks, Step};
