@@ -1670,6 +1670,28 @@ muzzle_velocity_factor = {factor}
     }
 
     #[test]
+    fn on_every_shipped_weapon_an_empty_reload_outlasts_a_chambered_one_and_the_charge_is_long_enough_to_cut()
+     {
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
+
+        for id in ["rifle", "smg", "pistol"] {
+            let ItemKind::Weapon(def) = &items
+                .require(id)
+                .unwrap_or_else(|e| panic!("the shipped items lack {id}: {e}"))
+                .kind
+            else {
+                panic!("{id} is not a weapon");
+            };
+            let chambered = def.remove_ticks + def.seat_ticks;
+            let empty = chambered + def.charge_ticks;
+
+            assert!(empty > chambered, "{id}: {empty} against {chambered}");
+            assert!(def.charge_ticks >= 40, "{id}: charge {}", def.charge_ticks);
+        }
+    }
+
+    #[test]
     fn the_shipped_start_kit_wears_a_loaded_pistol_in_the_sidearm_slot() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
 
