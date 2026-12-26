@@ -435,7 +435,6 @@ pub fn grab_mark(clip: &str) -> Option<f32> {
     (clip == reload_clip(Stage::Remove)).then_some(REMOVE_GRAB)
 }
 
-/// The `grab` mark of the remove stage's clip.
 fn remove_grab() -> f32 {
     grab_mark(reload_clip(Stage::Remove)).expect("the remove clip has a grab mark")
 }
