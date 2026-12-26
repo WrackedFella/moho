@@ -35,14 +35,19 @@ impl Header {
             .filter(|name| !name.is_empty())
     }
 
+    /// Whether the header has a within line: some name it is within has text.
+    fn has_within(&self) -> bool {
+        self.names().next().is_some()
+    }
+
     /// Whether the header has nothing to show and so takes no space.
     pub(crate) fn is_empty(&self) -> bool {
-        self.title.is_empty() && self.names().next().is_none() && self.value.is_none()
+        self.title.is_empty() && !self.has_within() && self.value.is_none()
     }
 
     /// Whether the header is its title alone: no name it is within and no value.
     pub(crate) fn is_title_alone(&self) -> bool {
-        self.names().next().is_none() && self.value.is_none()
+        !self.has_within() && self.value.is_none()
     }
 }
 
@@ -104,14 +109,15 @@ pub(crate) struct HeaderPaint {
 pub(crate) fn height(header: &Header, line: f32) -> f32 {
     if header.is_empty() {
         0.0
-    } else if header.names().next().is_none() {
-        line
-    } else {
+    } else if header.has_within() {
         line + WITHIN_LINE
+    } else {
+        line
     }
 }
 
-fn screen_rect(rect: Rect) -> ScreenRect {
+/// `rect` as the clip of a text.
+pub(super) fn screen_rect(rect: Rect) -> ScreenRect {
     ScreenRect {
         min: rect.min,
         max: rect.max,
@@ -143,7 +149,7 @@ pub(crate) fn layout(
         clip: Some(screen_rect(clip)),
     };
     let mut paint = HeaderPaint::default();
-    if header.names().next().is_some() {
+    if header.has_within() {
         let above = Rect {
             min: [line.min[0], line.min[1] - WITHIN_LINE],
             max: [line.max[0], line.min[1]],

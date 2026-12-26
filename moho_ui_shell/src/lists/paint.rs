@@ -1,24 +1,15 @@
 use super::grid::TITLE_LINE;
-use super::header::{self, HeaderBox, HeaderPaint, HeaderText};
+use super::header::{self, HeaderBox, HeaderPaint, HeaderText, screen_rect};
 use super::{
     ACTION_WIDTH, Anchor, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint, GridCell,
     HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
     ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, rect_of,
     row_in_slot,
 };
-use crate::text::ScreenRect;
 use crate::tooltip::Fill;
 
 /// Font size of a framed list's header value, in points.
 const LIST_VALUE_SIZE: f32 = 14.0;
-
-/// `rect` as the clip of a text.
-fn screen_rect(rect: Rect) -> ScreenRect {
-    ScreenRect {
-        min: rect.min,
-        max: rect.max,
-    }
-}
 
 impl<A> OpenLists<A> {
     /// What a framed screen paints behind its lists, in paint order: the frame, then each list's
