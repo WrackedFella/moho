@@ -1,10 +1,10 @@
 //! The look behind an open menu screen: the scene dimmed, and a panel under the rows.
 
-use crate::lists::{CellPaint, CornerText, FillPaint};
+use crate::lists::{CellPaint, CornerText, FillPaint, HeaderPaint};
 use crate::menu::{BAND, Rect};
 use crate::paint_role::{PaintRole, Palette};
 use crate::text::ScreenText;
-use crate::tooltip::{Fill, TooltipPaint};
+use crate::tooltip::{BarPaint, Fill, TooltipPaint};
 
 /// Space between the outermost row or text and the panel's edge, in points.
 const PANEL_MARGIN: f32 = 16.0;
@@ -12,7 +12,7 @@ const PANEL_ROUNDING: f32 = 8.0;
 /// Font size of a grid cell's label, in points.
 const LABEL_SIZE: f32 = 14.0;
 /// Font size of a grid cell's corner texts, in points.
-const CORNER_SIZE: f32 = 12.0;
+pub(crate) const CORNER_SIZE: f32 = 12.0;
 /// Space between a corner text and the box's edges, in points.
 const CORNER_INSET: f32 = 3.0;
 
@@ -56,6 +56,7 @@ pub(crate) fn paint_screen(
         rows,
         selection: None,
         backing: None,
+        headers: &[],
         cells,
         tooltips,
         bar,
@@ -65,11 +66,14 @@ pub(crate) fn paint_screen(
 
 /// What a menu screen paints, back to front: the `selection` fill goes after the panel and before
 /// the cells and texts' boxes. `backing`, when `Some`, is painted in order in the panel's place.
+/// The `headers` follow the backing: their texts, cut with an ellipsis at their widest width, then
+/// their bars.
 pub(crate) struct Layers<'a> {
     pub texts: &'a [ScreenText],
     pub rows: &'a [Rect],
     pub selection: Option<&'a FillPaint>,
     pub backing: Option<&'a [Fill]>,
+    pub headers: &'a [HeaderPaint],
     pub cells: &'a [CellPaint],
     pub tooltips: &'a [TooltipPaint],
     pub bar: &'a [CellPaint],
@@ -82,6 +86,7 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
         rows,
         selection,
         backing,
+        headers,
         cells,
         tooltips,
         bar,
@@ -94,7 +99,16 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     // fill sits on the panel and under the texts.
     let slot = painter.add(egui::Shape::Noop);
     let selection_slot = painter.add(egui::Shape::Noop);
-    let painted = crate::text::paint(ctx, texts);
+    let mut painted = crate::text::paint(ctx, texts);
+    let header_texts: Vec<_> = headers
+        .iter()
+        .flat_map(|header| &header.texts)
+        .map(|shown| (&shown.text, shown.widest))
+        .collect();
+    painted.extend(crate::text::paint_cut(ctx, &header_texts));
+    for bar in headers.iter().flat_map(|header| &header.bars) {
+        paint_bar(&painter, bar);
+    }
     if let Some(backing) = backing {
         let fills = backing
             .iter()
@@ -137,11 +151,7 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
         let rect = egui::Rect::from_min_max(tooltip.panel.min.into(), tooltip.panel.max.into());
         painter.rect_filled(rect, PANEL_ROUNDING, fill);
         for bar in &tooltip.bars {
-            for flat in [&bar.track, &bar.fill].into_iter().chain(&bar.spans) {
-                let rect = egui::Rect::from_min_max(flat.rect.min.into(), flat.rect.max.into());
-                let [r, g, b, a] = flat.color;
-                painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
-            }
+            paint_bar(&painter, bar);
         }
         crate::text::paint(ctx, &tooltip.texts);
     }
@@ -162,6 +172,19 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     }
     for cell in bar {
         paint_cell(&painter, cell);
+    }
+}
+
+/// Fills a bar's rects in order: track, fill, spans, then marks.
+fn paint_bar(painter: &egui::Painter, bar: &BarPaint) {
+    let flats = [&bar.track, &bar.fill]
+        .into_iter()
+        .chain(&bar.spans)
+        .chain(&bar.marks);
+    for flat in flats {
+        let rect = egui::Rect::from_min_max(flat.rect.min.into(), flat.rect.max.into());
+        let [r, g, b, a] = flat.color;
+        painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
     }
 }
 

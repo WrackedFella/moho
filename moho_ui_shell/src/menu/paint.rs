@@ -1,7 +1,7 @@
 //! What a [`MenuStack`] draws: the text and rectangles of its top screen.
 
 use crate::key_bar::entry_text;
-use crate::lists::{CellPaint, FillPaint};
+use crate::lists::{CellPaint, FillPaint, HeaderPaint};
 use crate::paint_role::PaintRole;
 use crate::settings::Control;
 use crate::text::{Anchor, ScreenText};
@@ -96,6 +96,28 @@ impl<A> MenuStack<A> {
             }
         }
         texts
+    }
+
+    /// [`texts`](Self::texts) without the headers' texts of a lists screen, which paint through
+    /// [`headers`](Self::headers).
+    pub(crate) fn body_texts(&self, size: [f32; 2]) -> Vec<ScreenText> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.body_texts(&self.palette, size),
+            _ => self.texts(size),
+        }
+    }
+
+    /// The headers of the top lists screen on a window `size` points across, the frame's first;
+    /// `measure` is the width the shell draws a line of text at. Empty on any other screen.
+    pub(crate) fn headers(
+        &self,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Vec<HeaderPaint> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.headers(&self.palette, size, measure),
+            _ => Vec::new(),
+        }
     }
 
     /// The rectangles of the top screen's rows fully in view on a window `size` points across;

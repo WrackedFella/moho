@@ -250,13 +250,17 @@ const LINE_PITCH: f32 = 24.0;
 /// How far a panel reaches past its lines on every side, in points.
 const PANEL_GROW: f32 = 8.0;
 
-/// Width of a stat bar's track, in points.
+/// Width of a stat bar's track in a tooltip, in points.
 const TRACK_WIDTH: f32 = 120.0;
 /// Height of a stat bar's track, in points.
 const TRACK_HEIGHT: f32 = 8.0;
+/// Width of a bar's mark, in points.
+const MARK_WIDTH: f32 = 2.0;
+/// How far a bar's mark stands past the track above and below, in points.
+const MARK_REACH: f32 = 3.0;
 /// Space between a bar's label column, its track and its text, and between a name and its value,
 /// in points.
-const PART_GAP: f32 = 8.0;
+pub(crate) const PART_GAP: f32 = 8.0;
 /// Space between two name and value pairs of a values line, in points.
 const PAIR_GAP: f32 = 16.0;
 
@@ -266,14 +270,89 @@ struct Measured {
     width: f32,
 }
 
-/// A stat bar's line, its colours resolved.
-struct BarLine {
-    label: Measured,
+/// A stat bar's track, fill, spans and marks with their colours resolved: what a tooltip and a
+/// header share.
+pub(crate) struct BarShape {
     value: f32,
     track: [u8; 4],
     fill: [u8; 4],
     /// Each span's two ends in order, low first, and its colour.
     spans: Vec<(f32, f32, [u8; 4])>,
+    /// Each mark's place and colour.
+    marks: Vec<(f32, [u8; 4])>,
+}
+
+impl BarShape {
+    pub(crate) fn new(bar: &StatBar, palette: &Palette) -> Self {
+        Self {
+            value: bar.value.get(),
+            track: palette.color(PaintRole::StatTrack),
+            fill: palette.color(PaintRole::StatFill),
+            spans: bar
+                .spans
+                .iter()
+                .map(|span| {
+                    let (from, to) = (span.from.get(), span.to.get());
+                    (from.min(to), from.max(to), palette.color(span.role))
+                })
+                .collect(),
+            marks: bar
+                .marks
+                .iter()
+                .map(|mark| (mark.at.get(), palette.color(mark.role)))
+                .collect(),
+        }
+    }
+
+    /// The bar's rects with its track `width` points wide from `start`, centred on `centre`. A mark
+    /// is kept inside the track's ends.
+    pub(crate) fn paint(&self, start: f32, width: f32, centre: f32) -> BarPaint {
+        let rect = |from: f32, to: f32| Rect {
+            min: [start + from * width, centre - TRACK_HEIGHT / 2.0],
+            max: [start + to * width, centre + TRACK_HEIGHT / 2.0],
+        };
+        let reach = TRACK_HEIGHT / 2.0 + MARK_REACH;
+        BarPaint {
+            track: Fill {
+                rect: rect(0.0, 1.0),
+                color: self.track,
+            },
+            fill: Fill {
+                rect: rect(0.0, self.value),
+                color: self.fill,
+            },
+            spans: self
+                .spans
+                .iter()
+                .map(|&(from, to, color)| Fill {
+                    rect: rect(from, to),
+                    color,
+                })
+                .collect(),
+            marks: self
+                .marks
+                .iter()
+                .map(|&(at, color)| {
+                    let left = (start + at * width - MARK_WIDTH / 2.0)
+                        .min(start + width - MARK_WIDTH)
+                        .max(start);
+                    Fill {
+                        rect: Rect {
+                            min: [left, centre - reach],
+                            max: [left + MARK_WIDTH, centre + reach],
+                        },
+                        color,
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A stat bar's line, its colours resolved.
+struct BarLine {
+    label: Measured,
+    shape: BarShape,
     text: Option<Measured>,
 }
 
@@ -319,17 +398,7 @@ impl Line {
             }
             TooltipPart::Bar(bar) => vec![Self::Bar(BarLine {
                 label: measured(&bar.label, measure),
-                value: bar.value.get(),
-                track: palette.color(PaintRole::StatTrack),
-                fill: palette.color(PaintRole::StatFill),
-                spans: bar
-                    .spans
-                    .iter()
-                    .map(|span| {
-                        let (from, to) = (span.from.get(), span.to.get());
-                        (from.min(to), from.max(to), palette.color(span.role))
-                    })
-                    .collect(),
+                shape: BarShape::new(bar, palette),
                 text: bar.text.as_deref().map(|text| measured(text, measure)),
             })],
             TooltipPart::Values(pairs) if pairs.is_empty() => Vec::new(),
@@ -449,29 +518,7 @@ impl Block {
                         texts.push(left_text(bar.label.text, left, label_color));
                     }
                     let start = left + self.label_column + PART_GAP;
-                    let rect = |from: f32, to: f32| Rect {
-                        min: [start + from * TRACK_WIDTH, centre - TRACK_HEIGHT / 2.0],
-                        max: [start + to * TRACK_WIDTH, centre + TRACK_HEIGHT / 2.0],
-                    };
-                    bars.push(BarPaint {
-                        track: Fill {
-                            rect: rect(0.0, 1.0),
-                            color: bar.track,
-                        },
-                        fill: Fill {
-                            rect: rect(0.0, bar.value),
-                            color: bar.fill,
-                        },
-                        spans: bar
-                            .spans
-                            .iter()
-                            .map(|&(from, to, color)| Fill {
-                                rect: rect(from, to),
-                                color,
-                            })
-                            .collect(),
-                        marks: Vec::new(),
-                    });
+                    bars.push(bar.shape.paint(start, TRACK_WIDTH, centre));
                     if let Some(text) = bar.text {
                         let at = start + TRACK_WIDTH + PART_GAP;
                         texts.push(left_text(text.text, at, label_color));

@@ -277,10 +277,11 @@ impl<G, A> UiShell<G, A> {
                 ctx,
                 self.menu.palette(),
                 &backdrop::Layers {
-                    texts: &self.menu.texts(size),
+                    texts: &self.menu.body_texts(size),
                     rows: &self.menu.visible_rows(size),
                     selection: self.menu.selection_paint(size).as_ref(),
                     backing: self.menu.backing(size).as_deref(),
+                    headers: &self.menu.headers(size, &measure),
                     cells: &self.menu.cells(size),
                     tooltips: &self.menu.tooltips(size, &measure),
                     bar: &self.menu.bar_cells(size),

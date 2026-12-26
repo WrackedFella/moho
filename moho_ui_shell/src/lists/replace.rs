@@ -61,7 +61,7 @@ impl<A> OpenLists<A> {
         A: PartialEq,
     {
         debug_assert!(ids_are_unique(&data), "list ids are unique on a screen");
-        let old = std::mem::replace(&mut self.data, data);
+        let old = std::mem::replace(&mut *self.data, data);
         let was_selected = self.selected.take();
         self.selected = was_selected.and_then(|selected| {
             let (row, _) = follow(&old, &self.data, selected.list, selected.row)?;

@@ -1,10 +1,20 @@
 //! The header line over a frame, a list or a Details card: a title at the left, what it is inside
 //! on a dimmer line above, and a value (text or a bar) at the right.
 
+use crate::backdrop::CORNER_SIZE;
 use crate::menu::Rect;
-use crate::paint_role::Palette;
-use crate::text::ScreenText;
-use crate::tooltip::{BarPaint, StatBar};
+use crate::paint_role::{PaintRole, Palette};
+use crate::text::{Anchor, ScreenRect, ScreenText};
+use crate::tooltip::{BarPaint, BarShape, PART_GAP, StatBar};
+
+/// The height of the line a `within` adds above the title, in points.
+const WITHIN_LINE: f32 = 18.0;
+/// The widest a value's bar gets, in points.
+const MAX_BAR: f32 = 240.0;
+/// The narrowest a value's bar gets, in points; the title is cut before it shrinks further.
+const MIN_BAR: f32 = 24.0;
+/// What a header's `within` names are joined with.
+const WITHIN_JOIN: &str = " › ";
 
 /// The line over a frame, a list or a Details card. An empty one takes no space.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -14,6 +24,13 @@ pub struct Header {
     pub within: Vec<String>,
     /// Shown at the right.
     pub value: Option<HeaderValue>,
+}
+
+impl Header {
+    /// Whether the header has nothing to show and so takes no space.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.title.is_empty() && self.within.is_empty() && self.value.is_none()
+    }
 }
 
 impl From<&str> for Header {
@@ -32,6 +49,8 @@ impl From<String> for Header {
 }
 
 /// What a header shows at its right.
+///
+/// A bar's label is not shown: the header's title is the label.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum HeaderValue {
@@ -69,16 +88,130 @@ pub(crate) struct HeaderPaint {
 
 /// The height a header takes over a title line `line` points tall: nothing when empty, the line,
 /// and an 18-point line more when it has a within line.
-pub(crate) fn height(_header: &Header, _line: f32) -> f32 {
-    todo!("header height")
+pub(crate) fn height(header: &Header, line: f32) -> f32 {
+    if header.is_empty() {
+        0.0
+    } else if header.within.is_empty() {
+        line
+    } else {
+        line + WITHIN_LINE
+    }
+}
+
+fn screen_rect(rect: Rect) -> ScreenRect {
+    ScreenRect {
+        min: rect.min,
+        max: rect.max,
+    }
 }
 
 /// Lays `header` out in `at`; `measure` is the width the shell draws a text of some size at.
+///
+/// The value always shows whole, at the right end of the line. A bar takes up to a quarter of the
+/// line (at most 240 points) and shrinks to 24 before the title is cut at what is left.
 pub(crate) fn layout(
-    _header: &Header,
-    _at: &HeaderBox,
-    _measure: &dyn Fn(&str, f32) -> f32,
-    _palette: &Palette,
+    header: &Header,
+    at: &HeaderBox,
+    measure: &dyn Fn(&str, f32) -> f32,
+    palette: &Palette,
 ) -> HeaderPaint {
-    todo!("header layout")
+    if header.is_empty() {
+        return HeaderPaint::default();
+    }
+    let line = at.line;
+    let width = line.max[0] - line.min[0];
+    let middle = (line.min[1] + line.max[1]) / 2.0;
+    let text_at = |text: &str, anchor, x: f32, centre: f32, size, role, clip: Rect| ScreenText {
+        text: text.to_owned(),
+        anchor,
+        offset: [x, centre - at.window[1] / 2.0],
+        size,
+        color: palette.color(role),
+        clip: Some(screen_rect(clip)),
+    };
+    let mut paint = HeaderPaint::default();
+    if !header.within.is_empty() {
+        let above = Rect {
+            min: [line.min[0], line.min[1] - WITHIN_LINE],
+            max: [line.max[0], line.min[1]],
+        };
+        paint.texts.push(HeaderText {
+            text: text_at(
+                &header.within.join(WITHIN_JOIN),
+                Anchor::Left,
+                line.min[0],
+                line.min[1] - WITHIN_LINE / 2.0,
+                CORNER_SIZE,
+                PaintRole::HeaderWithin,
+                above,
+            ),
+            widest: width,
+        });
+    }
+    let value_text = |text: &str| {
+        let shown = measure(text, at.value_size);
+        let value = text_at(
+            text,
+            Anchor::Right,
+            line.max[0] - at.window[0],
+            middle,
+            at.value_size,
+            PaintRole::Text,
+            line,
+        );
+        (value, shown)
+    };
+    // The right edge of what the title may use, and the bar's place when there is one.
+    let mut title_edge = line.max[0];
+    let mut value_texts = Vec::new();
+    match &header.value {
+        None => {}
+        Some(HeaderValue::Text(text)) => {
+            let (value, shown) = value_text(text);
+            title_edge = line.max[0] - shown - PART_GAP;
+            value_texts.push(HeaderText {
+                text: value,
+                widest: shown,
+            });
+        }
+        Some(HeaderValue::Bar(bar)) => {
+            let mut bar_right = line.max[0];
+            if let Some(text) = &bar.text {
+                let (value, shown) = value_text(text);
+                bar_right -= shown + PART_GAP;
+                value_texts.push(HeaderText {
+                    text: value,
+                    widest: shown,
+                });
+            }
+            let title_width = if header.title.is_empty() {
+                0.0
+            } else {
+                measure(&header.title, at.title_size) + PART_GAP
+            };
+            let room = bar_right - line.min[0] - title_width;
+            let bar_width = (width / 4.0).min(MAX_BAR).min(room).max(MIN_BAR);
+            let start = bar_right - bar_width;
+            paint
+                .bars
+                .push(BarShape::new(bar, palette).paint(start, bar_width, middle));
+            title_edge = start - PART_GAP;
+        }
+    }
+    if !header.title.is_empty() {
+        paint.texts.push(HeaderText {
+            text: text_at(
+                &header.title,
+                Anchor::Left,
+                line.min[0],
+                middle,
+                at.title_size,
+                PaintRole::Text,
+                line,
+            ),
+            widest: (title_edge - line.min[0]).max(0.0),
+        });
+    }
+    paint.texts.extend(value_texts);
+    paint
 }

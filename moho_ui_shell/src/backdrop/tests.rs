@@ -8,6 +8,7 @@ mod cells;
 mod contrast;
 mod corners;
 mod frame;
+mod headers;
 mod panel;
 mod roles;
 mod tooltips;

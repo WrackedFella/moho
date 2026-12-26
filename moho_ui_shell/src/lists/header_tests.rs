@@ -233,7 +233,14 @@ fn the_names_a_list_is_within_show_in_order_above_its_brighter_title() {
     assert_eq!(above.text.color, DIM, "the names above are dim");
     assert_eq!(title.text.color, COLOR);
     assert!(
-        title.text.color.iter().sum::<u8>() > above.text.color.iter().sum::<u8>(),
+        title.text.color[..3]
+            .iter()
+            .map(|c| u32::from(*c))
+            .sum::<u32>()
+            > above.text.color[..3]
+                .iter()
+                .map(|c| u32::from(*c))
+                .sum::<u32>(),
         "the last name is brighter"
     );
     assert_eq!(above.text.size, 12.0);
@@ -568,4 +575,41 @@ fn a_tooltip_bar_draws_its_marks() {
         assert!(near(drawn.rect.min[1], track.min[1] - 3.0));
         assert!(near(drawn.rect.max[1], track.max[1] + 3.0));
     }
+}
+
+#[test]
+fn a_frame_header_takes_62_points_in_place_of_the_frames_top_padding() {
+    let with = |header: Header| {
+        let mut stack = MenuStack::new();
+        stack.push_lists(ItemLists {
+            frame: Some(Frame {
+                header,
+                ..Frame::default()
+            }),
+            ..lists_of(vec![list(1, "Crate", vec![row("Plank", None, None, 1)])])
+        });
+        stack
+    };
+    let bare = with(Header::default());
+    let headed = with(Header::from("Base"));
+
+    let bare_fills = bare.backing(SIZE).expect("a framed screen has a backing");
+    let fills = headed.backing(SIZE).expect("a framed screen has a backing");
+    let headers = headed.headers(SIZE, &ten);
+
+    let (frame, bare_well, well) = (fills[0].rect, bare_fills[1].rect, fills[1].rect);
+    assert!(near(bare_well.min[1], frame.min[1] + 24.0), "the padding");
+    assert!(
+        near(well.min[1], frame.min[1] + 62.0),
+        "the header takes its place: {well:?} in {frame:?}"
+    );
+    assert!(near(well.max[1], bare_well.max[1]), "the bottom stays");
+    assert_eq!(headers.len(), 2, "the frame's header, then the list's");
+    let base = text_named(&headers[0], "Base");
+    assert_eq!((base.text.anchor, base.text.size), (Anchor::Left, ROW_SIZE));
+    assert!(near(base.text.offset[0], frame.min[0] + 24.0));
+    assert!(
+        near(centre_y(base), frame.min[1] + 31.0),
+        "centred on its 62-point line: {base:?}"
+    );
 }

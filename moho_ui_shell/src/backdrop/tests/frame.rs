@@ -57,6 +57,7 @@ fn painted(stack: &MenuStack<u32>) -> (Vec<egui::Shape>, Option<Vec<Fill>>) {
                 rows: &stack.visible_rows(SIZE),
                 selection: None,
                 backing: backing.as_deref(),
+                headers: &[],
                 cells: &stack.cells(SIZE),
                 tooltips: &stack.tooltips(SIZE, &ten),
                 bar: &[],

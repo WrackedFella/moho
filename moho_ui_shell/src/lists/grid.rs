@@ -13,6 +13,10 @@ const WELL_GAP: f32 = 24.0;
 pub(crate) const WELL_PADDING: f32 = 18.0;
 /// The height of a well's title line, in points.
 pub(crate) const TITLE_LINE: f32 = 28.0;
+/// The height of the frame's header line, in points.
+pub(crate) const FRAME_LINE: f32 = 62.0;
+/// Space between a frame's edge and its wells, in points; the header's width inset too.
+pub(crate) const FRAME_INSET: f32 = FRAME_PADDING;
 /// Space between a well's title line and its body, in points.
 pub(crate) const TITLE_SPACE: f32 = 8.0;
 
@@ -68,11 +72,13 @@ pub(crate) fn framed_pitch(
 
 /// The frame of a screen on a window `window` points across, `height` points tall at most, and the
 /// well of each list whose body is `body_widths` wide, left to right. The frame is centred and
-/// kept clear of the bands above and below; the wells fill its inside.
+/// kept clear of the bands above and below; the wells fill its inside, under `header` points of
+/// the frame's header, or the frame padding when that is 0.
 pub(crate) fn framed_rects(
     window: [f32; 2],
     height: u16,
     body_widths: &[f32],
+    header: f32,
 ) -> (Rect, Vec<Rect>) {
     let wells_width: f32 = body_widths
         .iter()
@@ -84,7 +90,8 @@ pub(crate) fn framed_rects(
     let left = (window[0] - width) / 2.0;
     let top = (window[1] - height) / 2.0;
     let middle = top + height / 2.0;
-    let inner_top = (top + FRAME_PADDING).min(middle);
+    let top_inset = if header > 0.0 { header } else { FRAME_PADDING };
+    let inner_top = (top + top_inset).min(middle);
     let inner_bottom = (top + height - FRAME_PADDING).max(middle);
     let mut well_left = left + FRAME_PADDING;
     let wells = body_widths

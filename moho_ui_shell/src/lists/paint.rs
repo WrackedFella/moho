@@ -1,3 +1,5 @@
+use super::grid::TITLE_LINE;
+use super::header::{self, HeaderBox, HeaderPaint, HeaderText};
 use super::{
     ACTION_WIDTH, Anchor, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint, GridCell,
     HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
@@ -6,6 +8,9 @@ use super::{
 };
 use crate::text::ScreenRect;
 use crate::tooltip::Fill;
+
+/// Font size of a framed list's header value, in points.
+const LIST_VALUE_SIZE: f32 = 14.0;
 
 /// `rect` as the clip of a text.
 fn screen_rect(rect: Rect) -> ScreenRect {
@@ -31,10 +36,115 @@ impl<A> OpenLists<A> {
         )
     }
 
-    /// The text of every list on a window `size` points across: each title in the top band, or in
-    /// its well's title line on a framed screen (none for an empty title), and the visible rows.
-    /// A framed screen's action labels are in its tooltips, not here.
+    /// The headers of the frame and of every list on a window `size` points across, the frame's
+    /// first when it has one; `measure` is the width the shell draws a line of text at.
+    pub(crate) fn headers(
+        &self,
+        palette: &Palette,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Vec<HeaderPaint> {
+        let columns = self.columns(size);
+        let frame = self.frame_header(&columns, palette, size, measure);
+        frame
+            .into_iter()
+            .chain(self.list_headers(&columns, palette, size, measure))
+            .collect()
+    }
+
+    /// The frame's header laid out; `None` when the screen has no frame or the frame's header is
+    /// empty.
+    fn frame_header(
+        &self,
+        columns: &Columns,
+        palette: &Palette,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Option<HeaderPaint> {
+        let frame = self.data.frame.as_ref()?;
+        let line = columns.frame_header?;
+        let at = HeaderBox {
+            line,
+            window: size,
+            title_size: ROW_SIZE,
+            value_size: SETTING_SIZE,
+        };
+        Some(header::layout(&frame.header, &at, measure, palette))
+    }
+
+    /// Each list's header laid out, in list order: in its well on a framed screen, in the top band
+    /// on a strip. On a strip a title alone is centred at `ROW_SIZE`, even when empty; one with
+    /// more is laid out at the foot of the band.
+    fn list_headers(
+        &self,
+        columns: &Columns,
+        palette: &Palette,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Vec<HeaderPaint> {
+        let framed = self.data.frame.is_some();
+        let normal = palette.color(PaintRole::Text);
+        self.data
+            .lists
+            .iter()
+            .zip(&columns.areas)
+            .map(|(list, area)| {
+                let shown = &list.header;
+                let band = area.title;
+                if !framed && shown.within.is_empty() && shown.value.is_none() {
+                    let centre = [
+                        band.min[0] + area.width() / 2.0 - size[0] / 2.0,
+                        (band.min[1] + band.max[1]) / 2.0 - size[1] / 2.0,
+                    ];
+                    return HeaderPaint {
+                        texts: vec![HeaderText {
+                            text: ScreenText {
+                                text: shown.title.clone(),
+                                anchor: Anchor::Center,
+                                offset: centre,
+                                size: ROW_SIZE,
+                                color: normal,
+                                clip: None,
+                            },
+                            widest: area.width(),
+                        }],
+                        bars: Vec::new(),
+                    };
+                }
+                let line = rect_of(
+                    [band.min[0], band.max[1] - TITLE_LINE],
+                    [band.max[0], band.max[1]],
+                );
+                let (title_size, value_size) = if framed {
+                    (SETTING_SIZE, LIST_VALUE_SIZE)
+                } else {
+                    (SETTING_SIZE, SETTING_SIZE)
+                };
+                let at = HeaderBox {
+                    line,
+                    window: size,
+                    title_size,
+                    value_size,
+                };
+                header::layout(shown, &at, measure, palette)
+            })
+            .collect()
+    }
+
+    /// The text of every list on a window `size` points across: each header in the top band, or in
+    /// its well's header on a framed screen with the frame's, and the visible rows. A framed
+    /// screen's action labels are in its tooltips, not here.
     pub(crate) fn texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
+        self.texts_with(palette, size, true)
+    }
+
+    /// [`texts`](Self::texts) without the headers' texts, which paint through [`headers`](Self::headers) cut at their
+    /// widest width.
+    pub(crate) fn body_texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
+        self.texts_with(palette, size, false)
+    }
+
+    fn texts_with(&self, palette: &Palette, size: [f32; 2], headers: bool) -> Vec<ScreenText> {
         self.settle_all(size);
         let columns = self.columns(size);
         let normal = palette.color(PaintRole::Text);
@@ -49,34 +159,30 @@ impl<A> OpenLists<A> {
         };
         let framed = self.data.frame.is_some();
         let mut texts = Vec::new();
+        // Placing a header's texts takes no measure, so none is given.
+        let no_measure = |_: &str, _: f32| 0.0;
+        let shown_headers = |paint: &HeaderPaint| {
+            paint
+                .texts
+                .iter()
+                .map(|shown| shown.text.clone())
+                .collect::<Vec<_>>()
+        };
+        if headers {
+            let frame = self.frame_header(&columns, palette, size, &no_measure);
+            texts.extend(frame.iter().flat_map(shown_headers));
+        }
+        let list_headers = if headers {
+            self.list_headers(&columns, palette, size, &no_measure)
+        } else {
+            Vec::new()
+        };
         for (index, list) in self.data.lists.iter().enumerate() {
             let area = &columns.areas[index];
             let left = area.left();
             let view = &self.views[index];
-            if framed {
-                if !list.header.title.is_empty() {
-                    let line = area.title;
-                    texts.push(ScreenText {
-                        clip: Some(screen_rect(line)),
-                        ..text(
-                            list.header.title.clone(),
-                            Anchor::Left,
-                            line.min[0],
-                            (line.min[1] + line.max[1]) / 2.0,
-                            SETTING_SIZE,
-                            normal,
-                        )
-                    });
-                }
-            } else {
-                texts.push(text(
-                    list.header.title.clone(),
-                    Anchor::Center,
-                    left + area.width() / 2.0 - size[0] / 2.0,
-                    (area.title.min[1] + area.title.max[1]) / 2.0,
-                    ROW_SIZE,
-                    normal,
-                ));
+            if let Some(paint) = list_headers.get(index) {
+                texts.extend(shown_headers(paint));
             }
             if list.layout.is_grid() || list.layout.is_slots() {
                 continue;

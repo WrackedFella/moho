@@ -24,6 +24,7 @@ mod header;
 #[cfg(test)]
 mod header_tests;
 mod hold;
+pub(crate) use header::HeaderPaint;
 pub use header::{Header, HeaderValue};
 pub(crate) use hold::moved_far;
 mod layout;
@@ -399,7 +400,8 @@ const ACTION_WIDTH: f32 = 200.0;
 /// An item lists screen: the game's data, and the focus, scroll and held row the shell keeps.
 #[derive(Debug)]
 pub(crate) struct OpenLists<A> {
-    data: ItemLists<A>,
+    /// Boxed so that a lists screen stays about the size of a menu screen.
+    data: Box<ItemLists<A>>,
     /// One per list of `data`, in the same order.
     views: Vec<View>,
     /// The index of the focused list.
@@ -540,10 +542,13 @@ struct Columns {
     areas: Vec<Area>,
     /// The frame and each list's well, in list order, when the screen is framed.
     framed: Option<(Rect, Vec<Rect>)>,
+    /// The title line of the frame's header, when the frame has one.
+    frame_header: Option<Rect>,
 }
 
-/// Where one list sits: its title band and, below it, its body down to the bottom band, or to the
-/// well's padding on a framed screen. Both span the list's column.
+/// Where one list sits: its header band (its within line, when it has one, and its title line) and,
+/// below it, its body down to the bottom band, or to the well's padding on a framed screen. Both
+/// span the list's column.
 #[derive(Clone, Copy)]
 struct Area {
     title: Rect,
@@ -637,7 +642,7 @@ impl<A> OpenLists<A> {
         debug_assert!(ids_are_unique(&data), "list ids are unique on a screen");
         let views = data.lists.iter().map(|_| View::default()).collect();
         let mut open = Self {
-            data,
+            data: Box::new(data),
             views,
             focus: 0,
             held: None,

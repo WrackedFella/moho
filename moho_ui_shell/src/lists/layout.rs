@@ -2,18 +2,18 @@ use std::ops::Range;
 
 use super::{
     Area, BAND, Columns, GridCell, Hit, LIST_WIDTH, ListId, ListLayout, OpenLists, ROW_HEIGHT,
-    Rect, crosses, fitting, grid, inside, max_scroll, rect_of, row_in_slot, slots, step_of,
+    Rect, crosses, fitting, grid, header, inside, max_scroll, rect_of, row_in_slot, slots, step_of,
 };
 
-/// The area of a list in `well`: its title line, when it has a title, then its body.
-fn framed_area(well: Rect, titled: bool) -> Area {
+/// The area of a list in `well`: its header, `header` points tall (none when 0), then its body.
+fn framed_area(well: Rect, header: f32) -> Area {
     let (left, right) = (
         well.min[0] + grid::WELL_PADDING,
         well.max[0] - grid::WELL_PADDING,
     );
     let top = well.min[1] + grid::WELL_PADDING;
-    let (title_bottom, body_top) = if titled {
-        let line = top + grid::TITLE_LINE;
+    let (title_bottom, body_top) = if header > 0.0 {
+        let line = top + header;
         (line, line + grid::TITLE_SPACE)
     } else {
         (top, top)
@@ -67,16 +67,32 @@ impl<A> OpenLists<A> {
             })
             .collect();
         if let Some(frame) = &self.data.frame {
-            let (outline, wells) = grid::framed_rects(size, frame.height, &widths);
+            let frame_height = header::height(&frame.header, grid::FRAME_LINE);
+            let (outline, wells) = grid::framed_rects(size, frame.height, &widths, frame_height);
             let areas = wells
                 .iter()
                 .zip(lists)
-                .map(|(well, list)| framed_area(*well, !list.header.title.is_empty()))
+                .map(|(well, list)| {
+                    framed_area(*well, header::height(&list.header, grid::TITLE_LINE))
+                })
                 .collect();
+            let frame_header = (frame_height > 0.0).then(|| {
+                rect_of(
+                    [
+                        outline.min[0] + grid::FRAME_INSET,
+                        outline.min[1] + frame_height - grid::FRAME_LINE,
+                    ],
+                    [
+                        outline.max[0] - grid::FRAME_INSET,
+                        outline.min[1] + frame_height,
+                    ],
+                )
+            });
             return Columns {
                 pitch,
                 areas,
                 framed: Some((outline, wells)),
+                frame_header,
             };
         }
         let areas = grid::column_lefts(size[0], &widths)
@@ -91,6 +107,7 @@ impl<A> OpenLists<A> {
             pitch,
             areas,
             framed: None,
+            frame_header: None,
         }
     }
 

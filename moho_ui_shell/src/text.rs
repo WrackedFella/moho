@@ -150,23 +150,49 @@ pub(crate) fn paint(ctx: &egui::Context, texts: &[ScreenText]) -> Vec<egui::Rect
     let screen = ctx.content_rect();
     texts
         .iter()
-        .map(|t| {
-            let [r, g, b, a] = t.color;
-            let align = align(t.anchor);
-            let colour = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
-            let galley =
-                painter.layout_no_wrap(t.text.clone(), egui::FontId::proportional(t.size), colour);
-            let rect = align.anchor_size(
-                align.pos_in_rect(&screen) + egui::Vec2::from(t.offset),
-                galley.size(),
-            );
-            // A clipped-out text still occupies its rect, which callers lay out by.
-            if let Some(clipped) = clipped(&painter, screen, t.clip) {
-                clipped.galley(rect.min, galley, colour);
-            }
-            rect
-        })
+        .map(|t| paint_one(&painter, screen, t, None))
         .collect()
+}
+
+/// Paints `texts` like [`paint`], each one cut with an ellipsis where it would pass its widest
+/// width in points, and returns the rectangle each one occupies.
+pub(crate) fn paint_cut(ctx: &egui::Context, texts: &[(&ScreenText, f32)]) -> Vec<egui::Rect> {
+    let painter = ctx.layer_painter(screen_layer());
+    let screen = ctx.content_rect();
+    texts
+        .iter()
+        .map(|(t, widest)| paint_one(&painter, screen, t, Some(*widest)))
+        .collect()
+}
+
+fn paint_one(
+    painter: &egui::Painter,
+    screen: egui::Rect,
+    shown: &ScreenText,
+    widest: Option<f32>,
+) -> egui::Rect {
+    let [r, g, b, a] = shown.color;
+    let align = align(shown.anchor);
+    let colour = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+    let font = egui::FontId::proportional(shown.size);
+    let galley = match widest {
+        None => painter.layout_no_wrap(shown.text.clone(), font, colour),
+        Some(widest) => {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(shown.text.clone(), font, colour);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(widest.max(0.0));
+            painter.layout_job(job)
+        }
+    };
+    let rect = align.anchor_size(
+        align.pos_in_rect(&screen) + egui::Vec2::from(shown.offset),
+        galley.size(),
+    );
+    // A clipped-out text still occupies its rect, which callers lay out by.
+    if let Some(clipped) = clipped(painter, screen, shown.clip) {
+        clipped.galley(rect.min, galley, colour);
+    }
+    rect
 }
 
 #[cfg(test)]
