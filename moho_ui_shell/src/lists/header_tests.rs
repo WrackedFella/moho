@@ -578,6 +578,112 @@ fn a_tooltip_bar_draws_its_marks() {
 }
 
 #[test]
+fn a_within_of_only_empty_names_is_an_empty_header() {
+    let at = list_line(100.0, 50.0, 320.0);
+    for within in [vec![String::new()], vec![String::new(), String::new()]] {
+        let header = Header {
+            within,
+            ..Header::default()
+        };
+
+        let paint = laid(&header, &at, &ten);
+
+        assert_eq!(height(&header, 28.0), 0.0, "{header:?}");
+        assert_eq!(paint, HeaderPaint::default(), "{header:?}");
+    }
+    let mixed = Header {
+        within: vec![String::new(), "Inventory".to_owned()],
+        ..Header::from("Ammo case")
+    };
+    let paint = laid(&mixed, &at, &ten);
+    assert_eq!(height(&mixed, 28.0), 46.0, "a named within keeps its line");
+    text_named(&paint, "Inventory");
+}
+
+#[test]
+fn a_bar_on_a_line_too_narrow_for_it_stays_inside_the_line_and_the_value_shows_whole() {
+    let span = crate::tooltip::BarSpan {
+        from: fraction(0.2),
+        to: fraction(0.6),
+        role: PaintRole::StatBetter,
+    };
+    let header = titled(
+        "Weight",
+        Some(HeaderValue::Bar(StatBar {
+            value: fraction(0.5),
+            text: Some("n".repeat(9)),
+            spans: vec![span],
+            marks: vec![
+                mark(0.5, PaintRole::StatWorse),
+                mark(1.0, PaintRole::StatWorse),
+            ],
+            ..StatBar::default()
+        })),
+    );
+    let at = list_line(40.0, 10.0, 100.0);
+
+    let paint = laid(&header, &at, &ten);
+
+    assert_eq!(paint.bars.len(), 1);
+    let bar = &paint.bars[0];
+    let rects = [bar.track.rect, bar.fill.rect]
+        .into_iter()
+        .chain(bar.spans.iter().map(|fill| fill.rect))
+        .chain(bar.marks.iter().map(|fill| fill.rect));
+    for rect in rects {
+        assert!(
+            rect.min[0] >= 40.0 - EPSILON && rect.max[0] <= 140.0 + EPSILON,
+            "{rect:?} is inside the line"
+        );
+    }
+    let value = text_named(&paint, &"n".repeat(9));
+    let (left, right) = span_of(value, &ten);
+    assert!(near(right, 140.0), "the text ends the line");
+    assert!(value.widest >= 90.0, "the text shows whole");
+    assert!(
+        bar.track.rect.max[0] <= left + EPSILON,
+        "the bar does not reach the text: {:?} against {left}",
+        bar.track.rect
+    );
+    assert_eq!(
+        text_named(&paint, "Weight").widest,
+        0.0,
+        "no room for the title"
+    );
+}
+
+#[test]
+fn a_bar_without_text_keeps_24_points_and_cuts_a_title_wider_than_the_line() {
+    let header = titled("T", Some(bar(0.5, "", Vec::new())));
+    let header = Header {
+        value: header.value.map(|value| match value {
+            HeaderValue::Bar(bar) => HeaderValue::Bar(StatBar { text: None, ..bar }),
+            other => other,
+        }),
+        ..header
+    };
+    let at = list_line(100.0, 50.0, 400.0);
+    let huge = |_: &str, _: f32| f32::MAX / 2.0;
+
+    let paint = laid(&header, &at, &huge);
+
+    assert_eq!(paint.bars.len(), 1);
+    let track = paint.bars[0].track.rect;
+    assert!(width(track) >= 24.0 - EPSILON, "{track:?}");
+    assert!(
+        near(track.max[0], 500.0),
+        "the bar ends the line: {track:?}"
+    );
+    let title = text_named(&paint, "T");
+    assert!(title.widest >= 0.0);
+    assert!(
+        near(title.widest, track.min[0] - 8.0 - 100.0),
+        "the title gets what is left: {} with the bar at {track:?}",
+        title.widest
+    );
+}
+
+#[test]
 fn a_frame_header_takes_62_points_in_place_of_the_frames_top_padding() {
     let with = |header: Header| {
         let mut stack = MenuStack::new();

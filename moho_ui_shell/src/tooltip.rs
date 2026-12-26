@@ -333,13 +333,14 @@ impl BarShape {
                 .marks
                 .iter()
                 .map(|&(at, color)| {
-                    let left = (start + at * width - MARK_WIDTH / 2.0)
-                        .min(start + width - MARK_WIDTH)
+                    let mark = MARK_WIDTH.min(width);
+                    let left = (start + at * width - mark / 2.0)
+                        .min(start + width - mark)
                         .max(start);
                     Fill {
                         rect: Rect {
                             min: [left, centre - reach],
-                            max: [left + MARK_WIDTH, centre + reach],
+                            max: [left + mark, centre + reach],
                         },
                         color,
                     }

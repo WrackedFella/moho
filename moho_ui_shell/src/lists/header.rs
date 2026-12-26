@@ -27,9 +27,22 @@ pub struct Header {
 }
 
 impl Header {
+    /// The names it is within that have text, outermost first.
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.within
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
+    }
+
     /// Whether the header has nothing to show and so takes no space.
     pub(crate) fn is_empty(&self) -> bool {
-        self.title.is_empty() && self.within.is_empty() && self.value.is_none()
+        self.title.is_empty() && self.names().next().is_none() && self.value.is_none()
+    }
+
+    /// Whether the header is its title alone: no name it is within and no value.
+    pub(crate) fn is_title_alone(&self) -> bool {
+        self.names().next().is_none() && self.value.is_none()
     }
 }
 
@@ -91,7 +104,7 @@ pub(crate) struct HeaderPaint {
 pub(crate) fn height(header: &Header, line: f32) -> f32 {
     if header.is_empty() {
         0.0
-    } else if header.within.is_empty() {
+    } else if header.names().next().is_none() {
         line
     } else {
         line + WITHIN_LINE
@@ -130,14 +143,14 @@ pub(crate) fn layout(
         clip: Some(screen_rect(clip)),
     };
     let mut paint = HeaderPaint::default();
-    if !header.within.is_empty() {
+    if header.names().next().is_some() {
         let above = Rect {
             min: [line.min[0], line.min[1] - WITHIN_LINE],
             max: [line.max[0], line.min[1]],
         };
         paint.texts.push(HeaderText {
             text: text_at(
-                &header.within.join(WITHIN_JOIN),
+                &header.names().collect::<Vec<_>>().join(WITHIN_JOIN),
                 Anchor::Left,
                 line.min[0],
                 line.min[1] - WITHIN_LINE / 2.0,
@@ -178,7 +191,7 @@ pub(crate) fn layout(
             let mut bar_right = line.max[0];
             if let Some(text) = &bar.text {
                 let (value, shown) = value_text(text);
-                bar_right -= shown + PART_GAP;
+                bar_right = (bar_right - shown - PART_GAP).max(line.min[0]);
                 value_texts.push(HeaderText {
                     text: value,
                     widest: shown,
@@ -190,7 +203,12 @@ pub(crate) fn layout(
                 measure(&header.title, at.title_size) + PART_GAP
             };
             let room = bar_right - line.min[0] - title_width;
-            let bar_width = (width / 4.0).min(MAX_BAR).min(room).max(MIN_BAR);
+            // Never wider than what is left of the line, even where that is under the minimum.
+            let bar_width = (width / 4.0)
+                .min(MAX_BAR)
+                .min(room)
+                .max(MIN_BAR)
+                .min(bar_right - line.min[0]);
             let start = bar_right - bar_width;
             paint
                 .bars

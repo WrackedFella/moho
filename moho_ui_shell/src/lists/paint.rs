@@ -91,7 +91,7 @@ impl<A> OpenLists<A> {
             .map(|(list, area)| {
                 let shown = &list.header;
                 let band = area.title;
-                if !framed && shown.within.is_empty() && shown.value.is_none() {
+                if !framed && shown.is_title_alone() {
                     let centre = [
                         band.min[0] + area.width() / 2.0 - size[0] / 2.0,
                         (band.min[1] + band.max[1]) / 2.0 - size[1] / 2.0,
