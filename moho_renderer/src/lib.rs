@@ -36,6 +36,9 @@ pub use effects::{
 };
 mod world_meshes;
 pub use world_meshes::WorldMeshes;
+pub mod detail;
+mod scatter;
+pub use scatter::{FadeBand, FadeBandError, ScatterLayer, ScatterPieceDraw};
 mod instance_collector;
 pub(crate) use instance_collector::InstanceCollector;
 mod mesh_renderer;
@@ -261,6 +264,25 @@ pub trait RendererBackend {
     /// Set the screen-space reflection quality: 0 Off, 1 Low (half resolution), 2 High; any
     /// other value gives High. No-op by default.
     fn set_reflection_quality(&mut self, _quality: u8) {}
+    /// Upload `instances` once as a retained set and return its handle; the set stays on the
+    /// GPU until `unregister_instances`. The default keeps nothing and returns 0.
+    fn register_instances(&mut self, instances: &[InstanceGpu]) -> u32 {
+        let _ = instances;
+        0
+    }
+    /// Free a retained set from `register_instances`. No-op by default.
+    fn unregister_instances(&mut self, set: u32) {
+        let _ = set;
+    }
+    /// Queue `range` of the retained `set` for drawing with `mesh` in the main pass only.
+    /// The default draws nothing, so a backend without retained sets shows no scatter.
+    fn enqueue_retained_draw(&mut self, mesh: u32, set: u32, range: std::ops::Range<u32>) {
+        let _ = (mesh, set, range);
+    }
+    /// Set the distance band, in metres, over which fading instances dissolve. No-op by default.
+    fn set_scatter_fade(&mut self, start: f32, end: f32) {
+        let _ = (start, end);
+    }
 }
 
 pub use moho_render_api::UiSource;

@@ -25,6 +25,7 @@ pub struct Scene {
     /// Reused each frame to hand the planes to the backend as a slice.
     plane_scratch: Vec<moho_render_api::ReflectivePlane>,
     effects: Effects,
+    scatter: crate::ScatterLayer,
 }
 
 impl Scene {
@@ -37,7 +38,13 @@ impl Scene {
             reflective_planes: ReflectivePlanes::new(),
             plane_scratch: Vec::new(),
             effects: Effects::default(),
+            scatter: crate::ScatterLayer::default(),
         }
+    }
+
+    /// Set the scatter field and its pieces; they draw on the next `render`.
+    pub fn scatter_mut(&mut self) -> &mut crate::ScatterLayer {
+        &mut self.scatter
     }
 
     /// Declare, replace and remove reflective planes; they draw on the next `render`.

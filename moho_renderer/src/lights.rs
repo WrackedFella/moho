@@ -203,7 +203,7 @@ impl Default for LightManager {
 /// `Ax + By + Cz + D >= 0` for points inside the frustum.
 /// The planes are normalized so that `(A,B,C).length() == 1`,
 /// making `plane.dot(point)` the signed distance from the plane.
-fn extract_frustum_planes(vp: &Mat4) -> [Vec4; 6] {
+pub(crate) fn extract_frustum_planes(vp: &Mat4) -> [Vec4; 6] {
     let row = |i: usize| Vec4::new(vp.col(0)[i], vp.col(1)[i], vp.col(2)[i], vp.col(3)[i]);
 
     let r0 = row(0);
