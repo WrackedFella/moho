@@ -171,9 +171,9 @@ pub(crate) fn layout(
             cut: true,
         });
     }
-    let value_text = |text: &str| {
-        let shown = measure(text, at.value_size);
-        let value = text_at(
+    // A value is never cut, so its widest width is its own.
+    let value_text = |text: &str| HeaderText {
+        text: text_at(
             text,
             Anchor::Right,
             line.max[0] - at.window[0],
@@ -181,8 +181,9 @@ pub(crate) fn layout(
             at.value_size,
             PaintRole::Text,
             line,
-        );
-        (value, shown)
+        ),
+        widest: measure(text, at.value_size),
+        cut: false,
     };
     // The right edge of what the title may use, and the bar's place when there is one.
     let mut title_edge = line.max[0];
@@ -190,37 +191,30 @@ pub(crate) fn layout(
     match &header.value {
         None => {}
         Some(HeaderValue::Text(text)) => {
-            let (value, shown) = value_text(text);
-            title_edge = line.max[0] - shown - PART_GAP;
-            value_texts.push(HeaderText {
-                text: value,
-                widest: shown,
-                cut: false,
-            });
+            let value = value_text(text);
+            title_edge = line.max[0] - value.widest - PART_GAP;
+            value_texts.push(value);
         }
         Some(HeaderValue::Bar(bar)) => {
             let mut bar_right = line.max[0];
             if let Some(text) = &bar.text {
-                let (value, shown) = value_text(text);
-                bar_right = (bar_right - shown - PART_GAP).max(line.min[0]);
-                value_texts.push(HeaderText {
-                    text: value,
-                    widest: shown,
-                    cut: false,
-                });
+                let value = value_text(text);
+                bar_right = (bar_right - value.widest - PART_GAP).max(line.min[0]);
+                value_texts.push(value);
             }
             let title_width = if header.title.is_empty() {
                 0.0
             } else {
                 measure(&header.title, at.title_size) + PART_GAP
             };
-            let room = bar_right - line.min[0] - title_width;
+            let available = bar_right - line.min[0];
+            let quarter = width / 4.0;
+            let capped = quarter.min(MAX_BAR);
+            let room = available - title_width;
+            let shrunk = capped.min(room);
+            let floored = shrunk.max(MIN_BAR);
             // Never wider than what is left of the line, even where that is under the minimum.
-            let bar_width = (width / 4.0)
-                .min(MAX_BAR)
-                .min(room)
-                .max(MIN_BAR)
-                .min(bar_right - line.min[0]);
+            let bar_width = floored.min(available);
             let start = bar_right - bar_width;
             paint
                 .bars
