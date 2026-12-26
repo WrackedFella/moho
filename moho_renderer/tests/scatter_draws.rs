@@ -518,12 +518,12 @@ fn a_4x_zoom_draws_pieces_at_four_times_the_fade_distance() {
 }
 
 #[test]
-fn a_4x_zoom_submits_at_most_a_quarter_more_pieces() {
+fn a_4x_zoom_submits_every_piece_in_reach() {
     let field = plane_field();
     let spawn = Vec3::new(2.0, 1.7, 2.0);
     let diagonal = Vec3::new(1.0, 0.0, 1.0);
     let mut unzoomed = Rig::new(field.clone());
-    let mut zoomed = Rig::new(field);
+    let mut zoomed = Rig::new(field.clone());
 
     unzoomed.render(camera(spawn, diagonal, REFERENCE_FOV));
     zoomed.render(camera(spawn, diagonal, fov_zoomed_by(4.0)));
@@ -531,9 +531,27 @@ fn a_4x_zoom_submits_at_most_a_quarter_more_pieces() {
     let (plain, scoped) = (unzoomed.backend.pieces_in(0), zoomed.backend.pieces_in(0));
     assert!(plain > 0, "the spawn view sees grass");
     assert!(
-        scoped * 4 <= plain * 5,
-        "zoomed {scoped} pieces against {plain} unzoomed is more than 25% more"
+        scoped > plain,
+        "the zoomed view reaches farther: {scoped} pieces against {plain}"
     );
+    let cell_sizes: Vec<u32> = (0..10)
+        .flat_map(|x| (0..10).map(move |z| (x, z)))
+        .map(|(x, z)| pieces_in_cell(&field, x, z))
+        .collect();
+    for draw in zoomed.backend.draws_in(0) {
+        let upload = zoomed
+            .backend
+            .uploads_in(0)
+            .into_iter()
+            .find(|u| u.set == draw.set)
+            .expect("each draw names a set uploaded this frame");
+        assert_eq!(
+            draw.range,
+            0..upload.instances.len() as u32,
+            "a drawn cell submits all of its pieces, none thinned out"
+        );
+        assert!(cell_sizes.contains(&draw.range.end));
+    }
 }
 
 #[test]
