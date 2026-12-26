@@ -86,7 +86,15 @@ fn decode_loose(user_data: u128) -> Option<LooseId> {
 
 /// Whether a collider with this `user_data` stops a look or a ray that reaches loose objects.
 fn is_tagged_or_loose(user_data: u128) -> bool {
-    decode_tag(user_data).is_some() || decode_loose(user_data).is_some()
+    decode_target(user_data).is_some()
+}
+
+/// What a ray can stop at, read from a collider's `user_data`: a tagged surface or a loose
+/// object; `None` for any other collider.
+fn decode_target(user_data: u128) -> Option<RayTarget> {
+    decode_tag(user_data)
+        .map(RayTarget::Surface)
+        .or_else(|| decode_loose(user_data).map(RayTarget::Loose))
 }
 
 /// What a ray reached first, before the caller reads the collider's identity.
@@ -158,12 +166,7 @@ impl PhysicsWorld {
     /// Invalid queries hit nothing, as for [`PhysicsWorld::cast_ray`].
     pub fn cast_ray_with_loose(&self, query: &RayQuery) -> Option<TargetHit> {
         let hit = self.first_hit(query, is_tagged_or_loose)?;
-        let user_data = self.collider_set.get(hit.collider)?.user_data;
-        let target = match (decode_tag(user_data), decode_loose(user_data)) {
-            (Some(tag), _) => RayTarget::Surface(tag),
-            (None, Some(id)) => RayTarget::Loose(id),
-            (None, None) => return None,
-        };
+        let target = decode_target(self.collider_set.get(hit.collider)?.user_data)?;
         Some(TargetHit {
             point: hit.point,
             normal: hit.normal,
