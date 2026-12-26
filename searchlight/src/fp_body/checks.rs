@@ -10,8 +10,8 @@ use thiserror::Error;
 
 use super::{
     Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain,
-    bone, frame_pose, idle_animator, magazine_transform, node_index, off_hand, play_for_speed,
-    rifle_transform, view_forward,
+    bone, frame_pose, hand_and_well, idle_animator, node_index, play_for_speed, rifle_transform,
+    view_forward,
 };
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
@@ -629,17 +629,9 @@ pub fn seat_check(held: &HeldModels) -> Result<(), SeatFault> {
     let clip = reload_clip(Stage::Seat);
     let grab = GrabOffset::load(held)
         .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
-    let index = held
-        .body
-        .clip(clip)
-        .unwrap_or_else(|| panic!("the body was checked for {clip}"));
-    let end = held.body.clips()[index].duration();
-    let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, end));
-    let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)
+    let (hand, slot) = hand_and_well(held, clip, 1.0)
         .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
-    let slot = magazine_transform(rifle_root, &held.rifle, &held.magazine)
-        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
-    let in_hand = off_hand(&held.body, &pose) * grab.0;
+    let in_hand = hand * grab.0;
     let distance = Vec3::from(in_hand.translation).distance(slot.translation.into());
     if distance > SEAT_TOLERANCE {
         return Err(SeatFault::OffSlot { clip, distance });
