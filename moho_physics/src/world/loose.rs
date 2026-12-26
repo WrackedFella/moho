@@ -314,7 +314,8 @@ impl PhysicsWorld {
     ///
     /// Characters ignore loose objects: a loose object neither blocks a character nor is pushed
     /// by one. Rays skip loose objects because their colliders carry no tag; a
-    /// [look](PhysicsWorld::pick_loose) finds them, unless a tagged surface is nearer.
+    /// [look](PhysicsWorld::pick_loose) or [`PhysicsWorld::cast_ray_with_loose`] finds them,
+    /// unless a tagged surface is nearer.
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass, half extent, half height or radius that
@@ -503,12 +504,21 @@ impl PhysicsWorld {
     /// [`UnknownLoose`] if `id` was never spawned or was removed.
     /// # Panics
     /// If `impulse` or `point` is not finite (it would poison the simulation, as for `spawn_loose`).
+    ///
+    /// A tick runs in this order: the game moves characters, calls `step`, casts its shot rays
+    /// and pushes what they hit. A push takes effect in the next tick's `step`.
     pub fn push_loose(
         &mut self,
-        _id: LooseId,
-        _impulse: Vec3,
-        _point: Vec3,
+        id: LooseId,
+        impulse: Vec3,
+        point: Vec3,
     ) -> Result<(), UnknownLoose> {
+        assert!(
+            impulse.is_finite() && point.is_finite(),
+            "push must be finite, got impulse {impulse} at {point}"
+        );
+        let handle = self.loose.get(&id).ok_or(UnknownLoose)?.body;
+        self.rigid_body_set[handle].apply_impulse_at_point(impulse, point, true);
         Ok(())
     }
 

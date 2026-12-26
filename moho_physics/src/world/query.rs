@@ -30,7 +30,9 @@ pub struct RayHit {
 /// What a ray reached: a tagged surface or a loose object.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RayTarget {
+    /// A tagged surface.
     Surface(HitTag),
+    /// A loose object.
     Loose(LooseId),
 }
 
@@ -146,8 +148,27 @@ impl PhysicsWorld {
     }
 
     /// As `cast_ray`, but loose objects stop the ray too.
-    pub fn cast_ray_with_loose(&self, _query: &RayQuery) -> Option<TargetHit> {
-        None
+    ///
+    /// Invalid queries hit nothing, as for [`PhysicsWorld::cast_ray`].
+    pub fn cast_ray_with_loose(&self, query: &RayQuery) -> Option<TargetHit> {
+        if !query.origin.is_finite() {
+            return None;
+        }
+        let hit = self.first_hit(query, |user_data| {
+            decode_tag(user_data).is_some() || decode_loose(user_data).is_some()
+        })?;
+        let user_data = self.collider_set.get(hit.collider)?.user_data;
+        let target = match (decode_tag(user_data), decode_loose(user_data)) {
+            (Some(tag), _) => RayTarget::Surface(tag),
+            (None, Some(id)) => RayTarget::Loose(id),
+            (None, None) => return None,
+        };
+        Some(TargetHit {
+            point: hit.point,
+            normal: hit.normal,
+            distance: hit.distance,
+            target,
+        })
     }
 
     /// How far a ball of `radius` centred at `from` travels along `direction` (its length does
