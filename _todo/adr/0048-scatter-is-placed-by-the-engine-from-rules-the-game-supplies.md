@@ -1,6 +1,6 @@
 # 0048 — Scatter is placed by the engine from rules the game supplies: cosmetic at run time, gameplay pieces baked into the level
 
-**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame. Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area
+**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame. Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level.
 
 ## Context
 
@@ -74,3 +74,9 @@ ADR-0025 rejects retained instances, which does not fit tens of thousands of sta
   them across an unload, and loading an area starts from its bake. A line that wants them kept
   stores their records in its own root
   ([ENG-F52-10, #1476](https://github.com/WrackedFella/moho/issues/1476)).
+- *Amended 2026-12-26:* decision 4's "a designer can move or delete one" is done with empty marker
+  nodes in the level's glb, never by editing the bake file. A place marker (`moho_scatter`,
+  `moho_piece` extras) adds one piece of a gameplay rule; a clear marker (`moho_scatter_clear`)
+  keeps generated pieces out of its box. The bake reads both, so a re-bake keeps them and the level
+  hash already pins them. Hand pieces follow the generated ones in the bake, in marker order
+  ([ENG-F52-13, #1566](https://github.com/WrackedFella/moho/issues/1566)).
