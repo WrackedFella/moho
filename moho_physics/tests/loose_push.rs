@@ -533,3 +533,59 @@ fn pushes_replay_identically() {
         "the pushes change where the run ends"
     );
 }
+
+#[test]
+fn a_ray_from_inside_a_can_reports_that_can_at_distance_zero() {
+    let (world, can) = can_and_wall(5.0);
+
+    let hit = world
+        .cast_ray_with_loose(&RayQuery {
+            origin: Vec3::new(3.0, 0.0, 0.0),
+            ..along_x()
+        })
+        .expect("the ray starts inside the can");
+
+    assert_eq!(hit.target, RayTarget::Loose(can));
+    assert_eq!(hit.distance, 0.0);
+    assert!(hit.point.is_finite(), "point {:?}", hit.point);
+    assert!(hit.normal.is_finite(), "normal {:?}", hit.normal);
+}
+
+#[test]
+fn a_far_off_push_point_keeps_the_state_finite() {
+    let (mut world, id) = weightless_box();
+
+    world
+        .push_loose(id, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 1000.0, 0.0))
+        .expect("the object is alive");
+    world.step(DT);
+    let after = state(&world, id);
+
+    assert!(after.linear_velocity.is_finite(), "{after:?}");
+    assert!(after.angular_velocity.is_finite(), "{after:?}");
+    assert!(after.position.is_finite(), "{after:?}");
+    assert!(after.rotation.is_finite(), "{after:?}");
+    assert_near(after.linear_velocity, Vec3::new(2.0, 0.0, 0.0));
+}
+
+#[test]
+fn a_push_along_a_hits_own_normal_moves_the_can_away_without_spin() {
+    let (mut world, can) = can_and_wall(5.0);
+    let hit = world
+        .cast_ray_with_loose(&along_x())
+        .expect("the can is in range");
+
+    world
+        .push_loose(can, -hit.normal * 2.0, hit.point)
+        .expect("the can is alive");
+    world.step(DT);
+    let after = state(&world, can);
+
+    assert_eq!(hit.target, RayTarget::Loose(can));
+    assert!(after.linear_velocity.x > 1.0, "{after:?}");
+    assert!(
+        after.angular_velocity.length() < 0.01,
+        "spin {:?}",
+        after.angular_velocity
+    );
+}
