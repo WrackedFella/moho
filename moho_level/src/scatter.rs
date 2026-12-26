@@ -106,9 +106,8 @@ const MAX_SLOPE_DEGREES: f32 = 90.0;
 /// keeps its pieces despite rounding.
 const SLOPE_TOLERANCE: f64 = 1e-4;
 
-fn default_size() -> [f32; 2] {
-    [1.0, 1.0]
-}
+/// The scale range of a rule that names none: every piece at its model's own size.
+const UNIT_SIZE: [f32; 2] = [1.0, 1.0];
 
 fn default_max_slope() -> f32 {
     MAX_SLOPE_DEGREES
@@ -120,8 +119,7 @@ struct RawRule {
     material: String,
     density: f32,
     pieces: Vec<ScatterPiece>,
-    #[serde(default = "default_size")]
-    size: [f32; 2],
+    size: Option<[f32; 2]>,
     #[serde(default = "default_max_slope")]
     max_slope: f32,
     #[serde(default)]
@@ -161,9 +159,10 @@ impl TryFrom<RawRule> for ScatterRule {
         {
             return Err(ScatterRuleError::BadWeight(piece.weight));
         }
-        let [min, max] = raw.size;
+        let size = raw.size.unwrap_or(UNIT_SIZE);
+        let [min, max] = size;
         if !(min.is_finite() && max.is_finite() && min > 0.0 && min <= max && max <= MAX_SIZE) {
-            return Err(ScatterRuleError::BadSize(raw.size));
+            return Err(ScatterRuleError::BadSize(size));
         }
         if !(raw.max_slope.is_finite() && (0.0..=MAX_SLOPE_DEGREES).contains(&raw.max_slope)) {
             return Err(ScatterRuleError::BadSlope(raw.max_slope));
@@ -172,7 +171,7 @@ impl TryFrom<RawRule> for ScatterRule {
             material: raw.material,
             density: raw.density,
             pieces: raw.pieces,
-            size: raw.size,
+            size,
             max_slope: raw.max_slope,
             interaction: raw.interaction,
         })
