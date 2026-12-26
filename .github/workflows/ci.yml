@@ -327,3 +327,4 @@ jobs:
           shared-key: bench
 
       - run: cargo bench --bench event_bus_bench -- --output-format bencher
+      - run: cargo bench -p moho_physics --bench loose_arena -- --output-format bencher

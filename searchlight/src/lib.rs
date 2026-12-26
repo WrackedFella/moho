@@ -90,6 +90,9 @@ pub fn split_console_binding(
 pub(crate) mod test_support;
 
 #[cfg(test)]
+mod weapon_panel_cut_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::console_commands;
