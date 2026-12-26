@@ -426,13 +426,18 @@ pub fn magazine_transform(
 
 /// The `grab` mark of `rifle_mag_out`: the fraction of the clip at which the off hand takes the
 /// magazine from the well.
-const REMOVE_GRAB: f32 = 0.5;
+const REMOVE_GRAB: f32 = 0.30;
 
 /// The fraction of reload `clip` at which the off hand takes the magazine from the well: the
 /// clip's `grab` mark, part of the asset contract with the art. `None` for a clip with no mark.
 #[must_use]
 pub fn grab_mark(clip: &str) -> Option<f32> {
     (clip == reload_clip(Stage::Remove)).then_some(REMOVE_GRAB)
+}
+
+/// The `grab` mark of the remove stage's clip.
+fn remove_grab() -> f32 {
+    grab_mark(reload_clip(Stage::Remove)).expect("the remove clip has a grab mark")
 }
 
 /// The reload as a frame draws it: the stage running and how far into it.
@@ -462,7 +467,7 @@ impl GrabOffset {
     /// # Panics
     /// When the body lacks `rifle_mag_out`; [`crate::body::check`] refuses such a body.
     pub fn load(held: &HeldModels) -> Result<Self, MissingPoint> {
-        Self::at_mark(held, reload_clip(Stage::Remove), REMOVE_GRAB)
+        Self::at_mark(held, reload_clip(Stage::Remove), remove_grab())
     }
 
     /// The off hand's inverse times the magazine's place in the well, in `clip` at `fraction`.
@@ -513,7 +518,7 @@ pub fn magazine_place(
             if elapsed >= ticks {
                 return Ok(None);
             }
-            elapsed as f32 >= REMOVE_GRAB * ticks as f32
+            elapsed as f32 >= remove_grab() * ticks as f32
         }
         Some(ReloadView {
             stage: Stage::Seat, ..

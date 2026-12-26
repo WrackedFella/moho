@@ -141,7 +141,8 @@ fn content_roots(content: &Path, mods: &[String]) -> Result<ContentRoots, Conten
 /// The failure of the body check, naming the file; of resolving or loading the rifle or the
 /// magazine, naming theirs; a point one of the three lacks ([`crate::fp_body::HeldModels::check`]);
 /// or a shouldered rifle clip whose bore points off the view, whose muzzle sways or whose left
-/// hand misses its grip ([`crate::fp_body::bore_check`]).
+/// hand misses its grip ([`crate::fp_body::bore_check`]); or a seat clip that ends with the
+/// magazine off its slot ([`crate::fp_body::seat_check`]).
 pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
@@ -159,6 +160,7 @@ pub fn load_held_models(
         ..crate::fp_body::BobRun::shipped()
     };
     crate::fp_body::bore_check(&held, &run)?;
+    crate::fp_body::seat_check(&held)?;
     Ok((held, gaits))
 }
 

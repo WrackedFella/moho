@@ -9,14 +9,16 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use super::{
-    Drawn, FramePose, HeldModels, LEFT_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone,
-    frame_pose, idle_animator, node_index, play_for_speed, rifle_transform, view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain,
+    bone, frame_pose, idle_animator, magazine_transform, node_index, off_hand, play_for_speed,
+    rifle_transform, view_forward,
 };
 use crate::TICK_HZ;
-use crate::body::{RIFLE, is_under, node_name};
+use crate::body::{RIFLE, is_under, node_name, reload_clip};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN};
+use searchlight_rules::Stage;
 
 /// The scripted run of the head bob check.
 #[derive(Clone, Debug)]
@@ -614,11 +616,34 @@ pub enum SeatFault {
 }
 
 /// Checks that the magazine the off hand holds from the remove clip's grab mark lies within
-/// [`SEAT_TOLERANCE`] of the rifle's slot at the end of the seat clip.
+/// [`SEAT_TOLERANCE`] of the rifle's slot at the end of the seat clip: the offset to the hand is
+/// taken at the grab mark ([`GrabOffset::load`]) and carried to the seat clip's last pose.
 ///
 /// # Errors
 /// [`SeatFault::OffSlot`] naming the clip and the distance.
-pub fn seat_check(_held: &HeldModels) -> Result<(), SeatFault> {
+///
+/// # Panics
+/// When the body lacks `rifle_mag_out`, `rifle_mag_in` or the off hand, or a model lacks a point;
+/// [`crate::body::check`] and [`HeldModels::check`] refuse such models.
+pub fn seat_check(held: &HeldModels) -> Result<(), SeatFault> {
+    let clip = reload_clip(Stage::Seat);
+    let grab = GrabOffset::load(held)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let index = held
+        .body
+        .clip(clip)
+        .unwrap_or_else(|| panic!("the body was checked for {clip}"));
+    let end = held.body.clips()[index].duration();
+    let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, end));
+    let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let slot = magazine_transform(rifle_root, &held.rifle, &held.magazine)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let in_hand = off_hand(&held.body, &pose) * grab.0;
+    let distance = Vec3::from(in_hand.translation).distance(slot.translation.into());
+    if distance > SEAT_TOLERANCE {
+        return Err(SeatFault::OffSlot { clip, distance });
+    }
     Ok(())
 }
 
