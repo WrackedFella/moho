@@ -27,6 +27,24 @@ pub struct RayHit {
     pub tag: HitTag,
 }
 
+/// What a ray reached: a tagged surface or a loose object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RayTarget {
+    /// A tagged surface.
+    Surface(HitTag),
+    /// A loose object.
+    Loose(LooseId),
+}
+
+/// The first tagged surface or loose object a ray reached; `distance` is in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TargetHit {
+    pub point: Vec3,
+    pub normal: Vec3,
+    pub distance: f32,
+    pub target: RayTarget,
+}
+
 /// Layout of a collider's `user_data`: bits 0..=31 hold a tag, bit 32 ([`TAGGED_BIT`]) marks a
 /// tagged collider, bit 33 ([`LOOSE_BIT`]) marks a loose object, bits 64..=127 hold the loose
 /// id. A collider is never both tagged and loose.
@@ -66,6 +84,19 @@ fn decode_loose(user_data: u128) -> Option<LooseId> {
         .map(LooseId::from_raw)
 }
 
+/// Whether a collider with this `user_data` stops a look or a ray that reaches loose objects.
+fn is_tagged_or_loose(user_data: u128) -> bool {
+    decode_target(user_data).is_some()
+}
+
+/// What a ray can stop at, read from a collider's `user_data`: a tagged surface or a loose
+/// object; `None` for any other collider.
+fn decode_target(user_data: u128) -> Option<RayTarget> {
+    decode_tag(user_data)
+        .map(RayTarget::Surface)
+        .or_else(|| decode_loose(user_data).map(RayTarget::Loose))
+}
+
 /// What a ray reached first, before the caller reads the collider's identity.
 struct FirstHit {
     collider: ColliderHandle,
@@ -81,14 +112,15 @@ impl PhysicsWorld {
     /// Characters' capsules and other untagged colliders never stop the look; their hit volumes
     /// do, unless `query.ignore` names them. Invalid queries are as for [`PhysicsWorld::cast_ray`].
     pub fn pick_loose(&self, query: &RayQuery) -> Option<LooseId> {
-        let hit = self.first_hit(query, |user_data| {
-            decode_tag(user_data).is_some() || decode_loose(user_data).is_some()
-        })?;
+        let hit = self.first_hit(query, is_tagged_or_loose)?;
         decode_loose(self.collider_set.get(hit.collider)?.user_data)
     }
 
     /// The first collider whose `user_data` satisfies `accepts` along `query`.
     fn first_hit(&self, query: &RayQuery, accepts: impl Fn(u128) -> bool) -> Option<FirstHit> {
+        if !query.origin.is_finite() {
+            return None;
+        }
         let direction = query.direction.try_normalize()?;
         let ray = Ray::new(query.origin, direction);
         let accepted = |_: ColliderHandle, collider: &Collider| accepts(collider.user_data);
@@ -126,6 +158,20 @@ impl PhysicsWorld {
             normal: hit.normal,
             distance: hit.distance,
             tag: self.collider_tag(ColliderId(hit.collider))?,
+        })
+    }
+
+    /// As `cast_ray`, but loose objects stop the ray too.
+    ///
+    /// Invalid queries hit nothing, as for [`PhysicsWorld::cast_ray`].
+    pub fn cast_ray_with_loose(&self, query: &RayQuery) -> Option<TargetHit> {
+        let hit = self.first_hit(query, is_tagged_or_loose)?;
+        let target = decode_target(self.collider_set.get(hit.collider)?.user_data)?;
+        Some(TargetHit {
+            point: hit.point,
+            normal: hit.normal,
+            distance: hit.distance,
+            target,
         })
     }
 
