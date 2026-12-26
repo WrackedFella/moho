@@ -10,6 +10,7 @@ use crate::item::{ItemDef, ItemId, ItemKind, RigSpec, SlotKind};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
 use crate::weapon::WeaponSlotKind;
+use std::cmp::Ordering;
 use thiserror::Error;
 
 /// What a successful wear changed.
@@ -585,18 +586,21 @@ impl Loadout {
     /// item is its magazine or box, and an index after `index` drops by one.
     fn remove_from_inventory(&mut self, index: usize) -> Item {
         let item = self.inventory.remove(index);
-        if let Some(mut load) = self.loading {
-            let shifted = |place: usize| place - usize::from(place > index);
-            self.loading = if load.from == index || load.magazine == Source::Inventory(index) {
-                None
-            } else {
-                load.from = shifted(load.from);
-                if let Source::Inventory(held) = load.magazine {
-                    load.magazine = Source::Inventory(shifted(held));
-                }
-                Some(load)
-            };
-        }
+        // `None` is the removed item's own place, which ends the load.
+        let shifted = |place: usize| match place.cmp(&index) {
+            Ordering::Less => Some(place),
+            Ordering::Equal => None,
+            Ordering::Greater => Some(place - 1),
+        };
+        self.loading = self.loading.and_then(|load| {
+            Some(RunningLoad {
+                from: shifted(load.from)?,
+                magazine: match load.magazine {
+                    Source::Inventory(held) => Source::Inventory(shifted(held)?),
+                    other => other,
+                },
+            })
+        });
         item
     }
 
