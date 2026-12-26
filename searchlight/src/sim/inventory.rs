@@ -112,7 +112,7 @@ impl SearchlightSim {
             return;
         };
         if !matches!(self.loot, LootState::Idle) {
-            self.loadout.stop_load();
+            self.stop_loading();
             return;
         }
         if load.ticks_left > 1 {
