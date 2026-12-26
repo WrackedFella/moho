@@ -77,12 +77,9 @@ pub struct DeadBody {
 impl SearchlightSim {
     /// Applies the inventory command, then advances the search or starts one on a use press.
     pub(super) fn step_looting(&mut self, command: &SearchlightCommand) {
-        // Any inventory command ends a load first, since it can shift the indices the load holds.
-        if command.inventory.is_some() {
-            self.loading = None;
-        }
         match command.inventory {
             Some(InventoryCommand::Close) => {
+                self.stop_loading();
                 if matches!(self.loot, LootState::Open { .. }) {
                     self.loot = LootState::Idle;
                 }
@@ -92,7 +89,10 @@ impl SearchlightSim {
             Some(InventoryCommand::Load { magazine, from }) => {
                 self.begin_load(magazine, from, self.load_time(command));
             }
-            Some(InventoryCommand::HandReload { from }) => self.begin_hand_reload(from),
+            Some(InventoryCommand::HandReload { from }) => {
+                self.stop_loading();
+                self.begin_hand_reload(from);
+            }
             Some(InventoryCommand::Equip { from }) => self.equip(from),
             None => self.step_loading(self.load_time(command)),
         }

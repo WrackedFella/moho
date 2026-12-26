@@ -491,7 +491,7 @@ impl SearchlightSim {
         };
         if self.player_body.is_dead() {
             self.loot = LootState::Idle;
-            self.loading = None;
+            self.stop_loading();
             self.stance_input
                 .hold_keys(command.sprint, command.movement.jump);
             if command.restart {
@@ -593,7 +593,7 @@ impl SearchlightSim {
         if self.player_body.is_dead() {
             // Death ends looting on the tick it happens: no queued move applies.
             self.loot = LootState::Idle;
-            self.loading = None;
+            self.stop_loading();
             self.outbox.push(Feedback::PlayerDied);
         } else {
             self.step_looting(command);

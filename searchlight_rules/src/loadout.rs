@@ -161,6 +161,15 @@ pub struct Loadout {
     inventory: Vec<Item>,
     /// The magazine in the player's hand during a hand reload.
     staged: Option<Magazine>,
+    /// The load running, by the places it holds; kept right whenever an item leaves the player.
+    loading: Option<RunningLoad>,
+}
+
+/// The places a running load holds: the magazine and the box's inventory index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RunningLoad {
+    magazine: Source,
+    from: usize,
 }
 
 impl Loadout {
@@ -188,6 +197,7 @@ impl Loadout {
             backpack: None,
             inventory: Vec::new(),
             staged: None,
+            loading: None,
         }
     }
 
@@ -434,6 +444,15 @@ impl Loadout {
                 self.inventory[from] = Item::Rig(old_rig.item().clone());
                 self.inventory
                     .extend(magazines.into_iter().map(Item::Magazine));
+                if matches!(
+                    self.loading,
+                    Some(RunningLoad {
+                        magazine: Source::MagazineSlot(_),
+                        ..
+                    })
+                ) {
+                    self.loading = None;
+                }
                 Ok(Worn::Rig)
             }
             Gear::Backpack(id) => {
@@ -441,7 +460,7 @@ impl Loadout {
                 match self.backpack.replace(id) {
                     Some(old) => self.inventory[from] = Item::Other(old),
                     None => {
-                        self.inventory.remove(from);
+                        self.remove_from_inventory(from);
                     }
                 }
                 Ok(Worn::Backpack)
@@ -484,7 +503,7 @@ impl Loadout {
             .expect("check_load found the box")
             .take_one();
         if !more {
-            self.inventory.remove(from);
+            self.remove_from_inventory(from);
             return Ok(LoadStep::BoxEmptied);
         }
         Ok(if full {
@@ -525,37 +544,77 @@ impl Loadout {
     }
 
     /// Starts a load of `magazine` from the box at inventory index `from`, replacing any load
-    /// before it.
+    /// before it. The load holds both places until it ends: an item leaving the player ahead of
+    /// one moves its index, and one leaving that is the magazine or the box ends the load.
     ///
     /// # Errors
     ///
-    /// The [`LoadRefused`] that [`Self::check_load`] gives.
+    /// The [`LoadRefused`] that [`Self::check_load`] gives. A refused begin changes nothing, a
+    /// running load included.
     pub fn begin_load<'a>(
         &mut self,
         magazine: Source,
         from: usize,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     ) -> Result<(), LoadRefused> {
-        self.check_load(magazine, from, lookup)
+        self.check_load(magazine, from, lookup)?;
+        self.loading = Some(RunningLoad { magazine, from });
+        Ok(())
     }
 
-    /// Loads one round of the running load; `None` when no load runs.
+    /// Loads one round of the running load through [`Self::load_one`]; `None` when no load runs.
+    /// The load ends on a full magazine, an emptied box or a refusal.
     pub fn step_load<'a>(
         &mut self,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     ) -> Option<Result<LoadStep, LoadRefused>> {
-        let _ = lookup;
-        None
+        let RunningLoad { magazine, from } = self.loading?;
+        let step = self.load_one(magazine, from, lookup);
+        if step != Ok(LoadStep::Loaded) {
+            self.loading = None;
+        }
+        Some(step)
     }
 
     /// The place of the magazine being loaded, if a load runs.
     #[must_use]
     pub fn loading(&self) -> Option<Source> {
-        None
+        self.loading.map(|load| load.magazine)
     }
 
     /// Ends the running load, if any.
-    pub fn stop_load(&mut self) {}
+    pub fn stop_load(&mut self) {
+        self.loading = None;
+    }
+
+    /// Removes the inventory item at `index`, keeping the running load right: it ends when the
+    /// item is its magazine or box, and an index after `index` drops by one.
+    fn remove_from_inventory(&mut self, index: usize) -> Item {
+        let item = self.inventory.remove(index);
+        if let Some(mut load) = self.loading {
+            let shifted = |place: usize| place - usize::from(place > index);
+            self.loading = if load.from == index || load.magazine == Source::Inventory(index) {
+                None
+            } else {
+                load.from = shifted(load.from);
+                if let Source::Inventory(held) = load.magazine {
+                    load.magazine = Source::Inventory(shifted(held));
+                }
+                Some(load)
+            };
+        }
+        item
+    }
+
+    /// Ends the running load when its magazine sat in rig slot `slot`, which just emptied.
+    fn slot_emptied(&mut self, slot: usize) {
+        if self
+            .loading
+            .is_some_and(|load| load.magazine == Source::MagazineSlot(slot))
+        {
+            self.loading = None;
+        }
+    }
 
     /// The magazine in the inventory or a rig slot that `source` names; `None` for a place that
     /// holds none, and for any other kind of source.
@@ -630,8 +689,12 @@ impl Loadout {
     /// Taking a body's rig yields the rig alone; its magazines join the body's carried items.
     fn take(&mut self, body: Option<&mut Remains>, from: Source) -> Option<Item> {
         match from {
-            Source::Inventory(index) => Some(self.inventory.remove(index)),
-            Source::MagazineSlot(index) => self.rig.take_slot(index).map(Item::Magazine),
+            Source::Inventory(index) => Some(self.remove_from_inventory(index)),
+            Source::MagazineSlot(index) => {
+                let magazine = self.rig.take_slot(index).map(Item::Magazine);
+                self.slot_emptied(index);
+                magazine
+            }
             Source::BodyCarried(index) => Some(body?.carried.remove(index)),
             Source::BodyMagazineSlot(index) => {
                 body?.rig.as_mut()?.take_slot(index).map(Item::Magazine)
@@ -720,6 +783,7 @@ impl Loadout {
         if rifle.seat(spare).is_err() {
             unreachable!("take_next only yields magazines that fit the rifle");
         }
+        self.slot_emptied(slot);
         Some(slot)
     }
 
