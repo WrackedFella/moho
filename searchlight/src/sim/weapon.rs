@@ -352,15 +352,7 @@ impl SearchlightSim {
                 true
             }
             Stage::Seat => match kind {
-                ReloadKind::Key => {
-                    let Some(slot) = self.loadout.seat_from_rig() else {
-                        return false;
-                    };
-                    if self.loading() == Some(Source::MagazineSlot(slot)) {
-                        self.loading = None;
-                    }
-                    true
-                }
+                ReloadKind::Key => self.loadout.seat_from_rig().is_some(),
                 ReloadKind::Hand => self.loadout.seat_staged(),
             },
             Stage::Charge => {
@@ -4197,7 +4189,7 @@ mod tests {
             }),
             DT,
         );
-        idle_for(&mut sim, 110);
+        idle_for(&mut sim, 150);
         sim.drain_feedback();
         let ticks = run(&mut sim, &trigger_held_for(30 * 6 + 20));
 

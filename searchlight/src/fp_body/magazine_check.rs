@@ -7,11 +7,11 @@ use super::{FramePose, GrabOffset, HeldModels, MissingPoint, place_magazine};
 
 /// The `draw` mark of `rifle_check`: the fraction of the clip at which the off hand takes the
 /// magazine from the well.
-const CHECK_DRAW: f32 = 0.3;
+const CHECK_DRAW: f32 = 0.20;
 
 /// The `reseat` mark of `rifle_check`: the fraction of the clip at which the magazine is back in
 /// the well.
-const CHECK_RESEAT: f32 = 0.7;
+const CHECK_RESEAT: f32 = 0.80;
 
 /// The marks of the `rifle_check` clip, as fractions of it: the off hand draws the magazine from
 /// the well at `draw` and puts it back at `reseat`.

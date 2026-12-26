@@ -596,8 +596,8 @@ pub(super) mod tests {
         let shipped = crate::content_root();
         let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
         let items = items.replacen(
-            "charge_ticks = 30",
-            "charge_ticks = 30\nmuzzle_velocity_factor = 0.5",
+            "charge_ticks = 60",
+            "charge_ticks = 60\nmuzzle_velocity_factor = 0.5",
             1,
         );
         let slow = "\n[round_rifle_slow]\nname = \"Slow round\"\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }\n";

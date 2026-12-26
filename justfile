@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test sign-off-label-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -140,10 +140,40 @@ merge-eligibility-test:
     [[ $(ci '["cancelled","cancelled"]') == none ]] || { echo "merge-eligibility: base-ci trusted cancelled runs" >&2; exit 1; }
     echo "merge-eligibility: OK"
 
-# Re-run the automated review (and the gate's status) on an open PR without a new commit.
+# Re-run the automated review (and the gate's status) on an open PR without a new commit. A head
+# that has a verdict is reviewed again only after a `Decision` comment answers it.
 review pr:
     gh workflow run pr-review.yml --ref dev -f pr={{pr}}
     gh workflow run review-gate.yml --ref dev -f pr={{pr}}
+
+# Self-test of which comments reopen a reviewed head: each case edits the reviews or the
+# comment and expects `pending`'s answer.
+review-decision-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/review-decision
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    while IFS=$'\t' read -r want file edit; do
+        [[ -z $want || $want == \#* ]] && continue
+        cp "$f/reviews.json" "$f/comments.json" "$tmp/"
+        jq "${edit%$'\r'}" "$f/$file.json" > "$tmp/$file.json"
+        got="$(scripts/review-decision.sh pending "$tmp/reviews.json" "$tmp/comments.json" | tr -d '\r')"
+        [[ $got == "$want" ]] || { echo "review-decision [$file: $edit]: expected $want, got $got" >&2; exit 1; }
+    done <<'CASES'
+    true	comments	.
+    true	comments	.[0].body = "**Decision:** amend the spec"
+    true	comments	.[0].author_association = "COLLABORATOR"
+    false	comments	.[0].body = "I have not made a decision yet"
+    false	comments	.[0].author_association = "NONE"
+    false	comments	.[0].user.type = "Bot"
+    false	comments	.[0].created_at = "2026-01-01T09:00:00Z"
+    false	comments	[]
+    false	reviews	[]
+    false	reviews	. + [{submitted_at: "2026-01-01T12:00:00Z", body: "Verdict: approve"}]
+    true	reviews	. + [{submitted_at: "2026-01-01T12:00:00Z", body: "Verdict: approve\n\nCarried from review 1 on abc"}]
+    CASES
+    echo "review-decision: OK"
 
 # Self-test of the review gate's status for a PR head, and that its exempt paths match pr-review.yml.
 review-gate-test:

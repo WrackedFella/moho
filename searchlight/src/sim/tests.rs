@@ -2307,8 +2307,8 @@ fn a_ball_and_an_ap_hit_report_each_profiles_damage() {
 }
 
 #[test]
-fn a_move_while_loading_ends_the_load_then_moves() {
-    // Each command leaves the indices the load holds valid, so only ending the load stops it.
+fn a_move_while_loading_moves_and_the_load_keeps_running() {
+    // Each command leaves the magazine and box in place, so the load carries on.
     let cases = [
         (
             "a move",
@@ -2341,12 +2341,13 @@ fn a_move_while_loading_ends_the_load_then_moves() {
         assert_eq!(
             sim.loadout().inventory(),
             [
-                Item::Magazine(mag(30, 1)),
-                ammo_box("test_round", 9),
+                Item::Magazine(mag(30, 4)),
+                ammo_box("test_round", 6),
                 last_after
             ],
-            "{label} ends the load after the one round that went in, and still applies"
+            "{label} applies, and a round goes in every {L} ticks: four in 4 * {L} + 2 ticks"
         );
+        assert_eq!(sim.loading(), Some(Source::Inventory(0)), "{label}");
     }
 }
 

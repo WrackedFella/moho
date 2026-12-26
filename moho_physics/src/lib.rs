@@ -13,5 +13,6 @@ pub use movement::{
 pub use world::{
     CharacterHandle, CharacterRecord, CharacterSpawn, CharacterState, HitTag, HitVolume, LooseId,
     LoosePose, LoosePoses, LooseRecord, LooseRecords, LooseShape, LooseSpawn, LooseState,
-    PhysicsWorld, RayHit, RayQuery, RestoreLooseError, UnknownCharacter, UnknownLoose,
+    PhysicsWorld, RayHit, RayQuery, RayTarget, RestoreLooseError, TargetHit, UnknownCharacter,
+    UnknownLoose,
 };

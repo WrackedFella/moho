@@ -27,6 +27,8 @@ mod magazine_check;
 #[cfg(test)]
 mod reload_view_tests;
 #[cfg(test)]
+mod seat_check_tests;
+#[cfg(test)]
 mod test_fixtures;
 
 use std::num::NonZeroU32;
@@ -41,8 +43,8 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 pub use checks::{
-    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY, bob_check,
-    bore_check,
+    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY,
+    SEAT_TOLERANCE, SeatFault, bob_check, bore_check, seat_check,
 };
 
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
@@ -424,13 +426,17 @@ pub fn magazine_transform(
 
 /// The `grab` mark of `rifle_mag_out`: the fraction of the clip at which the off hand takes the
 /// magazine from the well.
-const REMOVE_GRAB: f32 = 0.5;
+const REMOVE_GRAB: f32 = 0.30;
 
 /// The fraction of reload `clip` at which the off hand takes the magazine from the well: the
 /// clip's `grab` mark, part of the asset contract with the art. `None` for a clip with no mark.
 #[must_use]
 pub fn grab_mark(clip: &str) -> Option<f32> {
     (clip == reload_clip(Stage::Remove)).then_some(REMOVE_GRAB)
+}
+
+fn remove_grab() -> f32 {
+    grab_mark(reload_clip(Stage::Remove)).expect("the remove clip has a grab mark")
 }
 
 /// The reload as a frame draws it: the stage running and how far into it.
@@ -460,22 +466,39 @@ impl GrabOffset {
     /// # Panics
     /// When the body lacks `rifle_mag_out`; [`crate::body::check`] refuses such a body.
     pub fn load(held: &HeldModels) -> Result<Self, MissingPoint> {
-        Self::at_mark(held, reload_clip(Stage::Remove), REMOVE_GRAB)
+        Self::at_mark(held, reload_clip(Stage::Remove), remove_grab())
     }
 
     /// The off hand's inverse times the magazine's place in the well, in `clip` at `fraction`.
     fn at_mark(held: &HeldModels, clip: &str, fraction: f32) -> Result<Self, MissingPoint> {
-        let index = held
-            .body
-            .clip(clip)
-            .unwrap_or_else(|| panic!("the body was checked for {clip}"));
-        let time = held.body.clips()[index].duration() * fraction;
-        let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, time));
-        let hand = off_hand(&held.body, &pose);
-        let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)?;
-        let well = magazine_transform(rifle_root, &held.rifle, &held.magazine)?;
+        let (hand, well) = hand_and_well(held, clip, fraction)?;
         Ok(Self(hand.inverse() * well))
     }
+}
+
+/// The off hand and the magazine's place in the well, both in the world, in `clip` at `fraction`
+/// of it with the body standing at the origin.
+///
+/// # Errors
+/// [`MissingPoint`] naming the point a model lacks.
+///
+/// # Panics
+/// When the body lacks `clip` or the off hand; [`crate::body::check`] refuses such a body.
+fn hand_and_well(
+    held: &HeldModels,
+    clip: &str,
+    fraction: f32,
+) -> Result<(Affine3A, Affine3A), MissingPoint> {
+    let index = held
+        .body
+        .clip(clip)
+        .unwrap_or_else(|| panic!("the body was checked for {clip}"));
+    let time = held.body.clips()[index].duration() * fraction;
+    let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, time));
+    let hand = off_hand(&held.body, &pose);
+    let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)?;
+    let well = magazine_transform(rifle_root, &held.rifle, &held.magazine)?;
+    Ok((hand, well))
 }
 
 /// The off hand's node in `pose`, in the world.
@@ -511,7 +534,7 @@ pub fn magazine_place(
             if elapsed >= ticks {
                 return Ok(None);
             }
-            elapsed as f32 >= REMOVE_GRAB * ticks as f32
+            elapsed as f32 >= remove_grab() * ticks as f32
         }
         Some(ReloadView {
             stage: Stage::Seat, ..

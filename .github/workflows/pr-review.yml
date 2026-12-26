@@ -114,13 +114,24 @@ jobs:
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
+      # The scripts come from the default branch, never from the PR head they judge.
+      - name: Fetch the review scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            scripts/carry-verdict.sh
+            scripts/review-decision.sh
+          sparse-checkout-cone-mode: false
+          path: trusted
       # Skips a PR that is closed, has lost its head branch, links no work item (no
       # `Closes #N`: the skill would stop there, after the toolchain install and a model
       # start), changes no code, or whose head already has a review. Non-code is docs (Markdown, wiki/, _todo/, as in ci.yml's plan
       # job) plus agent, CI and gate config (.github/, .claude/, .vscode/, .mcp.json,
       # .gitignore, scripts/, justfile): a person reviews and merges those. Build, lint and
       # toolchain config (Cargo.toml, Cargo.lock, *.toml, .cargo/, .config/) is reviewed,
-      # since it changes what ships. A green CI run resumes the loop only when ci-fix.yml commented since
+      # since it changes what ships. A reviewed head is reviewed again only when a person's
+      # `Decision` comment answers its review (scripts/review-decision.sh). A green CI run resumes the loop only when ci-fix.yml commented since
       # the last review. Reviews count only from the identities this workflow posts with (the
       # reviewer App, or the Claude app without it): the repo is public, and anyone can post a
       # review that starts with `Verdict:`.
@@ -139,6 +150,11 @@ jobs:
             --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.body | startswith(\"Verdict:\"))" | jq -sc .)
           files=$(gh api "repos/$GH_REPO/pulls/$PR/files" --paginate --jq '.[].filename')
           reviewed=$(jq --arg sha "$head_sha" '[.[] | select(.commit_id == $sha)] | length' <<<"$reviews")
+          since=$(jq -r --arg sha "$head_sha" '[.[] | select(.commit_id == $sha) | .submitted_at] | max // ""' <<<"$reviews")
+          decided=false
+          if [ "$issue" != "-" ] && [ "$reviews" != "[]" ]; then
+            decided=$(trusted/scripts/review-decision.sh check "$PR" "$issue" <<<"$reviews")
+          fi
           reason=""
           if [ "$state" != "open" ]; then
             reason="PR #$PR is $state."
@@ -150,8 +166,8 @@ jobs:
             reason="PR #$PR changes only docs, agent, CI or gate config; a person reviews it."
           elif [ "$draft" = "true" ] && [ "$EVENT" != "workflow_dispatch" ]; then
             reason="PR #$PR is a draft."
-          elif [ "$reviewed" -gt 0 ]; then
-            reason="PR #$PR head $head_sha already has a review."
+          elif [ "$reviewed" -gt 0 ] && [ "$decided" != "true" ]; then
+            reason="PR #$PR head $head_sha already has a review; to answer it, comment starting with \`Decision\`, then re-run."
           elif [ "$mergeable" = "dirty" ]; then
             reason="PR #$PR conflicts with dev; conflicts.yml resolves an agent PR's conflict and dispatches the review of the new head, and a person merges dev into any other."
           elif [ "$EVENT" = "workflow_run" ] && [ "$RUN_HEAD" != "$head_sha" ]; then
@@ -168,6 +184,8 @@ jobs:
             *) echo "agent=false" >> "$GITHUB_OUTPUT" ;;
           esac
           echo "reviewers=$REVIEWERS" >> "$GITHUB_OUTPUT"
+          echo "decided=$decided" >> "$GITHUB_OUTPUT"
+          echo "since=$since" >> "$GITHUB_OUTPUT"
           [ "$repo" = "$GH_REPO" ] && echo "same_repo=true" >> "$GITHUB_OUTPUT"
           echo "HEAD_SHA=$head_sha" >> "$GITHUB_ENV"
       # The review reads CI as evidence, and a pending check ends it without a verdict. A start
@@ -233,17 +251,10 @@ jobs:
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
       # A head whose own change equals the last reviewed head's (a clean merge of dev) takes
       # that review's approve without a model run, so the steps below skip (claude-skills D0053).
-      # The script comes from the default branch, never from the PR head it judges.
-      - name: Fetch the carry script
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: scripts/carry-verdict.sh
-          path: trusted
+      # Not when a `Decision` comment is unanswered: only a model review reads it.
       - name: Carry an approving review
         id: carry
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.pr.outputs.decided != 'true'
         env:
           GH_TOKEN: ${{ steps.rtoken.outputs.token || github.token }}
           REVIEWERS: ${{ steps.pr.outputs.reviewers }}
@@ -374,17 +385,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       # The verdict lines open the review the skill posted for this head. No review means the
-      # skill stopped before a verdict: a skip or a wait is reported, anything else fails.
+      # skill stopped before a verdict: a skip or a wait is reported, anything else fails. A
+      # head reviewed again keeps its earlier review, so only one newer than that counts.
       - name: Read verdict
         id: verdict
         if: steps.review.outcome == 'success' || steps.carry.outputs.carried == 'true'
         env:
           REVIEWERS: ${{ steps.pr.outputs.reviewers }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          SINCE: ${{ steps.pr.outputs.since }}
         run: |
           body=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
             --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.commit_id == \"$HEAD_SHA\" and (.body | startswith(\"Verdict:\"))) | {submitted_at, body}" |
-            jq -sr 'sort_by(.submitted_at) | last | .body // ""')
+            jq -sr --arg since "$SINCE" 'map(select(.submitted_at > $since)) | sort_by(.submitted_at) | last | .body // ""')
           # The four verdict lines open the body; nothing below them is parsed.
           field() { printf '%s\n' "$body" | head -n4 | sed -nE "s/.*\\b$1: *([a-z0-9]+).*/\\1/p" | head -n1; }
           verdict=$(field Verdict)
@@ -417,6 +430,15 @@ jobs:
           VERDICT: ${{ steps.verdict.outputs.verdict }}
           SIGNOFF: ${{ steps.verdict.outputs.signoff }}
         run: scripts/sign-off-label.sh apply "$PR" "$VERDICT" "$SIGNOFF" | tee -a "$GITHUB_STEP_SUMMARY"
+      # pr-post adds `needs-human` on `Route: human` and nothing removes it, so a review that a
+      # decision settled would still be held from the merge and from conflicts.yml.
+      - name: Clear needs-human once a decision settled it
+        if: >-
+          steps.pr.outputs.decided == 'true'
+          && steps.verdict.outputs.verdict != ''
+          && steps.verdict.outputs.route != 'human'
+        continue-on-error: true
+        run: gh api -X DELETE "repos/$GH_REPO/issues/$PR/labels/needs-human" --silent || true
       # Reports the `Review gate` status the ruleset requires, after the review lands and before
       # the Merge step, and on a skip too (a skipped job still reports; review-gate.yml covers a
       # job that never starts).
