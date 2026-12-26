@@ -488,7 +488,6 @@ impl ScatterField {
     fn sets_of(&self, merged: Merged) -> Vec<PieceSet> {
         merged
             .into_iter()
-            .filter(|(_, instances)| !instances.is_empty())
             .map(|((rule, piece), instances)| PieceSet {
                 rule: self.rules[rule].id.clone(),
                 piece,
@@ -550,9 +549,8 @@ impl ActiveRule {
         let last = self.cumulative_weights.len() - 1;
         let target = f64::from(u) * self.cumulative_weights[last];
         self.cumulative_weights
-            .iter()
-            .position(|&upto| target < upto)
-            .unwrap_or(last)
+            .partition_point(|&upto| upto <= target)
+            .min(last)
     }
 }
 
