@@ -214,3 +214,35 @@ fn a_second_load_replaces_the_first() {
         "the second keeps loading"
     );
 }
+
+#[test]
+fn a_search_that_starts_and_is_cancelled_leaves_no_load_running() {
+    let mut config = with_round_defs(loot_config(two_magazines()));
+    config.search_ticks = 90;
+    config.loadout = config
+        .loadout
+        .with_inventory(vec![loading_mag(), ammo_box("test_round", 10)]);
+    let mut sim = sim_with_a_body(config, &[]);
+    look_down_at_the_body(&mut sim);
+    sim.tick(&loading(Source::Inventory(0), 1), DT);
+    assert_eq!(sim.loading(), Some(Source::Inventory(0)));
+
+    sim.tick(&using(), DT);
+    let while_searching = sim.loading();
+    let turned_away = SearchlightCommand {
+        inventory: Some(InventoryCommand::Wear { from: 5 }),
+        ..turning(std::f32::consts::PI, 0.0)
+    };
+    sim.tick(&turned_away, DT);
+    let rounds = magazine_at(&sim, 0).rounds();
+    idle_for(&mut sim, 4 * L);
+
+    assert_eq!(while_searching, None, "a search ends the load");
+    assert_eq!(sim.body_in_view(), None, "the body left view");
+    assert_eq!(sim.loading(), None);
+    assert_eq!(
+        magazine_at(&sim, 0).rounds(),
+        rounds,
+        "no round lands after the search"
+    );
+}

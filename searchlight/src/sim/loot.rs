@@ -128,6 +128,9 @@ impl SearchlightSim {
             }
             LootState::Idle | LootState::Open { .. } => {}
         }
+        if !matches!(self.loot, LootState::Idle) {
+            self.stop_loading();
+        }
     }
 
     /// Marks `body` searched and opens its screen.
