@@ -215,7 +215,7 @@ pub(super) fn lists_of_acts(rows: [usize; 2]) -> crate::lists::ItemLists<Act> {
     use crate::lists::{ItemList, ItemLists, ListRow};
     let list = |id: u32, title: &str, count: usize, item: Act| ItemList {
         id: ListId(id),
-        title: title.to_owned(),
+        header: title.into(),
         layout: crate::lists::ListLayout::Rows,
         rows: (0..count)
             .map(|i| ListRow {

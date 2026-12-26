@@ -71,7 +71,7 @@ impl<A> OpenLists<A> {
             let areas = wells
                 .iter()
                 .zip(lists)
-                .map(|(well, list)| framed_area(*well, !list.title.is_empty()))
+                .map(|(well, list)| framed_area(*well, !list.header.title.is_empty()))
                 .collect();
             return Columns {
                 pitch,

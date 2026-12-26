@@ -387,7 +387,7 @@ mod tests {
         stack.push_lists(ItemLists {
             lists: vec![ItemList {
                 id: ListId(10),
-                title: "Rig".to_owned(),
+                header: "Rig".into(),
                 layout: crate::lists::ListLayout::Rows,
                 rows: vec![ListRow {
                     label: "Magazine".to_owned(),
@@ -460,7 +460,7 @@ mod tests {
         fn numbered() -> ItemLists<u32> {
             let list = |id: u32, rows: &[(&str, u32)]| ItemList {
                 id: ListId(id),
-                title: String::new(),
+                header: String::new().into(),
                 layout: ListLayout::Rows,
                 rows: rows
                     .iter()

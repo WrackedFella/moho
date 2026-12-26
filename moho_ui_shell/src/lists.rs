@@ -20,7 +20,11 @@ mod focus;
 #[cfg(test)]
 mod frame_tests;
 mod grid;
+mod header;
+#[cfg(test)]
+mod header_tests;
 mod hold;
+pub use header::{Header, HeaderValue};
 pub(crate) use hold::moved_far;
 mod layout;
 mod paint;
@@ -72,6 +76,8 @@ pub struct Frame {
     pub max_cell: u16,
     /// The height in points, cut to the window less the band above and below.
     pub height: u16,
+    /// The line over the whole frame.
+    pub header: Header,
 }
 
 impl Default for Frame {
@@ -79,6 +85,7 @@ impl Default for Frame {
         Self {
             max_cell: 60,
             height: 780,
+            header: Header::default(),
         }
     }
 }
@@ -99,7 +106,7 @@ pub enum InputPassing {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemList<A> {
     pub id: ListId,
-    pub title: String,
+    pub header: Header,
     /// How the list draws its rows: one per line, as boxes on a grid, or in slots.
     pub layout: ListLayout,
     pub rows: Vec<ListRow<A>>,

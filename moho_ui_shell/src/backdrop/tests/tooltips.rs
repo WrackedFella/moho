@@ -20,6 +20,7 @@ fn a_tooltips_bars_paint_over_its_panel_as_track_then_fill_then_spans() {
             track: fill([960.0, 320.0], [1080.0, 328.0], TRACK),
             fill: fill([960.0, 320.0], [1020.0, 328.0], FILL),
             spans: vec![fill([1020.0, 320.0], [1032.0, 328.0], SPAN)],
+            marks: Vec::new(),
         }],
     };
 

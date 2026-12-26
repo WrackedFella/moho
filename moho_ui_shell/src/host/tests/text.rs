@@ -304,7 +304,7 @@ fn a_painted_pin_holds_its_text_and_blocks_a_press_on_the_row_beneath() {
     let size = [1280.0, 720.0];
     let list = |id, rows| ItemList {
         id: ListId(id),
-        title: String::new(),
+        header: String::new().into(),
         layout: ListLayout::Rows,
         rows,
     };

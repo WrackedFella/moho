@@ -54,12 +54,12 @@ impl<A> OpenLists<A> {
             let left = area.left();
             let view = &self.views[index];
             if framed {
-                if !list.title.is_empty() {
+                if !list.header.title.is_empty() {
                     let line = area.title;
                     texts.push(ScreenText {
                         clip: Some(screen_rect(line)),
                         ..text(
-                            list.title.clone(),
+                            list.header.title.clone(),
                             Anchor::Left,
                             line.min[0],
                             (line.min[1] + line.max[1]) / 2.0,
@@ -70,7 +70,7 @@ impl<A> OpenLists<A> {
                 }
             } else {
                 texts.push(text(
-                    list.title.clone(),
+                    list.header.title.clone(),
                     Anchor::Center,
                     left + area.width() / 2.0 - size[0] / 2.0,
                     (area.title.min[1] + area.title.max[1]) / 2.0,

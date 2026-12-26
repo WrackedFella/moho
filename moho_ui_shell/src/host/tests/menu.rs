@@ -406,7 +406,7 @@ fn over_play_screen(input: crate::lists::InputPassing) -> ItemLists<Choice> {
     ItemLists {
         lists: vec![ItemList {
             id: ListId(1),
-            title: String::new(),
+            header: String::new().into(),
             layout: ListLayout::Rows,
             rows: vec![item("Medkit", Choice::Play, vec![])],
         }],

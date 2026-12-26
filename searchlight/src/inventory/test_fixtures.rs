@@ -53,7 +53,11 @@ pub(super) fn two_magazines() -> Remains {
 }
 
 pub(super) fn titles(lists: &ItemLists<MenuAction>) -> Vec<&str> {
-    lists.lists.iter().map(|list| list.title.as_str()).collect()
+    lists
+        .lists
+        .iter()
+        .map(|list| list.header.title.as_str())
+        .collect()
 }
 
 pub(super) fn labels(lists: &ItemLists<MenuAction>, list: ListId) -> Vec<&str> {

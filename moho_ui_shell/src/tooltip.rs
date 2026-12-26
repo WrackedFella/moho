@@ -22,7 +22,7 @@ pub enum TooltipPart {
 }
 
 /// A value from 0 to 1, checked when made.
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 pub struct Fraction(f32);
 
 impl Fraction {
@@ -69,7 +69,7 @@ impl FractionError {
 }
 
 /// A labelled bar filled to a value, with marked spans and an optional text.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatBar {
     pub label: String,
     pub value: Fraction,
@@ -77,6 +77,15 @@ pub struct StatBar {
     pub spans: Vec<BarSpan>,
     /// Shown right of the bar ("78 %").
     pub text: Option<String>,
+    /// Drawn over the spans in order, each standing past the track above and below.
+    pub marks: Vec<BarMark>,
+}
+
+/// A point on a bar marked in a role's colour, standing past the track above and below.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarMark {
+    pub at: Fraction,
+    pub role: PaintRole,
 }
 
 /// A stretch of a bar marked in a role's colour.
@@ -161,6 +170,8 @@ pub(crate) struct BarPaint {
     pub track: Fill,
     pub fill: Fill,
     pub spans: Vec<Fill>,
+    /// Each mark's rect and colour, painted after the spans.
+    pub marks: Vec<Fill>,
 }
 
 /// Lays out the focused row's tooltips beside `item` (the row's or box's rect), away from it on
@@ -459,6 +470,7 @@ impl Block {
                                 color,
                             })
                             .collect(),
+                        marks: Vec::new(),
                     });
                     if let Some(text) = bar.text {
                         let at = start + TRACK_WIDTH + PART_GAP;
@@ -998,6 +1010,7 @@ mod tests {
             value: fraction(value),
             spans: Vec::new(),
             text: None,
+            marks: Vec::new(),
         }
     }
 

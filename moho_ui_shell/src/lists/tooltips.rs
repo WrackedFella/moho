@@ -895,6 +895,7 @@ mod tests {
                     role: PaintRole::StatBetter,
                 }],
                 text: None,
+                marks: Vec::new(),
             };
             let own = Tooltip {
                 parts: vec![

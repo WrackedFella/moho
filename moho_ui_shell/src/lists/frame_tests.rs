@@ -522,7 +522,7 @@ fn a_long_title_and_an_overhanging_item_are_cut_at_the_well() {
     let long_title = "A title far longer than any well could hold across its width";
     let mut stack = framed(vec![
         ItemList {
-            title: long_title.to_owned(),
+            header: long_title.into(),
             ..list(
                 1,
                 "",
