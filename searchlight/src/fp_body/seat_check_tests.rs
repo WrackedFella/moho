@@ -70,7 +70,7 @@ fn a_seat_clip_that_ends_with_the_hand_off_the_well_is_refused_naming_it() {
     );
     let message = SeatFault::OffSlot { clip, distance }.to_string();
     assert!(
-        message.contains(SEAT_CLIP) && message.contains("cm"),
+        message.contains(SEAT_CLIP) && message.contains(&format!("{:.1}", distance * 100.0)),
         "the message names the clip and the distance: {message}"
     );
 }
