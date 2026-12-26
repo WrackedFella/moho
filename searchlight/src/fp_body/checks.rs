@@ -9,14 +9,16 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use super::{
-    Drawn, FramePose, HeldModels, LEFT_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone,
-    frame_pose, idle_animator, node_index, play_for_speed, rifle_transform, view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain,
+    bone, frame_pose, hand_and_well, idle_animator, node_index, play_for_speed, rifle_transform,
+    view_forward,
 };
 use crate::TICK_HZ;
-use crate::body::{RIFLE, is_under, node_name};
+use crate::body::{RIFLE, is_under, node_name, reload_clip};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN};
+use searchlight_rules::Stage;
 
 /// The scripted run of the head bob check.
 #[derive(Clone, Debug)]
@@ -590,6 +592,51 @@ impl View {
             offset.dot(self.forward),
         )
     }
+}
+
+/// How far the magazine may end the seat clip from its slot, in metres.
+pub const SEAT_TOLERANCE: f32 = 0.01;
+
+/// What the seat check found wrong with a body.
+#[derive(Debug, Error, PartialEq)]
+#[non_exhaustive]
+pub enum SeatFault {
+    /// The magazine in the hand ends the seat clip further than [`SEAT_TOLERANCE`] from its slot.
+    #[error(
+        "{clip}: the magazine ends {:.1} cm from its slot, over {} cm",
+        distance * 100.0,
+        SEAT_TOLERANCE * 100.0
+    )]
+    OffSlot {
+        /// The seat clip's name.
+        clip: &'static str,
+        /// How far the magazine is from its slot at the clip's end, in metres.
+        distance: f32,
+    },
+}
+
+/// Checks that the magazine the off hand holds from the remove clip's grab mark lies within
+/// [`SEAT_TOLERANCE`] of the rifle's slot at the end of the seat clip: the offset to the hand is
+/// taken at the grab mark ([`GrabOffset::load`]) and carried to the seat clip's last pose.
+///
+/// # Errors
+/// [`SeatFault::OffSlot`] naming the clip and the distance.
+///
+/// # Panics
+/// When the body lacks `rifle_mag_out`, `rifle_mag_in` or the off hand, or a model lacks a point;
+/// [`crate::body::check`] and [`HeldModels::check`] refuse such models.
+pub fn seat_check(held: &HeldModels) -> Result<(), SeatFault> {
+    let clip = reload_clip(Stage::Seat);
+    let grab = GrabOffset::load(held)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let (hand, slot) = hand_and_well(held, clip, 1.0)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let in_hand = hand * grab.0;
+    let distance = Vec3::from(in_hand.translation).distance(slot.translation.into());
+    if distance > SEAT_TOLERANCE {
+        return Err(SeatFault::OffSlot { clip, distance });
+    }
+    Ok(())
 }
 
 /// The nearest skin of `model` in `pose` that [`WIDEST_VIEW`] from `view` sees nearer than

@@ -4197,7 +4197,7 @@ mod tests {
             }),
             DT,
         );
-        idle_for(&mut sim, 110);
+        idle_for(&mut sim, 150);
         sim.drain_feedback();
         let ticks = run(&mut sim, &trigger_held_for(30 * 6 + 20));
 

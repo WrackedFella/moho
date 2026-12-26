@@ -521,9 +521,9 @@ name = "Crowbar"
                 .all(|m| m.capacity() == 30 && m.rounds() == 30)
         );
         assert_eq!(kit.weapon.cooldown_ticks, 6);
-        assert_eq!(kit.weapon.remove_ticks, 45);
+        assert_eq!(kit.weapon.remove_ticks, 39);
         assert_eq!(kit.weapon.seat_ticks, 75);
-        assert_eq!(kit.weapon.charge_ticks, 30);
+        assert_eq!(kit.weapon.charge_ticks, 60);
         assert_eq!(kit.weapon.well, MagazineWell::new("rifle"));
     }
 
@@ -1647,6 +1647,43 @@ muzzle_velocity_factor = {factor}
         );
         assert!(round.damage > 0);
         assert!(pistol.draw_ticks > 0 && smg.draw_ticks > 0 && rifle.draw_ticks > 0);
+    }
+
+    #[test]
+    fn the_shipped_weapons_reload_in_the_stage_times_that_leave_time_to_cut_the_charge() {
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
+        let stages = |id: &str| match &items
+            .require(id)
+            .unwrap_or_else(|e| panic!("the shipped items lack {id}: {e}"))
+            .kind
+        {
+            ItemKind::Weapon(def) => (def.remove_ticks, def.seat_ticks, def.charge_ticks),
+            other => panic!("{id} is not a weapon: {other:?}"),
+        };
+
+        let (rifle, smg, pistol) = (stages("rifle"), stages("smg"), stages("pistol"));
+
+        assert_eq!(rifle, (39, 75, 60), "rifle (remove, seat, charge)");
+        assert_eq!(smg, (33, 62, 50), "smg (remove, seat, charge)");
+        assert_eq!(pistol, (26, 50, 40), "pistol (remove, seat, charge)");
+    }
+
+    #[test]
+    fn on_every_shipped_weapon_the_charge_is_long_enough_to_cut() {
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
+
+        for id in ["rifle", "smg", "pistol"] {
+            let ItemKind::Weapon(def) = &items
+                .require(id)
+                .unwrap_or_else(|e| panic!("the shipped items lack {id}: {e}"))
+                .kind
+            else {
+                panic!("{id} is not a weapon");
+            };
+            assert!(def.charge_ticks >= 40, "{id}: charge {}", def.charge_ticks);
+        }
     }
 
     #[test]
