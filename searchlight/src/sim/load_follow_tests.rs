@@ -157,3 +157,60 @@ fn each_other_inventory_action_leaves_the_load_running() {
         );
     }
 }
+
+#[test]
+fn a_load_ended_by_moving_its_box_leaves_no_countdown_behind() {
+    let mut sim = gear_screen_sim(vec![loading_mag(), ammo_box("test_round", 10)]);
+    sim.tick(&loading(Source::Inventory(0), 1), DT);
+    idle_for(&mut sim, 1);
+
+    sim.tick(
+        &asking(InventoryCommand::Move {
+            from: Source::Inventory(1),
+            to: Place::Inventory,
+        }),
+        DT,
+    );
+    let ended = sim.loading();
+    idle_for(&mut sim, 3 * L);
+    let rounds_after_the_old_countdown = magazine_at(&sim, 0).rounds();
+    sim.tick(&loading(Source::Inventory(0), 1), DT);
+    idle_for(&mut sim, 1);
+    let rounds_before_a_full_load_time = magazine_at(&sim, 0).rounds();
+    idle_for(&mut sim, 2 * L);
+
+    assert_eq!(ended, None);
+    assert_eq!(
+        rounds_after_the_old_countdown, 0,
+        "no round after the box left"
+    );
+    assert_eq!(
+        rounds_before_a_full_load_time, 0,
+        "a fresh load waits its whole load time"
+    );
+    assert!(magazine_at(&sim, 0).rounds() >= 1, "the fresh load runs");
+}
+
+#[test]
+fn a_second_load_replaces_the_first() {
+    let mut sim = gear_screen_sim(vec![
+        loading_mag(),
+        loading_mag(),
+        ammo_box("test_round", 10),
+    ]);
+
+    sim.tick(&loading(Source::Inventory(0), 2), DT);
+    sim.tick(&loading(Source::Inventory(1), 2), DT);
+    idle_for(&mut sim, 3 * L);
+
+    assert_eq!(sim.loading(), Some(Source::Inventory(1)));
+    assert_eq!(
+        magazine_at(&sim, 0).rounds(),
+        0,
+        "the first load was replaced"
+    );
+    assert!(
+        magazine_at(&sim, 1).rounds() >= 2,
+        "the second keeps loading"
+    );
+}

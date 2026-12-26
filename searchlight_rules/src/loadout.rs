@@ -3411,6 +3411,117 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_earlier_inventory_item_leaving_shifts_the_box_and_not_a_slot_magazine() {
+        let defs = all_defs();
+        let mut loadout = loadout(
+            mag_of("held", "rifle", 30, 10),
+            &[None, Some(mag_of("slotted", "rifle", 30, 10))],
+        )
+        .with_inventory(vec![bandage(), bandage(), box_item("ball", 10)]);
+        loadout
+            .begin_load(Source::MagazineSlot(1), 2, |item| defs.get(item))
+            .expect("loads");
+        let mut remains = Remains::default();
+
+        loadout
+            .move_item(Some(&mut remains), Source::Inventory(0), Place::Body)
+            .expect("a bandage moves");
+        let kept = loadout.loading();
+        let step = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(kept, Some(Source::MagazineSlot(1)));
+        assert_eq!(step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(rounds_of(&loadout, "slotted"), Some(11));
+        assert_eq!(loadout.inventory(), [bandage(), box_item("ball", 9)]);
+    }
+
+    #[test]
+    fn seating_from_a_slot_ends_a_load_of_that_slot_only() {
+        let defs = all_defs();
+        let build = || {
+            let mut loadout = loadout(
+                mag_of("held", "rifle", 30, 10),
+                &[
+                    Some(mag_of("first", "rifle", 30, 10)),
+                    Some(mag_of("second", "rifle", 30, 10)),
+                ],
+            )
+            .with_inventory(vec![box_item("ball", 10)]);
+            loadout.stow_magazine();
+            loadout
+        };
+        let mut probe = build();
+        let seated = probe.seat_from_rig().expect("a magazine seats");
+        let other = 1 - seated;
+
+        for (label, load_slot, running) in [
+            ("the seated slot", seated, None),
+            ("the other", other, Some(Source::MagazineSlot(other))),
+        ] {
+            let mut loadout = build();
+            loadout
+                .begin_load(Source::MagazineSlot(load_slot), 0, |item| defs.get(item))
+                .expect("loads");
+
+            let slot = loadout.seat_from_rig();
+
+            assert_eq!(slot, Some(seated), "{label}");
+            assert_eq!(loadout.loading(), running, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_refused_begin_leaves_the_running_load_as_it_was() {
+        let defs = all_defs();
+        let mut loadout = player(&[None], vec![partial("m", 10), box_item("ball", 10)]);
+        loadout
+            .begin_load(Source::Inventory(0), 1, |item| defs.get(item))
+            .expect("loads");
+
+        let past_the_end = loadout.begin_load(Source::Inventory(0), 9, |item| defs.get(item));
+        let not_a_box = loadout.begin_load(Source::Inventory(0), 0, |item| defs.get(item));
+        let step = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(past_the_end, Err(LoadRefused::NoSuchItem));
+        assert_eq!(not_a_box, Err(LoadRefused::NotABox));
+        assert_eq!(loadout.loading(), Some(Source::Inventory(0)));
+        assert_eq!(step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 10, "ball", 1), box_item("ball", 9)]
+        );
+    }
+
+    #[test]
+    fn a_first_backpack_between_the_magazine_and_the_box_shifts_only_the_box() {
+        let defs = all_defs();
+        let mut loadout = Loadout::new(
+            rifle_with(mag_of("held", "rifle", 30, 10)),
+            Rig::new(id("rig"), &crate::test_support::rig_spec(&[("rifle", 3)])),
+        )
+        .with_inventory(vec![
+            partial("m", 10),
+            Item::Other(id("pack")),
+            box_item("ball", 10),
+        ]);
+        loadout
+            .begin_load(Source::Inventory(0), 2, |item| defs.get(item))
+            .expect("loads");
+
+        let worn = loadout.wear(|item| defs.get(item), 1);
+        let kept = loadout.loading();
+        let step = loadout.step_load(|item| defs.get(item));
+
+        assert_eq!(worn, Ok(Worn::Backpack));
+        assert_eq!(kept, Some(Source::Inventory(0)));
+        assert_eq!(step, Some(Ok(LoadStep::Loaded)));
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 10, "ball", 1), box_item("ball", 9)]
+        );
+    }
+
     mod stage_effects {
         use super::*;
         use crate::reload::{Reload, ReloadPlan, Stage, StageTicks, Step};
