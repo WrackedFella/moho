@@ -25,35 +25,17 @@ pub struct PanelRow {
 #[derive(Debug, Default)]
 pub struct PlanLatch {
     plan: Option<ReloadPlan>,
-    /// The panel was just switched on or off: the next call may find a reload already running.
-    armed: bool,
-    /// The latched plan was taken from a reload already under way, so the stages before the
-    /// running one have run and the firearm's plan no longer lists them.
-    joined_mid_reload: bool,
 }
 
 impl PlanLatch {
-    /// A latch for a panel just switched on or off: a reload it first sees under way counts the
-    /// stages before the running one as run.
-    #[must_use]
-    pub fn after_toggle() -> Self {
-        Self {
-            armed: true,
-            ..Self::default()
-        }
-    }
-
     /// Updates the latch from `readout`: dropped for an empty hand or no reload, else it takes
-    /// the readout's plan on the first reloading call and keeps it after. Any call disarms it.
+    /// the readout's plan on the first reloading call and keeps it after.
     pub fn observe(&mut self, readout: &WeaponReadout) {
         if readout.slot.is_none() || readout.reload.is_none() {
             self.plan = None;
-            self.joined_mid_reload = false;
         } else if self.plan.is_none() {
             self.plan = readout.plan;
-            self.joined_mid_reload = self.armed;
         }
-        self.armed = false;
     }
 }
 
@@ -107,8 +89,22 @@ pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
     let Some(slot) = readout.slot else {
         return Vec::new();
     };
+    let ready = readout.magazine.is_some() && readout.chamber.is_some();
+    let plan = match readout.reload {
+        Some(_) => latch.plan,
+        None if ready => None,
+        None => readout.plan,
+    };
+    let planned = |stage: Stage| plan.is_some_and(|plan| plan.stages().contains(&stage));
+    let first_planned = STAGES.into_iter().find(|stage| planned(*stage));
     let (stage_line, progress) = match readout.reload {
-        None => ("idle", "-".to_owned()),
+        None => (
+            first_planned.map_or_else(
+                || "idle".to_owned(),
+                |stage| format!("idle, next: {}", stage_name(stage)),
+            ),
+            "-".to_owned(),
+        ),
         Some(view) => {
             let filled = view
                 .elapsed
@@ -117,7 +113,7 @@ pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
                 .map_or(BAR_WIDTH, |filled| filled.min(BAR_WIDTH));
             let bar = "#".repeat(filled as usize) + &"-".repeat((BAR_WIDTH - filled) as usize);
             (
-                stage_name(view.stage),
+                stage_name(view.stage).to_owned(),
                 format!("{} of {} [{bar}]", view.elapsed, view.ticks),
             )
         }
@@ -128,22 +124,18 @@ pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
         row(format!("Progress: {progress}")),
     ];
     for (index, stage) in STAGES.into_iter().enumerate() {
-        let ran = latch.joined_mid_reload
-            && readout
-                .reload
-                .is_some_and(|view| stage_index(stage) < stage_index(view.stage));
-        let planned = ran
-            || latch
-                .plan
-                .is_some_and(|plan| plan.stages().contains(&stage));
-        let text = if readout.reload.is_none() || planned {
+        let before_first =
+            first_planned.is_some_and(|first| stage_index(stage) < stage_index(first));
+        let named = planned(stage) || before_first || (readout.reload.is_none() && plan.is_none());
+        let text = if named {
             format!("{} {}", index + 1, stage_name(stage))
         } else {
             format!("{} -", index + 1)
         };
-        let done = readout
-            .reload
-            .is_none_or(|view| stage_index(stage) < stage_index(view.stage));
+        let done = match readout.reload {
+            Some(view) => stage_index(stage) < stage_index(view.stage),
+            None => !planned(stage),
+        };
         rows.push(PanelRow {
             text,
             colour: if done { WHITE } else { GREY },
@@ -508,7 +500,7 @@ mod tests {
         ];
 
         for (case, running, plan, list, colours) in cases {
-            let mut latch = PlanLatch::after_toggle();
+            let mut latch = PlanLatch::default();
 
             let shown = rows(&readout(running, plan), &mut latch);
 
@@ -519,7 +511,7 @@ mod tests {
 
     #[test]
     fn a_seat_only_reload_seen_from_its_first_call_keeps_its_dash() {
-        let mut latch = PlanLatch::after_toggle();
+        let mut latch = PlanLatch::default();
         rows(&readout(None, plan_of(true)), &mut latch);
 
         let first = rows(
@@ -531,8 +523,8 @@ mod tests {
             &mut latch,
         );
 
-        assert_eq!(stage_texts(&first), ["1 -", "2 seat", "3 -"]);
-        assert_eq!(stage_texts(&later), ["1 -", "2 seat", "3 -"]);
+        assert_eq!(stage_texts(&first), ["1 remove", "2 seat", "3 -"]);
+        assert_eq!(stage_texts(&later), ["1 remove", "2 seat", "3 -"]);
     }
 
     /// The plan of a rifle whose magazine is seated with rounds and whose chamber is empty.
