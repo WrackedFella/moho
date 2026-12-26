@@ -500,13 +500,14 @@ impl PhysicsWorld {
     /// The body's velocity and spin change now and it wakes, so the next `step` moves it.
     /// Pushes in one tick add up, in call order.
     ///
-    /// # Errors
-    /// [`UnknownLoose`] if `id` was never spawned or was removed.
-    /// # Panics
-    /// If `impulse` or `point` is not finite (it would poison the simulation, as for `spawn_loose`).
-    ///
     /// A tick runs in this order: the game moves characters, calls `step`, casts its shot rays
     /// and pushes what they hit. A push takes effect in the next tick's `step`.
+    ///
+    /// # Errors
+    /// [`UnknownLoose`] if `id` was never spawned or was removed.
+    ///
+    /// # Panics
+    /// If `impulse` or `point` is not finite (it would poison the simulation, as for `spawn_loose`).
     pub fn push_loose(
         &mut self,
         id: LooseId,

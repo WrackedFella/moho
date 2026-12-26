@@ -84,6 +84,11 @@ fn decode_loose(user_data: u128) -> Option<LooseId> {
         .map(LooseId::from_raw)
 }
 
+/// Whether a collider with this `user_data` stops a look or a ray that reaches loose objects.
+fn is_tagged_or_loose(user_data: u128) -> bool {
+    decode_tag(user_data).is_some() || decode_loose(user_data).is_some()
+}
+
 /// What a ray reached first, before the caller reads the collider's identity.
 struct FirstHit {
     collider: ColliderHandle,
@@ -99,14 +104,15 @@ impl PhysicsWorld {
     /// Characters' capsules and other untagged colliders never stop the look; their hit volumes
     /// do, unless `query.ignore` names them. Invalid queries are as for [`PhysicsWorld::cast_ray`].
     pub fn pick_loose(&self, query: &RayQuery) -> Option<LooseId> {
-        let hit = self.first_hit(query, |user_data| {
-            decode_tag(user_data).is_some() || decode_loose(user_data).is_some()
-        })?;
+        let hit = self.first_hit(query, is_tagged_or_loose)?;
         decode_loose(self.collider_set.get(hit.collider)?.user_data)
     }
 
     /// The first collider whose `user_data` satisfies `accepts` along `query`.
     fn first_hit(&self, query: &RayQuery, accepts: impl Fn(u128) -> bool) -> Option<FirstHit> {
+        if !query.origin.is_finite() {
+            return None;
+        }
         let direction = query.direction.try_normalize()?;
         let ray = Ray::new(query.origin, direction);
         let accepted = |_: ColliderHandle, collider: &Collider| accepts(collider.user_data);
@@ -151,12 +157,7 @@ impl PhysicsWorld {
     ///
     /// Invalid queries hit nothing, as for [`PhysicsWorld::cast_ray`].
     pub fn cast_ray_with_loose(&self, query: &RayQuery) -> Option<TargetHit> {
-        if !query.origin.is_finite() {
-            return None;
-        }
-        let hit = self.first_hit(query, |user_data| {
-            decode_tag(user_data).is_some() || decode_loose(user_data).is_some()
-        })?;
+        let hit = self.first_hit(query, is_tagged_or_loose)?;
         let user_data = self.collider_set.get(hit.collider)?.user_data;
         let target = match (decode_tag(user_data), decode_loose(user_data)) {
             (Some(tag), _) => RayTarget::Surface(tag),
