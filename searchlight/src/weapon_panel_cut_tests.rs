@@ -111,6 +111,64 @@ fn a_cut_reload_greys_the_stages_still_owed() {
 }
 
 #[test]
+fn a_cut_seat_with_a_round_chambered_skips_the_charge() {
+    let mut out = readout(None, plan_after_remove(true), false);
+    out.chamber = Some(ItemId::new("test_round"));
+
+    let panel = shown(&out);
+
+    assert_eq!(panel[ROW_STAGE].text, "Stage: idle, next: seat");
+    assert_eq!(stage_texts(&panel), ["1 remove", "2 seat", "3 -"]);
+    assert_eq!(stage_colours(&panel), [WHITE, GREY, WHITE]);
+}
+
+#[test]
+fn an_unready_weapon_with_no_plan_owes_nothing() {
+    let out = readout(None, None, false);
+
+    let panel = shown(&out);
+
+    assert_eq!(panel[ROW_STAGE].text, "Stage: idle");
+    assert_eq!(stage_texts(&panel), ["1 remove", "2 seat", "3 charge"]);
+    assert_eq!(stage_colours(&panel), [WHITE, WHITE, WHITE]);
+}
+
+#[test]
+fn a_ready_weapon_owes_nothing_whatever_the_plan() {
+    let mut out = readout(None, plan_of_empty_rifle(), true);
+    out.chamber = Some(ItemId::new("test_round"));
+
+    let panel = shown(&out);
+
+    assert_eq!(panel[ROW_STAGE].text, "Stage: idle");
+    assert_eq!(stage_texts(&panel), ["1 remove", "2 seat", "3 charge"]);
+    assert_eq!(stage_colours(&panel), [WHITE, WHITE, WHITE]);
+}
+
+#[test]
+fn a_latched_plan_is_dropped_once_the_reload_is_gone() {
+    let mut latch = PlanLatch::default();
+    let running = readout(
+        Some(ReloadView {
+            stage: Stage::Seat,
+            elapsed: 1,
+            ticks: 6,
+        }),
+        plan_after_remove(true),
+        false,
+    );
+    rows(&running, &mut latch);
+    let mut done = readout(None, plan_after_remove(true), true);
+    done.chamber = Some(ItemId::new("test_round"));
+
+    let panel = rows(&done, &mut latch);
+
+    assert_eq!(panel[ROW_STAGE].text, "Stage: idle");
+    assert_eq!(stage_texts(&panel), ["1 remove", "2 seat", "3 charge"]);
+    assert_eq!(stage_colours(&panel), [WHITE, WHITE, WHITE]);
+}
+
+#[test]
 fn a_resumed_reload_names_the_stages_already_done() {
     let cases = [
         (
