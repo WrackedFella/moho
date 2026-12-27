@@ -25,6 +25,7 @@ pub struct Model {
     skins: Vec<ModelSkin>,
     clips: Vec<Clip>,
     detail: Detail,
+    bounds: ModelBounds,
 }
 
 /// One level of detail of a model.
@@ -203,6 +204,14 @@ pub struct ModelBounds {
     pub radius: f32,
 }
 
+impl ModelBounds {
+    /// A point at the origin: a model with no vertices.
+    const EMPTY: Self = Self {
+        centre: Vec3::ZERO,
+        radius: 0.0,
+    };
+}
+
 /// A glTF skin: the nodes that deform a mesh and their inverse bind matrices.
 #[derive(Clone, Debug)]
 pub struct ModelSkin {
@@ -359,6 +368,7 @@ fn build(
             skins: Vec::new(),
             clips: Vec::new(),
             detail: Detail::default(),
+            bounds: ModelBounds::EMPTY,
         },
     };
     for node in crate::scene_roots(document) {
@@ -371,6 +381,7 @@ fn build(
         }
     }
     walk.model.detail = read_detail(&walk.model.nodes, &walk.model.meshes, &extras)?;
+    walk.model.bounds = walk.model.compute_bounds();
     walk.model.skins = rig::skins(document, buffers, &walk.index_of)?;
     walk.model.clips = rig::clips(document, buffers, &walk.index_of)?;
     Ok(walk.model)
@@ -520,6 +531,11 @@ impl Model {
     /// size: centred on the middle of the axis-aligned box of their vertices, as far out as
     /// the farthest vertex. A model with no vertices has a point at the origin.
     pub fn bounds(&self) -> ModelBounds {
+        self.bounds
+    }
+
+    /// Walk level 0's vertices once at load; `bounds` returns the result.
+    fn compute_bounds(&self) -> ModelBounds {
         let vertices = || {
             self.placements_at(Affine3A::IDENTITY, 0)
                 .flat_map(|(mesh, placed)| {
@@ -534,10 +550,7 @@ impl Model {
             Some(corners.map_or((p, p), |(min, max)| (min.min(p), max.max(p))))
         });
         let Some((min, max)) = corners else {
-            return ModelBounds {
-                centre: Vec3::ZERO,
-                radius: 0.0,
-            };
+            return ModelBounds::EMPTY;
         };
         let centre = (min + max) / 2.0;
         let radius = vertices().map(|p| p.distance(centre)).fold(0.0, f32::max);
@@ -764,6 +777,7 @@ impl Model {
             skins: Vec::new(),
             clips,
             detail: Detail::default(),
+            bounds: ModelBounds::EMPTY,
         }
     }
 }
@@ -852,6 +866,7 @@ mod tests {
             skins: Vec::new(),
             clips: Vec::new(),
             detail: super::Detail::default(),
+            bounds: super::ModelBounds::EMPTY,
         };
         let shifted = Affine3A::from_translation(Vec3::new(10.0, 0.0, 0.0));
         let doubled = Affine3A::from_scale(Vec3::splat(2.0));
@@ -1097,6 +1112,7 @@ mod tests {
             skins: Vec::new(),
             clips: Vec::new(),
             detail: super::Detail::default(),
+            bounds: super::ModelBounds::EMPTY,
         };
 
         let found = model.node("twin").expect("twin exists");
