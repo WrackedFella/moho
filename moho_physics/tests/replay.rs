@@ -102,6 +102,7 @@ fn settings() -> MoveSettings {
         crouch_ticks: CROUCH_TICKS,
         prone_ticks: PRONE_TICKS,
         lean_ticks: LEAN_TICKS,
+        push: None,
     }
 }
 

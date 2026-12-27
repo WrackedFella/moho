@@ -99,6 +99,21 @@ pub struct MoveSettings {
     pub prone_ticks: u16,
     /// Ticks a lean takes from upright to full; 0 leans fully within one tick.
     pub lean_ticks: u16,
+    /// How the walker moves loose objects; `None` ignores them (ADR-0022). The step never reads
+    /// it.
+    pub push: Option<Push>,
+}
+
+/// How a walker moves loose objects. The game's tuning; may change between ticks (ADR-0022).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Push {
+    /// The walker's mass, kg: the momentum a blocked walker hands over is `mass × speed lost`.
+    pub mass: f32,
+    /// Largest force the walker pushes with, N: at most `max_force × dt` of impulse per object
+    /// per tick.
+    pub max_force: f32,
+    /// Loose objects at or below this mass, kg, never block the walker; it shoves them aside.
+    pub shove_mass: f32,
 }
 
 impl MoveSettings {
@@ -1391,6 +1406,7 @@ mod tests {
                     crouch_ticks: 0,
                     prone_ticks: 0,
                     lean_ticks: 0,
+                    push: None,
                 };
                 let mut state = standing();
 
@@ -1429,6 +1445,7 @@ mod tests {
                 crouch_ticks: 0,
                 prone_ticks: 0,
                 lean_ticks: 0,
+                push: None,
             };
             let diagonal = CharacterCommand {
                 forward: 1.0,

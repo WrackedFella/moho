@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ae315db6f85988937cbf7c649086c5ef9086a5d8672eae72168e19fb0208c97d # shrinks to walker_mass = 1.0, max_force = 1.0, body_mass = 0.1, speed = 3.2930415, body_speed = 0.0
