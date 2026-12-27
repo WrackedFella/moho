@@ -9023,3 +9023,66 @@ fn the_drawn_feet_stay_on_the_floor_between_ticks_through_a_stance_change() {
 
     assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
 }
+
+/// A game settled on the floor, its rifle lowered to low-ready when `lowered`, drawn in a frame at
+/// the end of the last tick, with the observer body when `observing`.
+fn low_ready_frame(lowered: bool, observing: bool) -> (HeldRenderer, crate::fp_body::HeldModels) {
+    let (mut game, models) = observer_game(&[]);
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    if lowered {
+        let lower = SearchlightCommand {
+            low_ready: Some(searchlight_rules::prelude::CarryRequest::Lower),
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &lower);
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        assert_ne!(
+            game.sim().held_pose(),
+            crate::held_pose::HeldPose::SHOULDERED,
+            "the sim lowered the rifle"
+        );
+    }
+    if observing {
+        run_observer(&mut game);
+    }
+    let mut renderer = HeldRenderer::default();
+    held_frame(&mut game, &mut renderer, 1.0);
+    (renderer, models)
+}
+
+#[test]
+fn the_first_person_body_draws_both_hands_where_the_sim_holds_the_lowered_rifle() {
+    let (lowered, models) = low_ready_frame(true, false);
+    let (shouldered, _) = low_ready_frame(false, false);
+
+    for hand in ["hand_l", "hand_r"] {
+        let down = joint_in_world(&models.body, &lowered.skinned[0], hand);
+        let up = joint_in_world(&models.body, &shouldered.skinned[0], hand);
+
+        let moved = Vec3::from(down.translation).distance(Vec3::from(up.translation));
+        assert!(
+            moved > 0.03,
+            "the first-person {hand} is only {moved} m from where the shouldered rifle has it"
+        );
+    }
+}
+
+#[test]
+fn the_observer_body_draws_both_hands_where_the_sim_holds_the_lowered_rifle() {
+    let (lowered, models) = low_ready_frame(true, true);
+    let (shouldered, _) = low_ready_frame(false, true);
+
+    for hand in ["hand_l", "hand_r"] {
+        let down = joint_in_world(&models.full_body, &lowered.skinned[0], hand);
+        let up = joint_in_world(&models.full_body, &shouldered.skinned[0], hand);
+
+        let moved = Vec3::from(down.translation).distance(Vec3::from(up.translation));
+        assert!(
+            moved > 0.03,
+            "the observer {hand} is only {moved} m from where the shouldered rifle has it"
+        );
+    }
+}
