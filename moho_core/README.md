@@ -9,7 +9,6 @@ Core engine types and foundational systems for the Moho game engine. This crate 
 Thread-safe, type-safe publish/subscribe system for decoupled communication between engine systems.
 
 **Key Features:**
-- Zero external dependencies (std lib only)
 - Priority-based handler execution
 - Optional event history for debugging
 - 11.4M events/second throughput
@@ -33,14 +32,13 @@ bus.publish(UiEvent::MenuShown { name: "main".to_string() });
 
 **Event Types:**
 - `SystemEvent` - Lifecycle, frames, errors
-- `UiEvent` - Menus, buttons, forms, overlays
-- `AudioEvent` - Sounds, music, voice
-- `InputEvent` - Keyboard, mouse, gamepad
-- `GameEvent` - Player actions, objectives
-- `PhysicsEvent` - Collisions, triggers
-- `GraphicsEvent` - Rendering, camera, lighting
-- `DebugEvent` - Logging, profiling
-- `NetworkEvent` - Multiplayer, sync
+- `UiEvent` - Menus, overlays, settings, scene and window requests
+- `AudioEvent` - Sound effects, music
+- `InputEvent` - Keyboard, mouse
+- `GraphicsEvent` - Lighting, time of day, graphics settings, render modes
+- `DebugEvent` - Console commands, cheats, quality settings, markers
+
+Events that belong to one game line live in that line's crates, for example `flagstone_game::events::GameEvent`.
 
 **Priority System:**
 ```rust
@@ -63,12 +61,13 @@ bus.subscribe_with_priority(|event: &InputEvent| {
 **Important Limitation:** Publishing from within a handler causes RwLock deadlock. Use channels to defer cascading events:
 
 ```rust
+use moho_core::events::AudioEvent;
 use std::sync::mpsc;
 
 let (tx, rx) = mpsc::channel();
 
 bus.subscribe(move |event: &UiEvent| {
-    if matches!(event, UiEvent::ButtonClicked { .. }) {
+    if matches!(event, UiEvent::ResumeRequested) {
         tx.send(AudioEvent::ButtonClick).ok();
     }
 });
@@ -81,73 +80,9 @@ for audio_event in rx.try_iter() {
 
 See `../wiki/reference/event-bus-best-practices.md` for detailed usage patterns.
 
-### 1.2 GameClock
+### 1.2 Game Clock
 
-24-hour day/night cycle system with asymmetric timescale (day vs night).
-
-**Features:**
-- Configurable day/night duration (default: 600s day, 420s night)
-- Celestial body calculations (sun and moon positioning)
-- Time-of-day queries and manipulation
-- Parabolic arc for realistic sun/moon elevation
-
-**Usage:**
-```rust
-use moho_core::game_clock::GameClock;
-
-let mut clock = GameClock::new(600.0, 420.0); // 10 min day, 7 min night
-
-// Advance time
-clock.tick(delta_time);
-
-// Query time
-let hour = clock.time_of_day(); // 0.0-24.0
-let time_str = clock.time_string(); // "14:30"
-
-// Check day/night
-if clock.is_daytime() {
-    // Daytime logic (5:00-21:00)
-} else {
-    // Nighttime logic (21:00-5:00)
-}
-
-// Get celestial positions
-let (sun_dir, moon_dir) = clock.celestial_directions();
-```
-
-**Time Manipulation:**
-```rust
-clock.set_time_of_day(12.0); // Set to noon
-clock.set_time_of_day(0.0);  // Set to midnight
-```
-
-### 1.3 Camera
-
-Orbital camera with configurable movement and rotation.
-
-**Features:**
-- Target-based orbiting
-- Configurable movement speed
-- Mouse look and WASD controls
-- View/projection matrix generation
-
-**Usage:**
-```rust
-use moho_core::camera::Camera;
-
-let mut camera = Camera::new(
-    glam::Vec3::new(0.0, 50.0, 100.0), // position
-    glam::Vec3::ZERO,                   // target
-);
-
-// Update based on input
-camera.process_movement(forward, right, up, delta_time);
-camera.process_mouse(delta_x, delta_y);
-
-// Get matrices for rendering
-let view = camera.view_matrix();
-let proj = camera.projection_matrix(aspect_ratio);
-```
+The day/night clock is not part of this crate. It is [`moho_app::GameClock`](../moho_app/src/clock.rs).
 
 ## 2 Testing
 
@@ -162,17 +97,10 @@ cargo test --package moho_core events::tests
 cargo bench --bench event_bus_bench
 ```
 
-**Test Coverage:**
-- 24 unit tests (event bus, game clock, input)
-- 8 doc tests (event bus examples)
-
 ## 3 Performance Characteristics
 
 - **Event Bus**: <0.01% frame time (60 FPS target)
-- **GameClock**: <0.1ms per frame
 
 ## 4 Thread Safety
 
 - **EventBus**: `Send + Sync` (Arc<RwLock<_>>)
-- **GameClock**: Not thread-safe (single-threaded update)
-- **Camera**: Not thread-safe (owned by main thread)
