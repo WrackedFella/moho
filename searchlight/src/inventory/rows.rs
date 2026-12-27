@@ -211,6 +211,13 @@ pub(super) fn list<'a>(
     (list, rows)
 }
 
+/// The row of `list` that sits on the cell or in the slot `at`; stub until the drag-load card.
+#[must_use]
+pub fn occupant_at(list: &ItemList<MenuAction>, at: moho_ui_shell::Place) -> Option<usize> {
+    let _ = (list, at);
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_fixtures::*;

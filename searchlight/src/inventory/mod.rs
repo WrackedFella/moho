@@ -8,6 +8,8 @@ mod gear;
 mod header;
 mod loot;
 mod names;
+#[cfg(test)]
+mod occupant_tests;
 mod rows;
 #[cfg(test)]
 mod test_fixtures;
@@ -22,6 +24,7 @@ pub use gear::{gear_lists, gear_lists_in_hand, gear_lists_loading, remove_load_a
 pub use header::{LoadHeader, load_header};
 pub use loot::loot_lists;
 pub(crate) use names::label_of;
+pub use rows::occupant_at;
 
 /// Cells across the inventory and a container on every screen.
 pub(crate) const GRID_WIDTH: u16 = 8;
