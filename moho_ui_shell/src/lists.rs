@@ -16,6 +16,8 @@ mod actions;
 mod bar;
 mod columns;
 #[cfg(test)]
+mod columns_edge_tests;
+#[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
 mod fixtures;
