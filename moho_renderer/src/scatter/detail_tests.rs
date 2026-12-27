@@ -89,6 +89,19 @@ fn level_counts_split_a_known_rank_list_at_each_share() {
     assert_eq!(counts, [3, 6, 8, 10], "ranks below 0.25, 0.375, 0.5 and 1");
 }
 
+#[test]
+fn level_counts_use_a_strict_rank_below_the_share() {
+    let on_the_edges = [0.0, 0.25, 0.3749, 0.375, 0.4999, 0.5, 0.9999];
+    let none_below_half = [0.5, 0.7, 0.9999];
+
+    assert_eq!(
+        level_counts(&on_the_edges),
+        [1, 3, 5, 7],
+        "0.25, 0.375 and 0.5 are not below their own share"
+    );
+    assert_eq!(level_counts(&none_below_half), [0, 0, 0, 3]);
+}
+
 proptest! {
     #[test]
     fn proptest_each_level_draws_a_prefix_of_the_next(

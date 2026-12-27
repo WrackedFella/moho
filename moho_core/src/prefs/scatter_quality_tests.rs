@@ -97,6 +97,24 @@ fn a_malformed_scatter_quality_warns_and_stays_high() {
 }
 
 #[test]
+fn an_unreadable_scatter_quality_warns_and_stays_high() {
+    for raw in ["999999999999", "-3", "abc", ""] {
+        let (prefs, issues) = Prefs::parse(&format!("[graphics]\nscatter_quality={raw}\n"));
+
+        assert_eq!(
+            issues,
+            vec![PrefsIssue::Malformed {
+                section: "graphics".to_owned(),
+                key: "scatter_quality".to_owned(),
+                value: Some(raw.to_owned()),
+            }],
+            "{raw:?}"
+        );
+        assert_eq!(prefs.scatter_quality(), 3, "{raw:?}");
+    }
+}
+
+#[test]
 fn scatter_quality_leaves_the_other_graphics_values_alone() {
     let mut prefs = Prefs::default();
     prefs.set_effects_quality(2);

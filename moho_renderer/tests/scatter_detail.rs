@@ -11,8 +11,8 @@ use moho_render_api::{
     InstanceGpu, MaterialGpu, MaterialKey, RenderMaterial, Renderable, WorldMesh, WorldMeshId,
 };
 use moho_renderer::{
-    FrameError, Lens, LightingGpu, RendererBackend, ScatterDetail, ScatterPieceDraw, Scene,
-    ViewCamera,
+    FadeBand, FrameError, Lens, LightingGpu, RendererBackend, ScatterDetail, ScatterPieceDraw,
+    Scene, ViewCamera,
 };
 
 const PIECE_MESH: WorldMeshId = WorldMeshId(7 << 32);
@@ -96,6 +96,7 @@ struct CountingBackend {
     uploads: Vec<Upload>,
     draws: Vec<RetainedDraw>,
     fades: Vec<(f32, f32)>,
+    freed: Vec<(usize, u32)>,
 }
 
 impl CountingBackend {
@@ -107,6 +108,7 @@ impl CountingBackend {
             uploads: Vec::new(),
             draws: Vec::new(),
             fades: Vec::new(),
+            freed: Vec::new(),
         }
     }
 
@@ -204,7 +206,9 @@ impl RendererBackend for CountingBackend {
         });
         set
     }
-    fn unregister_instances(&mut self, _set: u32) {}
+    fn unregister_instances(&mut self, set: u32) {
+        self.freed.push((self.frame, set));
+    }
     fn enqueue_retained_draw(&mut self, _mesh: u32, set: u32, range: Range<u32>) {
         self.draws.push(RetainedDraw {
             frame: self.frame,
@@ -268,6 +272,25 @@ fn placed_field(grass: &WorldMesh, seed: u64) -> Arc<ScatterField> {
 /// first covering z in [-16, 0], the next [-32, -16], and so on.
 fn strip_field(seed: u64) -> Arc<ScatterField> {
     placed_field(&flat_quad(Vec3::new(0.5, 0.0, -400.0), 15.0, 400.0), seed)
+}
+
+/// The strip with a rule so sparse that a cell holds a few pieces, some with none below a share.
+fn sparse_strip_field(seed: u64) -> Arc<ScatterField> {
+    let rule: ScatterRule = serde_json::from_str(
+        r#"{"material":"grass","density":0.005,"pieces":[{"model":"scatter/grass_clump.glb"}]}"#,
+    )
+    .expect("a valid rule");
+    let grass = flat_quad(Vec3::new(0.5, 0.0, -400.0), 15.0, 400.0);
+    Arc::new(ScatterField::new(
+        [ScatterSurface {
+            key: 0,
+            mesh: &grass,
+            material: "grass",
+        }],
+        [("grass", &rule)],
+        seed,
+        ScatterDetail::PLACED_DENSITY_SCALE,
+    ))
 }
 
 /// Grass 160 m by 160 m from the origin.
@@ -592,4 +615,135 @@ fn raising_detail_builds_only_the_new_cells_and_draws_the_built_ones_whole() {
     let mut expected: Vec<u32> = (1..=6).map(|k| pieces_below(&field, k, 1.0)).collect();
     expected.sort_unstable();
     assert_eq!(every_cell, expected, "all six cells drawn after two frames");
+}
+
+/// The strip cell (1 is z in [-16, 0]) an upload's instances stand in.
+fn cell_of(upload: &Upload) -> i32 {
+    let z = upload.instances[0].model[3][2];
+    (-z / 16.0).ceil() as i32
+}
+
+#[test]
+fn dropping_to_low_frees_the_cells_past_its_margin_and_raising_rebuilds_only_those() {
+    let mut rig = Rig::new(strip_field(7), Some(ScatterDetail::Ultra));
+
+    rig.render(along_strip());
+    rig.set_detail(ScatterDetail::Low);
+    rig.render(along_strip());
+    let freed_cells: Vec<i32> = {
+        let mut cells: Vec<i32> = rig
+            .backend
+            .freed
+            .iter()
+            .map(|&(frame, set)| {
+                assert_eq!(frame, 1, "nothing is freed before Low");
+                cell_of(rig.backend.uploads.iter().find(|u| u.set == set).unwrap())
+            })
+            .collect();
+        cells.sort_unstable();
+        cells
+    };
+    rig.set_detail(ScatterDetail::Ultra);
+    rig.render(along_strip());
+
+    assert_eq!(rig.backend.uploads_in(0).len(), 6);
+    assert_eq!(
+        freed_cells,
+        [4, 5, 6],
+        "cells 4 to 6 lie 53.5 m or more out, past Low's 30 m end and one 16 m cell"
+    );
+    assert!(rig.backend.uploads_in(1).is_empty());
+    let mut rebuilt: Vec<i32> = rig
+        .backend
+        .uploads_in(2)
+        .iter()
+        .map(|u| cell_of(u))
+        .collect();
+    rebuilt.sort_unstable();
+    assert_eq!(rebuilt, [4, 5, 6], "only the freed cells are built again");
+    assert_eq!(rig.backend.draws_in(2).len(), 6);
+}
+
+#[test]
+fn setting_the_same_detail_twice_changes_nothing_from_setting_it_once() {
+    let mut once = Rig::new(strip_field(7), Some(ScatterDetail::High));
+    let mut twice = Rig::new(strip_field(7), Some(ScatterDetail::High));
+    twice.set_detail(ScatterDetail::High);
+
+    once.render(along_strip());
+    twice.render(along_strip());
+
+    let ends = |rig: &Rig| -> Vec<u32> {
+        rig.backend
+            .draws_in(0)
+            .iter()
+            .map(|d| d.range.end)
+            .collect()
+    };
+    assert_eq!(ends(&once), ends(&twice));
+    assert_eq!(once.backend.fades, twice.backend.fades);
+    assert_eq!(once.backend.uploads.len(), twice.backend.uploads.len());
+}
+
+#[test]
+fn a_custom_fade_after_set_detail_replaces_the_band_and_keeps_the_levels_share() {
+    let field = strip_field(7);
+    let mut rig = Rig::new(field.clone(), Some(ScatterDetail::Low));
+    rig.scene
+        .scatter_mut()
+        .set_fade(FadeBand::new(35.0, 50.0).expect("a valid band"));
+
+    rig.render(along_strip());
+
+    let mut expected: Vec<u32> = (1..=3).map(|k| pieces_below(&field, k, 0.25)).collect();
+    expected.sort_unstable();
+    let mut drawn: Vec<u32> = rig
+        .backend
+        .draws_in(0)
+        .iter()
+        .map(|d| d.range.end)
+        .collect();
+    drawn.sort_unstable();
+    assert_eq!(rig.backend.fades.last(), Some(&(35.0, 50.0)));
+    assert_eq!(drawn, expected, "cells 1 to 3 within 50 m, at Low's share");
+}
+
+#[test]
+fn a_cell_with_nothing_below_a_levels_share_submits_no_draw_at_that_level() {
+    let below = |field: &ScatterField, k: i32, share: f32| -> u32 {
+        field
+            .place_cell(CellCoord { x: 0, z: -k })
+            .iter()
+            .flat_map(|set| &set.instances)
+            .filter(|piece| piece.rank < share)
+            .count() as u32
+    };
+    let (seed, field) = (0..2000)
+        .map(|seed| (seed, sparse_strip_field(seed)))
+        .find(|(_, field)| (1..=2).any(|k| below(field, k, 1.0) > 0 && below(field, k, 0.25) == 0))
+        .expect("some seed leaves a cell of the first two empty at Low but not at Ultra");
+    let mut low = Rig::new(field.clone(), Some(ScatterDetail::Low));
+    let mut ultra = Rig::new(field.clone(), Some(ScatterDetail::Ultra));
+
+    low.render(along_strip());
+    ultra.render(along_strip());
+
+    let cells_with = |cells: i32, share: f32| -> usize {
+        (1..=cells).filter(|&k| below(&field, k, share) > 0).count()
+    };
+    assert!(
+        low.backend.draws_in(0).iter().all(|d| d.range.end > 0),
+        "seed {seed}: a zero-length draw at Low"
+    );
+    assert_eq!(
+        low.backend.draws_in(0).len(),
+        cells_with(2, 0.25),
+        "seed {seed}"
+    );
+    assert!(cells_with(2, 0.25) < cells_with(2, 1.0), "seed {seed}");
+    assert_eq!(
+        ultra.backend.draws_in(0).len(),
+        cells_with(6, 1.0),
+        "seed {seed}"
+    );
 }
