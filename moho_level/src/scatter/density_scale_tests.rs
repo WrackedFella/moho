@@ -52,13 +52,42 @@ fn count(sets: &[PieceSet]) -> usize {
 fn an_infinite_density_scale_places_what_the_maximum_scale_places() {
     let capped = placed_with(MAX_DENSITY_SCALE);
 
-    assert!(count(&capped) > 0);
+    // The maximum scale is 8, the rule places 4 per m², the quad is 20 m x 20 m.
+    assert_eq!(count(&capped), 8 * 4 * 20 * 20);
     assert_eq!(placed_with(f32::INFINITY), capped);
 }
 
 #[test]
+fn a_density_scale_of_one_places_the_rule_density_over_the_area() {
+    // 4 per m² on a 20 m x 20 m quad.
+    assert_eq!(count(&placed_with(1.0)), 4 * 20 * 20);
+}
+
+#[test]
+fn a_density_scale_of_two_places_twice_the_rule_density() {
+    assert_eq!(count(&placed_with(2.0)), 2 * 4 * 20 * 20);
+}
+
+#[test]
+fn a_density_scale_just_over_the_maximum_places_what_the_maximum_places() {
+    assert_eq!(
+        count(&placed_with(MAX_DENSITY_SCALE + 1.0)),
+        count(&placed_with(MAX_DENSITY_SCALE))
+    );
+}
+
+#[test]
+fn the_smallest_positive_density_scale_places_almost_nothing() {
+    let placed = count(&placed_with(f32::MIN_POSITIVE));
+
+    assert!(placed <= 2, "placed {placed}");
+}
+
+#[test]
 fn nan_zero_and_negative_density_scales_place_nothing() {
-    for scale in [f32::NAN, 0.0, -0.0, -1.0, f32::NEG_INFINITY] {
+    // -0.1 catches a missing sign check; at -1 the counts on this quad are whole numbers
+    // and would hide it.
+    for scale in [f32::NAN, 0.0, -0.1, -1.0, f32::NEG_INFINITY] {
         assert_eq!(count(&placed_with(scale)), 0, "scale {scale}");
     }
 }
