@@ -247,7 +247,7 @@ jobs:
       - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         with:
           tool: just,cargo-nextest,cargo-mutants
-      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+      - uses: anthropics/claude-code-action@v1
         id: claude
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
