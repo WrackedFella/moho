@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -106,6 +107,17 @@ use self::audio::CalloutSounds;
 use self::hud_draw::Crosshair;
 use self::staging::{EnemyRig, HeldStage, Paint, Segment, push_quad};
 use self::tracers::impact_style;
+
+/// The screen width in points the UI is laid out for.
+const DESIGN_WIDTH: NonZeroU16 = match NonZeroU16::new(1920) {
+    Some(width) => width,
+    None => panic!("the design width is above zero"),
+};
+/// The screen height in points the UI is laid out for.
+const DESIGN_HEIGHT: NonZeroU16 = match NonZeroU16::new(1080) {
+    Some(height) => height,
+    None => panic!("the design height is above zero"),
+};
 
 /// The window title before any status line is appended.
 pub const WINDOW_TITLE: &str = "Searchlight";
@@ -762,6 +774,9 @@ impl Game for SearchlightGame {
             self.stage.capture_cursor();
         }
         self.stage.shell().attach(ctx.window.clone());
+        self.stage
+            .shell()
+            .set_design_size(DESIGN_WIDTH, DESIGN_HEIGHT);
         let crosshair: UiSource = self.stage.crosshair.clone();
         let shell: UiSource = self.stage.shell.clone();
         let layers: UiSource = Arc::new(Mutex::new(UiLayers::new(vec![crosshair, shell])));
