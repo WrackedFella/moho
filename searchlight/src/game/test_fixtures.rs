@@ -576,7 +576,7 @@ pub(super) fn focus_row(
         (first.min[0] + first.max[0]) / 2.0,
         (first.min[1] + first.max[1]) / 2.0,
     ];
-    menu.scroll(-1000.0);
+    menu.scroll(-1000.0, centre, SIZE);
     menu.hover(centre, SIZE);
     for _ in 0..row {
         menu.on_key(Input::Key(Key::ArrowDown), true, false);

@@ -1242,7 +1242,7 @@ mod settings_tests {
         ];
         // The sixteen-row Settings screen scrolls at this window size, so a row below the fold
         // has no point to hover: go to the first row, then step down to `row`.
-        menu.scroll(-1000.0);
+        menu.scroll(-1000.0, centre, SIZE);
         menu.hover(centre, SIZE);
         for _ in 0..row {
             menu.on_key(Input::Key(Key::ArrowDown), true, false);

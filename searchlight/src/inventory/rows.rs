@@ -199,7 +199,10 @@ pub(super) fn list<'a>(
         })
         .collect();
     let layout = match id {
-        INVENTORY | BODY => ListLayout::Grid { width: GRID_WIDTH },
+        INVENTORY | BODY => ListLayout::Grid {
+            width: GRID_WIDTH,
+            empty_rows: 1,
+        },
         _ => ListLayout::Rows,
     };
     let list = ItemList {
@@ -270,7 +273,10 @@ mod tests {
     }
 
     fn grid_of_eight() -> ListLayout {
-        ListLayout::Grid { width: 8 }
+        ListLayout::Grid {
+            width: 8,
+            empty_rows: 1,
+        }
     }
 
     fn loot_with(loadout: &Loadout, body: &Remains, defs: &Defs) -> ItemLists<MenuAction> {

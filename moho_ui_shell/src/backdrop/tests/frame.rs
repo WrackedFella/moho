@@ -89,7 +89,10 @@ fn a_framed_action_list_paints_its_panel_over_the_cells() {
         vec![list(
             1,
             "Pack",
-            ListLayout::Grid { width: 8 },
+            ListLayout::Grid {
+                width: 8,
+                empty_rows: 1,
+            },
             vec![rifle, grid_item("Medkit", 2, 1), grid_item("Plank", 3, 2)],
         )],
         Some(Frame::default()),
@@ -143,7 +146,10 @@ fn the_frame_and_wells_fill_in_their_roles_and_replace_the_panel() {
             list(
                 2,
                 "Pack",
-                ListLayout::Grid { width: 4 },
+                ListLayout::Grid {
+                    width: 4,
+                    empty_rows: 1,
+                },
                 vec![grid_item("Medkit", 2, 0)],
             ),
         ]

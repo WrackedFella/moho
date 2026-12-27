@@ -700,3 +700,73 @@ fn a_passed_w_queues_no_menu_event() {
     assert_eq!((press, release), (Routing::Game, Routing::Game));
     assert_eq!(shell.menu_mut().take_events(), []);
 }
+
+fn tall_grid(id: u32, prefix: &str) -> ItemList<Choice> {
+    ItemList {
+        id: ListId(id),
+        header: String::new().into(),
+        layout: ListLayout::Grid {
+            width: 4,
+            empty_rows: 1,
+        },
+        rows: (0..21u16)
+            .map(|at| ListRow {
+                cell: Some(crate::lists::GridCell {
+                    at: crate::lists::GridPos { column: 0, row: at },
+                    width: 1,
+                    height: 1,
+                }),
+                ..item(&format!("{prefix}{at}"), Choice::Play, vec![])
+            })
+            .collect(),
+    }
+}
+
+fn grid_labels(shell: &mut UiShell<Cmd, Choice>) -> Vec<String> {
+    shell
+        .menu_mut()
+        .cells([1280.0, 720.0])
+        .into_iter()
+        .filter_map(|cell| cell.label)
+        .collect()
+}
+
+#[test]
+fn the_wheel_over_an_unfocused_grid_scrolls_that_grid_and_not_the_focused_one() {
+    let mut shell = shell();
+    shell.menu_mut().push_lists(ItemLists {
+        lists: vec![tall_grid(1, "a"), tall_grid(2, "b")],
+        back: None,
+        bar: vec![],
+        input: crate::lists::InputPassing::TakeAll,
+        frame: Some(crate::lists::Frame::default()),
+    });
+    let over_second = shell
+        .menu_mut()
+        .cells([1280.0, 720.0])
+        .into_iter()
+        .find(|cell| cell.label.as_deref() == Some("b0"))
+        .map(|cell| {
+            [
+                f64::from((cell.rect.min[0] + cell.rect.max[0]) / 2.0),
+                f64::from((cell.rect.min[1] + cell.rect.max[1]) / 2.0),
+            ]
+        })
+        .expect("the second grid shows its first row");
+    cursor_at(&mut shell, over_second);
+    shell.route(Input::Key(Key::ArrowLeft), true, false);
+    shell.route(Input::Key(Key::ArrowLeft), false, false);
+
+    let routing = wheel(&mut shell, MouseScrollDelta::LineDelta(0.0, -3.0));
+    let labels = grid_labels(&mut shell);
+
+    assert_eq!(routing, Routing::Menu);
+    assert!(
+        labels.contains(&"a0".to_owned()),
+        "the focused first grid stays at its head: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&"b0".to_owned()),
+        "the grid under the cursor scrolled: {labels:?}"
+    );
+}

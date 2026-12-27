@@ -20,6 +20,8 @@ mod focus;
 #[cfg(test)]
 mod frame_tests;
 mod grid;
+#[cfg(test)]
+mod grid_look_tests;
 mod header;
 #[cfg(test)]
 mod header_tests;
@@ -119,7 +121,12 @@ pub enum ListLayout {
     #[default]
     Rows,
     /// Boxes over a grid `width` cells wide; a width of 0 lays out as 1.
-    Grid { width: u16 },
+    Grid {
+        width: u16,
+        /// Rows of empty cells after the last item, for the player to scroll to and drop on. In a
+        /// frame the grid also fills its well.
+        empty_rows: u16,
+    },
     /// A panel of parts placed in cells at the screen's grid pitch.
     Slots { parts: Vec<PanelPart> },
 }
@@ -491,7 +498,15 @@ impl ListLayout {
     fn grid_width(&self) -> Option<u32> {
         match self {
             Self::Rows | Self::Slots { .. } => None,
-            Self::Grid { width } => Some(u32::from((*width).max(1))),
+            Self::Grid { width, .. } => Some(u32::from((*width).max(1))),
+        }
+    }
+
+    /// The empty rows after a grid's last item; 0 for other layouts.
+    fn empty_rows(&self) -> u16 {
+        match self {
+            Self::Grid { empty_rows, .. } => *empty_rows,
+            Self::Rows | Self::Slots { .. } => 0,
         }
     }
 
@@ -592,9 +607,12 @@ fn last_index(count: u32) -> u16 {
     u16::try_from(count.saturating_sub(1)).unwrap_or(u16::MAX)
 }
 
-/// The height in cells of grid `list`, spare row included.
+/// The height in cells of grid `list`: its last item's bottom plus its empty rows, at least one.
 fn grid_height<A>(list: &ItemList<A>) -> u32 {
-    grid::height_in_cells(list.rows.iter().filter_map(|row| row.cell.as_ref()))
+    grid::rows_with(
+        list.rows.iter().filter_map(|row| row.cell.as_ref()),
+        list.layout.empty_rows(),
+    )
 }
 
 /// The rectangle with corners `min` and `max`.

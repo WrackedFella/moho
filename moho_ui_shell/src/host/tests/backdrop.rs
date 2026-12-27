@@ -254,3 +254,53 @@ fn tooltip_panels_hold_their_painted_text() {
         );
     }
 }
+
+#[test]
+fn a_framed_grid_is_painted_with_its_gridlines_and_fills_over_the_wells() {
+    use crate::lists::{Frame, GridCell, GridPos};
+    let mut shell = shell();
+    shell.menu_mut().push_lists(ItemLists {
+        lists: vec![ItemList {
+            id: ListId(1),
+            header: String::new().into(),
+            layout: ListLayout::Grid {
+                width: 8,
+                empty_rows: 1,
+            },
+            rows: vec![ListRow {
+                cell: Some(GridCell {
+                    at: GridPos { column: 1, row: 1 },
+                    width: 2,
+                    height: 2,
+                }),
+                ..item("Rifle", Choice::Play, vec![])
+            }],
+        }],
+        back: None,
+        bar: Vec::new(),
+        input: crate::lists::InputPassing::TakeAll,
+        frame: Some(Frame::default()),
+    });
+
+    let frame = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    let colours = vertex_colours(&frame);
+    let at = |role: crate::PaintRole| {
+        let color = egui::Color32::from_rgba_unmultiplied(
+            role.default_color()[0],
+            role.default_color()[1],
+            role.default_color()[2],
+            role.default_color()[3],
+        )
+        .to_array();
+        colours.iter().position(|c| *c == color)
+    };
+    let (well, line) = (at(crate::PaintRole::Well), at(crate::PaintRole::GridLine));
+    assert!(well.is_some(), "the well is drawn");
+    assert!(line.is_some(), "the gridlines are drawn");
+    assert!(well < line, "the lines are over the well");
+    let fill = colours
+        .iter()
+        .rposition(|c| *c == crate::PaintRole::CellFill.default_color());
+    assert!(fill > line, "the item's fill is over the lines");
+}

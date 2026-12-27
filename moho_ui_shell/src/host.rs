@@ -280,7 +280,7 @@ impl<G, A> UiShell<G, A> {
                     texts: &self.menu.body_texts(size),
                     rows: &self.menu.visible_rows(size),
                     selection: self.menu.selection_paint(size).as_ref(),
-                    backing: self.menu.backing(size).as_deref(),
+                    backing: self.menu.backing_and_look(size).as_deref(),
                     headers: &self.menu.headers(size, &measure),
                     cells: &self.menu.cells(size),
                     tooltips: &self.menu.tooltips(size, &measure),
@@ -431,11 +431,17 @@ impl<G, A: Clone> UiShell<G, A> {
             && !self.console.is_open()
             && !self.menu.is_capturing()
         {
-            self.menu.scroll(match delta {
-                MouseScrollDelta::LineDelta(_, y) => -y * WHEEL_LINE_ROWS,
-                MouseScrollDelta::PixelDelta(position) => -(position.y as f32) / WHEEL_ROW_POINTS,
-            });
             let size = self.screen_points();
+            self.menu.scroll(
+                match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y * WHEEL_LINE_ROWS,
+                    MouseScrollDelta::PixelDelta(position) => {
+                        -(position.y as f32) / WHEEL_ROW_POINTS
+                    }
+                },
+                self.cursor,
+                size,
+            );
             self.menu.hover(self.cursor, size);
             return Routing::Menu;
         }
