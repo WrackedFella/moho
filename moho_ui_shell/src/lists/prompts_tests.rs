@@ -1271,3 +1271,153 @@ fn pointing_at_a_header_with_a_greyed_prompt_or_nothing_to_draw_does_not_focus_i
     assert_eq!(focused_cells(&empty), ["Rifle"], "no header took the focus");
     assert!(!empty.lists_holding());
 }
+
+/// "Pack" (A and B) on a screen with no frame, so its title-only header is centred.
+fn unframed_pack(prompts: Vec<Prompt<u32>>) -> MenuStack<u32> {
+    open(ItemLists {
+        prompts,
+        ..lists_of(vec![list(
+            1,
+            "Pack",
+            vec![row("A", None, None, 1), row("B", None, None, 2)],
+        )])
+    })
+}
+
+#[test]
+fn an_unframed_title_only_header_with_a_hidden_prompt_keeps_its_place_when_focused() {
+    let mut stack = unframed_pack(vec![hidden(prompt(on_list(1)))]);
+    let before = layout_of(&stack);
+    let unfocused_colour = text_in(&header_of(&stack, "Pack"), "Pack").map(|text| text.color);
+
+    press(&mut stack, Key::ArrowUp);
+    stack.take_events();
+    let after = layout_of(&stack);
+    let focused_colour = text_in(&header_of(&stack, "Pack"), "Pack").map(|text| text.color);
+    press(&mut stack, Key::Alt);
+    let keyed = stack.take_events();
+
+    assert_eq!(after, before, "nothing moves or resizes");
+    assert_eq!(before.len(), 1, "only the title: {before:?}");
+    assert_eq!(before[0].1, Anchor::Center, "still centred");
+    assert_eq!(unfocused_colour, Some(PaintRole::Text.default_color()));
+    assert_eq!(focused_colour, Some(FOCUS), "the focus shows in the title");
+    assert_eq!(keyed, [chosen_on(on_list(1), None)]);
+}
+
+#[test]
+fn an_unframed_header_with_a_shown_prompt_takes_the_focus_chooses_by_key_and_by_click() {
+    let mut stack = unframed_pack(vec![prompt(on_list(1))]);
+
+    press(&mut stack, Key::ArrowUp);
+    stack.take_events();
+    let shown = header_of(&stack, "Pack");
+    let clip = text_in(&shown, PROMPT)
+        .and_then(|text| text.clip)
+        .expect("the prompt shows");
+    click(
+        &mut stack,
+        [
+            (clip.min[0] + clip.max[0]) / 2.0,
+            (clip.min[1] + clip.max[1]) / 2.0,
+        ],
+    );
+    let clicked = stack.take_events();
+    press(&mut stack, Key::Alt);
+    let keyed = stack.take_events();
+
+    assert!(header_has_focus(&stack, "Pack"));
+    assert_eq!(clicked, [chosen_on(on_list(1), None)]);
+    assert_eq!(keyed, [chosen_on(on_list(1), None)]);
+}
+
+/// Three columns of a frame with no card: list 2, list 1 (twelve rows with tooltips) and lists 4
+/// and 3 stacked. List 3's header is "Third" and carries two prompts that fill its line, so the
+/// first sits at its left end, where a pin from list 1 opens.
+fn pinned_beside_a_header() -> MenuStack<u32> {
+    let rows = (1..=12)
+        .map(|item| row(&format!("R{item}"), None, Some("Tip."), item))
+        .collect();
+    open(framed(
+        vec![
+            list(1, "First", rows),
+            list(2, "Second", vec![row("S", None, None, 21)]),
+            list(3, "Third", vec![row("T", None, None, 31)]),
+            list(4, "Fourth", vec![row("F", None, None, 41)]),
+        ],
+        vec![
+            column(vec![part(2)]),
+            column(vec![part(1)]),
+            column(vec![part(4), part(3)]),
+        ],
+        vec![prompt(on_list(3)), on_key(on_list(3), Key::G)],
+    ))
+}
+
+/// A point just inside the left end of the focused header "Third"'s first prompt.
+fn third_prompt_point(stack: &MenuStack<u32>) -> [f32; 2] {
+    let clip = header_prompt(stack, "Third")
+        .and_then(|text| text.clip)
+        .expect("the focused header shows its prompt");
+    [clip.min[0] + 10.0, (clip.min[1] + clip.max[1]) / 2.0]
+}
+
+/// A stack with the header "Third" focused and a pin from list 1 whose panel lies over that
+/// header's prompt, with the middle of the prompt.
+fn pin_over_the_third_prompt() -> (MenuStack<u32>, [f32; 2]) {
+    let point = {
+        let mut stack = pinned_beside_a_header();
+        let shown = text_in(&header_of(&stack, "Third"), "Third").expect("the title");
+        stack.hover(centre_of_text(&shown), SIZE);
+        third_prompt_point(&stack)
+    };
+    let mut seen = Vec::new();
+    for item in 1..=12 {
+        let mut stack = pinned_beside_a_header();
+        stack.hover(point, SIZE);
+        stack.pin_tooltip(pin_on(item, 1));
+        stack.take_events();
+        let panel = tips(&stack)
+            .into_iter()
+            .find(|paint| paint.texts.iter().any(|text| text.text == "Long note."))
+            .map(|paint| paint.panel);
+        if panel.is_some_and(|panel| super::inside(panel, point)) {
+            assert!(header_has_focus(&stack, "Third"), "the pin keeps the focus");
+            return (stack, point);
+        }
+        seen.push(panel);
+    }
+    panic!("no pin from list 1 lies over {point:?}: {seen:?}");
+}
+
+#[test]
+fn pointing_at_a_floating_pin_over_a_header_does_not_focus_that_header() {
+    let (mut pinned, point) = pin_over_the_third_prompt();
+    let mut control = pinned_beside_a_header();
+    press(&mut pinned, Key::ArrowDown);
+    pinned.take_events();
+    let off_header = !header_has_focus(&pinned, "Third");
+
+    control.hover(point, SIZE);
+    pinned.hover(point, SIZE);
+
+    assert!(off_header, "the focus left the header");
+    assert!(
+        header_has_focus(&control, "Third"),
+        "without the pin the point focuses the header"
+    );
+    assert!(
+        !header_has_focus(&pinned, "Third"),
+        "the pin reaches nothing beneath"
+    );
+}
+
+#[test]
+fn clicking_a_floating_pin_over_a_header_prompt_chooses_nothing() {
+    let (mut stack, point) = pin_over_the_third_prompt();
+
+    click(&mut stack, point);
+    let events = stack.take_events();
+
+    assert!(!chose_a_prompt(&events), "{events:?}");
+}

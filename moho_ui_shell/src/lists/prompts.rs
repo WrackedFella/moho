@@ -133,6 +133,11 @@ impl<A> OpenLists<A> {
         self.header_focus = true;
     }
 
+    /// Whether `point` is on a pin that floats over the lists, which reaches nothing beneath it.
+    pub(super) fn under_floating_pin(&self, point: [f32; 2]) -> bool {
+        self.pin_in_card().is_none() && self.on_pin(point)
+    }
+
     /// Whether the Details card shows text, so a prompt on it has something to go with.
     fn card_has_text(&self) -> bool {
         if self.card_header().is_none() {
@@ -319,6 +324,9 @@ impl<A: Clone> OpenLists<A> {
     /// prompt that is drawn and not greyed.
     pub(crate) fn click_prompt(&self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
         let live = self.live_element()?;
+        if self.under_floating_pin(point) {
+            return None;
+        }
         self.settle_all(size);
         let columns = self.columns(size);
         let (element, line) = match live {

@@ -126,7 +126,7 @@ impl<A> OpenLists<A> {
     /// Pointing at the header of a list that can take the focus focuses it; pointing at the
     /// Details card gives the focus back to the rows. Whether `point` did either.
     fn hover_header(&mut self, point: [f32; 2], size: [f32; 2]) -> bool {
-        if self.data.prompts.is_empty() {
+        if self.data.prompts.is_empty() || self.under_floating_pin(point) {
             return false;
         }
         self.settle_all(size);

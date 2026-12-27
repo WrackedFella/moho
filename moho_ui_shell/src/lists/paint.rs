@@ -232,18 +232,20 @@ impl<A> OpenLists<A> {
                 }
                 let shown = &list.header;
                 let band = area.title;
-                if index == self.focus && self.header_has_focus() {
-                    let line = grid::title_line(band);
-                    let at = HeaderBox {
-                        line,
-                        window: size,
-                        title_size: LIST_HEADER_SIZE,
-                        value_size: LIST_HEADER_SIZE,
-                    };
-                    let prompts = self.header_prompts(line, palette, size);
-                    return header::layout_focused(shown, &at, prompts, measure, palette);
-                }
-                if !framed && shown.is_title_alone() {
+                let line = grid::title_line(band);
+                let at = HeaderBox {
+                    line,
+                    window: size,
+                    title_size: LIST_HEADER_SIZE,
+                    value_size: LIST_HEADER_SIZE,
+                };
+                let focused = index == self.focus && self.header_has_focus();
+                let prompts = if focused {
+                    self.header_prompts(line, palette, size)
+                } else {
+                    Vec::new()
+                };
+                if !framed && shown.is_title_alone() && prompts.is_empty() {
                     let centre = [
                         band.min[0] + area.width() / 2.0 - size[0] / 2.0,
                         (band.min[1] + band.max[1]) / 2.0 - size[1] / 2.0,
@@ -255,7 +257,11 @@ impl<A> OpenLists<A> {
                                 anchor: Anchor::Center,
                                 offset: centre,
                                 size: ROW_SIZE,
-                                color: normal,
+                                color: if focused {
+                                    palette.color(PaintRole::TextFocused)
+                                } else {
+                                    normal
+                                },
                                 clip: None,
                             },
                             widest: area.width(),
@@ -264,13 +270,9 @@ impl<A> OpenLists<A> {
                         bars: Vec::new(),
                     };
                 }
-                let line = grid::title_line(band);
-                let at = HeaderBox {
-                    line,
-                    window: size,
-                    title_size: LIST_HEADER_SIZE,
-                    value_size: LIST_HEADER_SIZE,
-                };
+                if focused {
+                    return header::layout_focused(shown, &at, prompts, measure, palette);
+                }
                 header::layout(shown, &at, measure, palette)
             })
             .collect()
