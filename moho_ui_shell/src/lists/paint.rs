@@ -61,7 +61,7 @@ impl<A> OpenLists<A> {
         columns.framed.as_ref()?;
         let mut fills = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
-            if list.layout.is_grid() {
+            if list.layout.is_grid() && !self.is_covered(index) {
                 self.grid_look(palette, index, columns, &mut fills);
             }
         }
@@ -225,7 +225,14 @@ impl<A> OpenLists<A> {
             .lists
             .iter()
             .zip(&columns.areas)
-            .map(|(list, area)| {
+            .enumerate()
+            .map(|(index, (list, area))| {
+                if self.is_covered(index) {
+                    return HeaderPaint {
+                        texts: Vec::new(),
+                        bars: Vec::new(),
+                    };
+                }
                 let shown = &list.header;
                 let band = area.title;
                 if !framed && shown.is_title_alone() {
@@ -317,7 +324,7 @@ impl<A> OpenLists<A> {
             if let Some(paint) = list_headers.get(index) {
                 texts.extend(shown_headers(paint));
             }
-            if list.layout.is_grid() || list.layout.is_slots() {
+            if list.layout.is_grid() || list.layout.is_slots() || self.is_covered(index) {
                 continue;
             }
             for row in self.visible(index, &columns) {
@@ -392,6 +399,9 @@ impl<A> OpenLists<A> {
         let columns = self.columns(size);
         let mut cells = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
+            if self.is_covered(index) {
+                continue;
+            }
             if list.layout.is_slots() {
                 self.slot_cells(palette, index, &columns, &mut cells);
                 continue;
@@ -517,6 +527,9 @@ impl<A> OpenLists<A> {
         self.settle_all(size);
         let (index, list) = list_by_id(&self.data.lists, selected.list)?;
         let row = list.rows.get(selected.row)?;
+        if self.is_covered(index) {
+            return None;
+        }
         let columns = self.columns(size);
         let boxed =
             |rect: Rect, band: Rect| crosses(rect, band).then_some(FillPaint { rect, clip: band });

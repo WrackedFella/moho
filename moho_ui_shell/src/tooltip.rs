@@ -246,6 +246,13 @@ pub(crate) fn draws(tip: &Shown<'_>) -> bool {
     Block::new(tip, &|_, _| 0.0, &Palette::default()).is_some()
 }
 
+/// The height `tip` asks for on the Details card: its lines, [`CARD_LINE`] points each; 0 when it
+/// has none. Lines do not depend on the measure or the palette.
+pub(crate) fn card_height(tip: &Shown<'_>) -> f32 {
+    Block::new(tip, &|_, _| 0.0, &Palette::default())
+        .map_or(0.0, |block| block.lines.len() as f32 * CARD_LINE)
+}
+
 impl Side {
     fn opposite(self) -> Self {
         match self {

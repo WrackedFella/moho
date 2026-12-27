@@ -352,6 +352,11 @@ pub struct RowRef<A> {
 }
 
 /// A tooltip the game keeps beside one row of a lists screen until it unpins it.
+///
+/// On a screen with a Details card the pin is drawn in the card instead, which then takes its
+/// whole column: the column's lists are covered (not drawn, not hit, and Left and Right skip
+/// them, though a covered list keeps its state and its focus), the pin's caption heads the card,
+/// and the focused row's own card docks at the column's foot unless that row is the pinned one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pin<A> {
     /// The row, by item and list; the pin follows the item within that list.
@@ -615,6 +620,8 @@ struct CardArea {
     title: Rect,
     body: Rect,
     rule: Option<Rect>,
+    /// The foot of the column where the focused row's own card sits under an expanded pin.
+    short: Option<Rect>,
 }
 
 /// Where one list sits: its header band (its within line, when it has one, and its title line) and,

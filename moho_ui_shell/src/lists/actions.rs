@@ -62,7 +62,13 @@ impl<A> OpenLists<A> {
         columns: &Columns,
     ) -> (f32, f32, usize) {
         let item = &self.data.lists[index].rows[row];
-        let boxed = self.item_box(index, row, columns);
+        let boxed = match columns.card {
+            Some(card) if self.is_covered(index) => rect_of(
+                [card.title.min[0], card.title.min[1]],
+                [card.title.max[0], card.title.min[1] + ROW_HEIGHT],
+            ),
+            _ => self.item_box(index, row, columns),
+        };
         let count = item.actions.len();
         let height = ROW_HEIGHT * count as f32;
         let right = boxed.max[0] + TOOLTIP_GAP;

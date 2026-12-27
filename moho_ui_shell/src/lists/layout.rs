@@ -110,6 +110,12 @@ impl<A> OpenLists<A> {
         let (outline, wells) = grid::framed_rects(size, frame.height, &widths, frame_height);
         let mut placed: Vec<(usize, Area)> = Vec::with_capacity(lists.len());
         let mut card = None;
+        let expanded = self.pin_in_card().is_some();
+        let short = if expanded {
+            self.short_card_height()
+        } else {
+            None
+        };
         let mut column_of = vec![0; lists.len()];
         for (drawn, (parts, well)) in arranged.iter().zip(&wells).enumerate() {
             let inside = rect_of(
@@ -122,6 +128,34 @@ impl<A> OpenLists<A> {
                     well.max[1] - grid::WELL_PADDING,
                 ],
             );
+            let header = parts.iter().find_map(|part| match part {
+                Part::Card(header) => Some(*header),
+                Part::List(_) => None,
+            });
+            if expanded && let Some(header) = header {
+                let none = rect_of(inside.min, inside.min);
+                for part in parts {
+                    if let Part::List(index) = part {
+                        column_of[*index] = drawn;
+                        placed.push((
+                            *index,
+                            Area {
+                                title: none,
+                                body: none,
+                            },
+                        ));
+                    }
+                }
+                let cards =
+                    columns::expand(inside, header::height(header, grid::TITLE_LINE), short);
+                card = Some(CardArea {
+                    title: cards.title,
+                    body: cards.pin,
+                    rule: cards.rule,
+                    short: cards.short,
+                });
+                continue;
+            }
             let extents: Vec<Extent> = parts
                 .iter()
                 .map(|part| extent_of(lists, part, pitch))
@@ -145,6 +179,7 @@ impl<A> OpenLists<A> {
                             title: area.title,
                             body: area.body,
                             rule,
+                            short: None,
                         });
                     }
                 }
@@ -311,6 +346,9 @@ impl<A> OpenLists<A> {
         let (Some(list), Some(view)) = (self.data.lists.get(index), self.views.get(index)) else {
             return;
         };
+        if self.is_covered(index) {
+            return;
+        }
         let columns = self.columns(size);
         let (pitch, height) = (columns.pitch, columns.areas[index].height());
         let fit = fitting(height, step_of(list, pitch));
@@ -357,6 +395,9 @@ impl<A> OpenLists<A> {
             let Some(width) = list.layout.grid_width() else {
                 continue;
             };
+            if self.is_covered(index) {
+                continue;
+            }
             // A box that overhangs into another list's column does not take hits from it.
             let in_another_column = columns
                 .areas
@@ -437,6 +478,9 @@ impl<A> OpenLists<A> {
         let count = self.data.lists.len();
         let mut rects = Vec::new();
         for index in 0..count {
+            if self.is_covered(index) {
+                continue;
+            }
             let area = &columns.areas[index];
             let left = area.left();
             rects.push(area.title);

@@ -130,6 +130,9 @@ impl<A> OpenLists<A> {
             return;
         }
         let index = self.hit(point, size).map_or(self.focus, |hit| hit.list);
+        if self.is_covered(index) {
+            return;
+        }
         self.settle(index, size);
         let columns = self.columns(size);
         let (Some(list), Some(view), Some(area)) = (
@@ -233,14 +236,19 @@ impl<A: Clone> OpenLists<A> {
             .collect()
     }
 
-    /// Focuses the first list of the next column, wrapping at either end.
+    /// Focuses the first list of the next column that is not covered, wrapping at either end;
+    /// the focus stays when there is none.
     fn step_list(&mut self, forward: bool) {
         let columns = self.column_lists();
         let Some(at) = columns.iter().position(|lists| lists.contains(&self.focus)) else {
             return;
         };
-        let next = wrap(at, columns.len(), forward);
-        if next == at && columns[at].len() > 1 {
+        let mut next = at;
+        let found = (0..columns.len()).any(|_| {
+            next = wrap(next, columns.len(), forward);
+            !self.is_covered(columns[next][0])
+        });
+        if !found || (next == at && columns[at].len() > 1) {
             return;
         }
         self.focus_list(columns[next][0]);
@@ -305,6 +313,9 @@ impl<A: Clone> OpenLists<A> {
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
     /// grid they jump to the nearest item, or with an item held to move step the place marker.
     fn arrow(&mut self, direction: Direction) {
+        if self.is_covered(self.focus) && matches!(direction, Direction::Up | Direction::Down) {
+            return;
+        }
         if self
             .data
             .lists

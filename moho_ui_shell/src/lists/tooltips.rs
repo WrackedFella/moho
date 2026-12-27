@@ -30,15 +30,48 @@ impl<A> OpenLists<A> {
         self.tips_hidden = self.focus_key();
     }
 
+    /// The pin when it is drawn in the Details card: the screen has a card and the pin's row is
+    /// one the screen can place and the pin has a line to show.
+    pub(super) fn pin_in_card(&self) -> Option<&Pinned> {
+        self.card_header()?;
+        let pinned = self.pinned.as_ref()?;
+        let (_, list) = list_by_id(&self.data.lists, pinned.list)?;
+        let row = list.rows.get(pinned.row)?;
+        let placed = if list.layout.is_slots() {
+            row.slot
+                .is_some_and(|id| list.layout.slot_named(id).is_some())
+        } else if list.layout.is_grid() {
+            row.cell.is_some()
+        } else {
+            true
+        };
+        (placed && tooltip::draws(&pinned.shown())).then_some(pinned)
+    }
+
+    /// The height the focused row's own card asks for under an expanded pin; `None` when the
+    /// focused row is the pinned one or has nothing to show.
+    pub(super) fn short_card_height(&self) -> Option<f32> {
+        let pinned = self.pinned.as_ref()?;
+        let list = self.data.lists.get(self.focus)?;
+        let row = self.focus_row(self.focus)?;
+        if list.id == pinned.list && row == pinned.row {
+            return None;
+        }
+        let height = tooltip::card_height(&own_shown(list.rows[row].tooltip.as_ref()?));
+        (height > 0.0).then_some(height)
+    }
+
     /// What is drawn beside the lists; paint and `popup` both read it, so they cannot disagree.
     fn beside(&self) -> Beside {
         let size = self.size.get();
         self.settle_all(size);
         if self.actions.is_some() {
             Beside::Actions
-        } else if self.pinned.as_ref().is_some_and(|pinned| {
-            self.pinned_item(pinned, size).is_some() && tooltip::draws(&pinned.shown())
-        }) {
+        } else if self.pin_in_card().is_some()
+            || self.pinned.as_ref().is_some_and(|pinned| {
+                self.pinned_item(pinned, size).is_some() && tooltip::draws(&pinned.shown())
+            })
+        {
             Beside::Pin
         } else if self.tips_hidden.is_some() && self.tips_hidden == self.focus_key() {
             Beside::Nothing
@@ -85,15 +118,27 @@ impl<A> OpenLists<A> {
         self.settle_all(size);
         let beside = self.beside();
         let columns = self.columns(size);
+        let in_card = self.pin_in_card().is_some();
         let drawn = match beside {
             Beside::Actions if self.data.frame.is_some() => self.action_paint(palette, size),
             Beside::Actions | Beside::Nothing => Vec::new(),
+            Beside::Pin if in_card => {
+                if self.tips_hidden.is_some() && self.tips_hidden == self.focus_key() {
+                    Vec::new()
+                } else {
+                    self.focused_paint(&columns, palette, size, measure)
+                }
+            }
             Beside::Pin => self.pin_paint(&columns, palette, size, measure),
             Beside::Focused => self.focused_paint(&columns, palette, size, measure),
         };
         if let Some(pinned) = &self.pinned {
-            let first = drawn.first().map(|paint| paint.panel);
-            pinned.rect.set(first.filter(|_| beside == Beside::Pin));
+            let panel = if in_card {
+                columns.card.map(|card| card.body)
+            } else {
+                drawn.first().map(|paint| paint.panel)
+            };
+            pinned.rect.set(panel.filter(|_| beside == Beside::Pin));
         }
         self.card_paint(&columns, palette, size, measure)
             .into_iter()
@@ -101,30 +146,42 @@ impl<A> OpenLists<A> {
             .collect()
     }
 
-    /// The Details card with the focused row's own tooltip, whatever is drawn beside the lists;
-    /// `None` when the screen has no card. With nothing to show it is a panel with no texts.
+    /// The Details card, whatever is drawn beside the lists; empty when the screen has no card.
+    /// It shows the focused row's own tooltip, with nothing to show a panel with no texts. With
+    /// the pin in the card, it shows the pin and, under it, the focused row's own tooltip on a
+    /// short card when there is one.
     fn card_paint(
         &self,
         columns: &Columns,
         palette: &Palette,
         size: [f32; 2],
         measure: &dyn Fn(&str, f32) -> f32,
-    ) -> Option<TooltipPaint> {
-        let card = columns.card?;
+    ) -> Vec<TooltipPaint> {
+        let Some(card) = columns.card else {
+            return Vec::new();
+        };
         let tooltip = self
             .data
             .lists
             .get(self.focus)
             .zip(self.focus_row(self.focus))
             .and_then(|(list, row)| list.rows[row].tooltip.as_ref());
-        let shown = tooltip.map(own_shown);
-        Some(tooltip::fill(
-            card.body,
-            shown.as_ref(),
-            size,
-            measure,
-            palette,
-        ))
+        let own = tooltip.map(own_shown);
+        let Some(pinned) = self.pin_in_card() else {
+            return vec![tooltip::fill(
+                card.body,
+                own.as_ref(),
+                size,
+                measure,
+                palette,
+            )];
+        };
+        let pin = pinned.shown();
+        let mut paints = vec![tooltip::fill(card.body, Some(&pin), size, measure, palette)];
+        if let Some(short) = card.short {
+            paints.push(tooltip::fill(short, own.as_ref(), size, measure, palette));
+        }
+        paints
     }
 
     /// The pin laid out beside its row, in the pinned panel role; empty when its row is gone.
@@ -195,6 +252,9 @@ impl<A> OpenLists<A> {
     fn focused_item(&self, size: [f32; 2]) -> Option<(Rect, &ListRow<A>)> {
         let index = self.focus;
         let list = self.data.lists.get(index)?;
+        if self.is_covered(index) {
+            return None;
+        }
         let row_at = self.focus_row(index)?;
         let row = &list.rows[row_at];
         let columns = self.columns(size);

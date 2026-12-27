@@ -24,6 +24,62 @@ impl<A> OpenLists<A> {
         let named = self.data.frame.as_ref().map_or(&[][..], |f| &f.columns);
         arrange(named, &ids)
     }
+
+    /// Whether list `index` is covered: it shares a column with the Details card while the pin
+    /// is drawn in the card.
+    pub(super) fn is_covered(&self, index: usize) -> bool {
+        self.pin_in_card().is_some()
+            && self.arranged().iter().any(|parts| {
+                parts.iter().any(|part| matches!(part, Part::Card(_)))
+                    && parts
+                        .iter()
+                        .any(|part| matches!(part, Part::List(at) if *at == index))
+            })
+    }
+}
+
+/// Where the cards of a column holding an expanded pin go.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Expanded {
+    /// The card header's band, at the column's top.
+    pub title: Rect,
+    /// The pin's body, under the header.
+    pub pin: Rect,
+    /// The focused row's short card, at the column's foot.
+    pub short: Option<Rect>,
+    /// The rule between the pin and the short card.
+    pub rule: Option<Rect>,
+}
+
+/// The expanded card of `column` under a header `header` points tall, and the short card at its
+/// foot when `short` (the height its lines ask for) is `Some`: as tall as its lines, up to half
+/// the body, with [`PART_GAP`] and a rule between the two.
+pub(super) fn expand(column: Rect, header: f32, short: Option<f32>) -> Expanded {
+    let whole = stack(column, &[Extent { header, own: None }])[0];
+    let body = whole.body;
+    let wanted = short
+        .map(|lines| lines.min((body.max[1] - body.min[1]) / 2.0))
+        .filter(|height| *height > 0.0);
+    let Some(height) = wanted else {
+        return Expanded {
+            title: whole.title,
+            pin: body,
+            short: None,
+            rule: None,
+        };
+    };
+    let top = body.max[1] - height;
+    let gap = top - PART_GAP;
+    let rule_y = top - PART_GAP / 2.0;
+    Expanded {
+        title: whole.title,
+        pin: rect_of(body.min, [body.max[0], gap.max(body.min[1])]),
+        short: Some(rect_of([body.min[0], top], body.max)),
+        rule: Some(rect_of(
+            [body.min[0], rule_y - 0.5],
+            [body.max[0], rule_y + 0.5],
+        )),
+    }
 }
 
 /// The columns to draw, left to right, each with its parts top to bottom.
