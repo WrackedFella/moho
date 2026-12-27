@@ -1,4 +1,4 @@
-use super::loose::{blocking_push, clamp_to_budget, is_loose, shove_aside, LOOSE};
+use super::loose::{blocking_push, clamp_to_budget, is_loose, is_shoved_aside, shove_aside, LOOSE};
 use super::query::{encode_tag, HitTag};
 use super::slide::{shape_of, WorldQueries};
 use super::PhysicsWorld;
@@ -335,10 +335,9 @@ impl PhysicsWorld {
         // A walker with push settings also meets loose objects heavier than its shove mass,
         // which block it like walls (ADR-0022).
         let blocks = |_: ColliderHandle, collider: &Collider| {
-            !is_loose(collider)
-                || settings
-                    .push
-                    .is_some_and(|p| collider.mass() > p.shove_mass)
+            settings
+                .push
+                .is_none_or(|push| !is_shoved_aside(collider, &push))
         };
         let mut filter = QueryFilter::default()
             .groups(CHARACTER_GROUPS)
@@ -425,9 +424,7 @@ impl PhysicsWorld {
         let hull = self.characters[&handle].collider;
         let hull = &self.collider_set[hull];
         let pose = Pose::from_parts(state.position, Quat::from_rotation_y(state.yaw));
-        let light = |_: ColliderHandle, collider: &Collider| {
-            is_loose(collider) && collider.mass() <= push.shove_mass
-        };
+        let light = |_: ColliderHandle, collider: &Collider| is_shoved_aside(collider, push);
         let filter = QueryFilter::default()
             .groups(PUSHER_GROUPS)
             .exclude_sensors()

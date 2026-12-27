@@ -653,14 +653,14 @@ pub(super) fn shove_aside(
     to_body: Vec3,
     walker_velocity: Vec3,
 ) -> Vec3 {
-    let level = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
-    let away = level(to_body).normalize_or_zero();
+    let level_velocity = walker_velocity.with_y(0.0);
+    let away = to_body.with_y(0.0).normalize_or_zero();
     let n = if away == Vec3::ZERO {
-        level(walker_velocity).normalize_or_zero()
+        level_velocity.normalize_or_zero()
     } else {
         away
     };
-    let speed = level(walker_velocity).dot(n);
+    let speed = level_velocity.dot(n);
     let wanted = body_mass * (speed + SHOVE_SPEED - body_velocity.dot(n)).max(0.0);
     n * wanted.min(push.max_force * dt)
 }
@@ -670,6 +670,12 @@ pub(super) struct LooseContact {
     pub mass: f32,
     pub velocity: Vec3,
     pub position: Vec3,
+}
+
+/// Whether `collider` is a loose object light enough that a walker with `push` shoves it aside
+/// instead of being blocked by it. The one place the shove-mass threshold is compared.
+pub(super) fn is_shoved_aside(collider: &Collider, push: &Push) -> bool {
+    is_loose(collider) && collider.mass() <= push.shove_mass
 }
 
 /// Whether `collider` is a loose object's: its only membership is [`LOOSE`].
