@@ -51,6 +51,7 @@ pub(crate) fn pitch(window_width: f32, rows_lists: usize, gaps: usize, grid_colu
 /// `max_cell`, at which the frame fits a window `window_width` points across with its margins,
 /// given `rows_lists` rows lists, `lists` lists in all and `grid_columns` columns of grids and
 /// panels; never under [`MIN_PITCH`].
+#[cfg(test)]
 pub(crate) fn framed_pitch(
     window_width: f32,
     rows_lists: usize,
@@ -58,13 +59,30 @@ pub(crate) fn framed_pitch(
     grid_columns: u32,
     max_cell: u16,
 ) -> f32 {
+    fit_pitch(window_width, lists, max_cell, |cell| {
+        LIST_WIDTH * rows_lists as f32 + cell * grid_columns as f32
+    })
+}
+
+/// The smallest width of a column that holds a Details card, inside its well's padding, in points.
+pub(crate) const CARD_WIDTH: f32 = 324.0;
+
+/// The cell size of every grid on a framed screen of `wells` wells: the largest whole-point size,
+/// at most `max_cell`, at which the frame fits a window `window_width` points across with its
+/// margins when its columns' bodies are `bodies(cell)` points wide in all; never under
+/// [`MIN_PITCH`].
+pub(crate) fn fit_pitch(
+    window_width: f32,
+    wells: usize,
+    max_cell: u16,
+    bodies: impl Fn(f32) -> f32,
+) -> f32 {
     let fixed = 2.0 * WINDOW_MARGIN
         + 2.0 * FRAME_PADDING
-        + 2.0 * WELL_PADDING * lists as f32
-        + WELL_GAP * lists.saturating_sub(1) as f32
-        + LIST_WIDTH * rows_lists as f32;
+        + 2.0 * WELL_PADDING * wells as f32
+        + WELL_GAP * wells.saturating_sub(1) as f32;
     let mut size = f32::from(max_cell).min(window_width).floor();
-    while size > MIN_PITCH && fixed + size * grid_columns as f32 > window_width {
+    while size > MIN_PITCH && fixed + bodies(size) > window_width {
         size -= 1.0;
     }
     size.max(MIN_PITCH)
