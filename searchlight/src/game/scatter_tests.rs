@@ -61,7 +61,7 @@ fn scripted(tick: usize) -> SearchlightCommand {
                 (tick as f32 * 0.05).sin() * 0.02
             },
             pitch_delta: if tick == 0 { -0.3 } else { 0.0 },
-            jump: tick % 97 == 0,
+            jump: tick.is_multiple_of(97),
             ..CharacterCommand::default()
         },
         fire: tick % 45 == 1,
