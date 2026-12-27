@@ -39,15 +39,59 @@ pub(super) fn pinned_root(
     Affine3A::from_translation(pin_offset(head, spot, drawn.hold)) * standing
 }
 
-/// The arm of `model` ending at node `grip`.
+/// The index of `model`'s hold point `name`.
+fn hold_node(model: &Model, name: &str) -> usize {
+    node_index(model, name)
+        .unwrap_or_else(|| panic!("the player body was checked for the point {name}"))
+}
+
+/// The arm of `model` ending at its hold point `grip`.
 fn arm(model: &Model, (upper, lower, hand): (Bone, Bone, Bone), grip: &str) -> Arm {
     Arm {
         upper: bone(model, upper),
         lower: bone(model, lower),
         hand: bone(model, hand),
-        grip: node_index(model, grip)
-            .unwrap_or_else(|| panic!("the player body was checked for the point {grip}")),
+        grip: hold_node(model, grip),
     }
+}
+
+/// Both arms of `model`, each ending at its hold point.
+fn arms(model: &Model) -> Arms {
+    Arms {
+        left: arm(
+            model,
+            (Bone::UpperArmL, Bone::LowerArmL, Bone::HandL),
+            LEFT_HAND.hold,
+        ),
+        right: arm(
+            model,
+            (Bone::UpperArmR, Bone::LowerArmR, Bone::HandR),
+            RIFLE_HAND.hold,
+        ),
+    }
+}
+
+/// Where `source` holds the left and right hold points when the view is level, in the view's
+/// frame: `source` at no pitch, pinned under the eye as at `drawn` with no pitch and no lean.
+fn level_holds(
+    model: &Model,
+    source: &Animator,
+    drawn: &Drawn,
+    held: &HeldBodyTuning,
+    lean: &LeanTuning,
+) -> [Affine3A; 2] {
+    let level = Drawn {
+        pitch: 0.0,
+        lean: Lean::default(),
+        ..*drawn
+    };
+    let mut level_source = source.clone();
+    level_source.set_aim_pitch(0.0);
+    let nodes = level_source.pose(model).nodes().to_vec();
+    let in_the_world = pinned_root(model, &nodes, &level, held);
+    let level_view = view_frame(&level, lean).inverse();
+    [LEFT_HAND.hold, RIFLE_HAND.hold]
+        .map(|name| level_view * in_the_world * nodes[hold_node(model, name)])
 }
 
 /// The nodes of a clone of `animator` at `drawn.pitch` through the body's pitch limit, the hands
@@ -64,22 +108,7 @@ pub(super) fn anchored_nodes(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> Vec<Affine3A> {
-    let holds = [LEFT_HAND.hold, RIFLE_HAND.hold];
-    let level = Drawn {
-        pitch: 0.0,
-        lean: Lean::default(),
-        ..*drawn
-    };
-    let mut level_source = source.clone();
-    level_source.set_aim_pitch(0.0);
-    let level_nodes = level_source.pose(model).nodes().to_vec();
-    let level_world = pinned_root(model, &level_nodes, &level, held);
-    let level_view = view_frame(&level, lean).inverse();
-    let in_the_view = holds.map(|name| {
-        let hold = node_index(model, name)
-            .unwrap_or_else(|| panic!("the player body was checked for the point {name}"));
-        level_view * level_world * level_nodes[hold]
-    });
+    let in_the_view = level_holds(model, source, drawn, held, lean);
 
     let mut pitched = animator.clone();
     pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
@@ -95,18 +124,7 @@ pub(super) fn anchored_nodes(
         anchor: pelvis,
         offset: posed.nodes()[pelvis].inverse() * laid.inverse() * world.inverse() * view * local,
     });
-    pitched.set_arms(Some(Arms {
-        left: arm(
-            model,
-            (Bone::UpperArmL, Bone::LowerArmL, Bone::HandL),
-            LEFT_HAND.hold,
-        ),
-        right: arm(
-            model,
-            (Bone::UpperArmR, Bone::LowerArmR, Bone::HandR),
-            RIFLE_HAND.hold,
-        ),
-    }));
+    pitched.set_arms(Some(arms(model)));
     pitched.set_hand_targets(Some(left), Some(right));
     pitched.set_hand_weight(1.0);
     let mut nodes = pitched.pose(model).nodes().to_vec();
