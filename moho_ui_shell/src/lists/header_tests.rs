@@ -527,6 +527,32 @@ fn a_strip_draws_a_lone_title_as_before_and_a_value_in_the_band() {
 }
 
 #[test]
+fn a_framed_list_and_a_strip_draw_their_header_title_and_value_at_14_points() {
+    let header = || Header {
+        title: "Carried".to_owned(),
+        within: Vec::new(),
+        value: Some(HeaderValue::Text("12 kg".to_owned())),
+    };
+    let list = || ItemList {
+        header: header(),
+        ..list(1, "", vec![row("Bandage", None, None, 1)])
+    };
+    let mut framed = MenuStack::new();
+    framed.push_lists(ItemLists {
+        frame: Some(Frame::default()),
+        ..lists_of(vec![list()])
+    });
+    let strip = stack_of(vec![list()]);
+
+    for (kind, stack) in [("framed", framed), ("strip", strip)] {
+        let texts = stack.texts(SIZE);
+        for shown in ["Carried", "12 kg"] {
+            assert_eq!(find(&texts, shown).size, 14.0, "{kind} {shown:?}");
+        }
+    }
+}
+
+#[test]
 fn a_tooltip_bar_draws_its_marks() {
     let tooltip = Tooltip {
         parts: vec![TooltipPart::Bar(StatBar {

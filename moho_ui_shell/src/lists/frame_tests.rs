@@ -12,7 +12,7 @@ use super::fixtures::{
     placements, pos, press, pressed_empty, rig, row, rows_named, selected, slot_part, slots_list,
     tip_texts, unload,
 };
-use super::{Frame, ItemList, ItemLists, ListId, ListRow, Place, Rect, SETTING_SIZE, Tooltip};
+use super::{Frame, ItemList, ItemLists, ListId, ListRow, Place, Rect, Tooltip};
 use crate::menu::MenuStack;
 use crate::paint_role::PaintRole;
 use crate::text::{Anchor, ScreenRect, ScreenText};
@@ -236,7 +236,7 @@ fn each_framed_grids_cells_and_title_stay_in_its_well() {
         let text = find(&texts, title);
         let well = wells[owner];
         assert_eq!(text.anchor, Anchor::Left, "{title} is left-aligned");
-        assert_eq!(text.size, SETTING_SIZE, "{title}");
+        assert_eq!(text.size, 14.0, "{title}");
         assert!(
             (text.offset[0] - (well.min[0] + WELL_PADDING)).abs() < EPSILON,
             "{title} starts at its well's padding: {text:?}"

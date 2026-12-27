@@ -8,8 +8,8 @@ use super::{
 };
 use crate::tooltip::Fill;
 
-/// Font size of a framed list's header value, in points.
-const LIST_VALUE_SIZE: f32 = 14.0;
+/// Font size of a list header's title and value, in points.
+const LIST_HEADER_SIZE: f32 = 14.0;
 
 impl<A> OpenLists<A> {
     /// What a framed screen paints behind its lists, in paint order: the frame, then each list's
@@ -107,16 +107,11 @@ impl<A> OpenLists<A> {
                     [band.min[0], band.max[1] - TITLE_LINE],
                     [band.max[0], band.max[1]],
                 );
-                let value_size = if framed {
-                    LIST_VALUE_SIZE
-                } else {
-                    SETTING_SIZE
-                };
                 let at = HeaderBox {
                     line,
                     window: size,
-                    title_size: SETTING_SIZE,
-                    value_size,
+                    title_size: LIST_HEADER_SIZE,
+                    value_size: LIST_HEADER_SIZE,
                 };
                 header::layout(shown, &at, measure, palette)
             })
