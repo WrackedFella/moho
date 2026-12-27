@@ -506,6 +506,57 @@ fn a_strip_grid_draws_no_lines_fills_or_scrollbar() {
 }
 
 #[test]
+fn a_strip_grid_has_no_look_and_no_combined_backing() {
+    let stack = stack_of(vec![grid_of(
+        1,
+        8,
+        3,
+        vec![on_grid("A", 1, gcell(0, 0, 1, 1))],
+    )]);
+
+    assert!(stack.grid_look(SIZE).is_none(), "no look on a strip");
+    assert!(
+        stack.backing_and_look(SIZE).is_none(),
+        "nothing to paint under a strip"
+    );
+}
+
+#[test]
+fn the_backing_and_look_is_the_frame_then_the_wells_then_lines_fills_track_and_thumb() {
+    let fit = rows_that_fit();
+    let last_row = u16::try_from(2 * fit - 1).expect("a few rows");
+    let stack = framed(vec![grid_of(
+        1,
+        8,
+        0,
+        vec![
+            on_grid("Probe", 1, gcell(0, 0, 1, 1)),
+            on_grid("Last", 2, gcell(0, last_row, 1, 1)),
+        ],
+    )]);
+
+    let backing = stack.backing(SIZE).expect("a framed screen");
+    let look = stack.grid_look(SIZE).expect("a framed screen");
+    let all = stack.backing_and_look(SIZE).expect("a framed screen");
+
+    assert_eq!(backing.len(), 2, "the frame and one well");
+    assert_eq!(all.len(), backing.len() + look.len());
+    assert_eq!(all[..backing.len()], backing[..], "the backing comes first");
+    assert_eq!(all[backing.len()..], look[..], "the look follows");
+    let first = |color: [u8; 4]| all.iter().position(|fill| fill.color == color);
+    let last = |color: [u8; 4]| all.iter().rposition(|fill| fill.color == color);
+    let (line, fill, track, thumb) = (first(LINE), first(FILL), first(TRACK), first(THUMB));
+    assert!(
+        [line, fill, track, thumb].iter().all(Option::is_some),
+        "every role is painted: {all:?}"
+    );
+    assert!(backing.len() <= line.unwrap(), "lines come after the wells");
+    assert!(last(LINE) < fill, "every line is under the fills");
+    assert!(last(FILL) < track, "the fills are under the track");
+    assert!(track < thumb, "the thumb is on the track");
+}
+
+#[test]
 fn a_framed_grid_with_no_empty_rows_ending_on_the_last_row_in_view_has_no_scroll_or_bar() {
     let fit = rows_that_fit();
     let last_row = u16::try_from(fit - 1).expect("a few rows");
