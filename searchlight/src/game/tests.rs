@@ -5009,6 +5009,15 @@ fn the_inventory_key_opens_and_closes_the_inventory() {
     assert_eq!(closed, (Screen::Playing, Some(false)));
     assert_eq!(closing.inventory, Some(InventoryCommand::Close));
     assert_eq!(after.inventory, None, "the close is sent once");
+
+    game.route_input(&mut ctx, TAB, true, false);
+    game.event(&mut ctx, motion());
+
+    assert_eq!(
+        game.screen,
+        Screen::Inventory,
+        "the next press opens it again"
+    );
 }
 
 #[test]
@@ -9022,4 +9031,444 @@ fn the_drawn_feet_stay_on_the_floor_between_ticks_through_a_stance_change() {
     }
 
     assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+}
+/// The key bar of the lists screen on top after a frame, each entry as the bar draws it with
+/// whether it is greyed.
+fn key_bar(game: &mut SearchlightGame) -> Vec<(String, bool)> {
+    draw_frame(game, &mut SettingsRenderer::default());
+    let mut shell = game.stage.shell();
+    let lists = shell
+        .menu_mut()
+        .top_lists()
+        .expect("a lists screen is open");
+    lists
+        .bar
+        .iter()
+        .map(|entry| {
+            let keys: Vec<String> = entry.bindings.iter().copied().map(Binding::label).collect();
+            (
+                format!("{} [{}]", entry.label, keys.join(" / ")),
+                entry.greyed,
+            )
+        })
+        .collect()
+}
+
+/// The first entry of the key bar after a frame.
+fn first_entry(game: &mut SearchlightGame) -> Option<(String, bool)> {
+    key_bar(game).into_iter().next()
+}
+
+/// An entry reading `text` that can be run.
+fn lit(text: &str) -> Option<(String, bool)> {
+    Some((text.to_owned(), false))
+}
+
+/// An entry reading `text` that is dimmed.
+fn dimmed(text: &str) -> Option<(String, bool)> {
+    Some((text.to_owned(), true))
+}
+
+/// Where the key bar entry reading `text` is painted on a 1280 by 720 window.
+fn bar_entry_rect(game: &mut SearchlightGame, text: &str) -> egui::Rect {
+    text_named(&texts_painted_at(game, [1280.0, 720.0]), text).rect
+}
+
+/// Clicks the middle of the key bar entry reading `text` on a 1280 by 720 window.
+fn click_bar_entry(game: &mut SearchlightGame, text: &str) {
+    let centre = bar_entry_rect(game, text).center();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    click_at(game, &mut ctx, [f64::from(centre.x), f64::from(centre.y)]);
+}
+
+/// Presses and lets go of the Use key on the open screen.
+fn press_use(game: &mut SearchlightGame) {
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    game.route_input(&mut ctx, Input::Key(Key::F), true, false);
+    game.route_input(&mut ctx, Input::Key(Key::F), false, false);
+}
+
+/// A gear-screen config with a rig slot free, a spare backpack first in the inventory, then
+/// `more`.
+fn config_with_a_spare_backpack(more: Vec<Item>) -> crate::sim::SimConfig {
+    let mut config = config_with_free_slots(1, vec![]);
+    config.carry.items.insert(
+        ItemId::new("backpack_large"),
+        ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Backpack(searchlight_rules::BackpackSpec {}),
+            ..crate::test_support::weighing(0.0)
+        },
+    );
+    let mut inventory = vec![Item::Other(ItemId::new("backpack_large"))];
+    inventory.extend(more);
+    config.loadout = config.loadout.with_inventory(inventory);
+    config
+}
+
+/// The gear screen over `config`, the inventory's first row selected.
+fn gear_selecting_the_first_item(config: crate::sim::SimConfig) -> SearchlightGame {
+    gear_screen_over(config).0
+}
+
+/// The loot screen over a body carrying `carried` and a player with `config`'s loadout, the
+/// body's first row selected.
+fn loot_selecting_the_first_item(
+    mut config: crate::sim::SimConfig,
+    carried: Vec<Item>,
+) -> (SearchlightGame, GameClock) {
+    config.enemy_remains = Remains {
+        carried,
+        ..Remains::default()
+    };
+    let (mut game, clock) = game_looting(config);
+    gear_keys(&mut game, &[Key::ArrowDown]);
+    (game, clock)
+}
+
+#[test]
+fn both_inventory_screens_show_the_bar() {
+    let mut gear = game();
+    open_gear_screen(&mut gear);
+    let (mut loot, _clock) = game_looting(weighed_loot_config(1.0, 0.0));
+
+    for (screen, game) in [("gear", &mut gear), ("loot", &mut loot)] {
+        let bar = key_bar(game);
+        let painted = texts_painted_at(game, [1280.0, 720.0]);
+
+        assert_eq!(
+            bar.last(),
+            Some(&("Close [Tab / I]".to_owned(), false)),
+            "{screen}: the bar ends with Close and the inventory keys: {bar:?}"
+        );
+        assert!(
+            is_painted(&painted, "Close [Tab / I]"),
+            "{screen}: Close is painted"
+        );
+    }
+}
+
+#[test]
+fn close_by_key_and_by_click_send_the_same_close() {
+    let mut by_key = game();
+    open_gear_screen(&mut by_key);
+    let mut by_click = game();
+    open_gear_screen(&mut by_click);
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    by_key.route_input(&mut ctx, TAB, true, false);
+    click_bar_entry(&mut by_click, "Close [Tab / I]");
+
+    for (how, game) in [("key", &mut by_key), ("click", &mut by_click)] {
+        assert_eq!(game.screen, Screen::Playing, "{how}");
+        assert_eq!(
+            game.command().inventory,
+            Some(InventoryCommand::Close),
+            "{how}"
+        );
+        assert_eq!(
+            game.command().inventory,
+            None,
+            "{how}: the close is sent once"
+        );
+    }
+}
+
+#[test]
+fn the_first_entry_reads_equip_put_in_a_slot_or_take_by_the_selected_item() {
+    let mut smg_in_the_pack = knowing_the_submachine_gun(config_with_free_slots(0, vec![]));
+    smg_in_the_pack.loadout = smg_in_the_pack
+        .loadout
+        .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+    let mut games = [
+        (
+            "a spare backpack",
+            gear_selecting_the_first_item(config_with_a_spare_backpack(vec![])),
+            "Equip [F]",
+        ),
+        (
+            "a spare submachine gun",
+            gear_selecting_the_first_item(smg_in_the_pack),
+            "Equip [F]",
+        ),
+        (
+            "a magazine in the inventory",
+            gear_selecting_the_first_item(config_with_free_slots(
+                1,
+                vec![Item::Magazine(mag(30, 17))],
+            )),
+            "Put in a slot [F]",
+        ),
+        (
+            "a submachine gun on the body",
+            loot_selecting_the_first_item(
+                knowing_the_submachine_gun(weighed_loot_config(1.0, 0.0)),
+                vec![Item::Weapon(a_submachine_gun())],
+            )
+            .0,
+            "Equip [F]",
+        ),
+        (
+            "an ammo box on the body",
+            loot_selecting_the_first_item(
+                crate::test_support::with_round_defs(weighed_loot_config(1.0, 0.0)),
+                vec![crate::test_support::ammo_box("test_round", 5)],
+            )
+            .0,
+            "Take [F]",
+        ),
+    ];
+
+    for (what, game, wanted) in &mut games {
+        assert_eq!(first_entry(game), lit(wanted), "{what}");
+    }
+}
+
+#[test]
+fn selecting_another_item_changes_the_first_entry() {
+    let mut game =
+        gear_selecting_the_first_item(config_with_a_spare_backpack(vec![Item::Magazine(mag(
+            30, 17,
+        ))]));
+    let before = first_entry(&mut game);
+
+    gear_keys(&mut game, &[Key::ArrowRight]);
+    let after = first_entry(&mut game);
+
+    assert_eq!(before, lit("Equip [F]"), "the backpack is selected");
+    assert_eq!(after, lit("Put in a slot [F]"), "the magazine is selected");
+}
+
+#[test]
+fn close_does_not_move_as_the_selection_changes() {
+    let mut game = gear_selecting_the_first_item(config_with_a_spare_backpack(vec![
+        crate::test_support::ammo_box("test_round", 5),
+    ]));
+    let on_the_backpack = bar_entry_rect(&mut game, "Close [Tab / I]");
+
+    gear_keys(&mut game, &[Key::ArrowRight]);
+    let on_the_box = bar_entry_rect(&mut game, "Close [Tab / I]");
+
+    assert_eq!(
+        first_entry(&mut game),
+        dimmed("Use [F]"),
+        "the box is selected"
+    );
+    assert_eq!(on_the_box, on_the_backpack);
+}
+
+#[test]
+fn the_use_key_without_a_default_action_does_nothing() {
+    let nothing_selected = {
+        let mut game = game();
+        open_gear_screen(&mut game);
+        game
+    };
+    let ammo_box_selected = gear_selecting_the_first_item(with_a_box(config_with_free_slots(
+        1,
+        vec![crate::test_support::ammo_box("test_round", 5)],
+    )));
+    let mut games = [
+        ("nothing selected", nothing_selected),
+        ("an ammo box selected", ammo_box_selected),
+    ];
+
+    for (what, game) in &mut games {
+        let bar = key_bar(game);
+        assert_eq!(bar.first(), dimmed("Use [F]").as_ref(), "{what}");
+        assert_eq!(
+            bar.last(),
+            Some(&("Close [Tab / I]".to_owned(), false)),
+            "{what}: Close stays lit"
+        );
+
+        press_use(game);
+        click_bar_entry(game, "Use [F]");
+        let command = game.command();
+
+        assert_eq!(command.inventory, None, "{what}");
+        assert_eq!(game.stage.status, "", "{what}");
+        assert_eq!(
+            game.screen,
+            Screen::Inventory,
+            "{what}: the screen stays open"
+        );
+    }
+}
+
+/// `config` knowing the rounds of an ammo box.
+fn with_a_box(config: crate::sim::SimConfig) -> crate::sim::SimConfig {
+    crate::test_support::with_round_defs(config)
+}
+
+#[test]
+fn a_click_on_the_first_entry_wears_the_selected_backpack() {
+    let (mut game, mut clock) = gear_screen_over(config_with_a_spare_backpack(vec![]));
+
+    click_bar_entry(&mut game, "Equip [F]");
+    let command = game.command();
+    tick_with(&mut game, &mut clock, &command);
+
+    assert_eq!(command.inventory, Some(InventoryCommand::Wear { from: 0 }));
+    assert_eq!(
+        game.sim().loadout().backpack(),
+        Some(&ItemId::new("backpack_large")),
+        "the player is wearing the backpack"
+    );
+}
+
+#[test]
+fn the_use_key_wears_the_selected_backpack() {
+    let (mut game, mut clock) = gear_screen_over(config_with_a_spare_backpack(vec![]));
+    draw_frame(&mut game, &mut SettingsRenderer::default());
+
+    press_use(&mut game);
+    let command = game.command();
+    tick_with(&mut game, &mut clock, &command);
+
+    assert_eq!(command.inventory, Some(InventoryCommand::Wear { from: 0 }));
+    assert_eq!(
+        game.sim().loadout().backpack(),
+        Some(&ItemId::new("backpack_large")),
+        "the player is wearing the backpack"
+    );
+}
+
+#[test]
+fn the_use_key_puts_a_selected_magazine_in_a_slot() {
+    let (mut game, mut clock) =
+        gear_screen_over(config_with_free_slots(1, vec![Item::Magazine(mag(30, 17))]));
+    draw_frame(&mut game, &mut SettingsRenderer::default());
+
+    press_use(&mut game);
+    let command = game.command();
+    tick_with(&mut game, &mut clock, &command);
+
+    assert_eq!(
+        command.inventory,
+        Some(InventoryCommand::Move {
+            from: Source::Inventory(0),
+            to: Place::MagazineSlots,
+        }),
+        "Load, which needs a second item, is skipped"
+    );
+    assert_eq!(
+        game.sim().loadout().rig().slots().iter().flatten().count(),
+        1
+    );
+    assert_eq!(game.stage.status, "");
+}
+
+#[test]
+fn the_use_key_says_why_an_action_that_will_be_refused_cannot_run() {
+    let (mut game, _clock) =
+        gear_screen_over(config_with_free_slots(0, vec![Item::Magazine(mag(30, 17))]));
+
+    let entry = first_entry(&mut game);
+    press_use(&mut game);
+    let command = game.command();
+
+    assert_eq!(entry, lit("Put in a slot [F]"), "the entry stays lit");
+    assert_eq!(command.inventory, None);
+    assert_eq!(game.stage.status, "No free slot");
+}
+
+#[test]
+fn the_use_key_takes_a_selected_box_from_the_body() {
+    let (mut game, mut clock) = loot_selecting_the_first_item(
+        crate::test_support::with_round_defs(weighed_loot_config(1.0, 0.0)),
+        vec![crate::test_support::ammo_box("test_round", 5)],
+    );
+    draw_frame(&mut game, &mut SettingsRenderer::default());
+
+    press_use(&mut game);
+    let command = game.command();
+    tick_with(&mut game, &mut clock, &command);
+
+    assert_eq!(
+        command.inventory,
+        Some(InventoryCommand::Move {
+            from: Source::BodyCarried(0),
+            to: Place::Inventory,
+        })
+    );
+    assert!(
+        game.sim()
+            .loadout()
+            .inventory()
+            .contains(&crate::test_support::ammo_box("test_round", 5)),
+        "the ammo box is in the inventory"
+    );
+}
+
+#[test]
+fn hovering_another_item_keeps_the_first_entry() {
+    let mut game =
+        gear_selecting_the_first_item(config_with_a_spare_backpack(vec![Item::Magazine(mag(
+            30, 17,
+        ))]));
+    let before = first_entry(&mut game);
+    let magazine = text_named(&texts_painted_at(&mut game, [1280.0, 720.0]), "test_mag")
+        .rect
+        .center();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    move_cursor(
+        &mut game,
+        &mut ctx,
+        [f64::from(magazine.x), f64::from(magazine.y)],
+    );
+    let after = first_entry(&mut game);
+
+    assert_eq!(before, lit("Equip [F]"));
+    assert_eq!(after, lit("Equip [F]"), "the pointer only moved the focus");
+}
+
+#[test]
+fn a_rebound_inventory_key_reads_on_the_bar() {
+    let mode = ArenaMode::new(
+        arena_with(&[], Vec3::ZERO, &[], &[]),
+        test_config(rifle_from(mag(30, 5)), vec![]),
+        wave_tuning(1),
+    );
+    let (mut bindings, _) = ActionBindings::load(&BTreeMap::new());
+    bindings.set(SearchlightAction::Inventory, vec![Binding::key(Key::O)]);
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    game.route_input(&mut ctx, Input::Key(Key::O), true, false);
+    game.route_input(&mut ctx, Input::Key(Key::O), false, false);
+
+    assert_eq!(game.screen, Screen::Inventory);
+    assert_eq!(
+        key_bar(&mut game).last(),
+        Some(&("Close [O]".to_owned(), false))
+    );
+}
+
+#[test]
+fn reopening_the_screen_starts_with_the_entry_dimmed() {
+    let (mut game, _clock) = gear_screen_over(config_with_a_spare_backpack(vec![]));
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    let selected = first_entry(&mut game);
+
+    game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+    game.route_input(&mut ctx, Input::Key(Key::Escape), false, false);
+    game.route_input(&mut ctx, TAB, true, false);
+    game.route_input(&mut ctx, TAB, false, false);
+    let reopened = first_entry(&mut game);
+
+    assert_eq!(
+        selected,
+        lit("Equip [F]"),
+        "the setup: the backpack was selected"
+    );
+    assert_eq!(game.screen, Screen::Inventory);
+    assert_eq!(reopened, dimmed("Use [F]"));
 }

@@ -222,6 +222,10 @@ impl SearchlightGame {
         }
     }
 
+    /// Queues the move of row `row` of list `list` to the inventory, or says on the status line
+    /// why it cannot be.
+    pub(super) fn queue_take(&mut self, _row: u32, _list: ListId) {}
+
     /// Queues the wearing of row `row` of the inventory list for the next tick. Like a move, one
     /// command is sent per tick and a second request before it is sent is dropped; a wear
     /// picked on any other list is dropped.
@@ -443,6 +447,42 @@ mod tests {
 
         assert_eq!(command.inventory, None);
         assert_eq!(game.stage.status, OUT_OF_REACH);
+    }
+
+    #[test]
+    fn take_from_a_body_out_of_reach_says_so() {
+        use crate::inventory::{BODY, OUT_OF_REACH};
+
+        let (mut game, mut clock) = game_looting(weighed_loot_config(1.0, 0.0));
+        let loadout = game.sim().loadout().clone();
+        back_away_from_the_body(&mut game, &mut clock);
+        assert!(game.sim().looted_out_of_reach(), "the body is out of reach");
+
+        game.queue_take(0, BODY);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, OUT_OF_REACH);
+        assert_eq!(game.sim().loadout(), &loadout);
+    }
+
+    #[test]
+    fn take_from_a_body_in_reach_queues_a_move_to_the_inventory() {
+        use crate::inventory::BODY;
+
+        let (mut game, _clock) = game_looting(weighed_loot_config(1.0, 0.0));
+
+        game.queue_take(0, BODY);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Move {
+                from: Source::BodyCarried(0),
+                to: Place::Inventory,
+            })
+        );
+        assert_eq!(game.stage.status, "");
     }
 
     #[test]

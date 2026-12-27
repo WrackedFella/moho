@@ -944,6 +944,46 @@ mod tests {
     }
 
     #[test]
+    fn no_weight_line_crosses_the_key_bar_at_1080p() {
+        let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+
+        let texts = texts_painted_at(&mut game, [1920.0, 1080.0]);
+
+        let entries = ["Use [F]", "Close [Tab / I]"].map(|text| text_named(&texts, text));
+        let weights = ["4.2 kg", "20.0 of 30.0 kg"].map(|text| text_named(&texts, text));
+        for weight in weights {
+            for entry in entries {
+                assert!(
+                    !weight.rect.intersects(entry.rect),
+                    "{:?} at {:?} crosses {:?} at {:?}",
+                    weight.text,
+                    weight.rect,
+                    entry.text,
+                    entry.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_loot_screen_paints_no_thresholds_line() {
+        let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        assert!(
+            is_painted(&texts, "20.0 of 30.0 kg"),
+            "the setup: the load line is painted"
+        );
+        assert!(
+            !texts
+                .iter()
+                .any(|painted| painted.text.starts_with("slowed ")),
+            "the thresholds line is left out on the loot screen"
+        );
+    }
+
+    #[test]
     fn a_body_that_carried_nothing_still_paints_its_weight_line() {
         let mut config = weighed_loot_config(1.0, 10.0);
         config.enemy_remains = Remains::default();

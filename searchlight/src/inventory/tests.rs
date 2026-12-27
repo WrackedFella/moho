@@ -468,3 +468,100 @@ fn weapon_rows_of_the_pack_and_the_body_offer_equip_and_nothing_else_does() {
         "a weapon row offers Equip alone, picked on itself"
     );
 }
+
+#[test]
+fn every_body_row_offers_take_last() {
+    let defs = weapon_defs();
+    let loadout = rifle_and_pistol().with_inventory(vec![bandage()]);
+    let remains = Remains {
+        rig: Some(rig_with(2, 1)),
+        backpack: Some(ItemId::new("backpack_small")),
+        carried: vec![
+            bandage(),
+            Item::Weapon(gun("test_smg", "smg", 30)),
+            Item::Magazine(mag(30, 12)),
+            crate::test_support::ammo_box("test_round", 5),
+        ],
+    };
+
+    let shown = loot_lists(&loadout, &remains, None, &weapon(), |id| defs.get(id));
+
+    let take = MenuAction::ItemAction(ItemAction::Take);
+    let rows = actions_of(&shown, BODY);
+    assert_eq!(
+        rows.len(),
+        7,
+        "the setup: rig, its magazine, backpack, four carried"
+    );
+    for (row, actions) in rows.iter().enumerate() {
+        let at = |wanted: MenuAction| actions.iter().position(|offered| offered.action == wanted);
+        let taking = actions
+            .iter()
+            .filter(|offered| offered.action == take)
+            .count();
+        assert_eq!(taking, 1, "row {row} offers Take once: {actions:?}");
+        let take_at = at(take).expect("counted above");
+        for earlier in [ItemAction::Equip, ItemAction::PutInSlot] {
+            if let Some(earlier_at) = at(MenuAction::ItemAction(earlier)) {
+                assert!(
+                    earlier_at < take_at,
+                    "row {row}: {earlier:?} comes before Take: {actions:?}"
+                );
+            }
+        }
+        let taken = &actions[take_at];
+        assert_eq!(taken.label, "Take", "row {row}");
+        assert_eq!(
+            taken.target,
+            moho_ui_shell::ActionTarget::Itself,
+            "row {row}"
+        );
+    }
+    assert!(
+        rows.iter().any(|actions| actions.len() > 1),
+        "the setup: some row offers more than Take"
+    );
+}
+
+#[test]
+fn only_the_bodys_rows_offer_take() {
+    let loadout = player_with_a_box();
+    let remains = two_magazines();
+
+    let gear = gear(&loadout);
+    let loot = loot(&loadout, &remains);
+
+    let take = MenuAction::ItemAction(ItemAction::Take);
+    for (shown, list, what) in [
+        (&gear, INVENTORY, "the gear screen's inventory"),
+        (&gear, MAGAZINE_SLOTS, "the gear screen's slots"),
+        (&loot, INVENTORY, "the loot screen's inventory"),
+    ] {
+        assert!(
+            actions_of(shown, list)
+                .iter()
+                .flatten()
+                .all(|offered| offered.action != take),
+            "{what} offers Take"
+        );
+    }
+}
+
+#[test]
+fn the_rows_that_wear_something_are_labelled_equip() {
+    let defs = gear_defs();
+    let loadout = player(3, 0).with_inventory(vec![
+        Item::Rig(ItemId::new("rig_assault")),
+        Item::Other(ItemId::new("backpack_large")),
+    ]);
+
+    let shown = gear_with(&loadout, &defs);
+
+    let wearing: Vec<_> = actions_of(&shown, INVENTORY)
+        .into_iter()
+        .flatten()
+        .filter(|offered| offered.action == MenuAction::ItemAction(ItemAction::Wear))
+        .map(|offered| offered.label)
+        .collect();
+    assert_eq!(wearing, ["Equip", "Equip"], "a rig and a backpack");
+}

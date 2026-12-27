@@ -173,6 +173,12 @@ impl SearchlightGame {
                     ..
                 } => self.queue_equip(row, list),
                 MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::Take),
+                    item: MenuAction::Item(row),
+                    list,
+                    ..
+                } => self.queue_take(row, list),
+                MenuEvent::ActionPicked {
                     action: MenuAction::ItemAction(inventory::ItemAction::Load),
                     item: MenuAction::Item(row),
                     list,
@@ -183,7 +189,9 @@ impl SearchlightGame {
                 | MenuEvent::BarChosen { .. }
                 | MenuEvent::SelectionChanged { .. }
                 | MenuEvent::PressedEmpty { .. }
-                | MenuEvent::Chosen(MenuAction::Item(_) | MenuAction::ItemAction(_)) => {}
+                | MenuEvent::Chosen(
+                    MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
+                ) => {}
             }
         }
     }

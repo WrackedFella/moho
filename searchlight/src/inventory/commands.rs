@@ -23,6 +23,8 @@ pub enum ItemAction {
     PutInSlot,
     /// Wears the weapon the row shows in the first free slot of its kind.
     Equip,
+    /// Moves the item the row of a body shows to the inventory.
+    Take,
 }
 
 /// The load command for the `Load` picked on row `magazine` of its list and then on row `boxed`
