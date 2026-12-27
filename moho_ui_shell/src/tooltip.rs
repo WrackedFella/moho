@@ -600,17 +600,91 @@ const CARD_TEXT: f32 = 14.0;
 /// Distance between two lines' centres on a card, in points.
 const CARD_LINE: f32 = 20.0;
 
-/// `text` cut with a closing "…" to fit `width` points at the card's text size; whole when it fits.
+/// `text` measured at the card's text size.
+fn at_card(text: &str, measure: &dyn Fn(&str, f32) -> f32) -> Measured {
+    Measured {
+        text: text.to_owned(),
+        width: measure(text, CARD_TEXT),
+    }
+}
+
+/// `text` cut with a closing "…" to fit `width` points at the card's text size; whole when it
+/// fits. The longest prefix that fits is found by bisection, which assumes a longer text is never
+/// narrower.
 fn cut_to(text: &str, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> String {
     if measure(text, CARD_TEXT) <= width {
         return text.to_owned();
     }
     let chars: Vec<char> = text.chars().collect();
-    (0..chars.len())
-        .rev()
-        .map(|keep| chars[..keep].iter().chain(&['…']).collect::<String>())
-        .find(|cut| measure(cut, CARD_TEXT) <= width)
-        .unwrap_or_else(|| "…".to_owned())
+    let cut = |keep: usize| chars[..keep].iter().chain(&['…']).collect::<String>();
+    let fits = |keep: usize| measure(&cut(keep), CARD_TEXT) <= width;
+    if !fits(0) {
+        return "…".to_owned();
+    }
+    // `fits(low)` holds and `fits(high)` does not; `high` is the whole text, which was too wide.
+    let (mut low, mut high) = (0, chars.len());
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    cut(low)
+}
+
+/// `text` as a card line cut to `width`.
+fn cut_measured(text: &str, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> Measured {
+    at_card(&cut_to(text, width, measure), measure)
+}
+
+/// The pairs of a values line on a card `width` points across, measured at the card's text size:
+/// trailing pairs are dropped until the line fits, and a first pair still too wide has its name
+/// and value cut.
+fn card_values(
+    pairs: &[(Measured, Measured)],
+    width: f32,
+    measure: &dyn Fn(&str, f32) -> f32,
+) -> Vec<(Measured, Measured)> {
+    let mut shown: Vec<(Measured, Measured)> = pairs
+        .iter()
+        .map(|(name, value)| (at_card(&name.text, measure), at_card(&value.text, measure)))
+        .collect();
+    let across = |shown: &[(Measured, Measured)]| {
+        let pairs: f32 = shown
+            .iter()
+            .map(|(name, value)| name.width + PART_GAP + value.width)
+            .sum();
+        pairs + PAIR_GAP * shown.len().saturating_sub(1) as f32
+    };
+    while shown.len() > 1 && across(&shown) > width {
+        shown.pop();
+    }
+    if across(&shown) > width
+        && let Some((name, value)) = shown.first_mut()
+    {
+        let name_room = width - PART_GAP - at_card("…", measure).width;
+        if name.width > name_room {
+            *name = cut_measured(&name.text, name_room, measure);
+        }
+        *value = cut_measured(&value.text, width - name.width - PART_GAP, measure);
+    }
+    shown
+}
+
+/// `line` as it is drawn on a card `width` points across, measured at the card's text size: a
+/// text is cut, a bar's label is cut to leave room for its track, and a values line loses pairs.
+fn card_line(line: Line, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> Line {
+    match line {
+        Line::Text(text, color) => Line::Text(cut_measured(&text.text, width, measure), color),
+        Line::Bar(bar) => Line::Bar(BarLine {
+            label: cut_measured(&bar.label.text, width - PART_GAP - TRACK_WIDTH, measure),
+            text: bar.text.map(|text| at_card(&text.text, measure)),
+            shape: bar.shape,
+        }),
+        Line::Values(pairs) => Line::Values(card_values(&pairs, width, measure)),
+    }
 }
 
 /// Lays `tip`'s lines out on the card `rect` in a window `size` points across, top to bottom, left
@@ -640,14 +714,27 @@ pub(crate) fn fill(
             size: CARD_TEXT,
             window_height: size[1],
         };
+        let mut lines: Vec<Line> = lines
+            .into_iter()
+            .map(|line| card_line(line, width, measure))
+            .collect();
+        block.label_column = lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::Bar(bar) => Some(bar.label.width),
+                Line::Text(..) | Line::Values(_) => None,
+            })
+            .fold(0.0, f32::max);
+        let text_room = width - block.label_column - PART_GAP - TRACK_WIDTH - PART_GAP;
+        for line in &mut lines {
+            if let Line::Bar(bar) = line {
+                bar.text = bar.text.take().and_then(|text| {
+                    let cut = cut_measured(&text.text, text_room, measure);
+                    (cut.width <= text_room).then_some(cut)
+                });
+            }
+        }
         for (at, line) in lines.into_iter().enumerate() {
-            let line = match line {
-                Line::Text(text, color) => {
-                    let shown = cut_to(&text.text, width, measure);
-                    Line::Text(measured(&shown, measure), color)
-                }
-                other => other,
-            };
             let spot = Spot {
                 centre: rect.min[1] + CARD_LINE / 2.0 + CARD_LINE * at as f32,
                 anchor: Anchor::Left,
