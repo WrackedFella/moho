@@ -7,13 +7,13 @@ name: Chain
 # when a person's PR for it merges and closes it. No model call; scripts/chain.sh decides.
 #
 # Events: an issue closing (the usual next step), the queue label being added (starting a
-# chain), a Claude run finishing (a run slot frees up), a schedule as a backstop for a
-# missed event, and by hand.
+# chain), a Claude or eval replay run finishing (a run slot frees up), a schedule as a
+# backstop for a missed event, and by hand.
 on:
   issues:
     types: [closed, labeled]
   workflow_run:
-    workflows: [Claude]
+    workflows: [Claude, Orchestrate eval]
     types: [completed]
   schedule:
     - cron: "17 */2 * * *"

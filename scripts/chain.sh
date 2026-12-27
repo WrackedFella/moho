@@ -8,9 +8,10 @@
 #                                start   <n>  -      <why>
 #                                wait    <n>  <key>  <why>
 #                                comment <n>  <key>  <text to post once>
+#   chain.sh footprint         prints the Footprint paths of an issue body read from stdin
 #
 # A queued item whose tech-spec Footprint (the backticked paths in its `### Footprint`
-# list) names a path that an open PR into `dev` changes is held until that PR merges or
+# list, any number per line) names a path that an open PR into `dev` changes is held until that PR merges or
 # closes, so it starts on a `dev` that already carries the change (D0054). Paths under
 # `wiki/` and `_todo/` do not count: shared wiki pages change by proposal (D0055).
 # The same hold applies against the Footprints of items whose run is in flight with no PR
@@ -31,12 +32,17 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 QUEUE=agent-queued
 
-# jq: the backticked paths of an issue body's `### Footprint` list, outside wiki/ and _todo/.
+# jq: every backticked path in the list lines of an issue body's `### Footprint` section,
+# outside wiki/ and _todo/. A list line is a bullet or its indented continuation. Code
+# spans are paired before the ones holding a space are dropped, so a span like `A { b }`
+# can't turn the text between two spans into a path.
 FOOTPRINT_JQ='def footprint: (. // "") | split("\n")
     | reduce .[] as $l ({on: false, p: []};
         if ($l | test("^#+ +Footprint")) then .on = true
         elif ($l | test("^#")) then .on = false
-        elif .on then .p += [$l | capture("^[-*] +`(?<p>[^` ]+)`")? | .p] else . end)
+        elif .on and ($l | test("^([-*] |[ \t]+[^ \t])")) then
+            .p += [$l | scan("`([^`]*)`") | .[0] | select(test("^[^ ]+$"))]
+        else . end)
     | .p | map(rtrimstr("/") | select(test("[/.]")) | select(test("^(wiki|_todo)/") | not));'
 
 gather() {
@@ -160,5 +166,6 @@ decide() {
 case "${1:-}" in
     gather) gather ;;
     decide) decide "$2" ;;
-    *) echo "usage: $0 gather | decide <facts.json>" >&2; exit 2 ;;
+    footprint) jq -Rrs "$FOOTPRINT_JQ"'footprint[]' ;;
+    *) echo "usage: $0 gather | decide <facts.json> | footprint" >&2; exit 2 ;;
 esac
