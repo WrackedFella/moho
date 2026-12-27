@@ -307,13 +307,12 @@ impl PhysicsWorld {
         let mut grounded = false;
         for &collider in body.colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
                 for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * into_body;
+                    let normal = if pair.collider1 == collider {
+                        -manifold.data.normal
+                    } else {
+                        manifold.data.normal
+                    };
                     for point in &manifold.points {
                         if point.dist < -DEEP_CONTACT {
                             return false;
@@ -1880,5 +1879,134 @@ mod tests {
             "it lies on its side, tilt {tilt}"
         );
         assert!(state.asleep, "it is at rest, state {state:?}");
+    }
+
+    #[test]
+    fn a_box_is_never_braked() {
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, FLAT_BOX.x, 0.0),
+            rotation: lying_along_x(),
+            linear_velocity: Vec3::new(0.0, 0.0, 2.0),
+            angular_velocity: Vec3::new(10.0, 0.0, 0.0),
+            ..LooseSpawn::new(cuboid(FLAT_BOX), 0.2)
+        };
+        let mut braked = world_with_gravity(&floor_mesh(0.0));
+        let mut free = world_with_gravity(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=120 {
+            braked.step(DT);
+            free.step(DT);
+            assert_eq!(
+                bits(&read(&braked, braked_id)),
+                bits(&read(&free, free_id)),
+                "tick {tick}: a box is braked"
+            );
+        }
+
+        assert!(
+            read(&braked, braked_id).position.z > 0.2,
+            "the box slid along the floor"
+        );
+    }
+
+    #[test]
+    fn braked_velocities_ignores_a_direction_of_exactly_the_minimum_length() {
+        let axis = Vec3::new(MIN_ROLL_DIRECTION, 1.0, 0.0);
+        let travelling = Vec3::new(0.0, 0.0, 1.0);
+
+        let (linvel, _) = braked_velocities((travelling, Vec3::ZERO), axis, Vec3::Y, 0.1, 0.04);
+
+        assert_eq!(linvel, travelling);
+    }
+
+    /// Where a capsule rolling at 2 m/s on level ground ends, and whether it sleeps.
+    fn roll_stop(gravity: f32, rest_degrees: f32) -> (f32, bool) {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_gravity(gravity);
+        world.set_rest_slope(rest_degrees.to_radians());
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        run(&mut world, 900);
+
+        let state = read(&world, id);
+        (state.position.z, state.asleep)
+    }
+
+    #[test]
+    fn the_brake_strength_follows_gravity_and_the_rest_slope() {
+        let rows = [(18.0, 5.0, 0.84, 1.27), (9.0, 10.0, 0.88, 1.31)];
+
+        for (gravity, degrees, low, high) in rows {
+            let (stop, asleep) = roll_stop(gravity, degrees);
+
+            assert!(
+                (low..=high).contains(&stop) && asleep,
+                "gravity {gravity}, rest slope {degrees}: stopped at {stop}, asleep {asleep}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_capsule_on_a_box_top_is_braked_whichever_was_spawned_first() {
+        for capsule_first in [true, false] {
+            let mut world = world_with_gravity(&floor_mesh(0.0));
+            let capsule_spawn = LooseSpawn {
+                position: Vec3::new(0.0, 1.0 + CAPSULE_RADIUS, 0.0),
+                rotation: lying_along_x(),
+                linear_velocity: Vec3::new(0.0, 0.0, 0.3),
+                angular_velocity: Vec3::new(0.3 / CAPSULE_RADIUS, 0.0, 0.0),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            };
+            let pedestal_spawn = LooseSpawn {
+                position: Vec3::new(0.0, 0.5, 0.0),
+                ..LooseSpawn::new(cube(0.5), 50.0)
+            };
+            let capsule = if capsule_first {
+                let capsule = world.spawn_loose(&capsule_spawn);
+                world.spawn_loose(&pedestal_spawn);
+                capsule
+            } else {
+                world.spawn_loose(&pedestal_spawn);
+                world.spawn_loose(&capsule_spawn)
+            };
+
+            run(&mut world, 600);
+
+            let top = read(&world, capsule);
+            assert!(
+                top.position.z.abs() <= 0.45 && top.position.y > 1.0 && top.asleep,
+                "capsule spawned first {capsule_first}: {top:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_capsule_touching_the_floor_at_zero_gravity_is_left_alone() {
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_RADIUS - 0.002, 0.0),
+            ..rolling_capsule(2.0)
+        };
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        braked.set_gravity(0.0);
+        free.set_gravity(0.0);
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=30 {
+            braked.step(DT);
+            free.step(DT);
+            let state = read(&braked, braked_id);
+            assert_finite(&state, &format!("tick {tick}"));
+            assert_eq!(
+                bits(&state),
+                bits(&read(&free, free_id)),
+                "tick {tick}: zero gravity is braked"
+            );
+        }
     }
 }
