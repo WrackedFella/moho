@@ -28,6 +28,9 @@ use crate::tuning::SHIPPED_BODY;
 /// off a wall.
 const LEAN_CLEARANCE: f32 = 0.15;
 
+/// How far from the eye, in metres, the player can use a control.
+pub const USE_REACH: f32 = 2.0;
+
 /// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
 /// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
 pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
@@ -856,6 +859,12 @@ impl SearchlightSim {
         state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_tuning))
     }
 
+    /// The control the player is looking at and can reach: the first surface along the shot's
+    /// ray, within [`USE_REACH`], when it is a control. `None` while the player is dead.
+    pub fn control_in_reach(&self) -> Option<u16> {
+        None
+    }
+
     /// How far the player leans after the last tick.
     pub fn player_lean(&self) -> Lean {
         self.lean
@@ -1071,7 +1080,9 @@ mod tests {
     fn part_of(volume: &HitVolume) -> BodyPart {
         match SurfaceTag::try_from(volume.tag).expect("a body volume carries a body tag") {
             SurfaceTag::Part { part, .. } | SurfaceTag::Player(part) => part,
-            other @ SurfaceTag::World => panic!("not a body part: {other:?}"),
+            other @ (SurfaceTag::World | SurfaceTag::Control(_)) => {
+                panic!("not a body part: {other:?}")
+            }
         }
     }
 
@@ -5331,5 +5342,214 @@ mod grade_tests {
             "a 5 m radius did not count a shot 4 m wide"
         );
         assert_eq!(ignored_at, None, "a 0.5 m radius counted a shot 1 m wide");
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use crate::arena::Arena;
+    use crate::test_support::{
+        CONTROL_AT, CONTROL_FACE, arena_with_controls, look_command, mag, rifle_from, test_config,
+    };
+
+    const DT: f32 = 1.0 / 60.0;
+
+    const WALL: (Vec3, Vec3) = (Vec3::new(-1.0, 0.0, 0.8), Vec3::new(1.0, 3.0, 1.0));
+
+    fn config() -> SimConfig {
+        test_config(rifle_from(mag(30, 30)), vec![])
+    }
+
+    fn sim_over(arena: Arc<Arena>) -> SearchlightSim {
+        SearchlightSim::with_start(arena, config(), Start::Empty)
+    }
+
+    /// A sim with a control at `at` and the given boxes, the player at the origin.
+    fn sim_with(boxes: &[(Vec3, Vec3)], at: Vec3) -> SearchlightSim {
+        sim_over(arena_with_controls(boxes, Vec3::ZERO, &[], &[], &[at]))
+    }
+
+    fn look(sim: &mut SearchlightSim, point: Vec3) {
+        let command = look_command(sim, point);
+        sim.tick(&command, DT);
+    }
+
+    #[test]
+    fn the_look_helper_aims_the_shot_ray_at_the_point() {
+        let wall = (Vec3::new(-2.0, 0.0, 5.0), Vec3::new(2.0, 3.0, 5.5));
+        let mut sim = sim_with(&[wall], Vec3::new(8.0, 0.0, 8.0));
+        let point = Vec3::new(0.7, 0.9, 5.0);
+
+        look(&mut sim, point);
+        let player = sim.player();
+        let strike = resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: sim.player_eye(),
+                direction: Vec3::new(
+                    player.yaw.sin() * player.pitch.cos(),
+                    player.pitch.sin(),
+                    player.yaw.cos() * player.pitch.cos(),
+                ),
+                range: sim.range,
+                ignore: Some(sim.player),
+            },
+        )
+        .expect("the wall stops the ray");
+
+        assert!(strike.point.distance(point) < 1e-2, "{strike:?}");
+    }
+
+    #[test]
+    fn a_control_in_view_and_reach_is_found() {
+        let mut sim = sim_with(&[], CONTROL_AT);
+
+        look(&mut sim, CONTROL_FACE);
+
+        assert_eq!(sim.control_in_reach(), Some(0));
+    }
+
+    #[test]
+    fn the_control_found_is_the_one_looked_at() {
+        let arena = arena_with_controls(
+            &[],
+            Vec3::ZERO,
+            &[],
+            &[],
+            &[Vec3::new(-1.0, 0.0, 1.5), Vec3::new(1.0, 0.0, 1.5)],
+        );
+        let mut sim = sim_over(arena);
+
+        look(&mut sim, Vec3::new(1.0, 0.6, 1.3));
+        let right = sim.control_in_reach();
+        look(&mut sim, Vec3::new(-1.0, 0.6, 1.3));
+        let left = sim.control_in_reach();
+
+        assert_eq!((right, left), (Some(1), Some(0)));
+    }
+
+    #[test]
+    fn a_control_out_of_view_is_not_found() {
+        let mut sim = sim_with(&[], CONTROL_AT);
+        look(&mut sim, CONTROL_FACE);
+        let looking = sim.control_in_reach();
+
+        look(&mut sim, Vec3::new(5.0, 1.6, 0.0));
+
+        assert_eq!(looking, Some(0), "the control is found while looked at");
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_looked_over_is_not_found() {
+        let mut sim = sim_with(&[], CONTROL_AT);
+        look(&mut sim, CONTROL_FACE);
+        let looking = sim.control_in_reach();
+
+        look(&mut sim, Vec3::new(0.0, 1.6, 5.0));
+
+        assert_eq!(looking, Some(0), "the control is found while looked at");
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    /// A sim whose control's near face is `distance` m from the eye along the line of sight,
+    /// and the point on that face to look at.
+    fn sim_with_control_at_distance(distance: f32) -> (SearchlightSim, Vec3) {
+        let eye_y = sim_with(&[], CONTROL_AT).player_eye().y;
+        let drop = eye_y - 0.6;
+        let ahead = (distance * distance - drop * drop).sqrt();
+        let face = Vec3::new(0.0, 0.6, ahead);
+        let sim = sim_with(&[], Vec3::new(0.0, 0.0, ahead + 0.2));
+        (sim, face)
+    }
+
+    #[test]
+    fn a_control_beyond_reach_is_not_found() {
+        let (mut near, near_face) = sim_with_control_at_distance(USE_REACH - 0.1);
+        let (mut far, far_face) = sim_with_control_at_distance(USE_REACH + 0.1);
+
+        look(&mut near, near_face);
+        look(&mut far, far_face);
+
+        assert_eq!(near.control_in_reach(), Some(0));
+        assert_eq!(far.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_behind_a_wall_is_not_found() {
+        let mut open = sim_with(&[], CONTROL_AT);
+        let mut walled = sim_with(&[WALL], CONTROL_AT);
+
+        look(&mut open, CONTROL_FACE);
+        look(&mut walled, CONTROL_FACE);
+
+        assert_eq!(open.control_in_reach(), Some(0), "open ground finds it");
+        assert_eq!(walled.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_body_in_front_of_a_control_blocks_it() {
+        let open = arena_with_controls(&[], Vec3::ZERO, &[], &[], &[CONTROL_AT]);
+        let mut crowded = Arc::unwrap_or_clone(Arc::clone(&open));
+        crowded.dummy_spawns = vec![Vec3::new(0.0, 0.0, 0.95)];
+        let mut clear = sim_over(open);
+        let mut blocked = sim_over(Arc::new(crowded));
+
+        look(&mut clear, CONTROL_FACE);
+        look(&mut blocked, CONTROL_FACE);
+
+        assert_eq!(clear.control_in_reach(), Some(0));
+        assert_eq!(blocked.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_dead_player_finds_no_control() {
+        let mut sim = sim_with(&[], CONTROL_AT);
+        look(&mut sim, CONTROL_FACE);
+        let alive = sim.control_in_reach();
+
+        sim.kill_player();
+
+        assert_eq!(alive, Some(0));
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_shot_at_a_control_damages_nothing() {
+        let mut sim = sim_with(&[], CONTROL_AT);
+        look(&mut sim, CONTROL_FACE);
+        let player = sim.player();
+        let strike = resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: sim.player_eye(),
+                direction: Vec3::new(
+                    player.yaw.sin() * player.pitch.cos(),
+                    player.pitch.sin(),
+                    player.yaw.cos() * player.pitch.cos(),
+                ),
+                range: sim.range,
+                ignore: Some(sim.player),
+            },
+        );
+
+        sim.tick(
+            &SearchlightCommand {
+                fire: true,
+                ..SearchlightCommand::default()
+            },
+            DT,
+        );
+        let feedback = sim.drain_feedback();
+
+        assert_eq!(
+            strike.map(|strike| strike.tag),
+            Some(SurfaceTag::Control(0)),
+            "the shot stops on the post"
+        );
+        assert_eq!(feedback, [Feedback::Fired]);
+        assert_eq!(sim.kills(), 0);
+        assert!(!sim.player_body().is_dead());
     }
 }

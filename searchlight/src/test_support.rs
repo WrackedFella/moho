@@ -9,18 +9,20 @@ use moho_input::Action;
 use moho_input::action_map::ActionMap;
 use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
-use moho_physics::{MoveSettings, PhysicsWorld};
+use moho_physics::{CharacterCommand, MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
     BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
+use crate::control::ControlAction;
 use crate::input::SearchlightAction;
+use crate::input::SearchlightCommand;
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -241,7 +243,53 @@ pub(crate) fn arena_with(
         enemy_spawns: enemies.to_vec(),
         route: route.to_vec(),
         covers: Vec::new(),
+        controls: Vec::new(),
     })
+}
+
+/// [`arena_with`] plus a next-wave control post standing on each of `controls`, as the arena
+/// loader builds them: a 0.4 x 1.2 x 0.4 m box on the floor point.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[Vec3],
+) -> Arc<Arena> {
+    let base = arena_with(boxes, player, enemies, route);
+    let mut arena = Arc::unwrap_or_clone(base);
+    arena.controls = controls
+        .iter()
+        .map(|&at| ArenaControl {
+            action: ControlAction::NextWave,
+            mesh: box_mesh(
+                at + Vec3::new(-0.2, 0.0, -0.2),
+                at + Vec3::new(0.2, 1.2, 0.2),
+            ),
+        })
+        .collect();
+    Arc::new(arena)
+}
+
+/// Where [`arena_with_controls`] callers put the one control the player is meant to use: on
+/// the floor, 1.5 m ahead of a player standing at the origin.
+pub(crate) const CONTROL_AT: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+
+/// The middle of the face of the post at [`CONTROL_AT`] that turns toward the origin.
+pub(crate) const CONTROL_FACE: Vec3 = Vec3::new(0.0, 0.6, 1.3);
+
+/// A tick that turns the player's view, from where `sim` has it now, onto `point`.
+pub(crate) fn look_command(sim: &SearchlightSim, point: Vec3) -> SearchlightCommand {
+    let toward = point - sim.player_eye();
+    let state = sim.player();
+    SearchlightCommand {
+        movement: CharacterCommand {
+            yaw_delta: toward.x.atan2(toward.z) - state.yaw,
+            pitch_delta: toward.y.atan2(toward.x.hypot(toward.z)) - state.pitch,
+            ..CharacterCommand::default()
+        },
+        ..SearchlightCommand::default()
+    }
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

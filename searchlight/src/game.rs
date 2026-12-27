@@ -29,6 +29,7 @@ use moho_ui_shell::{
     apply_engine_settings,
 };
 
+use crate::arena::ArenaControl;
 use crate::console_commands::{self, ConsoleCommand, GodModeArg};
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
@@ -96,6 +97,7 @@ enum Paint {
     Enemy,
     Struck,
     ArenaMark,
+    Control,
 }
 
 impl RenderMaterial for Paint {
@@ -115,6 +117,7 @@ impl RenderMaterial for Paint {
             Paint::Enemy => ([0.3, 0.4, 0.62], [0.22, 0.3, 0.5], 0.0, 0.0),
             Paint::Struck => ([1.0, 0.15, 0.1], [1.0, 0.15, 0.1], 1.0, 0.0),
             Paint::ArenaMark => ([0.95, 0.9, 0.2], [0.8, 0.75, 0.15], 0.0, 0.0),
+            Paint::Control => ([0.62, 0.62, 0.64], [0.42, 0.43, 0.46], 0.0, 0.0),
         };
         MaterialGpu {
             albedo: [top[0], top[1], top[2], gloss],
@@ -509,6 +512,11 @@ impl Stage {
                 self.dummy_material,
             );
         }
+    }
+
+    /// Draws each of `controls` in [`Paint::Control`] under its [`crate::arena::control_mesh_id`].
+    fn add_controls(&mut self, _controls: &[ArenaControl]) {
+        self.scene.material_table.find_or_push(&Paint::Control);
     }
 
     fn react(&mut self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
@@ -956,6 +964,13 @@ impl SearchlightGame {
         self.stage.body = *self.mode.sim().character_body();
         self.stage
             .add_named_arena(meshes, material_names, dummy_spawns);
+        self
+    }
+
+    /// Draws the arena's `controls` and prompts for the one the player looks at.
+    #[must_use]
+    pub fn with_controls(mut self, controls: &[ArenaControl]) -> Self {
+        self.stage.add_controls(controls);
         self
     }
 
@@ -4604,6 +4619,61 @@ mod mutation_tests {
     }
 
     #[test]
+    fn controls_draw_in_the_control_paint_and_clash_with_no_other_mesh() {
+        use crate::test_support::arena_with_controls;
+
+        let posts = [Vec3::new(0.0, 0.0, 1.5), Vec3::new(3.0, 0.0, 1.5)];
+        let arena = arena_with_controls(&[], Vec3::ZERO, &[], &[], &posts);
+        let mut stage = Stage::new();
+        stage.add_arena(
+            vec![box_mesh(Vec3::ZERO, Vec3::ONE)],
+            &[Vec3::new(5.0, 0.0, 5.0)],
+        );
+        stage.add_controls(&arena.controls);
+        let mut renderer = FakeRenderer::default();
+
+        draw_once(&mut stage, &mut renderer);
+
+        let drawn = renderer.drawn_materials();
+        assert_eq!(drawn.len(), 1 + 6 + 2, "arena, dummy and control boxes");
+        assert_material(drawn[0], Paint::Arena);
+        assert_material(drawn[7], Paint::Control);
+        assert_material(drawn[8], Paint::Control);
+        let (control, plain, mark) = (
+            Paint::Control.to_gpu(),
+            Paint::Arena.to_gpu(),
+            Paint::ArenaMark.to_gpu(),
+        );
+        assert_ne!(
+            (control.albedo, control.params),
+            (plain.albedo, plain.params)
+        );
+        assert_ne!((control.albedo, control.params), (mark.albedo, mark.params));
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        use crate::arena::{arena_mesh_id, control_mesh_id};
+
+        let ids: Vec<WorldMeshId> = [0, 1, 2, 1000, usize::from(u16::MAX)]
+            .into_iter()
+            .map(control_mesh_id)
+            .collect();
+
+        let last_enemy_id = ENEMY_MESH_BASE + 65_536 * ENEMY_MESH_SLOTS;
+        for id in &ids {
+            assert!(id.0 > last_enemy_id, "{id:?} is within the enemy ids");
+        }
+        assert_ne!(ids[0], arena_mesh_id(0));
+        let mut sorted: Vec<u64> = ids.iter().map(|id| id.0).collect();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "two controls share an id");
+        assert_eq!(ids[0].0, 3 << 32);
+        assert_eq!(ids[1].0, (3 << 32) + 1);
+    }
+
+    #[test]
     fn a_mark_mesh_gets_the_mark_paint() {
         let mut stage = Stage::new();
         let meshes = vec![
@@ -5340,5 +5410,147 @@ mod enemy_and_hud_tests {
         assert_eq!(mesh.vertices.len(), 4 + 16);
         assert_eq!(mesh.vertices[0].color, [120, 0, 0, 140]);
         assert_eq!(mesh.vertices[2].pos, [800.0, 600.0]);
+    }
+}
+
+#[cfg(test)]
+mod control_prompt_tests {
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    use moho_app::GameClock;
+    use moho_input::bindings::ActionBindings;
+
+    use super::*;
+    use crate::test_support::{
+        CONTROL_AT, CONTROL_FACE, arena_with_controls, look_command, mag, rifle_from, test_config,
+        wave_tuning,
+    };
+
+    /// A game whose player stands 1.5 m from a control, with enemies too far off to matter.
+    fn control_game() -> SearchlightGame {
+        let arena = arena_with_controls(
+            &[],
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 12.0)],
+            &[Vec3::new(0.0, 0.0, 25.0)],
+            &[CONTROL_AT],
+        );
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.enemy.sight_range = 0.5;
+        config.enemy.patrol_speed = 0.0;
+        let mode = ArenaMode::new(Arc::clone(&arena), config, wave_tuning(1));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_controls(&arena.controls)
+    }
+
+    fn look_at(game: &mut SearchlightGame, point: Vec3) {
+        let command = look_command(game.sim(), point);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut ctx = TickContext {
+            tick: 0,
+            tick_length: Duration::from_secs_f32(1.0 / 60.0),
+            clock: &mut clock,
+        };
+        game.tick(&mut ctx, &command);
+    }
+
+    fn frame(game: &mut SearchlightGame) {
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, None, None);
+        game.frame(&mut ctx, 0.5);
+    }
+
+    /// The vertices the shell paints for what the last frame set, `None` when it paints nothing.
+    fn painted(game: &SearchlightGame) -> Option<usize> {
+        game.stage
+            .shell()
+            .ui_frame([1280, 720])
+            .map(|frame| frame.meshes.iter().map(|mesh| mesh.vertices.len()).sum())
+    }
+
+    const AWAY: Vec3 = Vec3::new(5.0, 1.6, 0.0);
+
+    fn pause(game: &mut SearchlightGame) {
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+        assert_eq!(game.screen, Screen::Paused, "Escape did not pause");
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = control_game();
+        frame(&mut game);
+        let before = painted(&game);
+
+        look_at(&mut game, CONTROL_FACE);
+        frame(&mut game);
+        let shown = painted(&game);
+
+        assert_eq!(before, None, "nothing is painted before the look");
+        assert!(shown.is_some_and(|vertices| vertices > 0), "{shown:?}");
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = control_game();
+        look_at(&mut game, CONTROL_FACE);
+        frame(&mut game);
+        let looking = painted(&game);
+
+        look_at(&mut game, AWAY);
+        frame(&mut game);
+        let away = painted(&game);
+
+        assert!(looking.is_some(), "the prompt shows while looking at it");
+        assert_eq!(away, None);
+    }
+
+    #[test]
+    fn the_prompt_comes_back_when_the_player_looks_again() {
+        let mut game = control_game();
+        look_at(&mut game, CONTROL_FACE);
+        frame(&mut game);
+        let first = painted(&game);
+        look_at(&mut game, AWAY);
+        frame(&mut game);
+        painted(&game);
+
+        look_at(&mut game, CONTROL_FACE);
+        frame(&mut game);
+        let again = painted(&game);
+
+        assert!(first.is_some());
+        assert_eq!(again, first);
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dead = control_game();
+        look_at(&mut dead, CONTROL_FACE);
+        frame(&mut dead);
+        let alive = painted(&dead);
+        dead.mode.sim_mut().kill_player();
+        frame(&mut dead);
+        let dead_frame = painted(&dead);
+        let mut paused_looking = control_game();
+        look_at(&mut paused_looking, CONTROL_FACE);
+        frame(&mut paused_looking);
+        pause(&mut paused_looking);
+        frame(&mut paused_looking);
+        let mut paused_away = control_game();
+        look_at(&mut paused_away, AWAY);
+        frame(&mut paused_away);
+        pause(&mut paused_away);
+        frame(&mut paused_away);
+
+        let paused_with_look = painted(&paused_looking);
+        let paused_without = painted(&paused_away);
+
+        assert!(alive.is_some(), "the prompt shows while alive");
+        assert_eq!(dead_frame, None);
+        assert!(paused_without.is_some(), "the pause menu paints");
+        assert_eq!(paused_with_look, paused_without);
     }
 }
