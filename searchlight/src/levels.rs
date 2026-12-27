@@ -28,6 +28,10 @@ pub const LEVELS: &[NamedLevel] = &[
         name: "parkour",
         file: "parkour.glb",
     },
+    NamedLevel {
+        name: "scatter_field",
+        file: "scatter_field.glb",
+    },
 ];
 
 /// The level a launch argument asks for.
@@ -173,7 +177,7 @@ mod tests {
         assert_eq!(error.name, "nowhere");
         assert_eq!(
             error.to_string(),
-            "no level named `nowhere`; levels: arena, proving_ground, parkour"
+            "no level named `nowhere`; levels: arena, proving_ground, parkour, scatter_field"
         );
     }
 
@@ -557,6 +561,35 @@ mod tests {
         let mode = shipped_mode(file);
 
         assert_eq!(file, "parkour.glb");
+        assert!(
+            markers.enemy_spawns.is_empty(),
+            "{:?}",
+            markers.enemy_spawns
+        );
+        assert!(markers.dummies.is_empty(), "{:?}", markers.dummies);
+        assert_eq!(mode.tally(), None);
+        assert_eq!(mode.sim().enemy_count(), 0);
+    }
+
+    #[test]
+    fn scatter_field_is_a_level() {
+        let choice = chosen("scatter_field").expect("`scatter_field` is a level");
+        let file = named(choice).file;
+
+        let (level, markers) = shipped(file);
+        let mode = shipped_mode(file);
+
+        assert_eq!(file, "scatter_field.glb");
+        let materials: BTreeSet<&str> = level
+            .meshes
+            .iter()
+            .filter_map(|mesh| mesh.material.as_deref())
+            .collect();
+        assert!(
+            materials.contains("grass"),
+            "no grass surface: {materials:?}"
+        );
+        assert!(materials.contains("stone"), "no stone path: {materials:?}");
         assert!(
             markers.enemy_spawns.is_empty(),
             "{:?}",

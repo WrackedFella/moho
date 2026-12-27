@@ -88,6 +88,8 @@ mod low_ready_key_tests;
 #[cfg(test)]
 mod read_checks;
 #[cfg(test)]
+mod scatter_tests;
+#[cfg(test)]
 mod shipped_arena_tests;
 #[cfg(test)]
 mod staging_tests;
@@ -193,6 +195,60 @@ impl Screen {
 /// The mode the window opens in for a saved `mode`: both fullscreen kinds open borderless.
 pub fn start_window_mode(mode: moho_core::prefs::WindowMode) -> WindowMode {
     moho_ui_shell::runtime_window_mode(mode)
+}
+
+/// The seed of every level's scatter layout: one layout per level file.
+pub const SCATTER_SEED: u64 = 0;
+
+/// The first mesh id of scatter piece parts, clear of the other bases.
+pub const SCATTER_MESH_BASE: u64 = 7 << 32;
+
+/// A scatter rule's piece could not be set up.
+#[derive(Debug, thiserror::Error)]
+#[error("scatter piece `{model}`: {reason}")]
+pub struct ScatterSetupError {
+    pub model: String,
+    pub reason: String,
+}
+
+/// Loads the piece `model` of rule `id`'s piece number `piece` from `assets`, uploads each of
+/// its meshes as a movable mesh under the ids from `next_mesh` and returns how the layer draws
+/// it.
+fn stage_scatter_piece(
+    scene: &mut Scene,
+    (id, piece, model): (&str, usize, &str),
+    assets: &moho_core::assets::AssetRoots,
+    next_mesh: &mut u64,
+) -> Result<moho_renderer::ScatterPieceDraw, ScatterSetupError> {
+    let refused = |reason: String| ScatterSetupError {
+        model: model.to_owned(),
+        reason,
+    };
+    let path = assets
+        .resolve(Path::new(model))
+        .map_err(|error| refused(error.to_string()))?;
+    let loaded = moho_level::load_model(&path).map_err(|error| refused(error.to_string()))?;
+    let mut parts = Vec::new();
+    let mut radius = 0.0_f32;
+    for (index, transform) in loaded.placements(Affine3A::IDENTITY) {
+        let mesh = &loaded.meshes()[index];
+        let material = scene.material_table.find_or_push(loaded.material_of(mesh));
+        let mesh_id = WorldMeshId(*next_mesh);
+        *next_mesh += 1;
+        scene
+            .world_meshes_mut()
+            .upsert_movable(mesh_id, mesh.mesh.clone());
+        for corner in mesh.mesh.positions() {
+            radius = radius.max(transform.transform_point3(Vec3::from(*corner)).length());
+        }
+        parts.push((mesh_id, transform, material));
+    }
+    Ok(moho_renderer::ScatterPieceDraw {
+        rule: id.to_owned(),
+        piece,
+        parts,
+        radius,
+    })
 }
 
 /// The FPS prototype's game: one level's rules and the input that drives it.
@@ -388,6 +444,56 @@ impl SearchlightGame {
         self.stage
             .add_named_arena(meshes, material_names, dummy_spawns, mirrors, water);
         self
+    }
+
+    /// Scatters the arena's `rules` over its surfaces and draws the pieces; call after
+    /// [`Self::with_named_arena`].
+    ///
+    /// # Errors
+    /// [`ScatterSetupError`] when a rule's piece model cannot be loaded.
+    pub fn with_scatter(
+        mut self,
+        rules: &moho_core::content::Definitions<moho_level::ScatterRule>,
+        arena: &crate::arena::Arena,
+        assets: &moho_core::assets::AssetRoots,
+    ) -> Result<Self, ScatterSetupError> {
+        let rules: Vec<_> = rules.iter().collect();
+        let surfaces = arena
+            .meshes
+            .iter()
+            .zip(&arena.material_names)
+            .enumerate()
+            .map(|(index, (mesh, name))| moho_level::ScatterSurface {
+                key: index as u32,
+                mesh,
+                material: name.as_deref().unwrap_or(""),
+            });
+        let field =
+            moho_level::ScatterField::new(surfaces, rules.iter().copied(), SCATTER_SEED, 1.0);
+        for rule in field.skipped_rules() {
+            tracing::warn!(rule, "scatter rule is not placed at run time");
+        }
+
+        let mut next_mesh = SCATTER_MESH_BASE;
+        let mut pieces = Vec::new();
+        for (id, rule) in rules
+            .iter()
+            .filter(|(_, rule)| rule.interaction() == moho_level::Interaction::None)
+        {
+            for (piece, scatter_piece) in rule.pieces().iter().enumerate() {
+                let draw = stage_scatter_piece(
+                    &mut self.stage.scene,
+                    (id, piece, &scatter_piece.model),
+                    assets,
+                    &mut next_mesh,
+                )?;
+                pieces.push(draw);
+            }
+        }
+        let scatter = self.stage.scene.scatter_mut();
+        scatter.set_reference_fov(self.stage.fov_degrees.to_radians());
+        scatter.set_field(Arc::new(field), pieces);
+        Ok(self)
     }
 
     pub fn sim(&self) -> &SearchlightSim {

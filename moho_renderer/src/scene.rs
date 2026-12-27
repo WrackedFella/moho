@@ -25,6 +25,7 @@ pub struct Scene {
     /// Reused each frame to hand the planes to the backend as a slice.
     plane_scratch: Vec<moho_render_api::ReflectivePlane>,
     effects: Effects,
+    scatter: crate::ScatterLayer,
 }
 
 impl Scene {
@@ -37,7 +38,13 @@ impl Scene {
             reflective_planes: ReflectivePlanes::new(),
             plane_scratch: Vec::new(),
             effects: Effects::default(),
+            scatter: crate::ScatterLayer::default(),
         }
+    }
+
+    /// The scatter layer; a field and pieces set on it draw on the next `render`.
+    pub fn scatter_mut(&mut self) -> &mut crate::ScatterLayer {
+        &mut self.scatter
     }
 
     /// Declare, replace and remove reflective planes; they draw on the next `render`.
@@ -85,6 +92,7 @@ impl Scene {
     {
         self.effects.draw(&mut self.world_meshes, camera.eye);
         self.world_meshes.flush(renderer);
+        self.scatter.update(renderer, camera);
 
         // Prepare scene: collect instances, process materials, separate by transparency
         let prepared = ScenePreparation::prepare(
@@ -139,6 +147,8 @@ impl Scene {
         for (mesh, instances) in &shadow_only_draws {
             renderer.enqueue_shadow_only_draw(*mesh, instances);
         }
+
+        self.scatter.submit(renderer, &self.world_meshes);
 
         // Render transparent instances (back-to-front sorted)
         Self::enqueue_transparent(renderer, prepared.transparent_entries, camera.eye);

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 moho_render_api = { path = "../moho_render_api" }
+moho_level = { path = "../moho_level" }
 bytemuck = { workspace = true, features = ["derive"] }
 wgpu = { workspace = true }
 winit = { workspace = true }
@@ -14,8 +15,8 @@ tracing = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-moho_level = { path = "../moho_level" }
 moho_physics = { workspace = true }
+serde_json = { workspace = true }
 proptest = { workspace = true }
 naga = { workspace = true, features = ["wgsl-in"] }
 tracing-subscriber = { workspace = true }

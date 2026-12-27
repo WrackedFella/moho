@@ -235,6 +235,11 @@ impl WorldMeshes {
         self.live.len()
     }
 
+    /// The backend handle of `id` as of the last `flush`; `None` when it is not uploaded.
+    pub(crate) fn handle(&self, id: WorldMeshId) -> Option<u32> {
+        self.live.get(&id).map(|live| live.handle)
+    }
+
     /// Apply queued changes: register new meshes, skins and textures, unregister replaced or
     /// removed ones, then drop skinned placements whose palette is too short for their mesh
     /// (one warning per mesh id).

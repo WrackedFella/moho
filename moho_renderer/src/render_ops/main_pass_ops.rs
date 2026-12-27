@@ -3,7 +3,8 @@
 //! This module handles rendering the main color pass with skybox and scene geometry.
 
 use crate::render_ops::planar_pass_ops::SceneDraws;
-use crate::types::GpuInstance;
+use crate::resources::RetainedSets;
+use crate::types::{DrawPass, GpuInstance, MeshEntry, RetainedDraw, retained_due};
 use wgpu::{BindGroup, CommandEncoder, RenderPipeline, TextureView};
 
 /// Render a planar scene pass: `draws` into the single colour target `colour` (cleared to
@@ -24,6 +25,7 @@ pub(crate) fn render_planar_pass(
         pipeline,
         camera_bind_group,
         draws,
+        DrawPass::PlanarReflection,
     );
 }
 
@@ -49,6 +51,7 @@ pub(crate) fn render_main_pass_with_surfaces(
         main_pipeline,
         camera_bind_group,
         draws,
+        DrawPass::Main,
     );
 }
 
@@ -72,6 +75,7 @@ fn record_scene_pass(
     main_pipeline: &RenderPipeline,
     camera_bind_group: &BindGroup,
     draws: &SceneDraws,
+    pass: DrawPass,
 ) {
     let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("batched-rpass"),
@@ -102,7 +106,17 @@ fn record_scene_pass(
 
     // Iterate draws and issue draw calls
     let mut bound_texture = None;
+    let mut recorded_retained = 0;
     for (i, (key, insts)) in draws.pending_draws.iter().enumerate() {
+        let due = retained_due(draws.retained, recorded_retained, i);
+        record_retained_run(
+            &mut rpass,
+            pass,
+            draws,
+            &draws.retained[recorded_retained..due],
+            &mut bound_texture,
+        );
+        recorded_retained = due;
         if !key.passes.in_main_pass() {
             continue;
         }
@@ -139,6 +153,68 @@ fn record_scene_pass(
                     rpass.draw(0..me.vertex_count, 0..instance_count_u32);
                 }
             }
+        }
+    }
+
+    record_retained_run(
+        &mut rpass,
+        pass,
+        draws,
+        &draws.retained[recorded_retained..],
+        &mut bound_texture,
+    );
+}
+
+/// Record `run` of retained draws with the white texture bound, noting the binding in
+/// `bound_texture`; nothing when `pass` draws no retained sets or `run` is empty.
+fn record_retained_run(
+    rpass: &mut wgpu::RenderPass<'_>,
+    pass: DrawPass,
+    draws: &SceneDraws,
+    run: &[RetainedDraw],
+    bound_texture: &mut Option<u32>,
+) {
+    if !pass.draws_retained_sets() || run.is_empty() {
+        return;
+    }
+    if *bound_texture != Some(crate::textures::WHITE_TEXTURE) {
+        rpass.set_bind_group(
+            2,
+            draws.textures.bind_group(crate::textures::WHITE_TEXTURE),
+            &[],
+        );
+        *bound_texture = Some(crate::textures::WHITE_TEXTURE);
+    }
+    record_retained_draws(rpass, pass, run, draws.retained_sets, draws.mesh_table);
+}
+
+/// Record `retained` into `rpass` when `pass` draws retained sets; nothing otherwise. Each
+/// draw reads its mesh's own vertices and its set's buffer; a mesh or set freed since it
+/// was queued is skipped.
+pub(crate) fn record_retained_draws(
+    rpass: &mut wgpu::RenderPass<'_>,
+    pass: DrawPass,
+    retained: &[RetainedDraw],
+    sets: &RetainedSets,
+    mesh_table: &[Option<MeshEntry>],
+) {
+    if !pass.draws_retained_sets() {
+        return;
+    }
+    for draw in retained {
+        let Some(Some(mesh)) = mesh_table.get(draw.mesh as usize) else {
+            continue;
+        };
+        let Some(set) = sets.get(draw.set) else {
+            continue;
+        };
+        rpass.set_vertex_buffer(0, mesh.buffer.slice(..));
+        rpass.set_vertex_buffer(1, set.buffer.slice(..));
+        if let Some(index_buffer) = &mesh.index_buffer {
+            rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            rpass.draw_indexed(0..mesh.index_count, 0, draw.range.clone());
+        } else {
+            rpass.draw(0..mesh.vertex_count, draw.range.clone());
         }
     }
 }

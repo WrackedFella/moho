@@ -1,5 +1,9 @@
 use bytemuck::{Pod, Zeroable};
 
+/// Bit 8 of an instance's `object_type`: it dissolves over the scatter fade band. The low
+/// byte keeps its meaning (0 is terrain).
+pub(crate) const OBJECT_FADES: u32 = 1 << 8;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct CameraGpu {
@@ -79,7 +83,8 @@ pub struct LightingGpu {
     /// Shader parameters:
     /// x = Time of day (0-24 hours)
     /// y = Debug Mode (0=None, 1=Normals, 2=Bias, 3=Shadows, 4=Light level, 5=Point lights, 6=Sky ambient, 7=Sky reflection, 8=Cascades)
-    /// zw = Unused
+    /// zw = Scatter fade band start and end in metres. The renderer fills them from
+    /// `set_scatter_fade`; a game's values are replaced.
     pub params: [f32; 4],
     /// Sky zenith colour (rgb) and unused (w). The renderer fills it from the time of
     /// day in `params[0]`; a game's value is replaced.
