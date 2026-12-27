@@ -685,6 +685,49 @@ fn a_near_miss_under_a_different_parent_than_the_group_loads() {
 }
 
 #[test]
+fn a_null_switch_on_level_zero_fails_the_load() {
+    let (base, reason) = level_zero_switch_error(Value::Null);
+
+    assert_eq!(base, "rock");
+    assert!(reason.contains("finest"), "{reason}");
+}
+
+#[test]
+fn a_near_miss_named_child_of_a_level_node_loads() {
+    let mut scene = Scene::new();
+    scene.meshes = vec![vec![cube_prim()]; 3];
+    scene.nodes = vec![
+        named("model", None, vec![1, 2]),
+        named("rock_lod0", Some(0), Vec::new()),
+        named("rock_lod1", Some(1), vec![3]),
+        named("rock_lod0x", Some(2), Vec::new()),
+    ];
+    scene.roots = vec![0];
+    let (_dir, path) = write_gltf(&scene);
+
+    let model = load_model(&path).expect("model loads");
+
+    assert_eq!(model.detail_levels().len(), 2);
+}
+
+#[test]
+fn a_non_ascii_digit_level_sibling_of_a_real_group_fails_the_load() {
+    let near_miss = "rock_lod\u{663}";
+
+    let (base, reason) = detail_error(&group_scene(&["rock_lod0", "rock_lod1", near_miss]));
+
+    assert_eq!(base, "rock");
+    assert!(reason.contains(near_miss), "{reason}");
+}
+
+#[test]
+fn a_sibling_of_a_longer_base_beside_a_group_is_not_a_near_miss() {
+    let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rocky_lod1x"]);
+
+    assert_eq!(model.detail_levels().len(), 2);
+}
+
+#[test]
 fn a_group_of_one_level_loads_and_draws_level_zero_and_the_shared_meshes() {
     let mut scene = group_scene(&["rock_lod0"]);
     scene.meshes.push(vec![floor_prim(0.0)]);
