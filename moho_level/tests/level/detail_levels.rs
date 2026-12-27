@@ -615,6 +615,14 @@ fn a_near_miss_sibling_of_a_real_group_fails_the_load() {
 }
 
 #[test]
+fn a_near_miss_is_matched_without_regard_to_the_case_of_the_base() {
+    let (base, reason) = detail_error(&group_scene(&["Rock_lod0", "Rock_lod1", "rock_LOD1x"]));
+
+    assert_eq!(base, "Rock");
+    assert!(reason.contains("rock_LOD1x"), "{reason}");
+}
+
+#[test]
 fn collider_named_siblings_of_a_real_group_load_beside_it() {
     let (_dir, model) = load_group(&[
         "rock_lod0",
