@@ -120,6 +120,24 @@ fn occupant_at_ignores_rows_of_the_other_kind_of_place() {
 }
 
 #[test]
+fn occupant_at_near_the_largest_column_and_row_does_not_overflow() {
+    let list = grid(vec![
+        on_grid(0, 65534, 65534, 5, 5),
+        on_grid(1, 65535, 65535, 1, 1),
+    ]);
+
+    let in_the_wide_one = occupant_at(&list, at(65535, 65534));
+    let in_the_last_cell = occupant_at(&list, at(65535, 65535));
+    let before_both = occupant_at(&list, at(65533, 65534));
+    let alone = occupant_at(&grid(vec![on_grid(0, 65535, 0, 1, 1)]), at(65535, 0));
+
+    assert_eq!(in_the_wide_one, Some(0));
+    assert_eq!(in_the_last_cell, Some(1));
+    assert_eq!(before_both, None);
+    assert_eq!(alone, Some(0));
+}
+
+#[test]
 fn occupant_at_on_an_empty_list_is_none() {
     let list = grid(Vec::new());
 

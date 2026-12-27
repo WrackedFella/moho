@@ -252,6 +252,232 @@ fn a_drag_onto_a_loading_magazine_is_ignored() {
     assert!(game.sim().loading().is_some(), "the first load carries on");
 }
 
+/// The rows of the inventory grid as (row, cell, count), the ammo boxes left out.
+fn magazine_cells(game: &SearchlightGame) -> Vec<(u32, GridPos, Option<u32>)> {
+    let mut shell = game.stage.shell();
+    let lists = shell.menu_mut().top_lists().expect("the inventory is open");
+    let list = lists
+        .lists
+        .iter()
+        .find(|list| list.id == INVENTORY)
+        .expect("the inventory grid is on the screen");
+    list.rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| !row.label.contains("box"))
+        .map(|(at, row)| {
+            (
+                u32::try_from(at).expect("a few rows"),
+                row.cell.expect("a cell").at,
+                row.count,
+            )
+        })
+        .collect()
+}
+
+fn box_row(game: &SearchlightGame) -> u32 {
+    let (_, other) = magazine_and_other(game);
+    u32::try_from(other).expect("a few rows")
+}
+
+fn cell(column: u16, row: u16) -> Option<moho_ui_shell::Place> {
+    Some(moho_ui_shell::Place::Cell(GridPos { column, row }))
+}
+
+fn the_box_moves_within_the_pack(game: &SearchlightGame) -> Option<InventoryCommand> {
+    let at = game
+        .sim()
+        .loadout()
+        .inventory()
+        .iter()
+        .position(|item| matches!(item, Item::AmmoBox(_)))
+        .expect("the box is carried");
+    Some(InventoryCommand::Move {
+        from: Source::Inventory(at),
+        to: Place::Inventory,
+    })
+}
+
+#[test]
+fn dropping_the_box_on_its_own_cell_falls_to_the_move() {
+    let (mut game, _clock) = gear_over(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 5)]);
+    let rows = grid_rows(&game);
+    let own = rows[box_row(&game) as usize].0;
+    let status = game.stage.status.clone();
+
+    game.queue_move(
+        box_row(&game),
+        INVENTORY,
+        INVENTORY,
+        cell(own.column, own.row),
+    );
+    let command = game.command();
+
+    assert_eq!(command.inventory, the_box_moves_within_the_pack(&game));
+    assert_eq!(game.stage.status, status);
+}
+
+#[test]
+fn dropping_a_box_with_no_cell_falls_to_the_move() {
+    let (mut game, _clock) = gear_over(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 5)]);
+    let status = game.stage.status.clone();
+
+    game.queue_move(box_row(&game), INVENTORY, INVENTORY, None);
+    let on_the_list = game.command();
+    game.queue_move(
+        box_row(&game),
+        INVENTORY,
+        crate::inventory::MAGAZINE_SLOTS,
+        None,
+    );
+    let on_a_rows_list = game.command();
+
+    assert_eq!(on_the_list.inventory, the_box_moves_within_the_pack(&game));
+    assert!(
+        matches!(
+            on_a_rows_list.inventory,
+            Some(InventoryCommand::Move {
+                to: Place::MagazineSlots,
+                ..
+            })
+        ),
+        "{:?}",
+        on_a_rows_list.inventory
+    );
+    assert_eq!(game.stage.status, status);
+}
+
+#[test]
+fn a_drop_on_the_second_magazines_lower_cell_loads_the_second_magazine() {
+    let mut config = with_round_defs(crate::test_support::test_config(
+        crate::test_support::rifle_from(mag(30, 30)),
+        vec![],
+    ));
+    config
+        .carry
+        .items
+        .get_mut(&searchlight_rules::ItemId::new("test_mag"))
+        .expect("the test magazine is defined")
+        .size = searchlight_rules::Size {
+        width: 1,
+        height: 2,
+    };
+    config.loadout = config.loadout.with_inventory(vec![
+        Item::Magazine(mag(30, 0)),
+        Item::Magazine(mag(30, 10)),
+        ammo_box("test_round", 5),
+    ]);
+    let mode = ArenaMode::new(
+        crate::test_support::arena_with(&[], glam::Vec3::ZERO, &[], &[]),
+        config,
+        crate::test_support::wave_tuning(1),
+    );
+    let (bindings, _) = moho_input::bindings::ActionBindings::load(&BTreeMap::new());
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+    let mut clock = GameClock::default();
+    tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+    open_gear_screen(&mut game);
+    let boxed = u32::try_from(
+        grid_rows(&game)
+            .iter()
+            .position(|row| row.1.contains("box"))
+            .expect("the box is shown"),
+    )
+    .expect("a few rows");
+    let cells = magazine_cells(&game);
+    assert_eq!(cells.len(), 2);
+    let inventory = game.sim().loadout().inventory().to_vec();
+    let carried = |rounds: u32| {
+        inventory
+            .iter()
+            .position(|item| matches!(item, Item::Magazine(m) if m.rounds() == rounds))
+            .expect("the magazine is carried")
+    };
+    let box_at = inventory
+        .iter()
+        .position(|item| matches!(item, Item::AmmoBox(_)))
+        .expect("the box is carried");
+
+    let mut loaded = Vec::new();
+    for (_, at, count) in &cells {
+        game.queue_move(boxed, INVENTORY, INVENTORY, cell(at.column, at.row + 1));
+        loaded.push((game.command().inventory, carried(count.expect("rounds"))));
+    }
+
+    for (command, magazine) in loaded {
+        assert_eq!(
+            command,
+            Some(InventoryCommand::Load {
+                magazine: Source::Inventory(magazine),
+                from: box_at,
+            })
+        );
+    }
+}
+
+#[test]
+fn a_drop_after_the_box_emptied_queues_nothing_and_does_not_panic() {
+    let (mut game, mut clock) =
+        gear_over(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 1)]);
+    let (magazine, _) = magazine_and_other(&game);
+    let rows = grid_rows(&game);
+    let on_the_magazine = cell(rows[magazine].0.column, rows[magazine].0.row);
+    let boxed = box_row(&game);
+    load_from_the_menu(&mut game);
+    for _ in 0..LOAD_TICKS {
+        tick_and_frame(&mut game, &mut clock);
+    }
+    tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+    assert_eq!(boxes_left(&game), 0, "the box emptied");
+    let status = game.stage.status.clone();
+
+    game.queue_move(boxed, INVENTORY, INVENTORY, on_the_magazine);
+    game.queue_move(u32::MAX, INVENTORY, INVENTORY, on_the_magazine);
+    game.queue_move(99, INVENTORY, INVENTORY, on_the_magazine);
+    let command = game.command();
+
+    assert_eq!(command.inventory, None);
+    assert_eq!(game.stage.status, status);
+}
+
+#[test]
+fn a_row_past_the_end_of_the_list_queues_nothing_and_does_not_panic() {
+    let (mut game, _clock) = gear_over(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 5)]);
+    let (magazine, _) = magazine_and_other(&game);
+    let rows = grid_rows(&game);
+
+    game.queue_move(
+        7,
+        INVENTORY,
+        INVENTORY,
+        cell(rows[magazine].0.column, rows[magazine].0.row),
+    );
+    let command = game.command();
+
+    assert_eq!(command.inventory, None);
+}
+
+#[test]
+fn a_second_drop_in_the_same_tick_is_dropped() {
+    let (mut game, _clock) = gear_over(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 5)]);
+    let (magazine, _) = magazine_and_other(&game);
+    let rows = grid_rows(&game);
+    let on_the_magazine = cell(rows[magazine].0.column, rows[magazine].0.row);
+    let boxed = box_row(&game);
+
+    game.queue_move(boxed, INVENTORY, INVENTORY, on_the_magazine);
+    game.queue_move(boxed, INVENTORY, INVENTORY, cell(7, 7));
+    let command = game.command();
+
+    assert_eq!(
+        command.inventory,
+        Some(InventoryCommand::Load {
+            magazine: Source::Inventory(0),
+            from: 1,
+        })
+    );
+}
+
 #[test]
 fn a_drag_on_the_loot_screen_loads_nothing() {
     let mut config = with_round_defs(weighed_loot_config(1.0, 0.0));
