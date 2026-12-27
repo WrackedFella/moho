@@ -9472,3 +9472,105 @@ fn reopening_the_screen_starts_with_the_entry_dimmed() {
     assert_eq!(game.screen, Screen::Inventory);
     assert_eq!(reopened, dimmed("Use [F]"));
 }
+
+#[test]
+fn the_use_key_pressed_twice_before_a_tick_queues_one_wear() {
+    let (mut game, mut clock) = gear_screen_over(config_with_a_spare_backpack(vec![]));
+    draw_frame(&mut game, &mut SettingsRenderer::default());
+
+    press_use(&mut game);
+    press_use(&mut game);
+    let command = game.command();
+    tick_with(&mut game, &mut clock, &command);
+    let next = game.command();
+
+    assert_eq!(command.inventory, Some(InventoryCommand::Wear { from: 0 }));
+    assert_eq!(next.inventory, None, "one wear was queued, not two");
+    assert_eq!(
+        game.sim().loadout().backpack(),
+        Some(&ItemId::new("backpack_large"))
+    );
+    assert!(game.sim().loadout().inventory().is_empty());
+}
+
+#[test]
+fn the_use_key_on_a_row_the_body_no_longer_has_queues_nothing() {
+    let (mut game, mut clock) = loot_selecting_the_first_item(
+        crate::test_support::with_round_defs(weighed_loot_config(1.0, 0.0)),
+        vec![crate::test_support::ammo_box("test_round", 5)],
+    );
+    draw_frame(&mut game, &mut SettingsRenderer::default());
+    press_use(&mut game);
+    let taking = game.command();
+    tick_with(&mut game, &mut clock, &taking);
+    let left = game
+        .sim()
+        .looted_remains()
+        .map(|remains| remains.carried.len());
+
+    press_use(&mut game);
+    let command = game.command();
+
+    assert_eq!(
+        taking.inventory,
+        Some(InventoryCommand::Move {
+            from: Source::BodyCarried(0),
+            to: Place::Inventory,
+        })
+    );
+    assert_eq!(left, Some(0), "the setup: the body has nothing left");
+    assert_eq!(command.inventory, None);
+    assert_eq!(game.screen, Screen::Inventory);
+}
+
+#[test]
+fn the_use_key_on_a_loot_screen_inventory_magazine_puts_it_in_a_slot_not_take() {
+    let mut config = config_with_free_slots(1, vec![Item::Magazine(mag(30, 17))]);
+    config.carry.items.insert(
+        ItemId::new("loot"),
+        crate::test_support::named("loot", crate::test_support::weighing(1.0)),
+    );
+    let (mut game, _clock) =
+        loot_selecting_the_first_item(config, vec![Item::Other(ItemId::new("loot"))]);
+    gear_keys(&mut game, &[Key::ArrowRight]);
+    let entry = first_entry(&mut game);
+
+    press_use(&mut game);
+    let command = game.command();
+
+    assert_eq!(entry, lit("Put in a slot [F]"));
+    assert_eq!(
+        command.inventory,
+        Some(InventoryCommand::Move {
+            from: Source::Inventory(0),
+            to: Place::MagazineSlots,
+        })
+    );
+}
+
+#[test]
+fn a_body_row_selected_before_the_screen_closed_does_not_survive_into_the_gear_screen() {
+    let (mut game, mut clock) = loot_selecting_the_first_item(
+        crate::test_support::with_round_defs(weighed_loot_config(1.0, 0.0)),
+        vec![crate::test_support::ammo_box("test_round", 5)],
+    );
+    let clock_for_events = GameClock::default();
+    let mut ctx = EventContext::new(&clock_for_events, None, None);
+    game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+    let closing = game.command();
+    tick_with(&mut game, &mut clock, &closing);
+    assert_eq!(game.sim().looting(), None, "the setup: the search ended");
+
+    game.route_input(&mut ctx, TAB, true, false);
+    game.route_input(&mut ctx, TAB, false, false);
+    press_use(&mut game);
+    let before_a_frame = game.command();
+    let entry = first_entry(&mut game);
+    press_use(&mut game);
+    let after_a_frame = game.command();
+
+    assert_eq!(game.screen, Screen::Inventory);
+    assert_eq!(entry, dimmed("Use [F]"));
+    assert_eq!(before_a_frame.inventory, None);
+    assert_eq!(after_a_frame.inventory, None);
+}
