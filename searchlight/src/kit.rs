@@ -203,8 +203,8 @@ pub fn check_enemy_launch(
 ///
 /// # Errors
 ///
-/// [`KitLoadError::Given`] naming the first round (in id order) a weapon launches too slowly or
-/// at a speed that is not finite; its source names the weapon.
+/// [`KitLoadError::Given`] for the first weapon (in id order) that launches a round too slowly or
+/// at a speed that is not finite, naming that weapon's first such round (in id order).
 pub fn check_held_launch(items: &BTreeMap<ItemId, ItemDef>) -> Result<(), KitLoadError> {
     let magazines: Vec<_> = items
         .values()
