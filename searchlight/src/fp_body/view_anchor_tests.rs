@@ -1,6 +1,7 @@
 //! The rifle and the hands are placed from the view, not from the body: wherever the view looks,
 //! the drawn rifle keeps its place in it and the arms reach for it.
 
+use std::f32::consts::FRAC_PI_2;
 use std::num::NonZeroU32;
 
 use super::test_fixtures::{animator, lean_toward, load, node, rifle};
@@ -316,6 +317,130 @@ fn a_leaned_view_carries_the_rifle_with_its_roll() {
                 seen,
                 expected,
                 &format!("leaning {side:?}, looking {pitch} degrees up"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_view_anywhere_in_the_world_places_the_rifle_and_hand_as_at_the_origin() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let animator = animator(&body);
+    let eye_height = SHIPPED_BODY.standing.eye_height;
+
+    for lean in [Lean::default(), lean_toward(LeanSide::Right, 10.0)] {
+        for pitch in [-75.0, 60.0] {
+            let at_origin = Drawn {
+                yaw: 0.0,
+                eye: Vec3::new(0.0, eye_height, 0.0),
+                feet: Vec3::ZERO,
+                ..view_at(pitch, lean)
+            };
+            let elsewhere = Drawn {
+                yaw: 2.1,
+                eye: Vec3::new(3.0, eye_height, -4.0),
+                feet: Vec3::new(3.0, 0.0, -4.0),
+                ..at_origin
+            };
+            let pose_origin = pose_of(&body, &animator, &at_origin);
+            let pose_there = pose_of(&body, &animator, &elsewhere);
+
+            let want = rifle_in_view(&body, &rifle, &pose_origin, &at_origin);
+            let got = rifle_in_view(&body, &rifle, &pose_there, &elsewhere);
+            let (hand_want, _) = left_hand_and_handguard(&body, &rifle, &pose_origin, &at_origin);
+            let (hand_got, _) = left_hand_and_handguard(&body, &rifle, &pose_there, &elsewhere);
+
+            let what = format!("looking {pitch} degrees up, lean {}", lean.amount());
+            assert_rifle_in_place(got, want, &what);
+            assert!(
+                hand_got.distance(hand_want) < SAME_SPOT,
+                "{what}: the left hand is at {hand_got:?} in the view, at the origin {hand_want:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_view_at_its_extremes_poses_every_node_finitely() {
+    let body = load(PLAYER_BODY);
+    let animator = animator(&body);
+    let finite = |at: Affine3A| at.to_cols_array().iter().all(|v| v.is_finite());
+
+    for pitch in [FRAC_PI_2, -FRAC_PI_2, 1.6, -1.6] {
+        for lean in [
+            Lean::default(),
+            lean_toward(LeanSide::Left, 10.0),
+            lean_toward(LeanSide::Right, 10.0),
+        ] {
+            let looking = Drawn {
+                pitch,
+                ..view_at(0.0, lean)
+            };
+
+            let pose = pose_of(&body, &animator, &looking);
+
+            assert!(
+                finite(pose.root()),
+                "pitch {pitch}: the root {:?}",
+                pose.root()
+            );
+            for (index, node) in pose.nodes().iter().enumerate() {
+                assert!(
+                    finite(*node),
+                    "pitch {pitch}, lean {}: node {index} is {node:?}",
+                    lean.amount()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_full_body_poses_at_steep_pitches_with_the_left_hand_on_the_handguard() {
+    let full = load(crate::body::BODY);
+    let rifle = rifle();
+    let animator = animator(&full);
+
+    for pitch in [-75.0, 0.0, 75.0] {
+        let looking = view_at(pitch, Lean::default());
+
+        let pose = pose_of(&full, &animator, &looking);
+
+        let (hand, handguard) = left_hand_and_handguard(&full, &rifle, &pose, &looking);
+        assert!(
+            hand.distance(handguard) <= GRIP_TOLERANCE,
+            "full body, looking {pitch} degrees up: the left hand is {} m off the handguard",
+            hand.distance(handguard)
+        );
+    }
+}
+
+#[test]
+fn a_crouched_or_prone_hold_keeps_the_rifle_in_the_view_at_every_pitch() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let animator = animator(&body);
+
+    for lift in [0.0, 0.05] {
+        let held = |pitch: f32| Drawn {
+            eye: Vec3::new(1.0, 0.9, 2.0),
+            hold: VerticalHold::Eye { lift },
+            ..view_at(pitch, Lean::default())
+        };
+        let level = held(0.0);
+        let expected = rifle_in_view(&body, &rifle, &pose_of(&body, &animator, &level), &level);
+
+        for pitch in [-60.0, 60.0] {
+            let looking = held(pitch);
+
+            let pose = pose_of(&body, &animator, &looking);
+
+            let seen = rifle_in_view(&body, &rifle, &pose, &looking);
+            assert_rifle_in_place(
+                seen,
+                expected,
+                &format!("lift {lift}, looking {pitch} degrees up"),
             );
         }
     }
