@@ -310,9 +310,10 @@ jobs:
           plugin_marketplaces: https://github.com/WrackedFella/claude-skills.git
           plugins: devflow@claude-skills
           # Re-dispatched runs are started by the default token (actor github-actions[bot]);
-          # a green CI run after a ci-fix push by the Claude app has actor claude[bot]. The
-          # repo is public, so no wildcard.
-          allowed_bots: claude,github-actions
+          # a green CI run after a ci-fix push by the Claude app has actor claude[bot], and after
+          # a long orchestrate run's final push, moho-reviewer[bot]. The repo is public, so no
+          # wildcard.
+          allowed_bots: claude,github-actions,moho-reviewer
           # The action denies commands that run checkout code (cargo, just) on a PR whose author
           # it cannot confirm has write access, and claude[bot] is a CONTRIBUTOR. A head branch
           # in this repository was pushed by a writer, so only a fork head stays restricted.
@@ -544,7 +545,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           plugin_marketplaces: https://github.com/WrackedFella/claude-skills.git
           plugins: devflow@claude-skills
-          allowed_bots: claude,github-actions
+          allowed_bots: claude,github-actions,moho-reviewer
           # The action denies commands that run checkout code (cargo, just) on a PR whose author
           # it cannot confirm has write access, and claude[bot] is a CONTRIBUTOR. A head branch
           # in this repository was pushed by a writer, so only a fork head stays restricted.
