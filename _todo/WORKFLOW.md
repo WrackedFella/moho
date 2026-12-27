@@ -3,7 +3,8 @@
 How features reach a merged PR: the flow, who does each step, and the switches that
 change how it runs. Humans decide what to build; agents write specs, tests and code behind
 deterministic gates, and an agent PR merges itself once its checks and the automated
-review pass. A person merges the rest. Moho specifics:
+review pass. A thread merges text the user approved in it (`CLAUDE.md`, Approved text).
+A person merges the rest. Moho specifics:
 [`wiki/process/agentic-workflow.md`](../wiki/process/agentic-workflow.md). How the workflow
 works in general: the [devflow wiki](https://github.com/WrackedFella/claude-skills/blob/main/wiki/README.md). Update this file
 when a switch or a todo changes.
@@ -66,9 +67,9 @@ issue implies. Agent-eligible is set by a human, through the card's board header
   for now; consider having `chain.yml` hold a human-routed card while three are open.
 
 - **PR agent merges:** `PR_AUTOMERGE=all` (the bar of 10 glue merges with green CI on `dev` and
-  no revert was met 2026-11-27: 25 merges by 2026-12-04, 4 domain, no revert). Open: whether
-  the moho-reviewer App has Issues write to file follow-ups; set `Sharded review: on` in
-  `CLAUDE.md` once the release eval passes (claude-skills D0094).
+  no revert was met 2026-11-27: 25 merges by 2026-12-04, 4 domain, no revert). `Sharded
+  review: on`, so a PR up to 3000 lines needs no sign-off for size. Open: whether the
+  moho-reviewer App has Issues write to file follow-ups.
 - **devflow roadmap:** claude-skills issues labelled `roadmap` (features #93 GATE-F1, #94 SRC-F1, #95 COST-F1, #96 ACC-F2) hold the devflow work; the items below are the moho-only ones.
 - **Cloud devflow refresh (#109):** cloud threads start on current devflow; refresh per session, not per environment build; `scripts/cloud-tools.sh` prints the devflow version.
 - **`CI covers` (#106):** after the claude-skills change, set `CI covers: gate, mutation` in `CLAUDE.md`.
