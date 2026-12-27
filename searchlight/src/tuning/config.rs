@@ -220,8 +220,6 @@ fn assemble(
             _ => None,
         })
         .collect();
-    // Every round the player can come to hold must launch from every gun the player can come to
-    // hold whose magazines take it.
     crate::kit::check_held_launch(&items)?;
     let weapons = items
         .iter()
