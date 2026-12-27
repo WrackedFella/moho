@@ -59,14 +59,18 @@ pub fn pick_level(size: f32, switches: &[f32], previous: Option<usize>) -> usize
     let Some(previous) = previous else {
         return switches.iter().filter(|&&switch| size < switch).count();
     };
-    let mut level = previous.min(switches.len());
-    while level < switches.len() && size < switches[level] * (1.0 - MARGIN) {
-        level += 1;
-    }
-    while level > 0 && size > switches[level - 1] * (1.0 + MARGIN) {
-        level -= 1;
-    }
-    level
+    let level = previous.min(switches.len());
+    let coarser = switches[level..]
+        .iter()
+        .take_while(|&&switch| size < switch * (1.0 - MARGIN))
+        .count();
+    let level = level + coarser;
+    let finer = switches[..level]
+        .iter()
+        .rev()
+        .take_while(|&&switch| size > switch * (1.0 + MARGIN))
+        .count();
+    level - finer
 }
 
 #[cfg(test)]

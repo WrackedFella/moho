@@ -201,6 +201,39 @@ fn a_field_of_view_outside_zero_to_pi_is_an_infinite_size() {
     }
 }
 
+#[test]
+fn a_size_exactly_on_the_coarser_edge_keeps_the_level() {
+    for (level, switch) in SWITCHES.into_iter().enumerate() {
+        let edge = switch * (1.0 - MARGIN);
+
+        assert_eq!(pick_level(edge, &SWITCHES, Some(level)), level);
+        assert_eq!(
+            pick_level(edge.next_down(), &SWITCHES, Some(level)),
+            level + 1
+        );
+    }
+}
+
+#[test]
+fn a_size_exactly_on_the_finer_edge_keeps_the_level() {
+    for (finer, switch) in SWITCHES.into_iter().enumerate() {
+        let edge = switch * (1.0 + MARGIN);
+
+        assert_eq!(pick_level(edge, &SWITCHES, Some(finer + 1)), finer + 1);
+        assert_eq!(
+            pick_level(edge.next_up(), &SWITCHES, Some(finer + 1)),
+            finer
+        );
+    }
+}
+
+#[test]
+fn a_zero_sized_copy_at_distance_zero_is_an_infinite_size() {
+    let size = projected_size(0.0, 0.0, 1.2);
+
+    assert_eq!(size, f32::INFINITY);
+}
+
 proptest! {
     #[test]
     fn sizes_within_seven_percent_of_a_switch_never_change_the_level(

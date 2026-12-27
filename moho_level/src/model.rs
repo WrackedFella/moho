@@ -90,11 +90,13 @@ fn explicit_switch(
     let Some(entry) = extras.get("moho_switch") else {
         return Ok(None);
     };
-    match entry.as_f64() {
-        Some(size) if size.is_finite() && size > 0.0 => Ok(Some(size as f32)),
+    // A number too big for `f32` becomes infinite here; `read_detail` refuses it for not being
+    // below the finer level's switch.
+    match entry.as_f64().map(|size| size as f32) {
+        Some(size) if size > 0.0 => Ok(Some(size)),
         _ => Err(refuse(
             base,
-            format!("level {level}: moho_switch must be a finite number above 0, got {entry}"),
+            format!("level {level}: moho_switch must be a number above 0, got {entry}"),
         )),
     }
 }
@@ -519,16 +521,15 @@ impl Model {
                         .map(move |p| placed.transform_point3(Vec3::from(*p)))
                 })
         };
-        let (min, max) = vertices().fold(
-            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-            |(min, max), p| (min.min(p), max.max(p)),
-        );
-        if min.x > max.x {
+        let corners = vertices().fold(None, |corners: Option<(Vec3, Vec3)>, p| {
+            Some(corners.map_or((p, p), |(min, max)| (min.min(p), max.max(p))))
+        });
+        let Some((min, max)) = corners else {
             return ModelBounds {
                 centre: Vec3::ZERO,
                 radius: 0.0,
             };
-        }
+        };
         let centre = (min + max) / 2.0;
         let radius = vertices().map(|p| p.distance(centre)).fold(0.0, f32::max);
         ModelBounds { centre, radius }

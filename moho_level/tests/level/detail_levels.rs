@@ -298,6 +298,30 @@ fn a_switch_that_is_not_a_number_is_refused() {
     assert!(reason.contains("moho_switch"), "{reason}");
 }
 
+fn two_level_switch_scene(value: serde_json::Value) -> Scene {
+    let mut scene = group_scene(&["rock_lod0", "rock_lod1"]);
+    scene.nodes[2].extras = Some(json!({ "moho_switch": value }));
+    scene
+}
+
+#[test]
+fn a_last_level_switch_of_zero_is_refused() {
+    let (base, reason) = detail_error(&two_level_switch_scene(json!(0.0)));
+
+    assert_eq!(base, "rock");
+    assert!(reason.contains("moho_switch"), "{reason}");
+}
+
+#[test]
+fn a_last_level_switch_that_underflows_or_overflows_is_refused() {
+    for value in [json!(1e-50), json!(1e300)] {
+        let (base, reason) = detail_error(&two_level_switch_scene(value.clone()));
+
+        assert_eq!(base, "rock", "{value}");
+        assert!(reason.contains("moho_switch"), "{value}: {reason}");
+    }
+}
+
 #[test]
 fn a_negative_or_zero_switch_is_refused() {
     for bad in [-0.1, 0.0] {
@@ -476,6 +500,46 @@ fn a_group_of_one_level_loads_and_draws_level_zero_and_the_shared_meshes() {
             "level {level}"
         );
     }
+}
+
+#[test]
+fn the_bounds_of_a_flat_model_keep_its_plane() {
+    let mut scene = Scene::with_meshes(vec![vec![floor_prim(0.0)]]);
+    scene.nodes[0].xform = Xform::Trs {
+        t: [5.0, 0.0, 0.0],
+        r: [0.0, 0.0, 0.0, 1.0],
+        s: [0.0, 1.0, 1.0],
+    };
+    let (_dir, path) = write_gltf(&scene);
+
+    let model = load_model(&path).expect("model loads");
+
+    let bounds = model.bounds();
+    assert!(
+        bounds.centre.abs_diff_eq(Vec3::new(5.0, 0.0, 0.0), 1e-3),
+        "{bounds:?}"
+    );
+    assert!((bounds.radius - 10.0).abs() < 1e-3, "{bounds:?}");
+}
+
+#[test]
+fn the_bounds_of_a_model_collapsed_to_a_point_are_that_point() {
+    let mut scene = Scene::with_meshes(vec![vec![floor_prim(0.0)]]);
+    scene.nodes[0].xform = Xform::Trs {
+        t: [5.0, 2.0, 1.0],
+        r: [0.0, 0.0, 0.0, 1.0],
+        s: [0.0, 0.0, 0.0],
+    };
+    let (_dir, path) = write_gltf(&scene);
+
+    let model = load_model(&path).expect("model loads");
+
+    let bounds = model.bounds();
+    assert!(
+        bounds.centre.abs_diff_eq(Vec3::new(5.0, 2.0, 1.0), 1e-3),
+        "{bounds:?}"
+    );
+    assert!(bounds.radius < 1e-3, "{bounds:?}");
 }
 
 #[test]
