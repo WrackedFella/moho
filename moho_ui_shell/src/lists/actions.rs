@@ -675,7 +675,7 @@ mod tests {
         }
         press(&mut stack, Key::ArrowLeft);
         press(&mut stack, Key::ArrowRight);
-        stack.scroll(5.0);
+        stack.scroll(5.0, [0.0, 0.0], SIZE);
         let after_inert_keys = (
             on_action(&stack),
             focused(&stack.texts(SIZE)).contains(&"Magazine"),
@@ -695,7 +695,7 @@ mod tests {
                 .collect(),
         )]));
         press(&mut long, Key::Space);
-        long.scroll(5.0);
+        long.scroll(5.0, [0.0, 0.0], SIZE);
         let after_wheel = long.texts(SIZE);
 
         assert_eq!(
@@ -1193,7 +1193,7 @@ mod tests {
                 })
                 .collect(),
         )]);
-        stack.scroll(30.0);
+        stack.scroll(30.0, [0.0, 0.0], SIZE);
         let closed = stack.visible_rows(SIZE);
 
         let mut extras = Vec::new();

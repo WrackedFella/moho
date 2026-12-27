@@ -63,6 +63,14 @@ pub enum PaintRole {
     ActionPanel,
     /// The names a list is within, on the dimmer line above a header's title.
     HeaderWithin,
+    /// The 1-point lines between the cells of a framed grid.
+    GridLine,
+    /// The fill behind each item's box on a framed grid, over the gridlines.
+    CellFill,
+    /// The track of a framed grid's scrollbar.
+    ScrollTrack,
+    /// The thumb of a framed grid's scrollbar.
+    ScrollThumb,
     /// A role the game names itself.
     Game(GameRole),
 }
@@ -99,6 +107,9 @@ impl PaintRole {
             | Self::SlotEmptyText
             | Self::TooltipValueName
             | Self::HeaderWithin => [150, 150, 150, 255],
+            Self::GridLine => [44, 46, 58, 255],
+            Self::CellFill | Self::ScrollTrack => [26, 27, 36, 255],
+            Self::ScrollThumb => [90, 92, 104, 255],
             Self::StatTrack => [60, 60, 70, 255],
             Self::StatBetter => [110, 200, 110, 255],
             Self::StatWorse => [220, 90, 80, 255],

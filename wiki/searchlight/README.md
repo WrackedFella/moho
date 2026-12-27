@@ -19,9 +19,12 @@ Today's non-test platform calls in `searchlight_rules` and `searchlight`:
 
 | Site | Calls | Status |
 |---|---|---|
-| `searchlight/src/game.rs` `tick` | `hypot` | check: player speed passed to the head bob |
-| `searchlight/src/game.rs` `gap` | `tan` | presentation: crosshair |
-| `searchlight/src/game.rs` `frame` | `atan2` | presentation: view yaw |
+| `searchlight/src/game/mod.rs` `tick` | `hypot` | check: player speed passed to the head bob |
+| `searchlight/src/game/hud_draw.rs` `gap` | `tan` | presentation: crosshair |
+| `searchlight/src/game/staging.rs` `frame_view` | `atan2`, `asin` | presentation: view yaw and pitch |
+| `searchlight/src/aim.rs` `aimed_fov_y` | `tan`, `atan` | presentation: zoomed field of view |
+| `searchlight/src/fp_body/checks.rs` (bore check) | `acos` | load-time check: bore angle of the held weapon |
+| `searchlight/src/weapon_model.rs` `check_muzzle` | `cos` | load-time check: muzzle direction |
 | `searchlight/src/head_bob.rs` `Bob::offset` | `sin` | presentation: head bob |
 | `searchlight/src/hud.rs` `hit_edge` | `sin`, `cos` | presentation: HUD |
 

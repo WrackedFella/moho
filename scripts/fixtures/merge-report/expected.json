@@ -1,0 +1,61 @@
+{
+  "devCi": "success",
+  "generatedAt": "2026-01-08T00:00:00Z",
+  "merged": [
+    {
+      "at": "2026-01-05T00:00:00Z",
+      "auto": true,
+      "decisions": [],
+      "departures": [
+        "Cap is per tick: accepted."
+      ],
+      "lane": "Engine",
+      "n": 1,
+      "reviewed": true,
+      "risk": [
+        "Breaking API: `Thing::new`."
+      ],
+      "title": "feat: a thing [ENG-F1-01]",
+      "url": "https://x/1"
+    }
+  ],
+  "repo": "o/r",
+  "schema": 1,
+  "since": "2026-01-01T00:00:00Z",
+  "waiting": [
+    {
+      "kind": "Approved; waits for your sign-off",
+      "lane": "FPS",
+      "n": 2,
+      "questions": [
+        "Q1, keep it? Proposed default: yes."
+      ],
+      "since": "2026-01-06T12:00:00Z",
+      "title": "feat: big [FPS-F2-01]",
+      "url": "https://x/2",
+      "why": [
+        "900 changed lines, over 400"
+      ]
+    },
+    {
+      "kind": "Text or config only; waits for your merge",
+      "lane": "Other",
+      "n": 3,
+      "questions": [],
+      "since": "2026-01-07T00:00:00Z",
+      "title": "docs(gdd): words",
+      "url": "https://x/3",
+      "why": []
+    },
+    {
+      "kind": "Paused run; answer on the issue with a comment starting Resume",
+      "lane": "Strategy",
+      "n": 9,
+      "questions": [],
+      "since": "2026-01-07T12:00:00Z",
+      "title": "[SG-F1-01] paused",
+      "url": "https://x/9",
+      "why": []
+    }
+  ]
+}

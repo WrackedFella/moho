@@ -30,6 +30,9 @@ mod reload_view_tests;
 mod seat_check_tests;
 #[cfg(test)]
 mod test_fixtures;
+mod view_anchor;
+#[cfg(test)]
+mod view_anchor_tests;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -280,10 +283,14 @@ impl FramePose {
 
 /// The pose a frame draws: a clone of the sim's `animator` at `drawn.pitch` through the body's
 /// pitch limit, the upper body leaned like the hit volumes, and the whole body moved so its head
-/// bone sits just behind `drawn.eye` ([`head_spot`]). `animator` is not changed.
+/// bone sits just behind `drawn.eye` ([`head_spot`]). The arms are solved to hold points carried
+/// with the view: where the clip holds the rifle at a level view, kept in the view's frame at its
+/// yaw, pitch and lean roll, so the rifle keeps its place in the view at every pitch.
+/// `animator` is not changed.
 ///
 /// # Panics
-/// When `model` lacks `pelvis`, `spine_01` or `head`; [`crate::body::check`] refuses such a body.
+/// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
+/// (`upperarm`, `lowerarm` and `hand`, both sides); [`crate::body::check`] refuses such a body.
 #[must_use]
 pub fn frame_pose(
     model: &Model,
@@ -309,20 +316,17 @@ pub fn frame_pose_with(
     fist: Option<&Fist>,
 ) -> FramePose {
     let nodes = drawn_nodes_with(model, animator, drawn, held, lean, fist);
-    let standing =
-        Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
-    let head = standing.transform_point3(nodes[bone(model, Bone::Head)].translation.into());
-    let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), held);
-    let root = Affine3A::from_translation(pin_offset(head, spot, drawn.hold)) * standing;
+    let root = view_anchor::pinned_root(model, &nodes, drawn, held);
     FramePose { root, nodes }
 }
 
 /// The nodes of a clone of `animator` at `drawn.pitch` through the body's pitch limit, with
-/// `drawn.lean` laid over the upper body: [`frame_pose`] before the pin. `animator` is not
-/// changed.
+/// `drawn.lean` laid over the upper body: [`frame_pose`] before the pin. The arms are solved to
+/// hold points carried with the view, as in [`frame_pose`]. `animator` is not changed.
 ///
 /// # Panics
-/// When `model` lacks `pelvis`, `spine_01` or `head`.
+/// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
+/// (`upperarm`, `lowerarm` and `hand`, both sides).
 #[cfg(test)]
 pub(crate) fn drawn_nodes(
     model: &Model,
@@ -335,9 +339,11 @@ pub(crate) fn drawn_nodes(
 }
 
 /// [`drawn_nodes`] with `fist`, when there is one, laid over the hands' fingers after the lean.
+/// The arms are solved to hold points carried with the view, as in [`frame_pose`].
 ///
 /// # Panics
-/// When `model` lacks `pelvis`, `spine_01` or `head`.
+/// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
+/// (`upperarm`, `lowerarm` and `hand`, both sides).
 pub(crate) fn drawn_nodes_with(
     model: &Model,
     animator: &Animator,
@@ -346,11 +352,7 @@ pub(crate) fn drawn_nodes_with(
     lean: &LeanTuning,
     fist: Option<&Fist>,
 ) -> Vec<Affine3A> {
-    let mut pitched = animator.clone();
-    pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
-    let mut nodes = pitched.pose(model).nodes().to_vec();
-    let head = bone(model, Bone::Head);
-    lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    let mut nodes = view_anchor::anchored_nodes(model, animator, animator, drawn, held, lean);
     lay_fists_for(model, &mut nodes, fist, animator);
     nodes
 }
@@ -363,10 +365,17 @@ pub(crate) fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
 /// Lays `lean` over `nodes`, the posed nodes of `model` whose head bone is node `head`:
 /// everything from `spine_01` up takes the rigid roll and slide [`leaned_parts`] gives the upper
 /// body's hit volumes, about the posed pelvis, so the head lands the lean's shift to the side.
-/// The pelvis and legs stay.
-fn lay_lean(model: &Model, nodes: &mut [Affine3A], head: usize, lean: Lean, tuning: &LeanTuning) {
+/// The pelvis and legs stay. Returns the transform it laid over those nodes, the identity when
+/// there is no lean.
+fn lay_lean(
+    model: &Model,
+    nodes: &mut [Affine3A],
+    head: usize,
+    lean: Lean,
+    tuning: &LeanTuning,
+) -> Affine3A {
     if lean.amount() == 0.0 {
-        return;
+        return Affine3A::IDENTITY;
     }
     let pelvis = Vec3::from(nodes[bone(model, Bone::Pelvis)].translation);
     let head = Vec3::from(nodes[head].translation);
@@ -385,6 +394,7 @@ fn lay_lean(model: &Model, nodes: &mut [Affine3A], head: usize, lean: Lean, tuni
             *node = slide * *node;
         }
     }
+    slide
 }
 
 /// Where the rifle's model is placed so its `grip_r` sits on the body's `hold_r` in `pose`.

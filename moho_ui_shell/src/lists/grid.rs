@@ -145,6 +145,12 @@ pub(crate) fn height_in_cells<'a>(cells: impl IntoIterator<Item = &'a GridCell>)
         + 1
 }
 
+/// The height in cells of a grid holding `cells` with `empty_rows` empty rows after the lowest
+/// bottom; at least one.
+pub(crate) fn rows_with<'a>(cells: impl IntoIterator<Item = &'a GridCell>, empty_rows: u16) -> u32 {
+    (height_in_cells(cells) - 1 + u32::from(empty_rows)).max(1)
+}
+
 /// The cell under `offset`, measured in points from the top left of the grid's whole content
 /// (scroll included); `None` left of or above it.
 pub(crate) fn cell_at(offset: [f32; 2], pitch: f32) -> Option<GridPos> {
@@ -169,6 +175,29 @@ pub(crate) fn reveal(scroll: u32, top: u32, height: u32, visible: u32) -> u32 {
         scroll
     }
 }
+
+/// The shortest scrollbar thumb, in points.
+pub(crate) const MIN_THUMB: f32 = 16.0;
+
+/// The thumb of a scrollbar on a track `track` points tall, for a grid showing `in_view` of
+/// `in_all` rows and scrolled `scroll` rows down: its distance from the track's top and its
+/// length, in points. The length is `in_view` over `in_all` of the track, at least [`MIN_THUMB`];
+/// its place is `scroll` over the last scroll, so it ends at the track's foot there.
+pub(crate) fn thumb(track: f32, in_view: usize, in_all: usize, scroll: usize) -> (f32, f32) {
+    let share = track * in_view as f32 / in_all.max(1) as f32;
+    let length = share.max(MIN_THUMB).min(track);
+    let last = in_all.saturating_sub(in_view);
+    if last == 0 {
+        return (0.0, length);
+    }
+    let along = scroll.min(last) as f32 / last as f32;
+    ((track - length) * along, length)
+}
+
+/// Space between a grid's right edge and its scrollbar, in points.
+pub(crate) const SCROLL_GAP: f32 = 6.0;
+/// The width of a scrollbar, in points.
+pub(crate) const SCROLL_WIDTH: f32 = 5.0;
 
 /// A cell's edges in cells: left, top, right, bottom.
 fn bounds(cell: &GridCell) -> [i64; 4] {
@@ -463,5 +492,45 @@ mod tests {
         let found = nearest(&from, [&high, &low, &level], Direction::Right);
 
         assert_eq!(found, Some(2), "the one level with the focused box");
+    }
+
+    proptest! {
+        #[test]
+        fn a_thumb_stays_on_its_track_and_is_at_least_16_points(
+            track in 16.0f32..2000.0,
+            in_view in 1usize..60,
+            extra in 1usize..200,
+            along in 0.0f64..=1.0,
+        ) {
+            let in_all = in_view + extra;
+            let last = in_all - in_view;
+            let scroll = (along * last as f64).round() as usize;
+
+            let (offset, length) = thumb(track, in_view, in_all, scroll);
+            let (head, _) = thumb(track, in_view, in_all, 0);
+            let (foot, foot_length) = thumb(track, in_view, in_all, last);
+
+            let share = track * in_view as f32 / in_all as f32;
+            prop_assert!(length >= MIN_THUMB - 0.01, "{length} points is under the least");
+            prop_assert!(
+                (length - share.max(MIN_THUMB)).abs() < 0.01,
+                "{length} points is not {in_view} of {in_all} of {track}"
+            );
+            prop_assert!(offset >= -0.01, "starts above the track: {offset}");
+            prop_assert!(
+                offset + length <= track + 0.01,
+                "ends below the track: {offset} + {length} of {track}"
+            );
+            prop_assert!(head.abs() < 0.01, "unscrolled, the thumb is at the head: {head}");
+            prop_assert!(
+                (foot + foot_length - track).abs() < 0.01,
+                "scrolled to the end, the thumb is at the foot: {foot} + {foot_length} of {track}"
+            );
+            let expected = (track - length) * scroll as f32 / last as f32;
+            prop_assert!(
+                (offset - expected).abs() < 0.01,
+                "{offset} is not scroll {scroll} of {last} along the free track {expected}"
+            );
+        }
     }
 }

@@ -37,7 +37,13 @@ fn list_of(layout: ListLayout, rows: Vec<ListRow<MenuAction>>) -> ItemList<MenuA
 }
 
 fn grid(rows: Vec<ListRow<MenuAction>>) -> ItemList<MenuAction> {
-    list_of(ListLayout::Grid { width: 8 }, rows)
+    list_of(
+        ListLayout::Grid {
+            width: 8,
+            empty_rows: 1,
+        },
+        rows,
+    )
 }
 
 #[test]

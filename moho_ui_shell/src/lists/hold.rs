@@ -597,16 +597,16 @@ mod tests {
             list(2, "B", rows_named("S", 40, 200)),
         ]);
 
-        stack.scroll(0.5);
+        stack.scroll(0.5, [0.0, 0.0], SIZE);
         let half = stack.texts(SIZE);
-        stack.scroll(0.5);
+        stack.scroll(0.5, [0.0, 0.0], SIZE);
         let whole = stack.texts(SIZE);
         press(&mut stack, Key::ArrowRight);
-        stack.scroll(3.0);
+        stack.scroll(3.0, [0.0, 0.0], SIZE);
         let second_list = stack.texts(SIZE);
-        stack.scroll(-100.0);
+        stack.scroll(-100.0, [0.0, 0.0], SIZE);
         let back_to_top = stack.texts(SIZE);
-        stack.scroll(1000.0);
+        stack.scroll(1000.0, [0.0, 0.0], SIZE);
         let at_the_end = stack.texts(SIZE);
 
         assert_eq!(y_of(find(&half, "R00")), row_y(0));
