@@ -640,8 +640,8 @@ fn cut_measured(text: &str, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> M
 }
 
 /// The pairs of a values line on a card `width` points across, measured at the card's text size:
-/// trailing pairs are dropped until the line fits, and a first pair still too wide has its name
-/// and value cut.
+/// trailing pairs are dropped until the line fits, the last value kept then ends in "…", and a
+/// first pair still too wide has its name and value cut.
 fn card_values(
     pairs: &[(Measured, Measured)],
     width: f32,
@@ -658,8 +658,18 @@ fn card_values(
             .sum();
         pairs + PAIR_GAP * shown.len().saturating_sub(1) as f32
     };
-    while shown.len() > 1 && across(&shown) > width {
+    let total = shown.len();
+    let mark = at_card("…", measure).width;
+    let marked = |shown: &[(Measured, Measured)]| {
+        across(shown) + if shown.len() < total { mark } else { 0.0 }
+    };
+    while shown.len() > 1 && marked(&shown) > width {
         shown.pop();
+    }
+    if shown.len() < total
+        && let Some((_, value)) = shown.last_mut()
+    {
+        *value = at_card(&format!("{}…", value.text), measure);
     }
     if across(&shown) > width
         && let Some((name, value)) = shown.first_mut()
