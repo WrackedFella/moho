@@ -184,11 +184,11 @@ def arm_to(side, hand_target, pole, spine_rot=IDENTITY, root=(0.0, 0.0, 0.0), pe
 
 
 # Wrist positions holding the rifle at the ready, model space when standing. The left arm keeps
-# about a quarter of its length spare, so the hand still reaches when the view looks steeply up,
-# as the finished art's does. The left wrist
-# cannot reach the rifle's grip_l (0.57 m of arm, the grip 0.70 m from the shoulder), so the
-# left hand holds it with `hold_l` ahead of the wrist by HOLD_L, which puts `hold_l` on the
-# rifle's grip_l when grip_r sits at GRIP_R (make_weapons.py: grip_l at RIFLE_GRIP_L).
+# about a quarter of its length spare, so the hand still reaches when the view looks steeply up.
+# The left wrist cannot reach the rifle's grip_l (0.57 m of arm, the grip 0.70 m from the
+# shoulder), so the left hand holds it with `hold_l` ahead of the wrist by HOLD_L, which puts
+# `hold_l` on the rifle's grip_l when grip_r sits at GRIP_R (make_weapons.py: grip_l at
+# RIFLE_GRIP_L).
 GRIP_R = (-0.04, 1.47, 0.257)
 GRIP_L = (-0.04, 1.40, 0.34)
 RIFLE_GRIP_L = (0.0, -0.02, 0.40)
