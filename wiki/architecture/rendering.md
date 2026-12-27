@@ -178,8 +178,8 @@ It shares the buffer rules and `LevelError` of 2.1, but keeps node structure ins
   at most, one group per model, all under one parent, no gaps from 0) hold one level's meshes each,
   finest first. `Model::detail_levels` lists a `DetailLevel` per level; its `switch_size` is `None`
   on level 0 and otherwise `Some` of the projected size below which the level replaces the finer
-  one (so `filter_map(|l| l.switch_size)` is the `n - 1` switches `pick_level` takes), read from the level node's
-  `moho_switch` extra (a number above 0, strictly below the finer level's) or else
+  one (so `filter_map(|l| l.switch_size)` is the `n - 1` switches `pick_level` takes), read from
+  the level node's `moho_switch` extra (a number above 0, strictly below the finer level's) or else
   `0.10 * 0.4^(N-1)` (0.4 times the finer level's when an explicit finer value leaves the default
   not below it). Level 0 takes no `moho_switch` (any such extra is refused). A sibling of the level
   nodes whose name starts with `<base>_lod` in any letter case but is not `<base>_lod0` to

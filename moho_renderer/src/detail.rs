@@ -51,9 +51,8 @@ pub fn projected_size(radius: f32, distance: f32, vertical_fov: f32) -> f32 {
 /// [`MARGIN`] either side. `switches[i]` is the size below which level `i + 1` replaces
 /// level `i`, so a model of `n` levels has `n - 1` descending switches; a loaded model's are
 /// `model.detail_levels().iter().filter_map(|level| level.switch_size)` (level 0 has none),
-/// collected into a slice. Without `previous`,
-/// a size exactly at a switch is the finer level. A `previous` past the coarsest level is
-/// the coarsest. A NaN `size` is level 0, the finest.
+/// collected into a slice. Without `previous`, a size exactly at a switch is the finer level.
+/// A `previous` past the coarsest level is the coarsest. A NaN `size` is level 0, the finest.
 pub fn pick_level(size: f32, switches: &[f32], previous: Option<usize>) -> usize {
     if size.is_nan() {
         return 0;
