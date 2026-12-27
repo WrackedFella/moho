@@ -3,7 +3,8 @@
 # A work item labelled `agent-queued` is approved and waits for every item blocking it
 # (`blocked by`) to close; this script picks the ones that may start now.
 #
-#   chain.sh gather            prints the facts as JSON (needs gh, GH_REPO; AGENT_MAX_RUNS)
+#   chain.sh gather            prints the facts as JSON (needs gh, GH_REPO; AGENT_MAX_RUNS;
+#                              CHAIN_ENDED, the id of a Claude run to leave out)
 #   chain.sh decide <facts>    prints one tab-separated line per queued item, oldest first:
 #                                start   <n>  -      <why>
 #                                wait    <n>  <key>  <why>
@@ -72,7 +73,7 @@ gather() {
     local active=0 runs='[]' status wf t r
     for status in queued in_progress; do
         for t in $(gh api "repos/$GH_REPO/actions/workflows/claude.yml/runs?status=$status&per_page=100" \
-            --jq '.workflow_runs[] | (.display_title | capture("^Claude #(?<n>[0-9]+)$").n) // "-"'); do
+            --jq '.workflow_runs[] | select((.id | tostring) != env.CHAIN_ENDED) | (.display_title | capture("^Claude #(?<n>[0-9]+)$").n) // "-"'); do
             if [ "$t" = - ]; then
                 active=$((active + 1))
             else

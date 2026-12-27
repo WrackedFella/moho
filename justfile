@@ -249,6 +249,11 @@ chain-test:
         fi
     done < "$f/cases.txt"
     diff <(scripts/chain.sh footprint < "$f/footprint.md" | tr -d '\r') <(tr -d '\r' < "$f/footprint.txt") >&2
+    # A run that wakes the chain from its own last job no longer holds a slot.
+    for ended in "" 2; do
+        got="$(PATH="$PWD/$f/bin:$PATH" GH_REPO=o/r CHAIN_ENDED=$ended scripts/chain.sh gather | jq .active | tr -d '\r')"
+        [[ $got == $((${ended:+-1} + 2)) ]] || { echo "chain gather [ended=$ended]: got $got active" >&2; exit 1; }
+    done
     echo "chain: OK"
 
 # Self-test of the progress snapshot: facts fixture in, expected progress.json out.

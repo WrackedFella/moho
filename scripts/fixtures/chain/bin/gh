@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stands in for `gh api` in `just chain-test`: two Claude runs in progress, nothing else.
+path=$2 filter=.
+while [ $# -gt 0 ]; do
+    [ "$1" = --jq ] && filter=$2
+    shift
+done
+case $path in
+    */claude.yml/runs\?status=in_progress*) body='{"workflow_runs":[{"id":1,"display_title":"Claude"},{"id":2,"display_title":"Claude"}]}' ;;
+    */claude.yml/runs*) body='{"workflow_runs":[]}' ;;
+    */orchestrate-eval.yml/runs*) body='{"total_count":0}' ;;
+    *) body='[]' ;;
+esac
+jq -r "$filter" <<<"$body"
