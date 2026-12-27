@@ -283,10 +283,14 @@ impl FramePose {
 
 /// The pose a frame draws: a clone of the sim's `animator` at `drawn.pitch` through the body's
 /// pitch limit, the upper body leaned like the hit volumes, and the whole body moved so its head
-/// bone sits just behind `drawn.eye` ([`head_spot`]). `animator` is not changed.
+/// bone sits just behind `drawn.eye` ([`head_spot`]). The arms are solved to hold points carried
+/// with the view: where the clip holds the rifle at a level view, kept in the view's frame at its
+/// yaw, pitch and lean roll, so the rifle keeps its place in the view at every pitch.
+/// `animator` is not changed.
 ///
 /// # Panics
-/// When `model` lacks `pelvis`, `spine_01` or `head`; [`crate::body::check`] refuses such a body.
+/// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
+/// (`upperarm`, `lowerarm` and `hand`, both sides); [`crate::body::check`] refuses such a body.
 #[must_use]
 pub fn frame_pose(
     model: &Model,
@@ -317,11 +321,12 @@ pub fn frame_pose_with(
 }
 
 /// The nodes of a clone of `animator` at `drawn.pitch` through the body's pitch limit, with
-/// `drawn.lean` laid over the upper body: [`frame_pose`] before the pin. `animator` is not
-/// changed.
+/// `drawn.lean` laid over the upper body: [`frame_pose`] before the pin. The arms are solved to
+/// hold points carried with the view, as in [`frame_pose`]. `animator` is not changed.
 ///
 /// # Panics
-/// When `model` lacks `pelvis`, `spine_01` or `head`.
+/// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
+/// (`upperarm`, `lowerarm` and `hand`, both sides).
 #[cfg(test)]
 pub(crate) fn drawn_nodes(
     model: &Model,
@@ -334,9 +339,11 @@ pub(crate) fn drawn_nodes(
 }
 
 /// [`drawn_nodes`] with `fist`, when there is one, laid over the hands' fingers after the lean.
+/// The arms are solved to hold points carried with the view, as in [`frame_pose`].
 ///
 /// # Panics
-/// When `model` lacks `pelvis`, `spine_01` or `head`.
+/// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
+/// (`upperarm`, `lowerarm` and `hand`, both sides).
 pub(crate) fn drawn_nodes_with(
     model: &Model,
     animator: &Animator,

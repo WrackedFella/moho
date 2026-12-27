@@ -207,6 +207,73 @@ fn the_drawn_muzzle_is_the_sims_muzzle_at_every_pitch() {
     }
 }
 
+#[test]
+fn the_drawn_muzzle_is_where_the_sim_fires_from_at_every_pitch_and_lean() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let animator = animator(&body);
+    let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+        .expect("the shipped content");
+
+    for lean in [None, Some(LeanSide::Left), Some(LeanSide::Right)] {
+        for look in [-1.3, -0.8, 0.6, 1.0, 1.3] {
+            let config = crate::tuning::shipped(&roots, crate::kit::START_KIT_ID)
+                .expect("the shipped tuning loads");
+            let mut sim = crate::sim::SearchlightSim::new(
+                crate::test_support::flat_floor(),
+                Vec3::ZERO,
+                &[],
+                config,
+            );
+            let turn = crate::input::SearchlightCommand {
+                movement: moho_physics::CharacterCommand {
+                    yaw_delta: 0.8,
+                    pitch_delta: look,
+                    ..moho_physics::CharacterCommand::default()
+                },
+                lean,
+                ..crate::input::SearchlightCommand::default()
+            };
+            sim.tick(&turn, crate::test_support::DT);
+            for _ in 0..30 {
+                let hold = crate::input::SearchlightCommand {
+                    lean,
+                    ..crate::input::SearchlightCommand::default()
+                };
+                sim.tick(&hold, crate::test_support::DT);
+            }
+            assert!(
+                lean.is_none() || sim.player_lean().amount() != 0.0,
+                "the sim leans {lean:?}"
+            );
+            let state = sim.player();
+            let forward = moho_physics::first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
+            let sims = sim.muzzle_position(sim.player_eye(), forward);
+            let drawn = Drawn {
+                yaw: state.yaw,
+                pitch: state.pitch,
+                eye: sim.player_eye(),
+                feet: Vec3::new(state.position.x, 0.0, state.position.z),
+                lean: sim.player_lean(),
+                hold: VerticalHold::Floor,
+            };
+
+            let pose = pose_of(&body, &animator, &drawn);
+
+            let placed = rifle_transform(&body, &pose, &rifle).expect("the rifle has grip_r");
+            let muzzle = Vec3::from(
+                (placed * rifle.node("muzzle").expect("the rifle has a muzzle").rest).translation,
+            );
+            assert!(
+                muzzle.distance(sims) < SAME_SPOT,
+                "looking {} degrees up, leaning {lean:?}: the drawn muzzle is at {muzzle:?}, \
+                 the sim fires from {sims:?}",
+                state.pitch.to_degrees()
+            );
+        }
+    }
+}
+
 /// `animator` playing `clip` over the upper body, `tick` ticks in.
 fn reloading_at(body: &Model, clip: &str, tick: u32) -> Animator {
     let mut animator = animator(body);
