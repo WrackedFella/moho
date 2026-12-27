@@ -865,6 +865,56 @@ fn cancel_after_stray_key_changes_nothing() {
     assert!(!menu.has_unsaved_changes());
 }
 
+/// Pressing the contested modifier again after the prompt opened queues no second prompt.
+#[test]
+fn repeated_conflicting_modifier_queues_no_second_prompt() {
+    use flagstone_ui::screens::Screen;
+
+    let ctx = egui::Context::default();
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_staged(&menu);
+    let _modal = open_shift_prompt(&ctx, &mut menu);
+
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::SHIFT);
+
+    assert!(Screen::take_pending_modal(&mut menu).is_none());
+    assert!(!menu.is_listening());
+    assert_eq!(all_staged(&menu), before);
+    assert!(!menu.has_unsaved_changes());
+}
+
+/// A modifier combination is ignored while listening, and a lone free modifier still binds after it.
+#[test]
+fn modifier_combination_is_ignored_then_a_lone_modifier_binds() {
+    use flagstone_ui::screens::Screen;
+
+    let ctx = egui::Context::default();
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_staged(&menu);
+    menu.start_listening(0);
+
+    modifier_frame(
+        &ctx,
+        &mut menu,
+        egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+    );
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+
+    assert!(menu.is_listening(), "a combination binds nothing");
+    assert!(Screen::take_pending_modal(&mut menu).is_none());
+    assert_eq!(all_staged(&menu), before);
+
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::ALT);
+
+    assert!(!menu.is_listening());
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Alt), pad_stick(StickDir::Up)]
+    );
+    assert!(Screen::take_pending_modal(&mut menu).is_none());
+}
+
 /// Runs one frame and clears its texture delta; egui asserts in debug builds
 /// that a non-empty delta is not dropped, and these tests never paint it.
 fn run_ui(
