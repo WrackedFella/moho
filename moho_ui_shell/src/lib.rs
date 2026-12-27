@@ -31,9 +31,9 @@ pub use image::{ScreenImage, ScreenImageError, ScreenImageId};
 pub use key_bar::KeyBarEntry;
 pub use layers::UiLayers;
 pub use lists::{
-    ActionTarget, Caption, CornerText, Corners, Frame, GridCell, GridPos, Header, HeaderValue,
-    InputPassing, ItemList, ItemLists, ListId, ListLayout, ListRow, PanelPart, Pin, Place, Popup,
-    RowAction, RowRef, SlotId, SlotPlace,
+    ActionTarget, Caption, Column, ColumnPart, CornerText, Corners, Frame, GridCell, GridPos,
+    Header, HeaderValue, InputPassing, ItemList, ItemLists, ListId, ListLayout, ListRow, PanelPart,
+    Pin, Place, Popup, RowAction, RowRef, SlotId, SlotPlace,
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
 pub use paint_role::{GameRole, PaintRole, Palette};

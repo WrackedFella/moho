@@ -15,6 +15,8 @@ use crate::tooltip::{self, Compared, Role, Shown, Side, Tooltip, TooltipPaint};
 mod actions;
 mod bar;
 #[cfg(test)]
+mod columns_tests;
+#[cfg(test)]
 mod fixtures;
 mod focus;
 #[cfg(test)]
@@ -80,6 +82,8 @@ pub struct Frame {
     /// The height in points, cut to the window less the band above and below.
     pub height: u16,
     pub header: Header,
+    /// The columns, left to right; empty gives each list a column of its own, in list order.
+    pub columns: Vec<Column>,
 }
 
 impl Default for Frame {
@@ -88,8 +92,24 @@ impl Default for Frame {
             max_cell: 60,
             height: 780,
             header: Header::default(),
+            columns: Vec::new(),
         }
     }
+}
+
+/// One column of a framed screen: its parts, top to bottom.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Column {
+    pub parts: Vec<ColumnPart>,
+}
+
+/// One thing a column holds.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ColumnPart {
+    List(ListId),
+    /// Shows the focused row's tooltip, under this header.
+    Details(Header),
 }
 
 /// What a screen does with the inputs it does not use (ADR-0047).
