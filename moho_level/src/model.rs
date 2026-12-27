@@ -31,8 +31,9 @@ pub struct Model {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DetailLevel {
     /// The projected size below which this level replaces the finer one: from the level
-    /// node's `moho_switch` extra, else `0.10 * 0.4^(N-1)` for level N. Level 0 is the finest
-    /// and has no switch above it, so it holds [`f32::INFINITY`].
+    /// node's `moho_switch` extra, else `0.10 * 0.4^(N-1)` for level N, or 0.4 times the finer
+    /// level's switch when that default would not be below it. Level 0 is the finest and has
+    /// no switch above it, so it holds [`f32::INFINITY`].
     pub switch_size: f32,
 }
 
@@ -54,6 +55,9 @@ impl Detail {
 /// The highest level number a `_lodN` node may carry.
 const MAX_LEVEL: usize = 7;
 /// Default switch of level 1; each coarser level is `DEFAULT_SWITCH_RATIO` times the last.
+/// A level whose default is not below the finer level's (the finer one set a small
+/// `moho_switch`) takes `DEFAULT_SWITCH_RATIO` times the finer level's switch instead. An
+/// explicit `moho_switch` is never adjusted and must be below the finer level's.
 const DEFAULT_FIRST_SWITCH: f32 = 0.10;
 const DEFAULT_SWITCH_RATIO: f32 = 0.4;
 
@@ -165,6 +169,11 @@ fn read_detail(
         };
         let raw = extras[at].as_deref();
         let default = DEFAULT_FIRST_SWITCH * DEFAULT_SWITCH_RATIO.powi(level as i32 - 1);
+        let default = if default < finer {
+            default
+        } else {
+            finer * DEFAULT_SWITCH_RATIO
+        };
         let switch_size = explicit_switch(base, level, raw)?.unwrap_or(default);
         if switch_size >= finer {
             return Err(refuse(
@@ -543,23 +552,22 @@ impl Model {
         root: Affine3A,
         level: usize,
     ) -> impl Iterator<Item = (usize, Affine3A)> + '_ {
+        self.placed(root, level, |node| self.nodes[node].rest)
+    }
+
+    /// For each mesh of level `level` (clamped as in [`Model::placements_at`]) and the shared
+    /// ones, in order, its index and `root * transform(mesh.node)`.
+    pub(crate) fn placed<'a>(
+        &'a self,
+        root: Affine3A,
+        level: usize,
+        transform: impl Fn(usize) -> Affine3A + 'a,
+    ) -> impl Iterator<Item = (usize, Affine3A)> + 'a {
         let level = level.min(self.detail.levels.len().saturating_sub(1));
         self.meshes
             .iter()
             .enumerate()
             .filter(move |(i, _)| self.detail.level_of(*i).is_none_or(|of| of == level))
-            .map(move |(i, m)| (i, root * self.nodes[m.node].rest))
-    }
-
-    /// For each mesh in order, its index and `root * transform(mesh.node)`.
-    pub(crate) fn placed<'a>(
-        &'a self,
-        root: Affine3A,
-        transform: impl Fn(usize) -> Affine3A + 'a,
-    ) -> impl Iterator<Item = (usize, Affine3A)> + 'a {
-        self.meshes
-            .iter()
-            .enumerate()
             .map(move |(i, m)| (i, root * transform(m.node)))
     }
 
@@ -732,7 +740,8 @@ impl Model {
     }
 
     /// [`Model::placements`] with the node transforms of `pose`: for each mesh in order,
-    /// its index and `root * pose[mesh.node]`.
+    /// its index and `root * pose[mesh.node]`. As there, a model with detail levels yields
+    /// level 0's meshes and the shared ones only.
     ///
     /// # Panics
     /// When `pose` is not of this model.
@@ -741,7 +750,7 @@ impl Model {
         root: Affine3A,
         pose: &'a Pose,
     ) -> impl Iterator<Item = (usize, Affine3A)> + 'a {
-        self.placed(root, |node| pose.nodes()[node])
+        self.placed(root, 0, |node| pose.nodes()[node])
     }
 
     /// A model of `nodes` and `clips` alone, for unit tests.

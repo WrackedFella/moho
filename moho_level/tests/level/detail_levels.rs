@@ -98,6 +98,71 @@ fn placements_of_a_model_with_levels_yield_level_zero_only() {
 }
 
 #[test]
+fn posed_placements_at_the_rest_pose_equal_placements_for_a_model_with_levels() {
+    let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+    let root = Affine3A::from_translation(Vec3::new(1.0, 2.0, 3.0));
+    let pose = model.rest_pose();
+
+    let placed: Vec<_> = model.placements(root).collect();
+    let posed: Vec<_> = model.posed_placements(root, &pose).collect();
+
+    assert_eq!(placed.len(), 1);
+    assert_eq!(posed, placed);
+}
+
+/// A plain model `base` (mesh 0) with an empty `socket` node under it.
+fn socket_model() -> (TempDir, Model) {
+    let mut scene = Scene::new();
+    scene.meshes = vec![vec![cube_prim()]];
+    scene.nodes = vec![
+        named("base", Some(0), vec![1]),
+        named("socket", None, Vec::new()),
+    ];
+    scene.roots = vec![0];
+    let (dir, path) = write_gltf(&scene);
+    (dir, load_model(&path).expect("model loads"))
+}
+
+#[test]
+fn an_assembly_with_a_model_with_levels_as_root_places_level_zero_only() {
+    let (_dir, rock) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+    let models = [rock];
+    let lookup = |key: usize| &models[key];
+    let assembly = moho_level::Assembly::new(0);
+    let root = Affine3A::from_translation(Vec3::new(4.0, 0.0, 0.0));
+    let pose = models[0].rest_pose();
+
+    let placed = assembly.placements(&lookup, root);
+    let posed = assembly.posed_placements(&lookup, root, &pose);
+
+    let meshes: Vec<usize> = placed.iter().map(|p| p.1).collect();
+    assert_eq!(meshes, vec![0]);
+    assert_eq!(posed, placed);
+}
+
+#[test]
+fn an_assembly_with_a_model_with_levels_as_a_part_places_level_zero_only() {
+    let (_dir_a, base) = socket_model();
+    let (_dir_b, rock) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+    let models = [base, rock];
+    let lookup = |key: usize| &models[key];
+    let mut assembly = moho_level::Assembly::new(0);
+    assembly
+        .attach(
+            &lookup,
+            "socket",
+            moho_level::Assembly::new(1),
+            Affine3A::IDENTITY,
+        )
+        .expect("the socket exists");
+
+    let placed = assembly.placements(&lookup, Affine3A::IDENTITY);
+
+    let meshes: Vec<(usize, usize)> = placed.iter().map(|p| (p.0, p.1)).collect();
+    assert_eq!(meshes, vec![(0, 0), (1, 0)]);
+}
+
+#[test]
 fn a_fourth_level_defaults_to_the_geometric_switch() {
     let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2", "rock_lod3"]);
 
@@ -320,6 +385,43 @@ fn a_last_level_switch_that_underflows_or_overflows_is_refused() {
         assert_eq!(base, "rock", "{value}");
         assert!(reason.contains("moho_switch"), "{value}: {reason}");
     }
+}
+
+#[test]
+fn a_default_switch_not_below_a_small_explicit_finer_one_follows_it() {
+    let (_dir, path) = write_gltf(&switch_scene(Some(json!(0.01)), None));
+
+    let model = load_model(&path).expect("a default never fails the strict check");
+
+    let levels = model.detail_levels();
+    assert!((levels[1].switch_size - 0.01).abs() < 1e-7, "{levels:?}");
+    assert!((levels[2].switch_size - 0.004).abs() < 1e-7, "{levels:?}");
+}
+
+#[test]
+fn a_default_switch_equal_to_the_finer_one_follows_it() {
+    // The very f32 the loader computes as level 2's default, written as level 1's switch.
+    let default = 0.10_f32 * 0.4_f32.powi(1);
+    let (_dir, path) = write_gltf(&switch_scene(Some(json!(f64::from(default))), None));
+
+    let model = load_model(&path).expect("a default never fails the strict check");
+
+    let levels = model.detail_levels();
+    assert_eq!(levels[1].switch_size, default, "{levels:?}");
+    assert!(levels[2].switch_size < default, "{levels:?}");
+    assert!(
+        (levels[2].switch_size - 0.4 * default).abs() < 1e-9,
+        "{levels:?}"
+    );
+}
+
+#[test]
+fn a_default_switch_already_below_the_finer_one_is_kept() {
+    let (_dir, path) = write_gltf(&switch_scene(Some(json!(0.05)), None));
+
+    let model = load_model(&path).expect("model loads");
+
+    assert!((model.detail_levels()[2].switch_size - 0.04).abs() < 1e-7);
 }
 
 #[test]

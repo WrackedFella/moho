@@ -179,7 +179,8 @@ It shares the buffer rules and `LevelError` of 2.1, but keeps node structure ins
   finest first. `Model::detail_levels` lists a `DetailLevel` per level; its `switch_size` is the
   projected size below which the level replaces the finer one, read from the level node's
   `moho_switch` extra (a number above 0, strictly below the finer level's) or else
-  `0.10 * 0.4^(N-1)`. A malformed group fails the load as `LevelErrorKind::DetailLevels`. Meshes
+  `0.10 * 0.4^(N-1)` (0.4 times the finer level's when an explicit finer value leaves the default
+  not below it). Posed and assembly placements also draw level 0 only. A malformed group fails the load as `LevelErrorKind::DetailLevels`. Meshes
   outside the group belong to every level. `Model::placements_at(root, level)` yields one level's
   meshes plus the shared ones (a level past the coarsest is the coarsest; `placements` is level 0),
   and `Model::bounds` is the level-0 bounding sphere (`ModelBounds`) the size is measured on.
