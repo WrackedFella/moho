@@ -2,6 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::collections::HashSet;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,30 @@ fn line_width(ctx: &egui::Context, text: &str, size: f32) -> f32 {
     })
 }
 
+/// Physical pixels per point for a window `window_px` pixels across on a system scaling its
+/// display by `system_scale`, given the screen size `design` the UI is laid out for.
+///
+/// With a design size it is the smaller of the window's width and height over the design's, so
+/// the whole design fits at one scale and the system's scaling is left out. Without one, or
+/// while a side of the window is 0 (minimised), it is `system_scale`.
+fn pixels_per_point(
+    design: Option<[NonZeroU16; 2]>,
+    window_px: [u32; 2],
+    system_scale: f64,
+) -> f64 {
+    match design {
+        Some([width, height]) if window_px[0] > 0 && window_px[1] > 0 => {
+            let across = f64::from(window_px[0]) / f64::from(width.get());
+            let down = f64::from(window_px[1]) / f64::from(height.get());
+            across.min(down)
+        }
+        _ => system_scale,
+    }
+}
+
+/// The screen size a window without a handle is taken to have, in physical pixels.
+const STAND_IN_PIXELS: [u32; 2] = [1280, 720];
+
 /// Owns the egui context, the console it draws and the menu screens a game with actions `A`
 /// pushes.
 pub struct UiShell<G, A> {
@@ -63,6 +88,8 @@ pub struct UiShell<G, A> {
     /// `TexturesDelta` panics.
     kept_set: Vec<(egui::TextureId, egui::epaint::ImageDelta)>,
     kept_free: Vec<egui::TextureId>,
+    /// The screen size in points the UI is laid out for; `None` follows the system's scaling.
+    design: Option<[NonZeroU16; 2]>,
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -75,8 +102,11 @@ impl<G, A> std::fmt::Debug for UiShell<G, A> {
 
 impl<G, A> UiShell<G, A> {
     pub fn new(console: Console<G>) -> Self {
+        let context = egui::Context::default();
+        // Ctrl with plus or minus would change egui's scale behind the one `scale` computes.
+        context.options_mut(|options| options.zoom_with_keyboard = false);
         Self {
-            context: egui::Context::default(),
+            context,
             window: None,
             state: None,
             console,
@@ -89,6 +119,7 @@ impl<G, A> UiShell<G, A> {
             shapes: Vec::new(),
             kept_set: Vec::new(),
             kept_free: Vec::new(),
+            design: None,
         }
     }
 
@@ -96,13 +127,18 @@ impl<G, A> UiShell<G, A> {
         &mut self.menu
     }
 
-    /// The cursor moved to `physical` pixels from the window's top left, on a window scaled by
-    /// `scale`; hovers the menu, or drags its slider, in logical points unless the console is
-    /// open over it.
+    /// The cursor moved to `physical` pixels from the window's top left, on a window the system
+    /// scales by `scale`; hovers the menu, or drags its slider, in points unless the console is
+    /// open over it. With a design size the points follow the design's scale and `scale` is
+    /// used only while a side of the window is 0.
     /// `on_window_event` delegates here with the attached window's scale factor, or 1 when none
     /// is attached.
     pub fn cursor_moved(&mut self, physical: [f64; 2], scale: f64) {
-        self.cursor = [(physical[0] / scale) as f32, (physical[1] / scale) as f32];
+        let per_point = pixels_per_point(self.design, self.window_pixels(STAND_IN_PIXELS), scale);
+        self.cursor = [
+            (physical[0] / per_point) as f32,
+            (physical[1] / per_point) as f32,
+        ];
         if !self.console.is_open() {
             let size = self.screen_points();
             if self.menu.is_dragging() {
@@ -113,17 +149,51 @@ impl<G, A> UiShell<G, A> {
         }
     }
 
-    /// The window's size in logical points, so a game projects into and places on the screen
-    /// the shell paints. With no window attached it is 1280 by 720, which a frame drawn at
-    /// another size does not match.
+    /// Lays the UI out for a screen `width` by `height` points and scales it to the window.
+    /// Without it the UI follows the system's display scaling.
+    pub fn set_design_size(&mut self, width: NonZeroU16, height: NonZeroU16) {
+        self.design = Some([width, height]);
+    }
+
+    /// The window's size in points, so a game projects into and places on the screen the shell
+    /// paints: logical points at the system's scale, or points at the design size's scale after
+    /// [`set_design_size`](Self::set_design_size). With no window attached it is 1280 by 720
+    /// pixels over that scale, which a frame drawn at another size does not match.
     pub fn screen_points(&self) -> [f32; 2] {
-        match &self.window {
-            Some(window) => {
-                let size = window.inner_size().to_logical::<f32>(window.scale_factor());
-                [size.width, size.height]
-            }
-            None => [1280.0, 720.0],
-        }
+        let pixels = self.window_pixels(STAND_IN_PIXELS);
+        let scale = self.points_scale(pixels);
+        [
+            (f64::from(pixels[0]) / scale) as f32,
+            (f64::from(pixels[1]) / scale) as f32,
+        ]
+    }
+
+    /// The attached window's size in physical pixels, or `fallback` with none.
+    fn window_pixels(&self, fallback: [u32; 2]) -> [u32; 2] {
+        self.window.as_ref().map_or(fallback, |window| {
+            let size = window.inner_size();
+            [size.width, size.height]
+        })
+    }
+
+    /// The system's scale for the attached window, or 1 with none.
+    fn system_scale(&self) -> f64 {
+        self.window.as_ref().map_or(1.0, |w| w.scale_factor())
+    }
+
+    /// Physical pixels per point on a window of `pixels`.
+    fn points_scale(&self, pixels: [u32; 2]) -> f64 {
+        pixels_per_point(self.design, pixels, self.system_scale())
+    }
+
+    /// Writes egui's zoom so its pixels per point are [`points_scale`](Self::points_scale) of a
+    /// window of `pixels`, and returns that scale. Call before the pass's input is taken.
+    fn apply_scale(&mut self, pixels: [u32; 2]) -> f64 {
+        let scale = self.points_scale(pixels);
+        let zoom = (scale / self.system_scale()) as f32;
+        self.context
+            .options_mut(|options| options.zoom_factor = zoom);
+        scale
     }
 
     /// Creates the egui window state; call once from `Game::init`.
@@ -230,11 +300,10 @@ impl<G, A> UiShell<G, A> {
         if self.context.cumulative_pass_nr() > 0 {
             return;
         }
-        let [width, height] = self.screen_points();
-        let scale = self
-            .window
-            .as_ref()
-            .map_or(1.0, |w| w.scale_factor() as f32);
+        let pixels = self.window_pixels(STAND_IN_PIXELS);
+        let per_point = self.apply_scale(pixels);
+        let [width, height] = pixels.map(|side| (f64::from(side) / per_point) as f32);
+        let scale = self.system_scale() as f32;
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -304,13 +373,18 @@ impl<G, A> UiShell<G, A> {
         }
     }
 
-    fn take_input(&mut self, size_in_pixels: [u32; 2]) -> egui::RawInput {
+    /// The pass's input, for a screen of `size_in_pixels` at `scale` pixels per point when no
+    /// window supplies its own.
+    fn take_input(&mut self, size_in_pixels: [u32; 2], scale: f64) -> egui::RawInput {
         match (&mut self.state, &self.window) {
             (Some(state), Some(window)) => state.take_egui_input(window),
             _ => egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(size_in_pixels[0] as f32, size_in_pixels[1] as f32),
+                    egui::vec2(
+                        (f64::from(size_in_pixels[0]) / scale) as f32,
+                        (f64::from(size_in_pixels[1]) / scale) as f32,
+                    ),
                 )),
                 ..egui::RawInput::default()
             },
@@ -523,7 +597,9 @@ pub fn input_of(event: &WindowEvent) -> Option<(Input, bool, bool)> {
 impl<G, A> UiFrameSource for UiShell<G, A> {
     fn ui_frame(&mut self, size_in_pixels: [u32; 2]) -> Option<UiFrame> {
         // Taken even while closed, so events fed to egui do not pile up unread.
-        let input = self.take_input(size_in_pixels);
+        let pixels = self.window_pixels(size_in_pixels);
+        let scale = self.apply_scale(pixels);
+        let input = self.take_input(size_in_pixels, scale);
         if !self.console.is_open()
             && self.texts.is_empty()
             && self.shapes.is_empty()
