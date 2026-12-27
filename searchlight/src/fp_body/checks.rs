@@ -10,8 +10,8 @@ use thiserror::Error;
 
 use super::{
     Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain,
-    bone, frame_pose, hand_and_well, idle_animator, node_index, play_for_speed, rifle_transform,
-    view_forward,
+    bone, clip_name, frame_pose, hand_and_well, idle_animator, node_index, play_for_speed,
+    rifle_transform, view_forward,
 };
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
@@ -254,6 +254,10 @@ pub(super) const CROUCH_CLIPS: [ListedClip; 2] = [
     if_present("rifle_crouch_walk"),
 ];
 
+/// The view pitches, in degrees, at which the shouldered idle's grip is also checked: steeper than
+/// the body's own pitch limit, where the arms reach for the rifle.
+const STEEP_VIEWS: [f32; 2] = [75.0, -75.0];
+
 /// The limits the clips are checked against.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
@@ -457,14 +461,38 @@ pub(super) fn check_listed(
                 }
                 spots.push(Vec3::from(at.translation));
             }
-            let distance = Vec3::from(pose.world(hold_l).translation)
-                .distance(Vec3::from((placed * grip_l).translation));
+            let grip_gap = |pose: &FramePose, placed: Affine3A| {
+                Vec3::from(pose.world(hold_l).translation)
+                    .distance(Vec3::from((placed * grip_l).translation))
+            };
+            let distance = grip_gap(&pose, placed);
             if distance > max_grip {
                 return Err(BoreFault::HandOffGrip {
                     clip,
                     time,
                     distance,
                 });
+            }
+            if clip == clip_name(HeldClip::Idle) {
+                for degrees in STEEP_VIEWS {
+                    let steep = Drawn {
+                        pitch: degrees.to_radians(),
+                        ..level
+                    };
+                    let pose = frame_pose(body, &animator, &steep, &run.held, &run.lean);
+                    let placed =
+                        rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
+                            panic!("the models were checked for their points: {error}")
+                        });
+                    let distance = grip_gap(&pose, placed);
+                    if distance > max_grip {
+                        return Err(BoreFault::HandOffGrip {
+                            clip,
+                            time,
+                            distance,
+                        });
+                    }
+                }
             }
             animator.advance(body, dt);
         }
