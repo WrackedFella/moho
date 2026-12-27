@@ -77,7 +77,6 @@ pub struct Frame {
     pub max_cell: u16,
     /// The height in points, cut to the window less the band above and below.
     pub height: u16,
-    /// The line over the whole frame.
     pub header: Header,
 }
 

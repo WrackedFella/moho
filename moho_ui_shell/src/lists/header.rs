@@ -22,7 +22,6 @@ pub struct Header {
     pub title: String,
     /// What the title is inside, outermost first; drawn dimmer on a line above it.
     pub within: Vec<String>,
-    /// Shown at the right.
     pub value: Option<HeaderValue>,
 }
 
@@ -83,9 +82,7 @@ pub(crate) struct HeaderBox {
     pub line: Rect,
     /// The window size the texts' offsets are measured against, as in `ScreenText::offset`.
     pub window: [f32; 2],
-    /// Font size of the title.
     pub title_size: f32,
-    /// Font size of the value's text.
     pub value_size: f32,
 }
 
