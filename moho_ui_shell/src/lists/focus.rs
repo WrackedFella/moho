@@ -1,10 +1,11 @@
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
+use super::columns::{self, Part};
 use super::grid::{self, Direction};
 use super::slots;
 use super::{
-    GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, last_index,
+    GridCell, GridPos, ListId, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, last_index,
     max_scroll, row_in_slot, wheel, wrap,
 };
 
@@ -214,14 +215,90 @@ impl<A: Clone> OpenLists<A> {
         }
     }
 
+    /// The lists of each drawn column, top to bottom, left to right; a column with only the card
+    /// holds none.
+    fn column_lists(&self) -> Vec<Vec<usize>> {
+        let ids: Vec<ListId> = self.data.lists.iter().map(|list| list.id).collect();
+        let no_columns = Vec::new();
+        let named = self.data.frame.as_ref().map_or(&no_columns, |f| &f.columns);
+        columns::arrange(named, &ids)
+            .into_iter()
+            .map(|parts| {
+                parts
+                    .into_iter()
+                    .filter_map(|part| match part {
+                        Part::List(at) => Some(at),
+                        Part::Card(_) => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|lists| !lists.is_empty())
+            .collect()
+    }
+
+    /// Focuses the first list of the next column, wrapping at either end.
     fn step_list(&mut self, forward: bool) {
-        let count = self.data.lists.len();
-        if count > 0 {
-            self.set_focus_list(wrap(self.focus, count, forward));
-            if self.holding_to_move() {
-                self.enter_focused_list();
-            }
+        let columns = self.column_lists();
+        let Some(at) = columns.iter().position(|lists| lists.contains(&self.focus)) else {
+            return;
+        };
+        let next = wrap(at, columns.len(), forward);
+        if next == at && columns[at].len() > 1 {
+            return;
         }
+        self.set_focus_list(columns[next][0]);
+        if self.holding_to_move() {
+            self.enter_focused_list();
+        }
+    }
+
+    /// The list above or below the focused one in its column, when its column holds several.
+    fn list_beside(&self, down: bool) -> Option<usize> {
+        let columns = self.column_lists();
+        let lists = columns.iter().find(|lists| lists.contains(&self.focus))?;
+        let at = lists.iter().position(|list| *list == self.focus)?;
+        if down {
+            lists.get(at + 1).copied()
+        } else {
+            lists.get(at.checked_sub(1)?).copied()
+        }
+    }
+
+    /// Whether the focused list shares its column with another.
+    fn is_stacked(&self) -> bool {
+        self.column_lists()
+            .iter()
+            .any(|lists| lists.len() > 1 && lists.contains(&self.focus))
+    }
+
+    /// Focuses the list below (or above) the focused one in its column; false when there is none.
+    fn cross_list(&mut self, down: bool) -> bool {
+        let Some(next) = self.list_beside(down) else {
+            return false;
+        };
+        self.set_focus_list(next);
+        if self.holding_to_move() {
+            self.enter_focused_list();
+        }
+        true
+    }
+
+    /// Up or Down on a rows list that shares its column: past its last or first row the focus
+    /// crosses to the list below or above, and does not wrap. False when the focus is not at that
+    /// edge or the list is alone in its column, where the arrow steps a row as ever.
+    fn cross_from_rows(&mut self, down: bool) -> bool {
+        let len = self
+            .data
+            .lists
+            .get(self.focus)
+            .map_or(0, |list| list.rows.len());
+        let focus = self.views.get(self.focus).map_or(0, |view| view.focus);
+        let at_edge = if down { focus + 1 >= len } else { focus == 0 };
+        if !at_edge || !self.is_stacked() {
+            return false;
+        }
+        self.cross_list(down);
+        true
     }
 
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
@@ -233,25 +310,37 @@ impl<A: Clone> OpenLists<A> {
             .get(self.focus)
             .is_some_and(|list| list.layout.is_slots())
         {
-            if !self.step_slot(direction) && matches!(direction, Direction::Left | Direction::Right)
-            {
-                self.step_list(direction == Direction::Right);
+            if !self.step_slot(direction) {
+                self.leave_list(direction);
             }
             return;
         }
         let Some(extent) = self.focused_grid_extent() else {
             match direction {
-                Direction::Up | Direction::Down => self.step_row(direction == Direction::Down),
+                Direction::Up | Direction::Down => {
+                    if !self.cross_from_rows(direction == Direction::Down) {
+                        self.step_row(direction == Direction::Down);
+                    }
+                }
                 Direction::Left | Direction::Right => self.step_list(direction == Direction::Right),
             }
             return;
         };
         if self.holding_to_move() {
             self.step_marker(direction, extent);
-        } else if !self.step_item(direction)
-            && matches!(direction, Direction::Left | Direction::Right)
-        {
-            self.step_list(direction == Direction::Right);
+        } else if !self.step_item(direction) {
+            self.leave_list(direction);
+        }
+    }
+
+    /// An arrow with nothing further that way in the focused grid or panel: Left and Right go to
+    /// the next column, Up and Down to the list above or below in the column, if any.
+    fn leave_list(&mut self, direction: Direction) {
+        match direction {
+            Direction::Left | Direction::Right => self.step_list(direction == Direction::Right),
+            Direction::Up | Direction::Down => {
+                self.cross_list(direction == Direction::Down);
+            }
         }
     }
 
@@ -304,6 +393,8 @@ impl<A: Clone> OpenLists<A> {
             Direction::Right if u32::from(column) + 1 >= width => return self.step_list(true),
             Direction::Left => self.marker.column = column - 1,
             Direction::Right => self.marker.column = column + 1,
+            Direction::Up if row == 0 && self.cross_list(false) => return,
+            Direction::Down if u32::from(row) + 1 >= height && self.cross_list(true) => return,
             Direction::Up => self.marker.row = row.saturating_sub(1),
             Direction::Down => {
                 self.marker.row = row.saturating_add(1).min(last_index(height));

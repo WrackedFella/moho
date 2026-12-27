@@ -14,6 +14,7 @@ use crate::tooltip::{self, Compared, Role, Shown, Side, Tooltip, TooltipPaint};
 
 mod actions;
 mod bar;
+mod columns;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
@@ -83,6 +84,14 @@ pub struct Frame {
     pub height: u16,
     pub header: Header,
     /// The columns, left to right; empty gives each list a column of its own, in list order.
+    ///
+    /// The screen's lists stay a flat set named by id; columns only say where each is drawn. A
+    /// container can close while its screen is open, so every mismatch has a defined result:
+    /// - a part naming a list that is not on the screen is skipped;
+    /// - a column left with no part is not drawn;
+    /// - a list that no column names gets a column of its own after the others, in list order;
+    /// - a list named more than once is drawn at the first place only;
+    /// - only the first [`ColumnPart::Details`] is used.
     pub columns: Vec<Column>,
 }
 
@@ -103,12 +112,15 @@ pub struct Column {
     pub parts: Vec<ColumnPart>,
 }
 
-/// One thing a column holds.
+/// One thing a column holds. A part that does not match the screen is skipped, never an error:
+/// see [`Frame::columns`] for each case.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ColumnPart {
+    /// The list with this id, skipped when the screen has none and when an earlier part named it.
     List(ListId),
-    /// Shows the focused row's tooltip, under this header.
+    /// Shows the focused row's tooltip, under this header, in a fixed place that takes no focus.
+    /// Only the first one on the screen is used. A compared tooltip still goes beside its item.
     Details(Header),
 }
 
@@ -574,10 +586,21 @@ fn row_in_slot<A>(list: &ItemList<A>, id: SlotId) -> Option<usize> {
 struct Columns {
     pitch: f32,
     areas: Vec<Area>,
-    /// The frame and each list's well, in list order, when the screen is framed.
+    /// The frame and each column's well, left to right, when the screen is framed.
     framed: Option<(Rect, Vec<Rect>)>,
     /// The title line of the frame's header, when the frame has one.
     frame_header: Option<Rect>,
+    /// Where the Details card sits, when the screen has one.
+    card: Option<CardArea>,
+}
+
+/// Where the Details card sits: its header's band, its body, and the rule above it when a part
+/// is above.
+#[derive(Clone, Copy)]
+struct CardArea {
+    title: Rect,
+    body: Rect,
+    rule: Option<Rect>,
 }
 
 /// Where one list sits: its header band (its within line, when it has one, and its title line) and,

@@ -494,7 +494,7 @@ impl Block {
 
     /// This tooltip on the horizontal `span` of its panel, its first line level with `centre`
     /// and the panel moved up to stay inside a window `size` points across.
-    fn paint(self, side: Side, span: (f32, f32), centre: f32, size: [f32; 2]) -> TooltipPaint {
+    fn paint(mut self, side: Side, span: (f32, f32), centre: f32, size: [f32; 2]) -> TooltipPaint {
         let height = self.lines.len() as f32 * LINE_PITCH + 2.0 * PANEL_GROW;
         let top = (centre - LINE_PITCH / 2.0 - PANEL_GROW)
             .min(size[1] - height)
@@ -505,46 +505,22 @@ impl Block {
             Side::Left => (Anchor::Right, span.1 - PANEL_GROW - size[0]),
         };
         let left = span.0 + PANEL_GROW;
+        let face = Face {
+            size: SETTING_SIZE,
+            window_height: size[1],
+        };
         let mut texts = Vec::new();
         let mut bars = Vec::new();
-        for (at, line) in self.lines.into_iter().enumerate() {
-            let centre = first + LINE_PITCH * at as f32;
+        for (at, line) in std::mem::take(&mut self.lines).into_iter().enumerate() {
             // Bars and values line up from the content's left edge on either side; a plain text
             // keeps the side's anchor so it ends at the panel's inner edge.
-            let text_at = |text: String, anchor: Anchor, x: f32, color: [u8; 4]| ScreenText {
-                text,
+            let spot = Spot {
+                centre: first + LINE_PITCH * at as f32,
                 anchor,
-                offset: [x, centre - size[1] / 2.0],
-                size: SETTING_SIZE,
-                color,
-                clip: None,
+                x,
+                left,
             };
-            let left_text =
-                |text: String, x: f32, color: [u8; 4]| text_at(text, Anchor::Left, x, color);
-            match line {
-                Line::Text(text, color) => texts.push(text_at(text.text, anchor, x, color)),
-                Line::Bar(bar) => {
-                    let label_color = self.body;
-                    if !bar.label.text.is_empty() {
-                        texts.push(left_text(bar.label.text, left, label_color));
-                    }
-                    let start = left + self.label_column + PART_GAP;
-                    bars.push(bar.shape.paint(start, TRACK_WIDTH, centre));
-                    if let Some(text) = bar.text {
-                        let at = start + TRACK_WIDTH + PART_GAP;
-                        texts.push(left_text(text.text, at, label_color));
-                    }
-                }
-                Line::Values(pairs) => {
-                    let mut at = left;
-                    for (name, value) in pairs {
-                        texts.push(left_text(name.text, at, self.name));
-                        at += name.width + PART_GAP;
-                        texts.push(left_text(value.text, at, self.body));
-                        at += value.width + PAIR_GAP;
-                    }
-                }
-            }
+            self.push_line(line, &spot, &face, &mut texts, &mut bars);
         }
         TooltipPaint {
             role: PaintRole::TooltipPanel,
@@ -555,6 +531,137 @@ impl Block {
             texts,
             bars,
         }
+    }
+}
+
+/// Where one line of a block goes: its vertical centre, the anchor and x of a plain text, and the
+/// left edge bars and values start from.
+struct Spot {
+    centre: f32,
+    anchor: Anchor,
+    x: f32,
+    left: f32,
+}
+
+/// The type a block is drawn in: its text size and the height of the window the offsets are from.
+struct Face {
+    size: f32,
+    window_height: f32,
+}
+
+impl Block {
+    /// Adds the texts and bars of `line` at `spot`.
+    fn push_line(
+        &self,
+        line: Line,
+        spot: &Spot,
+        face: &Face,
+        texts: &mut Vec<ScreenText>,
+        bars: &mut Vec<BarPaint>,
+    ) {
+        let text_at = |text: String, anchor: Anchor, x: f32, color: [u8; 4]| ScreenText {
+            text,
+            anchor,
+            offset: [x, spot.centre - face.window_height / 2.0],
+            size: face.size,
+            color,
+            clip: None,
+        };
+        let left_text =
+            |text: String, x: f32, color: [u8; 4]| text_at(text, Anchor::Left, x, color);
+        match line {
+            Line::Text(text, color) => texts.push(text_at(text.text, spot.anchor, spot.x, color)),
+            Line::Bar(bar) => {
+                if !bar.label.text.is_empty() {
+                    texts.push(left_text(bar.label.text, spot.left, self.body));
+                }
+                let start = spot.left + self.label_column + PART_GAP;
+                bars.push(bar.shape.paint(start, TRACK_WIDTH, spot.centre));
+                if let Some(text) = bar.text {
+                    let at = start + TRACK_WIDTH + PART_GAP;
+                    texts.push(left_text(text.text, at, self.body));
+                }
+            }
+            Line::Values(pairs) => {
+                let mut at = spot.left;
+                for (name, value) in pairs {
+                    texts.push(left_text(name.text, at, self.name));
+                    at += name.width + PART_GAP;
+                    texts.push(left_text(value.text, at, self.body));
+                    at += value.width + PAIR_GAP;
+                }
+            }
+        }
+    }
+}
+
+/// Size of the text on a card, in points.
+const CARD_TEXT: f32 = 14.0;
+/// Distance between two lines' centres on a card, in points.
+const CARD_LINE: f32 = 20.0;
+
+/// `text` cut with a closing "…" to fit `width` points at the card's text size; whole when it fits.
+fn cut_to(text: &str, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> String {
+    if measure(text, CARD_TEXT) <= width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    (0..chars.len())
+        .rev()
+        .map(|keep| chars[..keep].iter().chain(&['…']).collect::<String>())
+        .find(|cut| measure(cut, CARD_TEXT) <= width)
+        .unwrap_or_else(|| "…".to_owned())
+}
+
+/// Lays `tip`'s lines out on the card `rect` in a window `size` points across, top to bottom, left
+/// aligned in 14-point text on 20-point lines, in the same line layout as [`place`]. A text line
+/// too wide for the card is cut with "…"; when the lines do not all fit the last one shown is
+/// "…". The panel is `rect` whatever is shown, so a card with nothing to show keeps its place.
+pub(crate) fn fill(
+    rect: Rect,
+    tip: Option<&Shown<'_>>,
+    size: [f32; 2],
+    measure: &dyn Fn(&str, f32) -> f32,
+    palette: &Palette,
+) -> TooltipPaint {
+    let mut texts = Vec::new();
+    let mut bars = Vec::new();
+    if let Some(mut block) = tip.and_then(|tip| Block::new(tip, measure, palette)) {
+        let width = rect.max[0] - rect.min[0];
+        let room = ((rect.max[1] - rect.min[1]) / CARD_LINE).floor().max(0.0) as usize;
+        let mut lines = std::mem::take(&mut block.lines);
+        if lines.len() > room {
+            lines.truncate(room.saturating_sub(1));
+            if room > 0 {
+                lines.push(Line::Text(measured("…", measure), block.body));
+            }
+        }
+        let face = Face {
+            size: CARD_TEXT,
+            window_height: size[1],
+        };
+        for (at, line) in lines.into_iter().enumerate() {
+            let line = match line {
+                Line::Text(text, color) => {
+                    let shown = cut_to(&text.text, width, measure);
+                    Line::Text(measured(&shown, measure), color)
+                }
+                other => other,
+            };
+            let spot = Spot {
+                centre: rect.min[1] + CARD_LINE / 2.0 + CARD_LINE * at as f32,
+                anchor: Anchor::Left,
+                x: rect.min[0],
+                left: rect.min[0],
+            };
+            block.push_line(line, &spot, &face, &mut texts, &mut bars);
+        }
+    }
+    TooltipPaint {
+        role: PaintRole::Well,
+        panel: rect,
+        texts,
+        bars,
     }
 }
 

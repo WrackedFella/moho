@@ -1,28 +1,98 @@
 use std::ops::Range;
 
+use super::columns::{self, Extent, Need, Part};
 use super::{
-    Area, BAND, Columns, GridCell, Hit, LIST_WIDTH, ListId, ListLayout, OpenLists, ROW_HEIGHT,
-    Rect, crosses, fitting, grid, grid_height, header, inside, max_scroll, rect_of, row_in_slot,
-    slots, step_of,
+    Area, BAND, CardArea, Columns, GridCell, Hit, ItemList, LIST_WIDTH, ListId, ListLayout,
+    OpenLists, ROW_HEIGHT, Rect, crosses, fitting, grid, grid_height, header, inside, max_scroll,
+    rect_of, row_in_slot, slots, step_of,
 };
 
-/// The area of a list in `well`: its header, `header` points tall (none when 0), then its body.
-fn framed_area(well: Rect, header: f32) -> Area {
-    let (left, right) = (
-        well.min[0] + grid::WELL_PADDING,
-        well.max[0] - grid::WELL_PADDING,
+/// What a column holding `parts` needs across.
+fn need_of<A>(lists: &[ItemList<A>], parts: &[Part<'_>]) -> Need {
+    let mut need = Need::default();
+    for part in parts {
+        match part {
+            Part::List(index) => {
+                let layout = &lists[*index].layout;
+                if matches!(layout, ListLayout::Rows) {
+                    need.fixed = need.fixed.max(LIST_WIDTH);
+                }
+                let cells = layout
+                    .grid_width()
+                    .or_else(|| layout.panel_size().map(|(columns, _)| columns));
+                need.cells = need.cells.max(cells.unwrap_or(0));
+            }
+            Part::Card(_) => need.card = true,
+        }
+    }
+    need
+}
+
+/// The height `part` asks for at `pitch` points a cell: a slots panel keeps its own height, since
+/// it cannot scroll.
+fn extent_of<A>(lists: &[ItemList<A>], part: &Part<'_>, pitch: f32) -> Extent {
+    match part {
+        Part::List(index) => {
+            let list = &lists[*index];
+            Extent {
+                header: header::height(&list.header, grid::TITLE_LINE),
+                own: list
+                    .layout
+                    .is_slots()
+                    .then(|| list.layout.panel_size().map_or(1, |(_, rows)| rows) as f32 * pitch),
+            }
+        }
+        Part::Card(shown) => Extent {
+            header: header::height(shown, grid::TITLE_LINE),
+            own: None,
+        },
+    }
+}
+
+/// The columns of a screen with no frame: its lists side by side under the top band.
+fn strip_columns<A>(lists: &[ItemList<A>], size: [f32; 2]) -> Columns {
+    let grid_columns: u32 = lists
+        .iter()
+        .filter_map(|list| list.layout.grid_width())
+        .sum();
+    let panel_columns: u32 = lists
+        .iter()
+        .filter_map(|list| list.layout.panel_size())
+        .map(|(columns, _)| columns)
+        .sum();
+    let rows_lists = lists
+        .iter()
+        .filter(|list| matches!(list.layout, ListLayout::Rows))
+        .count();
+    let pitch = grid::pitch(
+        size[0],
+        rows_lists,
+        lists.len().saturating_sub(1),
+        grid_columns + panel_columns,
     );
-    let top = well.min[1] + grid::WELL_PADDING;
-    let (title_bottom, body_top) = if header > 0.0 {
-        let line = top + header;
-        (line, line + grid::TITLE_SPACE)
-    } else {
-        (top, top)
-    };
-    let bottom = (well.max[1] - grid::WELL_PADDING).max(body_top);
-    Area {
-        title: rect_of([left, top], [right, title_bottom]),
-        body: rect_of([left, body_top], [right, bottom]),
+    let widths: Vec<f32> = lists
+        .iter()
+        .map(|list| {
+            list.layout
+                .grid_width()
+                .or_else(|| list.layout.panel_size().map(|(columns, _)| columns))
+                .map_or(LIST_WIDTH, |w| w as f32 * pitch)
+        })
+        .collect();
+    let areas = grid::column_lefts(size[0], &widths)
+        .into_iter()
+        .zip(widths)
+        .map(|(left, width)| Area {
+            title: rect_of([left, 0.0], [left + width, BAND]),
+            body: rect_of([left, BAND], [left + width, size[1] - BAND]),
+        })
+        .collect();
+    Columns {
+        pitch,
+        areas,
+        framed: None,
+        frame_header: None,
+        card: None,
     }
 }
 
@@ -30,85 +100,76 @@ impl<A> OpenLists<A> {
     /// The columns of the screen on a window `size` points across.
     pub(super) fn columns(&self, size: [f32; 2]) -> Columns {
         let lists = &self.data.lists;
-        let grid_columns: u32 = lists
-            .iter()
-            .filter_map(|list| list.layout.grid_width())
-            .sum();
-        let panel_columns: u32 = lists
-            .iter()
-            .filter_map(|list| list.layout.panel_size())
-            .map(|(columns, _)| columns)
-            .sum();
-        let rows_lists = lists
-            .iter()
-            .filter(|list| matches!(list.layout, ListLayout::Rows))
-            .count();
-        let pitch = match &self.data.frame {
-            Some(frame) => grid::framed_pitch(
-                size[0],
-                rows_lists,
-                lists.len(),
-                grid_columns + panel_columns,
-                frame.max_cell,
-            ),
-            None => grid::pitch(
-                size[0],
-                rows_lists,
-                lists.len().saturating_sub(1),
-                grid_columns + panel_columns,
-            ),
+        let Some(frame) = &self.data.frame else {
+            return strip_columns(lists, size);
         };
-        let widths: Vec<f32> = lists
-            .iter()
-            .map(|list| {
-                list.layout
-                    .grid_width()
-                    .or_else(|| list.layout.panel_size().map(|(columns, _)| columns))
-                    .map_or(LIST_WIDTH, |w| w as f32 * pitch)
-            })
-            .collect();
-        if let Some(frame) = &self.data.frame {
-            let frame_height = header::height(&frame.header, grid::FRAME_LINE);
-            let (outline, wells) = grid::framed_rects(size, frame.height, &widths, frame_height);
-            let areas = wells
+        let ids: Vec<ListId> = lists.iter().map(|list| list.id).collect();
+        let arranged = columns::arrange(&frame.columns, &ids);
+        let needs: Vec<Need> = arranged.iter().map(|parts| need_of(lists, parts)).collect();
+        let pitch = grid::fit_pitch(size[0], needs.len(), frame.max_cell, |cell| {
+            needs.iter().map(|need| need.width(cell)).sum()
+        });
+        let widths: Vec<f32> = needs.iter().map(|need| need.width(pitch)).collect();
+        let frame_height = header::height(&frame.header, grid::FRAME_LINE);
+        let (outline, wells) = grid::framed_rects(size, frame.height, &widths, frame_height);
+        let mut placed: Vec<(usize, Area)> = Vec::with_capacity(lists.len());
+        let mut card = None;
+        for (parts, well) in arranged.iter().zip(&wells) {
+            let inside = rect_of(
+                [
+                    well.min[0] + grid::WELL_PADDING,
+                    well.min[1] + grid::WELL_PADDING,
+                ],
+                [
+                    well.max[0] - grid::WELL_PADDING,
+                    well.max[1] - grid::WELL_PADDING,
+                ],
+            );
+            let extents: Vec<Extent> = parts
                 .iter()
-                .zip(lists)
-                .map(|(well, list)| {
-                    framed_area(*well, header::height(&list.header, grid::TITLE_LINE))
-                })
+                .map(|part| extent_of(lists, part, pitch))
                 .collect();
-            let frame_header = (frame_height > 0.0).then(|| {
-                rect_of(
-                    [
-                        outline.min[0] + grid::FRAME_INSET,
-                        outline.min[1] + frame_height - grid::FRAME_LINE,
-                    ],
-                    [
-                        outline.max[0] - grid::FRAME_INSET,
-                        outline.min[1] + frame_height,
-                    ],
-                )
-            });
-            return Columns {
-                pitch,
-                areas,
-                framed: Some((outline, wells)),
-                frame_header,
-            };
+            for (at, (part, area)) in parts
+                .iter()
+                .zip(columns::stack(inside, &extents))
+                .enumerate()
+            {
+                match part {
+                    Part::List(index) => placed.push((*index, area)),
+                    Part::Card(_) => {
+                        let rule = (at > 0).then(|| {
+                            let y = area.title.min[1] - columns::PART_GAP / 2.0;
+                            rect_of([area.title.min[0], y - 0.5], [area.title.max[0], y + 0.5])
+                        });
+                        card = Some(CardArea {
+                            title: area.title,
+                            body: area.body,
+                            rule,
+                        });
+                    }
+                }
+            }
         }
-        let areas = grid::column_lefts(size[0], &widths)
-            .into_iter()
-            .zip(widths)
-            .map(|(left, width)| Area {
-                title: rect_of([left, 0.0], [left + width, BAND]),
-                body: rect_of([left, BAND], [left + width, size[1] - BAND]),
-            })
-            .collect();
+        placed.sort_by_key(|(index, _)| *index);
+        let areas = placed.into_iter().map(|(_, area)| area).collect();
+        let frame_header = (frame_height > 0.0).then(|| {
+            rect_of(
+                [
+                    outline.min[0] + grid::FRAME_INSET,
+                    outline.min[1] + frame_height - grid::FRAME_LINE,
+                ],
+                [
+                    outline.max[0] - grid::FRAME_INSET,
+                    outline.min[1] + frame_height,
+                ],
+            )
+        });
         Columns {
             pitch,
             areas,
-            framed: None,
-            frame_header: None,
+            framed: Some((outline, wells)),
+            frame_header,
+            card,
         }
     }
 
