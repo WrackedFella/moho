@@ -351,7 +351,8 @@ struct Patch {
 
 impl ScatterField {
     /// Builds the cell index; places nothing yet. `density_scale` multiplies every rule's
-    /// density, up to [`MAX_DENSITY_SCALE`]; zero, negative or non-finite places nothing.
+    /// density, up to [`MAX_DENSITY_SCALE`], which a larger scale, +∞ included, counts as;
+    /// zero, negative or NaN places nothing.
     ///
     /// Only rules with [`Interaction::None`] are placed; the others are listed by
     /// [`skipped_rules`](Self::skipped_rules). Triangles that are not finite, have no area,
@@ -421,7 +422,8 @@ impl ScatterField {
             patches.sort_by_key(|patch| (patch.rule, patch.surface, patch.triangle));
         }
 
-        let scale = if density_scale.is_finite() && density_scale > 0.0 {
+        // `f32::min` returns the other operand for NaN, so the sign check comes first.
+        let scale = if density_scale > 0.0 {
             f64::from(density_scale.min(MAX_DENSITY_SCALE))
         } else {
             0.0
@@ -480,7 +482,9 @@ impl ScatterField {
 
     /// How many triangles of matching surfaces place less than their whole area: nothing, for
     /// being not finite, without area, near vertical or wholly outside the placement range,
-    /// or only their part inside the range.
+    /// or only their part inside the range. A triangle too steep for every matching rule's
+    /// `max_slope` is not counted, even when it lies wholly or partly beyond the range, since
+    /// no rule would have placed on it.
     pub fn skipped_triangles(&self) -> usize {
         self.skipped_triangles
     }
