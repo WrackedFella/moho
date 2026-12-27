@@ -1,6 +1,6 @@
 //! The two-bone reach shared by the feet and the hands.
 
-use glam::{Affine3A, Quat, Vec3};
+use glam::{Affine3A, Mat3, Quat, Vec3};
 
 use crate::Model;
 
@@ -154,21 +154,8 @@ pub(crate) fn reach(
     fallbacks: (Vec3, Vec3),
 ) -> Vec3 {
     let [root_node, mid_node, end_node] = joints;
-    let (root, mid, end) = (
-        at(nodes, root_node),
-        at(nodes, mid_node),
-        at(nodes, end_node),
-    );
-    let (upper_len, lower_len) = (mid.distance(root), end.distance(mid));
-    let wanted = end_goal - root;
-    let reach = clamped_reach(wanted.length(), upper_len, lower_len);
-    let along = unit(wanted, unit(end - root, Vec3::NEG_Y));
-    let pole = bend_pole(root, mid, end, along, fallbacks);
-
-    let forward = (reach * reach + upper_len * upper_len - lower_len * lower_len) / (2.0 * reach);
-    let bend = (upper_len * upper_len - forward * forward).max(0.0).sqrt();
-    let new_mid = root + along * forward + pole * bend;
-    let new_end = root + along * reach;
+    let solved = solve(nodes, joints, end_goal, fallbacks, |pole, _| pole);
+    let (root, mid, new_mid, new_end) = (solved.root, solved.mid, solved.new_mid, solved.new_end);
 
     turn_subtree(
         model,
@@ -187,6 +174,135 @@ pub(crate) fn reach(
         new_mid,
         (swung_end - new_mid, new_end - new_mid),
     );
+    new_end
+}
+
+/// Where a limb's joints are and where the solve puts them.
+struct Solved {
+    root: Vec3,
+    mid: Vec3,
+    end: Vec3,
+    along: Vec3,
+    pole: Vec3,
+    new_mid: Vec3,
+    new_end: Vec3,
+}
+
+/// The shared length and line solve of [`reach`] and [`reach_toward`]. `choose` maps the clip's
+/// bend side and the line `along` to the side the middle joint takes.
+fn solve(
+    nodes: &[Affine3A],
+    joints: [usize; 3],
+    end_goal: Vec3,
+    fallbacks: (Vec3, Vec3),
+    choose: impl FnOnce(Vec3, Vec3) -> Vec3,
+) -> Solved {
+    let [root_node, mid_node, end_node] = joints;
+    let (root, mid, end) = (
+        at(nodes, root_node),
+        at(nodes, mid_node),
+        at(nodes, end_node),
+    );
+    let (upper_len, lower_len) = (mid.distance(root), end.distance(mid));
+    let wanted = end_goal - root;
+    let reach = clamped_reach(wanted.length(), upper_len, lower_len);
+    let along = unit(wanted, unit(end - root, Vec3::NEG_Y));
+    let pole = choose(bend_pole(root, mid, end, along, fallbacks), along);
+
+    let forward = (reach * reach + upper_len * upper_len - lower_len * lower_len) / (2.0 * reach);
+    let bend = (upper_len * upper_len - forward * forward).max(0.0).sqrt();
+    Solved {
+        root,
+        mid,
+        end,
+        along,
+        pole,
+        new_mid: root + along * forward + pole * bend,
+        new_end: root + along * reach,
+    }
+}
+
+/// The part of the unit direction of `toward` square to `along` shorter than this counts as
+/// lying along the line.
+const MIN_SIDE: f32 = 0.01;
+
+/// The side the middle joint takes when the game points it along `toward`: the clip's side
+/// `pole` turned about `along` by `weight` of the way to the part of `toward` square to `along`.
+fn turned_side(pole: Vec3, along: Vec3, toward: Vec3, weight: f32) -> Vec3 {
+    let Some(wanted) = direction(toward) else {
+        return pole;
+    };
+    let square = wanted - along * wanted.dot(along);
+    if square.length() <= MIN_SIDE {
+        return pole;
+    }
+    let side = square / square.length();
+    let dot = pole.dot(side);
+    let turn = if dot < NEAR_OPPOSITE {
+        Quat::from_vec4(along.extend(0.0))
+    } else {
+        Quat::from_vec4(pole.cross(side).extend(1.0 + dot)).normalize()
+    };
+    Quat::IDENTITY.slerp(turn, weight) * pole
+}
+
+/// An orthonormal frame of a bone's unit direction, its hinge axis made square to it, and their
+/// cross.
+fn bone_frame(bone: Vec3, hinge: Vec3) -> Mat3 {
+    let square = hinge - bone * hinge.dot(bone);
+    let hinge = unit(square, bone.any_orthonormal_vector());
+    Mat3::from_cols(bone, hinge, bone.cross(hinge))
+}
+
+/// [`reach`], with the middle joint swung about the root-to-end line toward `toward.0`, by
+/// `toward.1` of the way from the side it has without one. Each bone is turned by the one
+/// rotation that carries its direction and the joint's hinge axis (`along x side`) from the
+/// clip's to the new ones, so the joint stays a hinge about the same axis of each bone.
+///
+/// # Panics
+/// When a joint is not a node of `model` and `nodes`.
+pub(crate) fn reach_toward(
+    model: &Model,
+    nodes: &mut [Affine3A],
+    mask: &mut [bool],
+    joints: [usize; 3],
+    end_goal: Vec3,
+    fallbacks: (Vec3, Vec3),
+    toward: (Vec3, f32),
+) -> Vec3 {
+    let [root_node, mid_node, _] = joints;
+    let solved = solve(nodes, joints, end_goal, fallbacks, |pole, along| {
+        turned_side(pole, along, toward.0, toward.1)
+    });
+    let Solved {
+        root,
+        mid,
+        end,
+        along,
+        pole: new_side,
+        new_mid,
+        new_end,
+    } = solved;
+
+    let clip_line = unit(end - root, Vec3::NEG_Y);
+    let clip_side = bend_pole(root, mid, end, clip_line, fallbacks);
+    let clip_hinge = clip_line.cross(clip_side);
+    let new_hinge = along.cross(new_side);
+    let (upper_from, upper_to) = (
+        bone_frame(unit(mid - root, clip_line), clip_hinge),
+        bone_frame(unit(new_mid - root, along), new_hinge),
+    );
+    let (lower_from, lower_to) = (
+        bone_frame(unit(end - mid, clip_line), clip_hinge),
+        bone_frame(unit(new_end - new_mid, along), new_hinge),
+    );
+    let upper = Quat::from_mat3(&(upper_to * upper_from.transpose()));
+    let lower = Quat::from_mat3(&(lower_to * lower_from.transpose()));
+
+    mark_subtree(model, root_node, mask);
+    move_marked(nodes, mask, turn_about(root, upper));
+    mark_subtree(model, mid_node, mask);
+    move_marked(nodes, mask, turn_about(new_mid, lower * upper.inverse()));
     new_end
 }
 
