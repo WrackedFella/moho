@@ -344,7 +344,10 @@ pub(super) fn grid_list(
     rows: Vec<ListRow<u32>>,
 ) -> ItemList<u32> {
     ItemList {
-        layout: ListLayout::Grid { width },
+        layout: ListLayout::Grid {
+            width,
+            empty_rows: 1,
+        },
         ..list(id, title, rows)
     }
 }

@@ -742,6 +742,7 @@ mod tests {
             crouch_ticks: 0,
             prone_ticks: 0,
             lean_ticks: 0,
+            push: None,
         }
     }
 

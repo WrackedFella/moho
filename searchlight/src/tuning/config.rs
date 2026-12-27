@@ -62,6 +62,7 @@ fn build(kit: Kit, carry: CarryConfig, rifle_carry: CarryTuning) -> SimConfig {
             crouch_ticks: leg_ticks(SHIPPED_STANCE.crouch_seconds),
             prone_ticks: leg_ticks(SHIPPED_STANCE.prone_seconds),
             lean_ticks: 0,
+            push: None,
         },
         sprint_speed: SHIPPED_SPRINT_SPEED,
         walk_speed: SHIPPED_WALK_SPEED,

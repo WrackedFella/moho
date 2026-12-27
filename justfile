@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -146,6 +146,11 @@ review pr:
     gh workflow run pr-review.yml --ref dev -f pr={{pr}}
     gh workflow run review-gate.yml --ref dev -f pr={{pr}}
 
+# Self-test of the post-run pull request: the `gh` wrapper records only a failed `pr create`, and
+# the pull request is opened only for a finished run.
+post-run-pr-test:
+    scripts/fixtures/post-run-pr/test.sh
+
 # Self-test of which comments reopen a reviewed head: each case edits the reviews or the
 # comment and expects `pending`'s answer.
 review-decision-test:
@@ -226,7 +231,7 @@ carry-verdict-test:
     echo "carry-verdict: OK"
 
 # Self-test of the chain rules: each case edits two queued items' facts and expects
-# decide's lines (tabs shown as ":").
+# decide's lines (tabs shown as ":"). The last check reads the paths of one Footprint list.
 chain-test:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -243,6 +248,7 @@ chain-test:
             exit 1
         fi
     done < "$f/cases.txt"
+    diff <(scripts/chain.sh footprint < "$f/footprint.md" | tr -d '\r') <(tr -d '\r' < "$f/footprint.txt") >&2
     echo "chain: OK"
 
 # Self-test of the progress snapshot: facts fixture in, expected progress.json out.
@@ -252,6 +258,14 @@ progress-test:
     f=scripts/fixtures/progress
     diff <(scripts/progress.sh build "$f/facts.json") "$f/expected.json" >&2
     echo "progress: OK"
+
+# Self-test of the merge report: facts fixture in, expected report out.
+merge-report-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/merge-report
+    diff <(scripts/merge-report.sh build "$f/facts.json") "$f/expected.json" >&2
+    echo "merge-report: OK"
 
 # Self-test of the replay hash comparison against fixtures.
 replay-hashes-test:

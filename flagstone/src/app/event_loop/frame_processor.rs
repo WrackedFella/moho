@@ -38,6 +38,7 @@ const STRATEGY_MOVE_SETTINGS: moho_physics::MoveSettings = moho_physics::MoveSet
     crouch_ticks: 0,
     prone_ticks: 0,
     lean_ticks: 0,
+    push: None,
 };
 
 /// The character command and move settings that carry out one tick of a pawn's walk.

@@ -414,7 +414,7 @@ fn a_pin_whose_row_is_scrolled_out_sits_at_its_lists_nearest_edge() {
     stack.pin_tooltip(pin(31, 1, None, "Below"));
     let below = first_line(&stack);
     stack.pin_tooltip(pin(3, 1, None, "Above"));
-    stack.scroll(5.0);
+    stack.scroll(5.0, [0.0, 0.0], SIZE);
     let above = first_line(&stack);
 
     assert_eq!(below.0, Anchor::Right);

@@ -347,7 +347,7 @@ mod tests {
         let mut stack = MenuStack::new();
         stack.push_lists(lists_of_acts([2, 40]));
         press(&mut stack, Key::ArrowRight);
-        stack.scroll(5.0);
+        stack.scroll(5.0, [0.0, 0.0], SIZE);
 
         let rects = stack.visible_rows(SIZE);
 

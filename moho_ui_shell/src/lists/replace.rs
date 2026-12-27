@@ -305,7 +305,7 @@ mod tests {
         let mut stack = MenuStack::new();
         stack.push_lists(data());
 
-        stack.scroll(10.0);
+        stack.scroll(10.0, [0.0, 0.0], SIZE);
         stack.set_lists(data());
         let kept = stack.texts(SIZE);
 
@@ -402,7 +402,7 @@ mod tests {
         stack.click(over(0, 1, 0), SIZE, false);
         stack.right_click(over(0, 1, 0), SIZE);
         stack.hover(over(0, 1, 0), SIZE);
-        stack.scroll(3.0);
+        stack.scroll(3.0, [0.0, 0.0], SIZE);
         let quiet = stack.take_events();
         press(&mut stack, Key::Escape);
         let escaped = stack.take_events();
@@ -482,7 +482,7 @@ mod tests {
         let b = || list(2, "B", rows_named("b", 40, 200));
         let mut stack = stack_of(vec![a(), b()]);
         press(&mut stack, Key::ArrowRight);
-        stack.scroll(10.0);
+        stack.scroll(10.0, [0.0, 0.0], SIZE);
         press(&mut stack, Key::ArrowLeft);
 
         stack.set_lists(lists_of(vec![b()]));

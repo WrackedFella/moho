@@ -10,8 +10,10 @@ use crate::settings::Control;
 use super::{Layer, MenuEvent, MenuItem, MenuStack, max_scroll, viewport, wheel};
 
 impl<A> MenuStack<A> {
-    /// Scrolls the top screen by `rows` rows, keeping a fractional remainder.
-    pub fn scroll(&mut self, rows: f32) {
+    /// Scrolls the top screen by `rows` rows, keeping a fractional remainder. On an item screen
+    /// the list under `point`, in logical points on a window `size` points across, turns, else the
+    /// focused one; a menu screen ignores the point.
+    pub fn scroll(&mut self, rows: f32, point: [f32; 2], size: [f32; 2]) {
         match self.screens.last_mut() {
             Some(Layer::Menu(open)) => {
                 let size = open.size.get();
@@ -21,7 +23,7 @@ impl<A> MenuStack<A> {
                 open.scroll.set(scroll);
                 open.remainder = remainder;
             }
-            Some(Layer::Lists(open)) => open.scroll(rows),
+            Some(Layer::Lists(open)) => open.scroll(rows, point, size),
             None => {}
         }
     }

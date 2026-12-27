@@ -1,10 +1,11 @@
 use super::query::encode_loose;
 use super::PhysicsWorld;
+use crate::movement::Push;
 use glam::{Quat, Vec3};
 use moho_core::sim_math;
 use rapier3d::prelude::{
-    ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode, NarrowPhase,
-    Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+    Collider, ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode,
+    NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -601,6 +602,110 @@ impl PhysicsWorld {
     }
 }
 
+/// Speed floor, m/s, of a shove aside: a standing walker still clears a loose object that is
+/// inside its hull (ADR-0022).
+pub(super) const SHOVE_SPEED: f32 = 0.5;
+
+/// The impulse, N·s, along `-normal` that a walker blocked by a loose body hands it this tick
+/// (ADR-0022).
+///
+/// `speed` is the [`Impact::speed`](crate::movement::Impact) the walker lost into the body.
+/// `body_speed` is the body's velocity along `-normal`, m/s. The impulse is the least of the
+/// walker's momentum (`push.mass × speed`), the force cap (`push.max_force × dt`) and the
+/// inelastic share (`body_mass × max(0, speed − body_speed)`), so the push never makes the body
+/// faster along the walk than the walker was coming. It is never negative.
+pub(super) fn blocking_push(
+    push: &Push,
+    dt: f32,
+    body_mass: f32,
+    speed: f32,
+    body_speed: f32,
+) -> f32 {
+    let momentum = push.mass * speed;
+    let force_cap = push.max_force * dt;
+    let inelastic = body_mass * (speed - body_speed).max(0.0);
+    momentum.min(force_cap).min(inelastic).max(0.0)
+}
+
+/// `impulse` cut to what the force cap `push.max_force × dt` still allows after `applied` N·s
+/// already went to the same body this tick (ADR-0022). Never negative.
+///
+/// A body hit with several normals in one move takes the sum of its blocking impulses, so the
+/// adapter clamps each one against what the body has taken so far.
+pub(super) fn clamp_to_budget(push: &Push, dt: f32, applied: f32, impulse: f32) -> f32 {
+    let left = (push.max_force * dt - applied).max(0.0);
+    impulse.min(left)
+}
+
+/// The impulse, N·s, a walker hands a loose body that overlaps its hull and is at or below the
+/// shove mass (ADR-0022).
+///
+/// `to_body` is the vector from the walker's axis to the body's centre; its horizontal part
+/// gives the direction `n`, falling back to the horizontal part of `walker_velocity` when that
+/// is zero; when both are zero the result is `Vec3::ZERO`, never NaN. The size is the least of
+/// `body_mass × max(0, s + SHOVE_SPEED − body_velocity·n)` (`s` is the walker's horizontal speed
+/// along `n`) and `push.max_force × dt`. The result is horizontal.
+pub(super) fn shove_aside(
+    push: &Push,
+    dt: f32,
+    body_mass: f32,
+    body_velocity: Vec3,
+    to_body: Vec3,
+    walker_velocity: Vec3,
+) -> Vec3 {
+    let level_velocity = walker_velocity.with_y(0.0);
+    let away = to_body.with_y(0.0).normalize_or_zero();
+    let n = if away == Vec3::ZERO {
+        level_velocity.normalize_or_zero()
+    } else {
+        away
+    };
+    let speed = level_velocity.dot(n);
+    let wanted = body_mass * (speed + SHOVE_SPEED - body_velocity.dot(n)).max(0.0);
+    n * wanted.min(push.max_force * dt)
+}
+
+/// What a walker's push reads of one loose body.
+pub(super) struct LooseContact {
+    pub mass: f32,
+    pub velocity: Vec3,
+    pub position: Vec3,
+}
+
+/// Whether `collider` is a loose object light enough that a walker with `push` shoves it aside
+/// instead of being blocked by it. The one place the shove-mass threshold is compared.
+pub(super) fn is_shoved_aside(collider: &Collider, push: &Push) -> bool {
+    is_loose(collider) && collider.mass() <= push.shove_mass
+}
+
+/// Whether `collider` is a loose object's: its only membership is [`LOOSE`].
+pub(super) fn is_loose(collider: &Collider) -> bool {
+    collider.collision_groups().memberships == LOOSE
+}
+
+impl PhysicsWorld {
+    /// The mass, velocity and position of the loose body that owns `collider`.
+    pub(super) fn loose_contact(&self, collider: ColliderHandle) -> LooseContact {
+        let collider = &self.collider_set[collider];
+        let body = &self.rigid_body_set[collider
+            .parent()
+            .expect("a loose collider is built with a parent body")];
+        LooseContact {
+            mass: collider.mass(),
+            velocity: body.linvel(),
+            position: body.translation(),
+        }
+    }
+
+    /// Give the loose body that owns `collider` a central `impulse`, N·s, waking it.
+    pub(super) fn impulse_loose(&mut self, collider: ColliderHandle, impulse: Vec3) {
+        let body = self.collider_set[collider]
+            .parent()
+            .expect("a loose collider is built with a parent body");
+        self.rigid_body_set[body].apply_impulse(impulse, true);
+    }
+}
+
 /// The shared arena of the sleep proof and the `loose_arena` benchmark (ADR-0038).
 #[cfg(any(test, feature = "test-support"))]
 mod arena {
@@ -788,6 +893,9 @@ fn rests_on_flat_ground(
 fn shrink(v: Vec3, cut: f32) -> Vec3 {
     v.clamp_length_max((v.length() - cut).max(0.0))
 }
+
+#[cfg(test)]
+mod push_rules_tests;
 
 #[cfg(test)]
 mod tests {

@@ -152,7 +152,10 @@ fn toggle_flow() -> (
     click_found(&mut harness, Role::CheckBox, "Invert mouse Y");
     let after = toggled_of(&harness, Role::CheckBox, "Invert mouse Y");
     let seen = nodes_seen(&harness);
-    harness.state_mut().menu_mut().scroll(1000.0);
+    harness
+        .state_mut()
+        .menu_mut()
+        .scroll(1000.0, [0.0, 0.0], SIZE);
     harness.run();
     click_found(&mut harness, Role::Button, "Apply");
 

@@ -248,7 +248,7 @@ fn the_panel_spans_only_the_rows_in_view_on_a_long_controls_screen() {
         stack.push(controls_screen());
         let _ = stack.texts(size);
         if scrolled_to_end {
-            stack.scroll(1000.0);
+            stack.scroll(1000.0, [0.0, 0.0], size);
         }
         let texts = stack.texts(size);
         let rows = stack.visible_rows(size);
@@ -295,7 +295,7 @@ fn the_panel_holds_every_row_text() {
                 // Laying out once records the window size the wheel scrolls by.
                 let _ = stack.texts(size);
                 if scrolled_to_end {
-                    stack.scroll(1000.0);
+                    stack.scroll(1000.0, [0.0, 0.0], size);
                 }
                 let texts = stack.texts(size);
                 let rows = stack.visible_rows(size);

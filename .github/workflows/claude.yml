@@ -176,6 +176,16 @@ jobs:
           gate=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --jq '.body // ""' |
             scripts/run-record.sh gate-class || true)
           echo "OTEL_RESOURCE_ATTRIBUTES=gh.repo=$GITHUB_REPOSITORY,gh.run_id=$GITHUB_RUN_ID,issue=$ISSUE,gate_class=${gate:-unknown},lane=orchestrate" >> "$GITHUB_ENV"
+      # The action's token expires after an hour, so a longer run can't open its own pull
+      # request. `gh` is wrapped to record the failed call, and the step after the run opens it
+      # (scripts/post-run-pr.sh). Copied now, while the default branch is checked out: the run
+      # moves the checkout to a work branch that may predate these files.
+      - name: Record a failed pull request
+        run: |
+          install -D scripts/gh-record-pr.sh "$RUNNER_TEMP/gh-shim/gh"
+          install -D scripts/post-run-pr.sh "$RUNNER_TEMP/post-run-pr/post-run-pr.sh"
+          cp CLAUDE.md "$RUNNER_TEMP/post-run-pr/CLAUDE.md"
+          echo "$RUNNER_TEMP/gh-shim" >> "$GITHUB_PATH"
       - uses: anthropics/claude-code-action@v1
         id: claude
         env:
@@ -185,9 +195,7 @@ jobs:
           # devflow's hooks (step-check, bash-guard) append each decision here; the step below
           # prints it, because the job summary is lost once the action's report fills 1 MiB.
           DEVFLOW_HOOK_LOG: ${{ runner.temp }}/devflow-hooks.log
-          # The Stop hook's push and pause fall back to the job's own token once the action's
-          # expires, an hour in (devflow D0098).
-          DEVFLOW_RESCUE_TOKEN: ${{ github.token }}
+          PR_SPOOL: ${{ runner.temp }}/pr-spool
           # A diff-scoped `just mutants` ran up to 36 minutes in CI; the default ceiling of 10
           # minutes would push it to the background of a run that ends its turn first.
           BASH_MAX_TIMEOUT_MS: "3000000"
@@ -225,7 +233,7 @@ jobs:
           # pr-review.yml or a person merges).
           claude_args: |
             --max-turns 200
-            --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never end your turn with a status message: after a skill or subagent returns, continue with the next step. Stop only after the final report, or after pausing with a comment and the agent-paused label."
+            --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never end your turn with a status message: after a skill or subagent returns, continue with the next step. Stop only after the final report, or after pausing with a comment and the agent-paused label. The GitHub token expires after an hour. If git push or gh pr create fails for that reason once the work is ready to ship, still run gh pr create once with the full title and description: a later step pushes the branch and opens it. Do not pause for that failure alone."
             --add-dir /home/runner/.claude/plugins/cache /tmp
             --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue:*),Bash(gh pr:*),Bash(gh api:*),Bash(gh run list:*),Bash(gh run view:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(sed:*),Bash(wc:*),Bash(rg:*),Bash(grep:*),Bash(jq:*),Bash(mkdir:*),Bash(rm:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/board *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-facts *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/intake-agree *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/test-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs *),Edit,Write,Task,SendMessage,Skill,Read(//home/runner/.claude/projects/**)"
             --disallowedTools "Bash(rm -r:*),Bash(rm -R:*),Bash(rm -rf:*),Bash(rm -fr:*),Bash(rm -Rf:*),Bash(rm -fR:*),Bash(rm --recursive:*),Bash(git push --force:*),Bash(git push -f:*),Bash(git push --force-with-lease:*),Bash(git push --delete:*),Bash(git push -d:*),Bash(git push origin --force:*),Bash(git push origin -f:*),Bash(git push origin --force-with-lease:*),Bash(git push origin --delete:*),Bash(git push origin -d:*),Bash(git push -u origin --force:*),Bash(git push -u origin -f:*),Bash(gh pr merge:*)"
@@ -286,16 +294,27 @@ jobs:
             echo "RUN-RECORD $record"
             scripts/run-record.sh table <<<"$record" >> "$GITHUB_STEP_SUMMARY"
           } || echo "::warning::run record failed"
-      # The action's token expires after an hour, and a run's Stop hook pushes with it, so a
-      # run that stops later loses its last commits with the runner. Push the work branch with
-      # the job's own token (never the default branch), so a pause or a Resume starts from
-      # everything the run committed. The action restores .git/config after the session, which
-      # drops checkout's credential header, so the token goes in explicitly.
+      # The action's token expires after an hour, so a long run's last commits are still only
+      # on the runner when it stops. Push the work branch (never the default branch), so a
+      # pause or a Resume starts from everything the run committed. CI on a pull request head
+      # pushed with the job's own token waits for a person's approval, so the push uses a fresh
+      # reviewer App token; that is also why the Stop hook gets no rescue token. The job's token
+      # is the fallback when the App is absent. The action restores .git/config after the
+      # session, which drops checkout's credential header, so the token goes in explicitly.
+      - name: Push token
+        id: push_app
+        if: always() && vars.REVIEWER_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_KEY }}
+          permission-contents: write
       - name: Push the work branch
         if: always()
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.push_app.outputs.token || github.token }}
         run: |
           branch=$(git symbolic-ref --short -q HEAD) || exit 0
           case $branch in main|master|dev|"$DEFAULT_BRANCH") exit 0 ;; esac
@@ -310,6 +329,21 @@ jobs:
           else
             echo "::warning::could not push $branch"
           fi
+      # Opens the pull request only for a run that finished: see the script's header. It runs
+      # before the next step, which pauses a run that still has none.
+      - name: Open the pull request the run could not
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          PR_SPOOL: ${{ runner.temp }}/pr-spool
+        run: |
+          STEP_CHECK=$(ls -t "$HOME"/.claude/plugins/cache/claude-skills/devflow/*/scripts/step-check 2>/dev/null | head -n1)
+          [ -n "$STEP_CHECK" ] || { echo "::warning::post-run PR: no step-check in the plugin cache"; exit 0; }
+          STEP_CHECK=$STEP_CHECK CLAUDE_MD="$RUNNER_TEMP/post-run-pr/CLAUDE.md" \
+            "$RUNNER_TEMP/post-run-pr/post-run-pr.sh" "$EXECUTION_FILE"
       # PRs opened with the default token start no workflow, so start the review loop here. A
       # PR the Claude app opened starts it through its own opened event; dispatching it too
       # would queue a duplicate.
@@ -329,6 +363,14 @@ jobs:
               --ref "${{ github.event.repository.default_branch }}" -f pr="$pr"
           done
           [ -n "$prs" ] && exit 0
+          # Auto-merge can land the PR before the run ends, which takes it off the open list.
+          # A card merged into a feature branch leaves its issue open, so the PR is checked too.
+          reason=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --jq .state_reason || true)
+          [ "$reason" = completed ] && exit 0
+          head=$(git rev-parse HEAD)
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/pulls" \
+            --jq ".[] | select(.merged_at != null and .head.sha == \"$head\" and ((.body // \"\") | test(\"Closes #$ISSUE([^0-9]|$)\"))) | .number") || merged=
+          [ -n "$merged" ] && exit 0
           # A usage-limit cut-off is picked up by the Resume job.
           if [ -n "${{ steps.limit.outputs.resets }}" ]; then
             echo "::warning::Orchestrate #$ISSUE hit the usage limit; Resume restarts it"
