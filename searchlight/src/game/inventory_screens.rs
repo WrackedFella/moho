@@ -81,8 +81,25 @@ impl SearchlightGame {
     /// move, or on the Weapons list a hand reload that may instead say on the status line why it
     /// cannot be. One command is sent per tick: a second request before it is sent is dropped,
     /// as is one that names worn equipment or a row that is gone.
-    pub(super) fn queue_move(&mut self, row: u32, from: ListId, to: ListId) {
+    ///
+    /// A drop of an ammo box on a row of `to` that offers Load, found by the drop's cell `at`,
+    /// is that Load instead.
+    pub(super) fn queue_move(
+        &mut self,
+        row: u32,
+        from: ListId,
+        to: ListId,
+        at: Option<moho_ui_shell::Place>,
+    ) {
         if !self.can_queue_pick("move") {
+            return;
+        }
+        if let Some(magazine) = self.load_target(row, from, to, at) {
+            let boxed = RowRef {
+                item: MenuAction::Item(row),
+                list: from,
+            };
+            self.queue_load((to, magazine), &boxed);
             return;
         }
         let sim = self.mode.sim();
@@ -105,6 +122,52 @@ impl SearchlightGame {
                 "inventory move dropped: nothing movable there, or nothing drops on that list"
             ),
         }
+    }
+
+    /// The row of list `to` under the drop at `at` when the dragged row `row` of `from` is an ammo
+    /// box and that row offers Load.
+    fn load_target(
+        &mut self,
+        row: u32,
+        from: ListId,
+        to: ListId,
+        at: Option<moho_ui_shell::Place>,
+    ) -> Option<u32> {
+        let at = at?;
+        if !self.dragged_ammo_box(row, from) {
+            return None;
+        }
+        let mut shell = self.stage.shell();
+        let lists = shell.menu_mut().top_lists()?;
+        let list = lists.lists.iter().find(|list| list.id == to)?;
+        let occupant = inventory::occupant_at(list, at)?;
+        let offers_load = list.rows[occupant]
+            .actions
+            .iter()
+            .any(|action| action.action == MenuAction::ItemAction(inventory::ItemAction::Load));
+        if !offers_load {
+            return None;
+        }
+        u32::try_from(occupant).ok()
+    }
+
+    /// Whether row `row` of list `from` is an ammo box of the player's inventory.
+    fn dragged_ammo_box(&self, row: u32, from: ListId) -> bool {
+        let sim = self.mode.sim();
+        let Ok(row) = usize::try_from(row) else {
+            return false;
+        };
+        let Some(Source::Inventory(index)) =
+            inventory::source_of(from, row, sim.loadout(), None, sim.weapon_item(), |id| {
+                sim.item_def(id)
+            })
+        else {
+            return false;
+        };
+        matches!(
+            sim.loadout().inventory().get(index),
+            Some(searchlight_rules::Item::AmmoBox(_))
+        )
     }
 
     /// Queues the move of the magazine on row `row` of list `list` to a free slot, or says on the

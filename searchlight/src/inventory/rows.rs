@@ -211,6 +211,24 @@ pub(super) fn list<'a>(
     (list, rows)
 }
 
+/// The row of `list` that sits on the cell or in the slot `at`: a multi-cell row covers all its
+/// cells, and where rows overlap the later one wins, as the shell's own hit test does.
+#[must_use]
+pub fn occupant_at(list: &ItemList<MenuAction>, at: moho_ui_shell::Place) -> Option<usize> {
+    use moho_ui_shell::Place as Spot;
+    list.rows.iter().rposition(|row| match at {
+        Spot::Slot(slot) => row.slot == Some(slot),
+        Spot::Cell(pos) => row.cell.is_some_and(|cell| {
+            let inside = |start: u16, size: u16, coord: u16| {
+                coord >= start && u32::from(coord) < u32::from(start) + u32::from(size.max(1))
+            };
+            inside(cell.at.column, cell.width, pos.column)
+                && inside(cell.at.row, cell.height, pos.row)
+        }),
+        _ => false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_fixtures::*;
