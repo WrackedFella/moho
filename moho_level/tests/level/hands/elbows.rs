@@ -847,6 +847,229 @@ fn a_zero_or_non_finite_direction_panics_in_debug_builds() {
     );
 }
 
+#[test]
+fn a_hand_target_at_the_shoulder_with_a_direction_keeps_finite_nodes_and_lengths() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 25);
+    let clip = unheld.pose(&model);
+
+    for (arm, right) in [(arms.left, false), (arms.right, true)] {
+        let shoulder = origin(&clip, arm.upper);
+        let offset = origin(&clip, arm.grip) - origin(&clip, arm.hand);
+        let turn = Quat::from_rotation_y(0.4);
+        let wrist_to_grip = (turn * rotation(&clip, arm.grip).inverse()) * offset;
+        let goal = Affine3A::from_rotation_translation(turn, shoulder + wrist_to_grip);
+        let target = Some(anchored(&clip, spine, goal));
+        let (left_target, right_target) = if right {
+            (None, target)
+        } else {
+            (target, None)
+        };
+        let held = holding(&unheld, arms, left_target, right_target, 1.0);
+
+        for direction in [Vec3::Y, Vec3::NEG_Y, Vec3::new(1.0, 0.0, 1.0)] {
+            let (left_direction, right_direction) = if right {
+                (None, Some(direction))
+            } else {
+                (Some(direction), None)
+            };
+
+            let pose = directed(&held, left_direction, right_direction).pose(&model);
+
+            assert_all_finite(&pose, "target at the shoulder");
+            assert_arm_lengths_kept(&clip, &pose, arm, "target at the shoulder");
+        }
+    }
+}
+
+#[test]
+fn a_hand_target_on_the_far_side_of_the_shoulder_with_a_direction_is_met() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 60);
+    let clip = unheld.pose(&model);
+    let shoulder = origin(&clip, arms.right.upper);
+    let around = Quat::from_rotation_y(PI);
+    let goal = Affine3A::from_rotation_translation(
+        around * rotation(&clip, arms.right.grip),
+        shoulder + around * (origin(&clip, arms.right.grip) - shoulder),
+    );
+    let held = holding(&unheld, arms, None, Some(anchored(&clip, spine, goal)), 1.0);
+
+    for direction in [Vec3::NEG_Y, Vec3::Y, Vec3::X, Vec3::new(-1.0, 0.5, 2.0)] {
+        let pose = directed(&held, None, Some(direction)).pose(&model);
+
+        assert_all_finite(&pose, "far side");
+        assert_arm_lengths_kept(&clip, &pose, arms.right, "far side");
+        assert_meets(&pose, arms.right.grip, goal, "far side");
+    }
+}
+
+#[test]
+fn a_huge_or_tiny_direction_gives_the_same_side_as_its_unit() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 25);
+    let clip = unheld.pose(&model);
+    let right = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+    let held = holding(&unheld, arms, None, Some(right), 1.0);
+    let unit = Vec3::new(0.3, -1.0, 0.2).normalize();
+
+    for (direction, wanted) in [
+        (unit * 1e30, unit),
+        (unit * 1e-30, unit),
+        (Vec3::splat(1e30), Vec3::ONE.normalize()),
+        (Vec3::splat(1e-30), Vec3::ONE.normalize()),
+        (
+            Vec3::new(1e30, 0.0, -1e30),
+            Vec3::new(1.0, 0.0, -1.0).normalize(),
+        ),
+    ] {
+        let pose = directed(&held, None, Some(direction)).pose(&model);
+
+        assert_all_finite(&pose, "extreme length");
+        let side = side_of(&pose, arms.right);
+        let expected = square_part(wanted, along_of(&pose, arms.right));
+        assert!(
+            side.abs_diff_eq(expected, TOLERANCE),
+            "{direction}: the elbow is on {side}, not {expected}"
+        );
+        assert_arm_lengths_kept(&clip, &pose, arms.right, "extreme length");
+    }
+}
+
+#[test]
+fn a_hand_weight_outside_0_to_1_poses_as_its_clamp_with_a_direction() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 25);
+    let clip = unheld.pose(&model);
+    let left = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+    let right = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+    let (up, down) = (Some(Vec3::Y), Some(Vec3::NEG_Y));
+    let posed = |weight: f32| {
+        directed(
+            &holding(&unheld, arms, Some(left), Some(right), weight),
+            up,
+            down,
+        )
+        .pose(&model)
+    };
+
+    let over = posed(2.0);
+    let under = posed(-0.5);
+
+    assert_all_finite(&over, "weight 2");
+    assert_all_finite(&under, "weight -0.5");
+    assert_eq!(pose_bits(&over), pose_bits(&posed(1.0)));
+    assert_eq!(pose_bits(&under), pose_bits(&posed(0.0)));
+    assert_eq!(pose_bits(&under), pose_bits(&clip));
+    assert_arm_lengths_kept(&clip, &over, arms.left, "left, weight 2");
+    assert_arm_lengths_kept(&clip, &over, arms.right, "right, weight 2");
+}
+
+#[test]
+fn directing_both_arms_gives_each_the_pose_it_has_directed_alone() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 25);
+    let clip = unheld.pose(&model);
+    let left = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+    let right = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+    let held = holding(&unheld, arms, Some(left), Some(right), 1.0);
+    let (left_direction, right_direction) = (Vec3::new(-1.0, -1.0, 0.5), Vec3::new(1.0, -1.0, 0.5));
+
+    let both = directed(&held, Some(left_direction), Some(right_direction)).pose(&model);
+    let left_alone = directed(&held, Some(left_direction), None).pose(&model);
+    let right_alone = directed(&held, None, Some(right_direction)).pose(&model);
+
+    assert_arm_bit_equal(
+        &both,
+        &left_alone,
+        arms.left,
+        "left, with the right directed too",
+    );
+    assert_arm_bit_equal(
+        &both,
+        &right_alone,
+        arms.right,
+        "right, with the left directed too",
+    );
+    for (arm, direction, what) in [
+        (arms.left, left_direction, "left"),
+        (arms.right, right_direction, "right"),
+    ] {
+        let wanted = square_part(direction, along_of(&both, arm));
+        assert!(
+            side_of(&both, arm).abs_diff_eq(wanted, TOLERANCE),
+            "{what}: the elbow is not on its asked side"
+        );
+    }
+}
+
+#[test]
+fn a_direction_changed_between_two_pose_reads_leaves_no_memory_of_the_first() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 25);
+    let clip = unheld.pose(&model);
+    let left = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+    let right = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+    let held = holding(&unheld, arms, Some(left), Some(right), 0.7);
+    let (first, second) = (
+        [Some(Vec3::Y), Some(Vec3::new(1.0, 0.0, 0.3))],
+        [Some(Vec3::NEG_Y), Some(Vec3::new(-0.5, -1.0, 0.0))],
+    );
+    let mut reused = directed(&held, first[0], first[1]);
+    let before = reused.pose(&model);
+    reused.set_elbow_directions(second[0], second[1]);
+
+    let after = reused.pose(&model);
+
+    let fresh = directed(&held, second[0], second[1]).pose(&model);
+    assert_eq!(pose_bits(&after), pose_bits(&fresh));
+    assert_ne!(
+        pose_bits(&before),
+        pose_bits(&after),
+        "the two directions pose differently"
+    );
+}
+
 fn shared_model() -> &'static (TempDir, Model) {
     static MODEL: OnceLock<(TempDir, Model)> = OnceLock::new();
     MODEL.get_or_init(|| {
