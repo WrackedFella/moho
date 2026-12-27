@@ -38,7 +38,7 @@ mod world_meshes;
 pub use world_meshes::WorldMeshes;
 pub mod detail;
 mod scatter;
-pub use scatter::{FadeBand, FadeBandError, ScatterLayer, ScatterPieceDraw};
+pub use scatter::{FadeBand, FadeBandError, ScatterDetail, ScatterLayer, ScatterPieceDraw};
 mod instance_collector;
 pub(crate) use instance_collector::InstanceCollector;
 mod mesh_renderer;
