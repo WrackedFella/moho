@@ -897,3 +897,136 @@ fn without_set_fade_the_default_band_is_40_to_60_m() {
 
     assert_eq!(rig.backend.fades.last(), Some(&(40.0, 60.0)));
 }
+
+#[test]
+fn a_camera_with_a_degenerate_field_of_view_renders_within_the_zoom_cap() {
+    for vertical_fov in [0.0, 1e-6] {
+        let mut rig = Rig::new(strip_field());
+
+        rig.render(camera(STRIP_EYE, Vec3::NEG_Z, vertical_fov));
+
+        for &(start, end) in &rig.backend.fades {
+            assert!(start.is_finite() && end.is_finite(), "fov {vertical_fov}");
+            assert!(end <= 64.0 * 60.0, "fov {vertical_fov}: band end {end}");
+        }
+        assert!(
+            rig.backend.uploads.len() <= 64 * 4 + 8,
+            "fov {vertical_fov}: {} cells built, more than a 64x reach holds",
+            rig.backend.uploads.len()
+        );
+    }
+}
+
+/// A backend with no retained sets: `register_instances` returns 0, as the trait default does,
+/// and the calls are counted.
+struct NoRetainedSets {
+    inner: CountingBackend,
+    registers: usize,
+    draws_of_set_zero: usize,
+}
+
+impl RendererBackend for NoRetainedSets {
+    fn resize(&mut self, width: u32, height: u32) {
+        self.inner.resize(width, height);
+    }
+    fn register_mesh(&mut self, vertices: &[[f32; 3]]) -> u32 {
+        self.inner.register_mesh(vertices)
+    }
+    fn register_indexed_mesh(
+        &mut self,
+        vertices: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        ao: &[f32],
+        geometry_type: &[u32],
+        light_level: &[f32],
+        block_light_rgb: &[[f32; 3]],
+        sky_exposed: &[f32],
+        material: &[u32],
+        indices: &[u32],
+    ) -> u32 {
+        self.inner.register_indexed_mesh(
+            vertices,
+            normals,
+            ao,
+            geometry_type,
+            light_level,
+            block_light_rgb,
+            sky_exposed,
+            material,
+            indices,
+        )
+    }
+    fn unregister_mesh(&mut self, mesh: u32) {
+        self.inner.unregister_mesh(mesh);
+    }
+    fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), FrameError> {
+        self.inner.begin_frame(camera)
+    }
+    fn enqueue_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
+        self.inner.enqueue_draw(mesh, instances);
+    }
+    fn submit_frame(&mut self) {
+        self.inner.submit_frame();
+    }
+    fn set_materials(&mut self, materials: &[MaterialGpu]) {
+        self.inner.set_materials(materials);
+    }
+    fn update_lighting(&mut self, lighting: LightingGpu) {
+        self.inner.update_lighting(lighting);
+    }
+    fn add_point_light(&mut self, position: Vec3, color: Vec3, intensity: f32, range: f32) -> u32 {
+        self.inner
+            .add_point_light(position, color, intensity, range)
+    }
+    fn remove_light(&mut self, id: u32) -> bool {
+        self.inner.remove_light(id)
+    }
+    fn set_light_position(&mut self, id: u32, position: Vec3) {
+        self.inner.set_light_position(id, position);
+    }
+    fn set_light_enabled(&mut self, id: u32, enabled: bool) {
+        self.inner.set_light_enabled(id, enabled);
+    }
+    fn set_shadow_quality(&mut self, quality: u8) -> u8 {
+        quality
+    }
+    fn set_ssao_quality(&mut self, _quality: u8) {}
+
+    fn register_instances(&mut self, _instances: &[InstanceGpu]) -> u32 {
+        self.registers += 1;
+        0
+    }
+    fn enqueue_retained_draw(&mut self, _mesh: u32, set: u32, _range: Range<u32>) {
+        if set == 0 {
+            self.draws_of_set_zero += 1;
+        }
+    }
+}
+
+#[test]
+fn a_backend_without_retained_sets_is_registered_once_per_cell_and_given_no_draws() {
+    let mut rig = Rig::new(strip_field());
+    let mut backend = NoRetainedSets {
+        inner: CountingBackend::new(),
+        registers: 0,
+        draws_of_set_zero: 0,
+    };
+    let sphere = backend.register_mesh(&[[0.0; 3]]);
+    let cube = backend.register_mesh(&[[0.0; 3]]);
+
+    for _ in 0..60 {
+        rig.scene
+            .render::<NoActor, NoActor>(
+                &mut backend,
+                &[],
+                &[],
+                sphere,
+                cube,
+                along_strip(STRIP_EYE),
+            )
+            .expect("the backend always begins a frame");
+    }
+
+    assert_eq!(backend.registers, 4, "one register per cell in reach, once");
+    assert_eq!(backend.draws_of_set_zero, 0, "set 0 means no set");
+}

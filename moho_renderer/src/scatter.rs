@@ -309,7 +309,11 @@ impl ScatterLayer {
                 let count = u32::try_from(self.instance_scratch.len())
                     .expect("a 16 m cell holds far fewer than u32::MAX pieces");
                 let set = backend.register_instances(&self.instance_scratch);
-                parts.push(BuiltPart { mesh, set, count });
+                // Set 0 is "no set": the backend keeps nothing, so there is nothing to draw
+                // or free. The cell still counts as built, so it is not registered again.
+                if set != 0 {
+                    parts.push(BuiltPart { mesh, set, count });
+                }
             }
         }
         self.built.insert(coord, BuiltCell { bounds, parts });
