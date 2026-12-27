@@ -984,3 +984,290 @@ fn a_prompt_on_a_part_not_on_the_screen_is_skipped() {
     );
     assert_eq!(header_choice, [chosen_on(on_list(1), None)]);
 }
+
+/// "Pack" (list 1, rows with actions) over the card, with a prompt on its header.
+fn actionable_pack() -> MenuStack<u32> {
+    open(framed(
+        vec![list(
+            1,
+            "Pack",
+            vec![
+                weapon("Rifle", 1, Some("Semi-auto.")),
+                weapon("SMG", 2, Some("Rapid fire.")),
+            ],
+        )],
+        vec![column(vec![part(1), details()])],
+        vec![prompt(on_list(1))],
+    ))
+}
+
+/// A grid "Inventory" (list 1) in one column and a rows list "Crate" (list 2) in the next.
+fn grid_beside_rows(prompts: Vec<Prompt<u32>>) -> MenuStack<u32> {
+    open(framed(
+        vec![
+            grid_list(
+                1,
+                "Inventory",
+                4,
+                vec![on_grid("Rifle", 1, gcell(0, 0, 1, 1))],
+            ),
+            list(2, "Crate", vec![row("Plank", None, None, 9)]),
+        ],
+        vec![column(vec![part(1)]), column(vec![part(2)])],
+        prompts,
+    ))
+}
+
+#[test]
+fn enter_and_space_on_a_focused_header_send_nothing_and_keep_the_focus() {
+    let mut stack = actionable_pack();
+    press(&mut stack, Key::ArrowUp);
+    stack.take_events();
+
+    press(&mut stack, Key::Enter);
+    press(&mut stack, Key::Space);
+    let events = stack.take_events();
+    let opened = tips(&stack)
+        .iter()
+        .any(|paint| paint.role == PaintRole::ActionPanel);
+
+    assert!(header_has_focus(&stack, "Pack"), "the focus stays");
+    assert_eq!(events, [], "no choice, no pick, no prompt");
+    assert!(!opened && !stack.lists_holding());
+}
+
+#[test]
+fn left_and_right_from_a_grid_header_go_to_the_rows_of_the_neighbouring_column() {
+    let mut right = grid_beside_rows(vec![prompt(on_list(1))]);
+    let mut left = grid_beside_rows(vec![prompt(on_list(1))]);
+    press(&mut right, Key::ArrowUp);
+    press(&mut left, Key::ArrowUp);
+    let on_header = header_has_focus(&right, "Inventory");
+
+    press(&mut right, Key::ArrowRight);
+    let after_right = (
+        header_has_focus(&right, "Inventory"),
+        focused_rows(&right),
+        focused_cells(&right),
+    );
+    press(&mut right, Key::ArrowLeft);
+    let back = (header_has_focus(&right, "Inventory"), focused_cells(&right));
+    press(&mut left, Key::ArrowLeft);
+    let after_left = (header_has_focus(&left, "Inventory"), focused_rows(&left));
+
+    assert!(on_header);
+    assert_eq!(
+        after_right,
+        (false, vec!["Plank".to_owned()], vec![]),
+        "Right leaves the header for the next column, as from a row"
+    );
+    assert_eq!(back, (false, vec!["Rifle".to_owned()]), "and Left returns");
+    assert_eq!(
+        after_left,
+        (false, vec!["Plank".to_owned()]),
+        "Left wraps to the other column"
+    );
+}
+
+#[test]
+fn new_lists_with_the_prompt_greyed_or_gone_return_the_focus_to_a_row() {
+    let bar = || {
+        vec![KeyBarEntry {
+            bindings: vec![Binding::key(Key::B)],
+            ..KeyBarEntry::new("Sort", SORT)
+        }]
+    };
+    let cases = [
+        ("greyed", vec![greyed(prompt(on_list(1)))]),
+        ("gone", Vec::new()),
+    ];
+
+    for (case, prompts) in cases {
+        let mut stack = inventory(vec![prompt(on_list(1))]);
+        press(&mut stack, Key::ArrowUp);
+        stack.take_events();
+
+        stack.set_lists(ItemLists {
+            bar: bar(),
+            ..inventory_data(Header::from("Inventory"), prompts)
+        });
+        press(&mut stack, Key::B);
+        let events = stack.take_events();
+
+        assert_eq!(focused_cells(&stack), ["Rifle"], "{case}");
+        assert!(!header_has_focus(&stack, "Inventory"), "{case}");
+        assert!(
+            matches!(
+                &events[..],
+                [MenuEvent::BarChosen {
+                    focused: Some(RowRef { item: 1, .. }),
+                    ..
+                }]
+            ),
+            "{case}: a focused row again: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn a_prompt_that_is_not_live_loses_its_key_to_the_bar_but_still_counts_as_used() {
+    let screen = || ItemLists {
+        input: InputPassing::PassUnused,
+        bar: vec![KeyBarEntry {
+            bindings: vec![Binding::key(Key::T)],
+            ..KeyBarEntry::new("Sort", SORT)
+        }],
+        ..framed(
+            vec![
+                list(1, "One", vec![row("A", None, None, 1)]),
+                list(2, "Two", vec![row("B", None, None, 2)]),
+            ],
+            vec![column(vec![part(1)]), column(vec![part(2)])],
+            vec![on_key(on_list(1), Key::Q), on_key(on_list(2), Key::T)],
+        )
+    };
+    let mut stack = open(screen());
+    press(&mut stack, Key::ArrowUp);
+    stack.take_events();
+
+    press(&mut stack, Key::T);
+    let events = quiet(stack.take_events());
+    let used = stack.takes(Input::Key(Key::T));
+    let other = stack.takes(Input::Key(Key::W));
+
+    assert!(header_has_focus(&stack, "One"), "list one's header is live");
+    assert!(
+        matches!(events[..], [MenuEvent::BarChosen { action: SORT, .. }]),
+        "list two's prompt is not live, so the bar runs: {events:?}"
+    );
+    assert!(used, "its key is still the screen's");
+    assert!(!other);
+}
+
+#[test]
+fn a_card_shorter_than_the_foot_line_keeps_its_prompt_inside_its_panel() {
+    for size in [
+        [300.0, 120.0],
+        [300.0, 60.0],
+        [100.0, 40.0],
+        [1280.0, 200.0],
+        [0.0, 0.0],
+    ] {
+        let stack = pack(vec![prompt(Element::Details)]);
+
+        let paints = stack.tooltips(size, &ten);
+        stack.texts(size);
+        stack.headers(size, &ten);
+
+        for paint in &paints {
+            let panel = paint.panel;
+            assert!(
+                panel.min[0] <= panel.max[0] && panel.min[1] <= panel.max[1],
+                "{size:?}: inverted {panel:?}"
+            );
+            for text in paint.texts.iter().filter(|text| text.text == PROMPT) {
+                let clip = text.clip.expect("a prompt is clipped to its box");
+                assert!(
+                    clip.min[0] <= clip.max[0] && clip.min[1] <= clip.max[1],
+                    "{size:?}: negative box {clip:?}"
+                );
+                assert!(
+                    clip.min[0] >= panel.min[0]
+                        && clip.max[0] <= panel.max[0]
+                        && clip.min[1] >= panel.min[1]
+                        && clip.max[1] <= panel.max[1],
+                    "{size:?}: {clip:?} leaves {panel:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn two_prompts_on_a_narrow_header_do_not_overlap_and_each_chooses_its_own_action() {
+    const LESS: u32 = 902;
+    let less = Prompt {
+        on: on_list(1),
+        entry: KeyBarEntry {
+            bindings: vec![Binding::key(Key::G)],
+            ..KeyBarEntry::new("Less", LESS)
+        },
+    };
+    let mut stack = open(framed(
+        vec![grid_list(
+            1,
+            "Inventory",
+            1,
+            vec![on_grid("Rifle", 1, gcell(0, 0, 1, 1))],
+        )],
+        Vec::new(),
+        vec![prompt(on_list(1)), less],
+    ));
+    press(&mut stack, Key::ArrowUp);
+    stack.take_events();
+    let paint = header_of(&stack, "Inventory");
+    let line = text_in(&paint, "Inventory")
+        .and_then(|title| title.clip)
+        .expect("the title is clipped to the header line");
+    let more = text_in(&paint, PROMPT)
+        .and_then(|text| text.clip)
+        .expect("More shows");
+    let fewer = text_in(&paint, "Less [G]")
+        .and_then(|text| text.clip)
+        .expect("Less shows");
+
+    let inside_line = |box_: crate::text::ScreenRect| {
+        box_.min[0] >= line.min[0] - 0.01 && box_.max[0] <= line.max[0] + 0.01
+    };
+    let middle = |box_: crate::text::ScreenRect| {
+        [
+            (box_.min[0] + box_.max[0]) / 2.0,
+            (box_.min[1] + box_.max[1]) / 2.0,
+        ]
+    };
+    click(&mut stack, middle(more));
+    let first = stack.take_events();
+    click(&mut stack, middle(fewer));
+    let second = stack.take_events();
+
+    assert!(
+        inside_line(more) && inside_line(fewer),
+        "{more:?} {fewer:?} in {line:?}"
+    );
+    assert!(
+        more.max[0] <= fewer.min[0] + 0.01 || fewer.max[0] <= more.min[0] + 0.01,
+        "{more:?} overlaps {fewer:?}"
+    );
+    assert_eq!(first, [chosen_on(on_list(1), None)]);
+    assert_eq!(
+        second,
+        [MenuEvent::PromptChosen {
+            action: LESS,
+            on: on_list(1),
+            focused: None
+        }]
+    );
+}
+
+#[test]
+fn pointing_at_a_header_with_a_greyed_prompt_or_nothing_to_draw_does_not_focus_it() {
+    let mut greyed_header = inventory(vec![greyed(prompt(on_list(1)))]);
+    let title = {
+        let shown =
+            text_in(&header_of(&greyed_header, "Inventory"), "Inventory").expect("the title");
+        centre_of_text(&shown)
+    };
+    let mut empty = open(inventory_data(Header::default(), vec![prompt(on_list(1))]));
+    let rifle = cell_of(&empty, "Rifle").rect;
+
+    greyed_header.hover(title, SIZE);
+    for above in [2.0, 6.0, 12.0, 20.0] {
+        empty.hover([rifle.min[0] + 5.0, rifle.min[1] - above], SIZE);
+    }
+    press(&mut empty, Key::ArrowUp);
+
+    assert!(!header_has_focus(&greyed_header, "Inventory"));
+    assert_eq!(focused_cells(&greyed_header), ["Rifle"]);
+    assert_eq!(focused_cells(&empty), ["Rifle"], "no header took the focus");
+    assert!(!empty.lists_holding());
+}
