@@ -1,7 +1,7 @@
 //! The key bar of the inventory screens: its entries, and the action of a row its first entry runs.
 
 use moho_input::bindings::ActionBindings;
-use moho_ui_shell::{ItemLists, KeyBarEntry, RowAction, RowRef};
+use moho_ui_shell::{ActionTarget, ItemLists, KeyBarEntry, RowAction, RowRef};
 
 use crate::input::SearchlightAction;
 use crate::menu::MenuAction;
@@ -9,18 +9,40 @@ use crate::menu::MenuAction;
 /// The entries of the inventory screens' key bar: the item entry, labelled as `default_action`
 /// and greyed with none, then Close.
 pub fn key_bar_entries(
-    _bindings: &ActionBindings<SearchlightAction>,
-    _default_action: Option<&RowAction<MenuAction>>,
+    bindings: &ActionBindings<SearchlightAction>,
+    default_action: Option<&RowAction<MenuAction>>,
 ) -> Vec<KeyBarEntry<MenuAction>> {
-    Vec::new()
+    let item = KeyBarEntry {
+        bindings: bindings.get(SearchlightAction::Use).to_vec(),
+        greyed: default_action.is_none(),
+        ..KeyBarEntry::new(
+            default_action.map_or("Use", |action| action.label.as_str()),
+            MenuAction::UseSelected,
+        )
+    };
+    let close = KeyBarEntry {
+        bindings: bindings.get(SearchlightAction::Inventory).to_vec(),
+        ..KeyBarEntry::new("Close", MenuAction::Back)
+    };
+    vec![item, close]
 }
 
-/// The first action of row `row` on `lists` that needs no second row.
+/// The first action of row `row` on `lists` that needs no second row, so the label, the key
+/// and the double click agree.
 pub fn default_action<'a>(
-    _lists: &'a ItemLists<MenuAction>,
-    _row: &RowRef<MenuAction>,
+    lists: &'a ItemLists<MenuAction>,
+    row: &RowRef<MenuAction>,
 ) -> Option<&'a RowAction<MenuAction>> {
-    None
+    lists
+        .lists
+        .iter()
+        .find(|list| list.id == row.list)?
+        .rows
+        .iter()
+        .find(|shown| shown.item == row.item)?
+        .actions
+        .iter()
+        .find(|action| action.target == ActionTarget::Itself)
 }
 
 #[cfg(test)]

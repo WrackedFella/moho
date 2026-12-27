@@ -433,12 +433,14 @@ impl SearchlightGame {
             .as_ref()
             .filter(|_| self.screen == Screen::Inventory && !dead && lists > 0)
         {
+            let header = header_of(sheet);
             if let Some(kg) = sim.looted_weight() {
                 texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 1));
+                texts.push(weight_line(header.text, lists - 1, lists, 1));
+            } else {
+                texts.push(weight_line(header.text, lists - 1, lists, 1));
+                texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
             }
-            let header = header_of(sheet);
-            texts.push(weight_line(header.text, lists - 1, lists, 1));
-            texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
         }
         if let Some(marks) = self.strip_marks().filter(|_| !dead) {
             texts.push(ScreenText {

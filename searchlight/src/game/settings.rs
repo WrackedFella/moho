@@ -155,39 +155,30 @@ impl SearchlightGame {
                     self.show_controls();
                 }
                 MenuEvent::ActionPicked {
-                    action: MenuAction::ItemAction(inventory::ItemAction::Wear),
-                    item: MenuAction::Item(row),
-                    list,
-                    ..
-                } => self.queue_wear(row, list),
-                MenuEvent::ActionPicked {
-                    action: MenuAction::ItemAction(inventory::ItemAction::PutInSlot),
-                    item: MenuAction::Item(row),
-                    list,
-                    ..
-                } => self.queue_put_in_slot(row, list),
-                MenuEvent::ActionPicked {
-                    action: MenuAction::ItemAction(inventory::ItemAction::Equip),
-                    item: MenuAction::Item(row),
-                    list,
-                    ..
-                } => self.queue_equip(row, list),
-                MenuEvent::ActionPicked {
-                    action: MenuAction::ItemAction(inventory::ItemAction::Take),
-                    item: MenuAction::Item(row),
-                    list,
-                    ..
-                } => self.queue_take(row, list),
-                MenuEvent::ActionPicked {
                     action: MenuAction::ItemAction(inventory::ItemAction::Load),
                     item: MenuAction::Item(row),
                     list,
                     target: Some(target),
                 } => self.queue_load((list, row), &target),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(action),
+                    item: MenuAction::Item(row),
+                    list,
+                    ..
+                } => self.run_item_action(action, row, list),
+                MenuEvent::BarChosen {
+                    action: MenuAction::Back,
+                    ..
+                } if self.screen == Screen::Inventory => self.close_inventory(),
+                MenuEvent::BarChosen {
+                    action: MenuAction::UseSelected,
+                    selected,
+                    ..
+                } => self.use_selected(selected.as_ref()),
+                MenuEvent::SelectionChanged { selected } => self.selected = selected,
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
                 | MenuEvent::BarChosen { .. }
-                | MenuEvent::SelectionChanged { .. }
                 | MenuEvent::PressedEmpty { .. }
                 | MenuEvent::Chosen(
                     MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
