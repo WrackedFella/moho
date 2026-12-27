@@ -25,6 +25,20 @@ pub struct Model {
     clips: Vec<Clip>,
 }
 
+/// One level of detail of a model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DetailLevel {
+    /// The projected size below which this level replaces the finer one.
+    pub switch_size: f32,
+}
+
+/// A bounding sphere in model space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelBounds {
+    pub centre: Vec3,
+    pub radius: f32,
+}
+
 /// A glTF skin: the nodes that deform a mesh and their inverse bind matrices.
 #[derive(Clone, Debug)]
 pub struct ModelSkin {
@@ -321,6 +335,26 @@ impl Model {
     /// For each mesh in order, its index and `root * nodes[mesh.node].rest`.
     pub fn placements(&self, root: Affine3A) -> impl Iterator<Item = (usize, Affine3A)> + '_ {
         self.placed(root, |node| self.nodes[node].rest)
+    }
+
+    /// Detail levels, finest first; empty for a model without `_lodN` nodes.
+    pub fn detail_levels(&self) -> &[DetailLevel] {
+        &[]
+    }
+
+    /// Bounding sphere of level 0 in model space, for projected size.
+    pub fn bounds(&self) -> ModelBounds {
+        todo!("ModelBounds is not computed yet")
+    }
+
+    /// As [`Model::placements`], but only level `level`'s meshes and the shared ones.
+    pub fn placements_at(
+        &self,
+        root: Affine3A,
+        level: usize,
+    ) -> impl Iterator<Item = (usize, Affine3A)> + '_ {
+        let _ = level;
+        self.placements(root)
     }
 
     /// For each mesh in order, its index and `root * transform(mesh.node)`.

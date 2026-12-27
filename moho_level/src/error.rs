@@ -75,6 +75,9 @@ pub enum LevelErrorKind {
     BadSkin { skin: usize, reason: String },
     #[error("animation {animation}: {reason}")]
     BadAnimation { animation: usize, reason: String },
+    /// A model's `<base>_lodN` nodes do not form one valid detail group.
+    #[error("detail levels of `{base}`: {reason}")]
+    DetailLevels { base: String, reason: String },
     #[error("the level's mesh ids would pass the last world mesh id")]
     IdRangeOverflow,
     #[error("content hash is {found}, the recorded step expects {expected}")]

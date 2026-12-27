@@ -28,8 +28,8 @@ pub use image::load_image;
 pub use loaded::LoadedLevel;
 pub use marker::LevelMarker;
 pub use model::{
-    MODEL_MATERIAL_VARIANT, MeshSkin, Model, ModelImage, ModelMaterial, ModelMesh, ModelNode,
-    ModelSkin, load_model,
+    DetailLevel, MODEL_MATERIAL_VARIANT, MeshSkin, Model, ModelBounds, ModelImage, ModelMaterial,
+    ModelMesh, ModelNode, ModelSkin, load_model,
 };
 use moho_render_api::WorldMesh;
 pub use nav::{

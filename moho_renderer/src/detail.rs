@@ -29,5 +29,26 @@ pub fn reach(distance_band: FadeBand, zoom: f32) -> FadeBand {
     FadeBand::new(distance_band.start() * zoom, distance_band.end() * zoom).unwrap_or(distance_band)
 }
 
+/// How far a size must pass a switch, as a fraction of the switch, before the level changes.
+pub const MARGIN: f32 = 0.15;
+
+/// Height on screen as a fraction of the viewport: `2r / (2 d tan(fov/2))`. Narrower FOV,
+/// bigger size.
+pub fn projected_size(radius: f32, distance: f32, vertical_fov: f32) -> f32 {
+    let _ = (radius, distance, vertical_fov);
+    0.0
+}
+
+/// The level for `size`, kept at `previous` unless `size` leaves the switch by more than
+/// [`MARGIN`] either side. `switches[i]` is the size below which level `i + 1` replaces
+/// level `i`.
+pub fn pick_level(size: f32, switches: &[f32], previous: Option<usize>) -> usize {
+    let _ = (size, switches, previous);
+    0
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pick_tests;
