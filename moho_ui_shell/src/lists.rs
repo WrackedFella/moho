@@ -42,6 +42,8 @@ mod layout;
 mod paint;
 #[cfg(test)]
 mod pin_tests;
+#[cfg(test)]
+mod prompts_tests;
 mod replace;
 mod slots;
 mod tooltips;
@@ -66,6 +68,8 @@ pub struct ItemLists<A> {
     /// The frame the lists are drawn in, each in a well; `None` draws them as a strip under the
     /// window's top band.
     pub frame: Option<Frame>,
+    /// Choices that parts of the screen offer while they have the player's attention.
+    pub prompts: Vec<Prompt<A>>,
 }
 
 impl<A> Default for ItemLists<A> {
@@ -76,8 +80,24 @@ impl<A> Default for ItemLists<A> {
             bar: Vec::new(),
             input: InputPassing::TakeAll,
             frame: None,
+            prompts: Vec::new(),
         }
     }
+}
+
+/// A choice a part of an item screen offers while it has the player's attention.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prompt<A> {
+    pub on: Element,
+    pub entry: KeyBarEntry<A>,
+}
+
+/// A part of an item screen that has a header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Element {
+    List(ListId),
+    Details,
 }
 
 /// The size of a framed item screen. Its width follows from its lists.

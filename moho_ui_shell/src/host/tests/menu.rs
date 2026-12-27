@@ -421,6 +421,7 @@ fn over_play_screen(input: crate::lists::InputPassing) -> ItemLists<Choice> {
         }],
         input,
         frame: None,
+        prompts: Vec::new(),
     }
 }
 
@@ -741,6 +742,7 @@ fn the_wheel_over_an_unfocused_grid_scrolls_that_grid_and_not_the_focused_one() 
         bar: vec![],
         input: crate::lists::InputPassing::TakeAll,
         frame: Some(crate::lists::Frame::default()),
+        prompts: Vec::new(),
     });
     let over_second = shell
         .menu_mut()

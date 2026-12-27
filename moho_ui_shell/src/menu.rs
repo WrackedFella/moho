@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 
 use crate::key_bar::KeyBarEntry;
-use crate::lists::{ItemLists, ListId, OpenLists, Pin, Place, Popup, RowRef};
+use crate::lists::{Element, ItemLists, ListId, OpenLists, Pin, Place, Popup, RowRef};
 use crate::paint_role::Palette;
 use crate::settings::{EngineSetting, EngineSettings, GameChoice, GameSlider};
 
@@ -150,6 +150,13 @@ pub enum MenuEvent<A> {
         /// The selected row of a lists screen, `None` when nothing is selected and always `None`
         /// on a menu screen.
         selected: Option<RowRef<A>>,
+    },
+    /// The player chose the prompt of `on`, by its key or a click. `focused` is as in
+    /// [`MenuEvent::BarChosen`]; `None` while a list's header has the focus.
+    PromptChosen {
+        action: A,
+        on: Element,
+        focused: Option<RowRef<A>>,
     },
     /// The selected row of the open item lists changed: `Some` names the row now selected, `None`
     /// means nothing is. Sent for every change, whatever caused it (a press, an arrow, or
