@@ -475,11 +475,11 @@ pub(super) fn check_listed(
                 &[]
             };
             let looking = steep.iter().map(|&degrees| {
-                let steep = Drawn {
+                let tilted = Drawn {
                     pitch: degrees.to_radians(),
                     ..level
                 };
-                frame_pose(body, &animator, &steep, &run.held, &run.lean)
+                frame_pose(body, &animator, &tilted, &run.held, &run.lean)
             });
             for distance in std::iter::once(hand_off(&pose)).chain(looking.map(|p| hand_off(&p))) {
                 if distance > max_grip {
