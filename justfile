@@ -179,6 +179,7 @@ review-decision-test:
     true	reviews	. + [{submitted_at: "2026-01-01T12:00:00Z", body: "Verdict: approve\n\nCarried from review 1 on abc"}]
     CASES
     echo "review-decision: OK"
+    scripts/fixtures/comment-hint/test.sh
 
 # Self-test of the review gate's status for a PR head, and that its exempt paths match pr-review.yml.
 review-gate-test:
