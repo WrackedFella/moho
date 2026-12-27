@@ -415,6 +415,18 @@ impl RendererBackend for Renderer<'_> {
     fn set_reflection_quality(&mut self, quality: u8) {
         self.set_reflection_quality(quality);
     }
+    fn register_instances(&mut self, instances: &[InstanceGpu]) -> u32 {
+        self.register_instances(instances)
+    }
+    fn unregister_instances(&mut self, set: u32) {
+        self.unregister_instances(set);
+    }
+    fn enqueue_retained_draw(&mut self, mesh: u32, set: u32, range: std::ops::Range<u32>) {
+        self.enqueue_retained_draw(mesh, set, range);
+    }
+    fn set_scatter_fade(&mut self, start: f32, end: f32) {
+        self.set_scatter_fade(start, end);
+    }
     fn add_point_light(
         &mut self,
         position: glam::Vec3,

@@ -4,10 +4,12 @@
 //! moon's cascaded shadow maps.
 
 use crate::gpu_types::ShadowGpu;
+use crate::render_ops::main_pass_ops::record_retained_draws;
+use crate::render_ops::planar_pass_ops::SceneDraws;
 use crate::shadow::ShadowSystem;
-use crate::types::{DrawKey, GpuInstance, MeshEntry};
+use crate::types::{DrawPass, GpuInstance};
 use glam::{Mat4, Vec3};
-use wgpu::{Buffer, CommandEncoder, Queue};
+use wgpu::{CommandEncoder, Queue};
 
 /// Fit the cascades to the camera and upload the shadow block.
 ///
@@ -63,23 +65,21 @@ fn with_view_height(mut gpu: ShadowGpu, cut: f32) -> ShadowGpu {
 /// Creates one render pass per cascade layer of each active light to render the scene from the
 /// cascade's perspective into its shadow depth map.
 ///
-/// # Arguments
-/// * `encoder` - Command encoder for recording render passes
-/// * `shadow_system` - Shadow system containing pipelines and views
-/// * `instance_buffer` - Instance buffer containing all instance data
-/// * `pending_draws` - List of (draw key, instances) to render; the texture is unused here
-/// * `mesh_table` - Table of registered meshes
-/// * `offsets` - Byte offsets into instance buffer for each draw
-/// * `arena` - Frame vertex arena that skinned draws read their vertices from
-pub fn render_shadow_passes(
-    encoder: &mut CommandEncoder,
-    shadow_system: &ShadowSystem,
-    instance_buffer: &Buffer,
-    pending_draws: &[(DrawKey, Vec<GpuInstance>)],
-    mesh_table: &[Option<MeshEntry>],
-    offsets: &[usize],
-    arena: Option<&Buffer>,
-) {
+/// `draws` holds the shadow system, this frame's instance buffer and pending draws (the
+/// texture is unused here), their offsets, the mesh table, the skinning arena and the
+/// retained-set draws, which the shadow pass does not record ([`DrawPass::Shadow`]).
+pub(crate) fn render_shadow_passes(encoder: &mut CommandEncoder, draws: &SceneDraws) {
+    let SceneDraws {
+        shadow: shadow_system,
+        instance_buffer,
+        pending_draws,
+        mesh_table,
+        offsets,
+        arena,
+        retained,
+        retained_sets,
+        ..
+    } = *draws;
     for layer in shadow_system.layers_to_render() {
         let mut shadow_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(&format!("shadow-layer-{layer}-pass")),
@@ -138,6 +138,14 @@ pub fn render_shadow_passes(
                 }
             }
         }
+
+        record_retained_draws(
+            &mut shadow_pass,
+            DrawPass::Shadow,
+            retained,
+            retained_sets,
+            mesh_table,
+        );
     }
 }
 

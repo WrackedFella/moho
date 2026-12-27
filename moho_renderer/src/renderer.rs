@@ -30,6 +30,11 @@ pub struct Renderer<'a> {
     mesh_table: Vec<Option<MeshEntry>>,
     pending_frame: Option<wgpu::SurfaceTexture>,
     pending_draws: Vec<(DrawKey, Vec<GpuInstance>)>,
+    retained_sets: crate::resources::RetainedSets,
+    /// Draws of retained sets this frame, recorded in the main pass after `pending_draws`.
+    pending_retained: Vec<crate::types::RetainedDraw>,
+    /// The scatter fade band (start, end) in metres, written into `LightingGpu.params.zw`.
+    scatter_fade: [f32; 2],
     textures: crate::textures::TextureTable,
     pending_frame_view: Option<wgpu::TextureView>,
     skybox_pipeline: wgpu::RenderPipeline,
@@ -202,6 +207,12 @@ impl<'a> Renderer<'a> {
             mesh_table: Vec::new(),
             pending_frame: None,
             pending_draws: Vec::new(),
+            retained_sets: crate::resources::RetainedSets::default(),
+            pending_retained: Vec::new(),
+            scatter_fade: {
+                let band = crate::FadeBand::default();
+                [band.start(), band.end()]
+            },
             textures,
             pending_frame_view: None,
             skybox_pipeline: pipeline_setup.skybox_pipeline().clone(),
@@ -263,9 +274,56 @@ impl<'a> Renderer<'a> {
     pub fn update_lighting(&mut self, lighting: crate::gpu_types::LightingGpu) {
         let lighting = lighting_with_sky_palette(lighting);
         let lighting = lighting_with_debug_view(lighting, self.debug_view);
+        let lighting = lighting_with_scatter_fade(lighting, self.scatter_fade);
         self.shadow.current_lighting = lighting;
         self.queue
             .write_buffer(&self.lighting_buffer, 0, bytemuck::bytes_of(&lighting));
+    }
+
+    /// Set the band over which fading instances dissolve; the lighting uniform is written
+    /// again only when it changes.
+    pub fn set_scatter_fade(&mut self, start: f32, end: f32) {
+        if self.scatter_fade == [start, end] {
+            return;
+        }
+        self.scatter_fade = [start, end];
+        self.update_lighting(self.shadow.current_lighting);
+    }
+
+    /// Upload `instances` once as a retained set and return its handle.
+    pub fn register_instances(&mut self, instances: &[moho_render_api::InstanceGpu]) -> u32 {
+        let instances = MeshRenderer::prepare_instances(instances);
+        self.retained_sets.register(&self.device, &instances)
+    }
+
+    /// Free a retained set.
+    pub fn unregister_instances(&mut self, set: u32) {
+        self.retained_sets.unregister(set);
+    }
+
+    /// Queue `range` of the retained `set` for drawing with `mesh` in the main pass. A mesh
+    /// that is not registered is dropped, as for the other draws; a set that is not
+    /// registered, or a range past the set's end, is logged and dropped.
+    pub fn enqueue_retained_draw(&mut self, mesh: u32, set: u32, range: std::ops::Range<u32>) {
+        if !MeshRenderer::validate_mesh(mesh, &self.mesh_table) {
+            return;
+        }
+        let Some(entry) = self.retained_sets.get(set) else {
+            tracing::error!(set, "retained draw of a set that is not registered");
+            return;
+        };
+        if range.start > range.end || range.end > entry.count {
+            tracing::error!(
+                set,
+                start = range.start,
+                end = range.end,
+                count = entry.count,
+                "retained draw range past the set"
+            );
+            return;
+        }
+        self.pending_retained
+            .push(crate::types::RetainedDraw { mesh, set, range });
     }
 
     /// Override the shader's debug view mode, now and in every later lighting update; `None`
@@ -1033,16 +1091,6 @@ impl<'a> Renderer<'a> {
             .dispatch(&self.device, &self.queue, &mut encoder);
         let arena = self.skinning.arena();
 
-        crate::render_ops::shadow_ops::render_shadow_passes(
-            &mut encoder,
-            &self.shadow,
-            ibuf,
-            &self.pending_draws,
-            &self.mesh_table,
-            &offsets,
-            arena,
-        );
-
         let planar_draws = crate::render_ops::planar_pass_ops::SceneDraws {
             skybox_pipeline: &self.planar_skybox_pipeline,
             skybox_vertex_buffer: &self.skybox_vertex_buffer,
@@ -1054,7 +1102,10 @@ impl<'a> Renderer<'a> {
             mesh_table: &self.mesh_table,
             offsets: &offsets,
             arena,
+            retained: &self.pending_retained,
+            retained_sets: &self.retained_sets,
         };
+        crate::render_ops::shadow_ops::render_shadow_passes(&mut encoder, &planar_draws);
         crate::render_ops::planar_pass_ops::render_planar_passes(
             &mut encoder,
             self.planar.pass_targets(),
@@ -1140,6 +1191,7 @@ impl<'a> Renderer<'a> {
 
         self.pending_frame_view = None;
         self.pending_draws.clear();
+        self.pending_retained.clear();
         self.skinning.end_frame();
         self.pending_markers.clear();
         self.pending_fill_count = 0;
@@ -1174,6 +1226,17 @@ fn lighting_with_debug_view(
     if let Some(mode) = debug_view {
         lighting.params[1] = mode as f32;
     }
+    lighting
+}
+
+/// `lighting` with the scatter fade band in `params.zw`; a game's values there are replaced.
+fn lighting_with_scatter_fade(
+    lighting: crate::gpu_types::LightingGpu,
+    [start, end]: [f32; 2],
+) -> crate::gpu_types::LightingGpu {
+    let mut lighting = lighting;
+    lighting.params[2] = start;
+    lighting.params[3] = end;
     lighting
 }
 
@@ -1346,6 +1409,17 @@ mod tests {
         assert_eq!(overridden.params, [13.5, 3.0, 7.0, 9.0]);
         assert_eq!(overridden.sun_direction, lighting.sun_direction);
         assert_eq!(overridden.ambient, lighting.ambient);
+    }
+
+    #[test]
+    fn scatter_fade_replaces_params_zw_only() {
+        let lighting = game_lighting();
+
+        let filled = lighting_with_scatter_fade(lighting, [160.0, 240.0]);
+
+        assert_eq!(filled.params, [13.5, 2.0, 160.0, 240.0]);
+        assert_eq!(filled.sun_direction, lighting.sun_direction);
+        assert_eq!(filled.ambient, lighting.ambient);
     }
 
     #[test]

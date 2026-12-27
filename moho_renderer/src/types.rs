@@ -95,9 +95,16 @@ pub(crate) enum DrawPass {
 impl DrawPass {
     /// Whether retained instance sets (scatter) are drawn in this pass: the main pass only.
     pub(crate) fn draws_retained_sets(self) -> bool {
-        let _ = self;
-        todo!("retained sets draw in the main pass only")
+        matches!(self, Self::Main)
     }
+}
+
+/// A queued draw of `range` of a retained instance set with `mesh`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RetainedDraw {
+    pub(crate) mesh: u32,
+    pub(crate) set: u32,
+    pub(crate) range: Range<u32>,
 }
 
 /// What a queued draw binds: its mesh (always the index buffer), the vertex source and the

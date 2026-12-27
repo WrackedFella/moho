@@ -1,12 +1,15 @@
 //! Planar reflection passes: the main pass's scene drawn again from each mirrored camera.
 
+use crate::resources::RetainedSets;
 use crate::shadow::ShadowSystem;
 use crate::textures::TextureTable;
-use crate::types::{DrawKey, GpuInstance, MeshEntry};
+use crate::types::{DrawKey, GpuInstance, MeshEntry, RetainedDraw};
 use wgpu::{BindGroup, Buffer, CommandEncoder, RenderPipeline, TextureView};
 
 /// What every planar pass draws, as the main pass draws it: the skybox, then this frame's
-/// pending draws lit with this frame's shadow maps.
+/// pending draws lit with this frame's shadow maps. The shadow passes read their draws from
+/// it too. The retained draws are recorded only in a pass that draws retained sets
+/// ([`crate::types::DrawPass::draws_retained_sets`]).
 pub(crate) struct SceneDraws<'a> {
     pub skybox_pipeline: &'a RenderPipeline,
     pub skybox_vertex_buffer: &'a Buffer,
@@ -18,6 +21,8 @@ pub(crate) struct SceneDraws<'a> {
     pub mesh_table: &'a [Option<MeshEntry>],
     pub offsets: &'a [usize],
     pub arena: Option<&'a Buffer>,
+    pub retained: &'a [RetainedDraw],
+    pub retained_sets: &'a RetainedSets,
 }
 
 /// One planar pass's targets and camera.
