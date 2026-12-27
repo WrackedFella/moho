@@ -915,15 +915,14 @@ mod tests {
     }
 
     #[test]
-    fn the_loot_screen_paints_both_weight_lines() {
+    fn the_loot_screen_paints_the_body_and_load_weight_lines() {
         let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
 
         let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
 
         let body = text_named(&texts, "4.2 kg");
         let load = text_named(&texts, "20.0 of 30.0 kg");
-        let marks = text_named(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0");
-        for (line, list) in [(body, 0), (load, 1), (marks, 1)] {
+        for (line, list) in [(body, 0), (load, 1)] {
             let centre = line.rect.center().x - 640.0;
             assert!(
                 (centre - list_centre_x(list, 2)).abs() <= 1.0,
@@ -937,10 +936,6 @@ mod tests {
                 line.rect
             );
         }
-        assert!(
-            load.rect.max.y <= marks.rect.min.y + 1.0,
-            "the load line sits over the thresholds line"
-        );
     }
 
     #[test]

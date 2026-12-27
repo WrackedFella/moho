@@ -229,7 +229,10 @@ fn the_gear_screens_magazine_rows_offer_load_picking_another_row_and_the_loot_sc
     );
     assert_eq!(
         actions_of(&loot, BODY),
-        [vec![put_action()], vec![put_action()]]
+        [
+            vec![put_action(), take_action()],
+            vec![put_action(), take_action()]
+        ]
     );
 }
 
