@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generates the FPS prototype's greybox levels (arena.glb, proving_ground.glb, parkour.glb),
-rifle shot (rifle_shot.wav) and leader-down callout (callout_leader_down.wav).
+"""Generates the FPS prototype's greybox levels (arena.glb, proving_ground.glb, parkour.glb,
+scatter_field.glb), the scatter piece scatter/grass_clump.glb, rifle shot (rifle_shot.wav) and leader-down callout (callout_leader_down.wav).
 
 Standard library only. Output is deterministic, so rerunning the script leaves the
 committed files unchanged unless the layout below changes.
@@ -621,6 +621,81 @@ def parkour_markers():
     return out
 
 
+# The scatter fixture: a flat grass field crossed by a stone path along Z, the player at one
+# corner on the ground. The grass is the only surface the `grass` scatter rule matches.
+SCATTER_HALF_SIZE = 80.0
+SCATTER_PATH_HALF_WIDTH = 2.0
+SCATTER_SPAWN = (-SCATTER_HALF_SIZE + 2.0, 0.0, -SCATTER_HALF_SIZE + 2.0)
+SCATTER_MATERIALS = {
+    "grass": [0.25, 0.45, 0.18, 1.0],
+    "stone": [0.5, 0.5, 0.52, 1.0],
+}
+
+# The grass clump piece: BLADE_COUNT blades of BLADE_TRIANGLES each, drawn from both sides, so
+# 300 triangles. Every blade stays within CLUMP_RADIUS of the clump's centre.
+BLADE_COUNT = 30
+BLADE_RINGS = [(0.0, 0.04), (1.0 / 3.0, 0.03), (2.0 / 3.0, 0.018)]
+CLUMP_RADIUS = 0.3
+BLADE_HEIGHT = (0.35, 0.6)
+BLADE_LEAN = 0.15
+CLUMP_MATERIALS = {"blade": [0.3, 0.55, 0.2, 1.0]}
+
+
+def flat_quad(x_range, z_range, y):
+    """An upward-facing rectangle at height `y`, counter-clockwise seen from above."""
+    (x0, x1), (z0, z1) = x_range, z_range
+    positions = [(x0, y, z0), (x0, y, z1), (x1, y, z1), (x1, y, z0)]
+    return positions, [(0, 1, 0)] * 4, [0, 1, 2, 0, 2, 3]
+
+
+def scatter_field_solids():
+    """The scatter fixture's surfaces as (name, material, geometry): a grass field either side
+    of a stone path, all at y = 0."""
+    edge = SCATTER_HALF_SIZE
+    path = SCATTER_PATH_HALF_WIDTH
+    return [
+        ("grass_west", "grass", flat_quad((-edge, -path), (-edge, edge), 0.0)),
+        ("path", "stone", flat_quad((-path, path), (-edge, edge), 0.0)),
+        ("grass_east", "grass", flat_quad((path, edge), (-edge, edge), 0.0)),
+    ]
+
+
+def scatter_field_markers():
+    return [("player_spawn", SCATTER_SPAWN, None)]
+
+
+def grass_clump():
+    """One clump of blades around the origin as geometry: each blade is three rings tapering to
+    a tip, leaning outward, with both faces."""
+    rng = random.Random(11)
+    positions, normals, indices = [], [], []
+    for _ in range(BLADE_COUNT):
+        angle = rng.uniform(0.0, 2.0 * math.pi)
+        radius = CLUMP_RADIUS * math.sqrt(rng.random())
+        base_x, base_z = radius * math.cos(angle), radius * math.sin(angle)
+        facing = rng.uniform(0.0, 2.0 * math.pi)
+        lean_x, lean_z = math.cos(facing), math.sin(facing)
+        side_x, side_z = -lean_z, lean_x
+        height = rng.uniform(*BLADE_HEIGHT)
+        lean = rng.uniform(0.3, 1.0) * BLADE_LEAN
+        first = len(positions)
+        for t, half_width in BLADE_RINGS:
+            along = lean * t * t
+            centre_x, centre_z = base_x + lean_x * along, base_z + lean_z * along
+            positions.append((centre_x - side_x * half_width, t * height,
+                              centre_z - side_z * half_width))
+            positions.append((centre_x + side_x * half_width, t * height,
+                              centre_z + side_z * half_width))
+        positions.append((base_x + lean_x * lean, height, base_z + lean_z * lean))
+        normals += [(0, 1, 0)] * 7
+        triangles = [(0, 1, 3), (0, 3, 2), (2, 3, 5), (2, 5, 4), (4, 5, 6)]
+        for a, b, c in triangles:
+            indices += [first + a, first + b, first + c]
+        for a, b, c in triangles:
+            indices += [first + a, first + c, first + b]
+    return positions, normals, indices
+
+
 def build_glb(solid_list, marker_list, materials):
     """A glb of `solid_list` ((name, material, geometry)) and `marker_list`."""
     document = {
@@ -753,6 +828,11 @@ def main():
         build_glb(proving_ground_solids(), proving_ground_markers(), PROVING_MATERIALS))
     (target / "parkour.glb").write_bytes(
         build_glb(parkour_solids(), parkour_markers(), PARKOUR_MATERIALS))
+    (target / "scatter_field.glb").write_bytes(
+        build_glb(scatter_field_solids(), scatter_field_markers(), SCATTER_MATERIALS))
+    (target / "scatter").mkdir(exist_ok=True)
+    (target / "scatter" / "grass_clump.glb").write_bytes(
+        build_glb([("grass_clump", "blade", grass_clump())], [], CLUMP_MATERIALS))
     build_shot(target / "rifle_shot.wav")
     build_callout(target / "callout_leader_down.wav", [(660.0, 0.3), (440.0, 0.3)])
 

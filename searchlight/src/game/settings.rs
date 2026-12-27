@@ -20,6 +20,9 @@ impl Stage {
     /// gives the crosshair `opacity` percent.
     pub(super) fn set_view_rows(&mut self, fov: i32, opacity: i32) {
         self.fov_degrees = fov as f32;
+        self.scene
+            .scatter_mut()
+            .set_reference_fov(self.fov_degrees.to_radians());
         let mut crosshair = self
             .crosshair
             .lock()
