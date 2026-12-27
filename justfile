@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -145,6 +145,11 @@ merge-eligibility-test:
 review pr:
     gh workflow run pr-review.yml --ref dev -f pr={{pr}}
     gh workflow run review-gate.yml --ref dev -f pr={{pr}}
+
+# Self-test of the post-run pull request: the `gh` wrapper records only a failed `pr create`, and
+# the pull request is opened only for a finished run.
+post-run-pr-test:
+    scripts/fixtures/post-run-pr/test.sh
 
 # Self-test of which comments reopen a reviewed head: each case edits the reviews or the
 # comment and expects `pending`'s answer.
