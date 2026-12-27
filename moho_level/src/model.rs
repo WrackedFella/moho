@@ -58,7 +58,7 @@ const MAX_LEVEL: usize = 7;
 /// Default switch of level 1; each coarser level is `DEFAULT_SWITCH_RATIO` times the last.
 /// A level whose default is not below the finer level's (the finer one set a small
 /// `moho_switch`) takes `DEFAULT_SWITCH_RATIO` times the finer level's switch instead. An
-/// explicit `moho_switch` is never adjusted and must be below the finer level's.
+/// explicit `moho_switch` is never adjusted and must be below the finer level's; level 0 takes none.
 const DEFAULT_FIRST_SWITCH: f32 = 0.10;
 const DEFAULT_SWITCH_RATIO: f32 = 0.4;
 
@@ -106,6 +106,50 @@ fn explicit_switch(
     }
 }
 
+/// Refuse a level 0 node whose `extras` carry any `moho_switch`, well formed or not: the
+/// finest level is always drawn, so a switch size there is a mistake. Unreadable extras are
+/// ignored here, as on any node that cannot hold a switch.
+fn refuse_level_zero_switch(base: &str, raw: Option<&str>) -> Result<(), LevelErrorKind> {
+    let has_switch = raw
+        .and_then(|raw| deserialize::from_str::<Value>(raw).ok())
+        .is_some_and(|extras| extras.get("moho_switch").is_some());
+    if has_switch {
+        return Err(refuse(
+            base,
+            "level 0, the finest level, takes no moho_switch",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a sibling of the level nodes that looks like a detail level (its name starts with
+/// `<base>_lod` in any letter case) but is not one, unless it ends in `_collider`.
+fn refuse_near_misses(
+    base: &str,
+    nodes: &[ModelNode],
+    members: &[(&str, usize, usize)],
+) -> Result<(), LevelErrorKind> {
+    let parent = nodes[members[0].2].parent;
+    let prefix = format!("{base}_lod").to_lowercase();
+    let near_miss = nodes.iter().enumerate().find_map(|(at, node)| {
+        let name = node.name.as_deref()?;
+        let looks_like_level = node.parent == parent
+            && !members.iter().any(|m| m.2 == at)
+            && name.to_lowercase().starts_with(&prefix)
+            && !name.ends_with("_collider");
+        looks_like_level.then_some(name)
+    });
+    match near_miss {
+        Some(name) => Err(refuse(
+            base,
+            format!(
+                "`{name}` looks like a detail level of `{base}` but is not `{base}_lod0` to `{base}_lod{MAX_LEVEL}`"
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Read the model's `_lodN` group from its node names and the nodes' raw `extras`.
 fn read_detail(
     nodes: &[ModelNode],
@@ -123,6 +167,8 @@ fn read_detail(
     let Some(&(base, _, first)) = members.first() else {
         return Ok(Detail::default());
     };
+    let own: Vec<(&str, usize, usize)> = members.iter().copied().filter(|m| m.0 == base).collect();
+    refuse_near_misses(base, nodes, &own)?;
     if let Some(&(other, _, _)) = members.iter().find(|m| m.0 != base) {
         return Err(refuse(
             base,
@@ -140,7 +186,9 @@ fn read_detail(
         if level > MAX_LEVEL {
             return Err(refuse(
                 base,
-                format!("level {level} is past the last allowed, {MAX_LEVEL}"),
+                format!(
+                    "level {level} (`{base}_lod{level}`) is past the last allowed, {MAX_LEVEL}"
+                ),
             ));
         }
         if node_of[level].replace(at).is_some() {
@@ -163,6 +211,7 @@ fn read_detail(
     for (level, &at) in node_of[..count].iter().flatten().enumerate() {
         level_of_node[at] = Some(level);
         let Some(finer) = levels.last().map(|l| l.switch_size) else {
+            refuse_level_zero_switch(base, extras[at].as_deref())?;
             levels.push(DetailLevel {
                 switch_size: f32::INFINITY,
             });
