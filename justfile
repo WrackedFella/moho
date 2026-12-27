@@ -226,7 +226,7 @@ carry-verdict-test:
     echo "carry-verdict: OK"
 
 # Self-test of the chain rules: each case edits two queued items' facts and expects
-# decide's lines (tabs shown as ":").
+# decide's lines (tabs shown as ":"). The last check reads the paths of one Footprint list.
 chain-test:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -243,6 +243,7 @@ chain-test:
             exit 1
         fi
     done < "$f/cases.txt"
+    diff <(scripts/chain.sh footprint < "$f/footprint.md" | tr -d '\r') <(tr -d '\r' < "$f/footprint.txt") >&2
     echo "chain: OK"
 
 # Self-test of the progress snapshot: facts fixture in, expected progress.json out.
