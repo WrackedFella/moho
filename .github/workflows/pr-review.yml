@@ -730,6 +730,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 14
           name: pr-review-dry-run-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/pr-review-dry-run.md
