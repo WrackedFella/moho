@@ -136,7 +136,6 @@ impl ScatterDetail {
 struct BuiltPart {
     mesh: WorldMeshId,
     set: u32,
-    /// Every placed instance of the set.
     count: u32,
     /// How many instances each level draws, by [`ScatterDetail`] order.
     level_counts: [u32; 4],

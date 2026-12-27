@@ -10,7 +10,7 @@ const LEVELS: [ScatterDetail; 4] = [
     ScatterDetail::Ultra,
 ];
 
-/// Each level's share of the placed field, as the spec lists them.
+/// Each level's share of the placed field: density scale over the placed scale.
 const SHARES: [f32; 4] = [0.25, 0.375, 0.5, 1.0];
 
 #[test]
