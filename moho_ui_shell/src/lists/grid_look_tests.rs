@@ -50,8 +50,8 @@ fn framed(lists: Vec<ItemList<u32>>) -> MenuStack<u32> {
 /// The backing's rectangles of `color`, with their place in the paint order.
 fn painted(stack: &MenuStack<u32>, color: [u8; 4]) -> Vec<(usize, Rect)> {
     stack
-        .backing(SIZE)
-        .expect("a framed screen paints a backing")
+        .grid_look(SIZE)
+        .expect("a framed screen paints its grids' look")
         .into_iter()
         .enumerate()
         .filter(|(_, fill)| fill.color == color)

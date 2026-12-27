@@ -1,10 +1,10 @@
-use super::grid::TITLE_LINE;
+use super::grid::{self, TITLE_LINE};
 use super::header::{self, HeaderBox, HeaderPaint, HeaderText, screen_rect};
 use super::{
     ACTION_WIDTH, Anchor, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint, GridCell,
     HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
-    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, rect_of,
-    row_in_slot,
+    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, fitting, list_by_id,
+    rect_of, row_in_slot,
 };
 use crate::tooltip::Fill;
 
@@ -15,16 +15,101 @@ impl<A> OpenLists<A> {
     /// What a framed screen paints behind its lists, in paint order: the frame, then each list's
     /// well; `None` without a frame.
     pub(crate) fn backing(&self, palette: &Palette, size: [f32; 2]) -> Option<Vec<Fill>> {
-        let (frame, wells) = self.columns(size).framed?;
+        let columns = self.columns(size);
+        let (frame, wells) = columns.framed.as_ref()?;
         let fill = |rect, role| Fill {
             rect,
             color: palette.color(role),
         };
         Some(
-            std::iter::once(fill(frame, PaintRole::Frame))
-                .chain(wells.into_iter().map(|well| fill(well, PaintRole::Well)))
+            std::iter::once(fill(*frame, PaintRole::Frame))
+                .chain(wells.iter().map(|well| fill(*well, PaintRole::Well)))
                 .collect(),
         )
+    }
+
+    /// What a framed screen's grids paint over the wells, in paint order, grid by grid: gridlines,
+    /// item fills, then the scrollbar; `None` without a frame.
+    pub(crate) fn grid_looks(&self, palette: &Palette, size: [f32; 2]) -> Option<Vec<Fill>> {
+        let columns = self.columns(size);
+        columns.framed.as_ref()?;
+        let mut fills = Vec::new();
+        for (index, list) in self.data.lists.iter().enumerate() {
+            if list.layout.is_grid() {
+                self.grid_look(palette, index, &columns, &mut fills);
+            }
+        }
+        Some(fills)
+    }
+
+    /// Adds the look of framed grid `index`, flat rectangles in paint order: a line on every cell
+    /// edge of the band's whole cells, a fill behind each visible item, then a scrollbar when the
+    /// grid is taller than its body.
+    fn grid_look(&self, palette: &Palette, index: usize, columns: &Columns, fills: &mut Vec<Fill>) {
+        let list = &self.data.lists[index];
+        let band = self.grid_band(index, columns);
+        let pitch = columns.pitch;
+        let whole = |length: f32| (length / pitch + 0.001).floor().max(0.0) as usize;
+        let (across, down) = (
+            whole(band.max[0] - band.min[0]),
+            whole(band.max[1] - band.min[1]),
+        );
+        let mut push = |rect, role| {
+            fills.push(Fill {
+                rect,
+                color: palette.color(role),
+            });
+        };
+        if across > 0 && down > 0 {
+            let (left, top) = (band.min[0], band.min[1]);
+            let (width, height) = (across as f32 * pitch, down as f32 * pitch);
+            for column in 0..=across {
+                let x = left + column as f32 * pitch;
+                let near = if column == across { x - 1.0 } else { x };
+                let line = rect_of([near, top], [near + 1.0, top + height]);
+                push(line, PaintRole::GridLine);
+            }
+            for row in 0..=down {
+                let y = top + row as f32 * pitch;
+                let near = if row == down { y - 1.0 } else { y };
+                let line = rect_of([left, near], [left + width, near + 1.0]);
+                push(line, PaintRole::GridLine);
+            }
+        }
+        for row in self.grid_rows_in_view(index, band, columns) {
+            let Some(cell) = &list.rows[row].cell else {
+                continue;
+            };
+            let boxed = self.cell_box(index, cell, columns);
+            let cut = rect_of(
+                [boxed.min[0].max(band.min[0]), boxed.min[1].max(band.min[1])],
+                [boxed.max[0].min(band.max[0]), boxed.max[1].min(band.max[1])],
+            );
+            if cut.max[0] > cut.min[0] && cut.max[1] > cut.min[1] {
+                push(cut, PaintRole::CellFill);
+            }
+        }
+        let total = self.grid_rows(index, columns) as usize;
+        let fit = fitting(columns.areas[index].height(), pitch);
+        if total > fit && band.max[1] > band.min[1] {
+            let [left, right] = [
+                band.max[0] + grid::SCROLL_GAP,
+                band.max[0] + grid::SCROLL_GAP + grid::SCROLL_WIDTH,
+            ];
+            let scroll = self.views[index].scroll.get();
+            let (offset, length) = grid::thumb(band.max[1] - band.min[1], fit, total, scroll);
+            push(
+                rect_of([left, band.min[1]], [right, band.max[1]]),
+                PaintRole::ScrollTrack,
+            );
+            push(
+                rect_of(
+                    [left, band.min[1] + offset],
+                    [right, band.min[1] + offset + length],
+                ),
+                PaintRole::ScrollThumb,
+            );
+        }
     }
 
     /// The headers of the frame and of every list on a window `size` points across, the frame's

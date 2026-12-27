@@ -4,8 +4,8 @@ use moho_input::key::{Key, MouseButton};
 use super::grid::{self, Direction};
 use super::slots;
 use super::{
-    GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, grid_height,
-    last_index, max_scroll, row_in_slot, wheel, wrap,
+    GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, last_index,
+    max_scroll, row_in_slot, wheel, wrap,
 };
 
 impl<A> OpenLists<A> {
@@ -13,7 +13,8 @@ impl<A> OpenLists<A> {
     pub(super) fn focused_grid_extent(&self) -> Option<(u32, u32)> {
         let list = self.data.lists.get(self.focus)?;
         let width = list.layout.grid_width()?;
-        Some((width, grid_height(list)))
+        let columns = self.columns(self.size.get());
+        Some((width, self.grid_rows(self.focus, &columns)))
     }
 
     /// The focused row of the focused list; `None` when that list is empty.
@@ -121,18 +122,19 @@ impl<A> OpenLists<A> {
         self.note_focus();
     }
 
-    /// Scrolls the focused list by `rows` rows, keeping a fractional remainder.
-    pub(crate) fn scroll(&mut self, rows: f32) {
+    /// Scrolls the list under `point` on a window `size` points across, else the focused list, by
+    /// `rows` rows, keeping a fractional remainder.
+    pub(crate) fn scroll(&mut self, rows: f32, point: [f32; 2], size: [f32; 2]) {
         if self.actions.is_some() {
             return;
         }
-        let size = self.size.get();
-        self.settle(self.focus, size);
+        let index = self.hit(point, size).map_or(self.focus, |hit| hit.list);
+        self.settle(index, size);
         let columns = self.columns(size);
         let (Some(list), Some(view), Some(area)) = (
-            self.data.lists.get(self.focus),
-            self.views.get_mut(self.focus),
-            columns.areas.get(self.focus),
+            self.data.lists.get(index),
+            self.views.get_mut(index),
+            columns.areas.get(index),
         ) else {
             return;
         };

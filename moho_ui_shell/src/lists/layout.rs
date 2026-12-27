@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use super::{
     Area, BAND, Columns, GridCell, Hit, LIST_WIDTH, ListId, ListLayout, OpenLists, ROW_HEIGHT,
-    Rect, crosses, fitting, grid, header, inside, max_scroll, rect_of, row_in_slot, slots, step_of,
+    Rect, crosses, fitting, grid, grid_height, header, inside, max_scroll, rect_of, row_in_slot,
+    slots, step_of,
 };
 
 /// The area of a list in `well`: its header, `header` points tall (none when 0), then its body.
@@ -161,23 +162,32 @@ impl<A> OpenLists<A> {
         }
     }
 
+    /// The height in cells of grid list `index`: its last item's bottom plus its empty rows, and in
+    /// a frame at least the rows that fit its body. The scroll limit, the visible band, the place
+    /// marker's limit and `replace` all take it from here.
+    pub(super) fn grid_rows(&self, index: usize, columns: &Columns) -> u32 {
+        let rows = grid_height(&self.data.lists[index]);
+        if columns.framed.is_some() {
+            rows.max(fitting(columns.areas[index].height(), columns.pitch) as u32)
+        } else {
+            rows
+        }
+    }
+
     /// The visible band of grid list `index`: its column from the top band down to its last row
     /// or the bottom band. It reaches further right when an item runs past the grid's width, so
     /// that the item is drawn where the game put it; in a frame it stops at the body.
     pub(super) fn grid_band(&self, index: usize, columns: &Columns) -> Rect {
-        let (last_row, last_column) = self.data.lists[index]
+        let last_column = self.data.lists[index]
             .rows
             .iter()
             .filter_map(|row| row.cell.as_ref())
-            .fold((0, 0), |(rows, columns), cell| {
-                let (width, height) = grid::size_of(cell);
-                (
-                    rows.max(u32::from(cell.at.row) + height),
-                    columns.max(u32::from(cell.at.column) + width),
-                )
+            .fold(0, |last, cell| {
+                last.max(u32::from(cell.at.column) + grid::size_of(cell).0)
             });
         let area = &columns.areas[index];
-        let bottom = (area.top() + (last_row + 1) as f32 * columns.pitch).min(area.body.max[1]);
+        let rows = self.grid_rows(index, columns);
+        let bottom = (area.top() + rows as f32 * columns.pitch).min(area.body.max[1]);
         let left = area.left();
         let right = if columns.framed.is_some() {
             area.body.max[0]

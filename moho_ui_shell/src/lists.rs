@@ -502,6 +502,14 @@ impl ListLayout {
         }
     }
 
+    /// The empty rows after a grid's last item; 0 for other layouts.
+    fn empty_rows(&self) -> u16 {
+        match self {
+            Self::Grid { empty_rows, .. } => *empty_rows,
+            Self::Rows | Self::Slots { .. } => 0,
+        }
+    }
+
     /// The parts of a slots panel, in part order; empty for other layouts.
     fn parts(&self) -> &[PanelPart] {
         match self {
@@ -599,9 +607,12 @@ fn last_index(count: u32) -> u16 {
     u16::try_from(count.saturating_sub(1)).unwrap_or(u16::MAX)
 }
 
-/// The height in cells of grid `list`, spare row included.
+/// The height in cells of grid `list`: its last item's bottom plus its empty rows, at least one.
 fn grid_height<A>(list: &ItemList<A>) -> u32 {
-    grid::height_in_cells(list.rows.iter().filter_map(|row| row.cell.as_ref()))
+    grid::rows_with(
+        list.rows.iter().filter_map(|row| row.cell.as_ref()),
+        list.layout.empty_rows(),
+    )
 }
 
 /// The rectangle with corners `min` and `max`.
