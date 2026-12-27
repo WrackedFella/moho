@@ -96,11 +96,6 @@ fn a_still_camera_at_the_switch_never_flips() {
 }
 
 #[test]
-fn margin_is_fifteen_percent() {
-    assert_eq!(MARGIN, 0.15);
-}
-
-#[test]
 fn a_4x_zoom_picks_finer() {
     let at_1x = projected_size(1.0, 100.0, REFERENCE_FOV);
     let at_4x = projected_size(1.0, 100.0, fov_zoomed_by(4.0));
@@ -117,9 +112,9 @@ fn projected_size_matches_the_formula() {
     let unit = projected_size(1.0, 1.0, std::f32::consts::FRAC_PI_2);
     let general = projected_size(2.0, 50.0, 1.2);
 
-    let expected = 2.0 * 2.0 / (2.0 * 50.0 * (1.2_f32 / 2.0).tan());
+    // 2 * 2 / (2 * 50 * tan 0.6) = 4 / (100 * 0.684137) = 0.058468
     assert!((unit - 1.0).abs() < 1e-5, "unit {unit}");
-    assert!((general - expected).abs() < 1e-6, "{general} != {expected}");
+    assert!((general - 0.058468).abs() < 1e-5, "{general}");
 }
 
 #[test]
@@ -153,7 +148,6 @@ proptest! {
         let first_level = SWITCHES.iter().filter(|s| sizes[0] < **s).count();
         prop_assert_eq!(levels[0], first_level, "the first pick follows its size");
         let changes = levels.windows(2).filter(|w| w[0] != w[1]).count();
-        prop_assert!(changes <= 1, "{levels:?}");
         prop_assert!(changes == 0, "no flip at all inside the margin: {levels:?}");
     }
 }

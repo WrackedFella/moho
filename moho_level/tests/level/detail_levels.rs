@@ -1,10 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use glam::{Affine3A, Vec3};
-use moho_level::{LevelErrorKind, Model, load, load_model};
+use moho_level::{LevelErrorKind, Model, load_model};
 use moho_physics::{HitTag, PhysicsWorld, RayQuery};
-use moho_render_api::WorldMeshId;
-use serde_json::json;
+use moho_render_api::{WorldMesh, WorldMeshId};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::support::{Node, Scene, Xform, cube_prim, floor_prim, write_gltf};
@@ -83,15 +83,62 @@ fn three_lod_nodes_load_as_three_levels() {
     assert_eq!(mesh_ids(&model, 0), vec![0]);
     assert_eq!(mesh_ids(&model, 1), vec![1]);
     assert_eq!(mesh_ids(&model, 2), vec![2]);
+}
+
+#[test]
+fn placements_of_a_model_with_levels_yield_level_zero_only() {
+    let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+
     let at_root: Vec<usize> = model
         .placements(Affine3A::IDENTITY)
         .map(|(mesh, _)| mesh)
         .collect();
-    assert_eq!(at_root, vec![0], "placements yields level 0 only");
+
+    assert_eq!(at_root, vec![0]);
 }
 
 #[test]
-fn a_model_without_lods_loads_as_before() {
+fn a_fourth_level_defaults_to_the_geometric_switch() {
+    let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2", "rock_lod3"]);
+
+    let levels = model.detail_levels();
+
+    assert_eq!(levels.len(), 4);
+    assert!((levels[3].switch_size - 0.016).abs() < 1e-6, "{levels:?}");
+}
+
+#[test]
+fn eight_levels_load() {
+    let names: Vec<String> = (0..8).map(|n| format!("rock_lod{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+
+    let (_dir, model) = load_group(&names);
+
+    assert_eq!(model.detail_levels().len(), 8);
+}
+
+#[test]
+fn a_ninth_level_is_refused() {
+    let names: Vec<String> = (0..9).map(|n| format!("rock_lod{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+
+    let (base, reason) = detail_error(&group_scene(&names));
+
+    assert_eq!(base, "rock");
+    assert!(reason.contains('8'), "the level past 7 is named: {reason}");
+}
+
+#[test]
+fn a_level_past_the_last_clamps_to_the_coarsest() {
+    let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+
+    assert_eq!(mesh_ids(&model, 3), vec![2]);
+    assert_eq!(mesh_ids(&model, 100), vec![2]);
+    assert_eq!(mesh_ids(&model, usize::MAX), vec![2]);
+}
+
+/// A cube at x = 3 and the 20 m floor at x = 4, no `_lodN` nodes.
+fn cube_and_floor_path() -> (TempDir, PathBuf) {
     let mut scene = Scene::new();
     scene.meshes = vec![vec![cube_prim()], vec![floor_prim(0.0)]];
     scene.nodes = vec![
@@ -99,27 +146,64 @@ fn a_model_without_lods_loads_as_before() {
             xform: Xform::translate([3.0, 0.0, 0.0]),
             ..named("cube", Some(0), Vec::new())
         },
-        named("floor", Some(1), Vec::new()),
+        Node {
+            xform: Xform::translate([4.0, 0.0, 0.0]),
+            ..named("floor", Some(1), Vec::new())
+        },
     ];
     scene.roots = vec![0, 1];
-    let (_dir, path) = write_gltf(&scene);
+    write_gltf(&scene)
+}
+
+#[test]
+fn a_model_without_lods_loads_as_before() {
+    let (_dir, path) = cube_and_floor_path();
     let root = Affine3A::from_translation(Vec3::new(0.0, 4.0, 0.0));
 
     let model = load_model(&path).expect("model loads");
 
     assert!(model.detail_levels().is_empty());
     let placed: Vec<_> = model.placements(root).collect();
-    let placed_at: Vec<_> = model.placements_at(root, 0).collect();
     assert_eq!(placed.len(), 2);
-    assert_eq!(placed_at, placed);
+    assert_eq!((placed[0].0, placed[1].0), (0, 1));
     assert!(placed[0].1.abs_diff_eq(
         root * Affine3A::from_translation(Vec3::new(3.0, 0.0, 0.0)),
         1e-5
     ));
+    assert!(placed[1].1.abs_diff_eq(
+        root * Affine3A::from_translation(Vec3::new(4.0, 0.0, 0.0)),
+        1e-5
+    ));
+}
+
+#[test]
+fn a_level_of_a_model_without_lods_places_every_mesh() {
+    let (_dir, path) = cube_and_floor_path();
+    let model = load_model(&path).expect("model loads");
+
+    for level in [0, 1, 7] {
+        assert_eq!(mesh_ids(&model, level), vec![0, 1], "level {level}");
+    }
+}
+
+/// Bounds are the AABB centre of every mesh's vertices in model space, and the largest
+/// distance from it to a vertex. The cube spans x 2.5..3.5, y and z -0.5..0.5; the floor
+/// spans x -6..14, y 0, z -10..10. The box is x -6..14, y -0.5..0.5, z -10..10: centre
+/// (4, 0, 0); the farthest vertices are the floor corners, sqrt(10^2 + 10^2) away.
+#[test]
+fn the_bounds_of_a_model_without_lods_cover_every_mesh() {
+    let (_dir, path) = cube_and_floor_path();
+
+    let model = load_model(&path).expect("model loads");
+
     let bounds = model.bounds();
     assert!(
-        bounds.radius >= 10.0,
-        "the floor's 20 m extent is inside the bounds: {bounds:?}"
+        bounds.centre.abs_diff_eq(Vec3::new(4.0, 0.0, 0.0), 1e-3),
+        "{bounds:?}"
+    );
+    assert!(
+        (bounds.radius - 200.0_f32.sqrt()).abs() < 1e-3,
+        "{bounds:?}"
     );
 }
 
@@ -198,6 +282,55 @@ fn extras_set_the_switch() {
     );
 }
 
+/// Three levels with `moho_switch` set on level 1 and level 2 (`None` leaves the default).
+fn switch_scene(level1: Option<Value>, level2: Option<Value>) -> Scene {
+    let mut scene = group_scene(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+    scene.nodes[2].extras = level1.map(|v| json!({ "moho_switch": v }));
+    scene.nodes[3].extras = level2.map(|v| json!({ "moho_switch": v }));
+    scene
+}
+
+#[test]
+fn a_switch_that_is_not_a_number_is_refused() {
+    let (base, reason) = detail_error(&switch_scene(Some(json!("far")), None));
+
+    assert_eq!(base, "rock");
+    assert!(reason.contains("moho_switch"), "{reason}");
+}
+
+#[test]
+fn a_negative_or_zero_switch_is_refused() {
+    for bad in [-0.1, 0.0] {
+        let (base, reason) = detail_error(&switch_scene(Some(json!(bad)), None));
+
+        assert_eq!(base, "rock", "switch {bad}");
+        assert!(reason.contains("moho_switch"), "switch {bad}: {reason}");
+    }
+}
+
+#[test]
+fn a_switch_equal_to_the_finer_levels_is_refused() {
+    let (base, reason) = detail_error(&switch_scene(Some(json!(0.05)), Some(json!(0.05))));
+
+    assert_eq!(base, "rock");
+    assert!(reason.contains("moho_switch"), "{reason}");
+}
+
+#[test]
+fn a_switch_greater_than_the_finer_levels_is_refused() {
+    let (base, reason) = detail_error(&switch_scene(Some(json!(0.05)), Some(json!(0.06))));
+
+    assert_eq!(base, "rock");
+    assert!(reason.contains("moho_switch"), "{reason}");
+}
+
+#[test]
+fn a_switch_above_the_finer_levels_default_is_refused() {
+    let (base, _reason) = detail_error(&switch_scene(None, Some(json!(0.2))));
+
+    assert_eq!(base, "rock");
+}
+
 #[test]
 fn shared_meshes_are_in_every_level() {
     let mut scene = group_scene(&["rock_lod0", "rock_lod1", "rock_lod2"]);
@@ -264,25 +397,46 @@ fn bounds_are_the_sphere_of_level_zero() {
     assert!((bounds.radius - half_diagonal).abs() < 1e-3, "{bounds:?}");
 }
 
-fn floor_collider_path() -> (TempDir, PathBuf) {
-    write_gltf(&Scene::with_meshes(vec![vec![floor_prim(0.0)]]))
+/// Three levels with different geometry: a cube (12 triangles), a quad (2) and one triangle.
+fn varied_levels_path() -> (TempDir, PathBuf) {
+    let one_triangle = crate::support::Prim {
+        indices: Some(vec![0, 1, 2]),
+        ..floor_prim(0.0)
+    };
+    let mut scene = group_scene(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+    scene.meshes = vec![vec![cube_prim()], vec![floor_prim(0.0)], vec![one_triangle]];
+    write_gltf(&scene)
 }
 
-fn world_with_floor(path: &Path) -> PhysicsWorld {
-    let level = load(path).expect("the floor loads");
+/// The physics world of the sim: a 2 m quad 0.5 m above the copy's origin, built from
+/// vertices written here, not from any mesh the model draws.
+fn world_with_the_copys_collider() -> PhysicsWorld {
+    let collider = WorldMesh::new(
+        vec![
+            [0.0, 0.5, 0.0],
+            [0.0, 0.5, 2.0],
+            [2.0, 0.5, 2.0],
+            [2.0, 0.5, 0.0],
+        ],
+        vec![[0.0, 1.0, 0.0]; 4],
+        vec![1.0; 4],
+        vec![[0.0; 3]; 4],
+        vec![1.0; 4],
+        vec![0; 4],
+        vec![0, 1, 2, 0, 2, 3],
+    )
+    .expect("the collider is a valid mesh");
     let mut world = PhysicsWorld::new();
-    for (id, level_mesh) in level.meshes.iter().enumerate() {
-        world.set_world_mesh(WorldMeshId(id as u64), &level_mesh.mesh, HitTag(7));
-    }
+    world.set_world_mesh(WorldMeshId(0), &collider, HitTag(7));
     world.step(1.0 / 60.0);
     world
 }
 
 #[test]
 fn the_hit_is_the_same_at_every_level() {
-    let (_floor_dir, floor_path) = floor_collider_path();
-    let world = world_with_floor(&floor_path);
-    let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+    let world = world_with_the_copys_collider();
+    let (_dir, path) = varied_levels_path();
+    let model = load_model(&path).expect("the model loads");
     let ray = RayQuery {
         origin: Vec3::new(1.0, 5.0, 1.0),
         direction: Vec3::NEG_Y,
@@ -292,17 +446,20 @@ fn the_hit_is_the_same_at_every_level() {
     let copy = Affine3A::from_translation(Vec3::new(1.0, 0.0, 1.0));
 
     let mut hits = Vec::new();
+    let mut triangles = Vec::new();
     for level in 0..3 {
         let drawn: Vec<usize> = model
             .placements_at(copy, level)
             .map(|(mesh, _)| mesh)
             .collect();
         assert_eq!(drawn, vec![level], "level {level} draws its own mesh");
-        hits.push(world.cast_ray(&ray).expect("the ray reaches the floor"));
+        triangles.push(model.meshes()[drawn[0]].mesh.indices().len() / 3);
+        hits.push(world.cast_ray(&ray).expect("the ray reaches the collider"));
     }
 
+    assert_eq!(triangles, vec![12, 2, 1], "the levels differ in geometry");
     assert_eq!(hits[0].tag, HitTag(7));
-    assert!((hits[0].distance - 5.0).abs() < 1e-4, "{:?}", hits[0]);
+    assert!((hits[0].distance - 4.5).abs() < 1e-4, "{:?}", hits[0]);
     assert_eq!(hits[1], hits[0]);
     assert_eq!(hits[2], hits[0]);
 }

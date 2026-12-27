@@ -68,6 +68,9 @@ struct CountingBackend {
     next_handle: u32,
     triangles_of: HashMap<u32, usize>,
     drawn_triangles: usize,
+    drawn_instances: usize,
+    /// Instances enqueued for a mesh this backend never registered.
+    unknown_instances: usize,
 }
 
 impl CountingBackend {
@@ -76,6 +79,8 @@ impl CountingBackend {
             next_handle: 100,
             triangles_of: HashMap::new(),
             drawn_triangles: 0,
+            drawn_instances: 0,
+            unknown_instances: 0,
         }
     }
 }
@@ -108,8 +113,13 @@ impl RendererBackend for CountingBackend {
         Ok(())
     }
     fn enqueue_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
-        let triangles = self.triangles_of.get(&mesh).copied().unwrap_or(0);
-        self.drawn_triangles += triangles * instances.len();
+        match self.triangles_of.get(&mesh) {
+            Some(triangles) => {
+                self.drawn_triangles += triangles * instances.len();
+                self.drawn_instances += instances.len();
+            }
+            None => self.unknown_instances += instances.len(),
+        }
     }
     fn submit_frame(&mut self) {}
     fn set_materials(&mut self, _materials: &[MaterialGpu]) {}
@@ -179,7 +189,7 @@ fn copy_distance(i: usize) -> f32 {
 
 /// Triangles submitted for one frame of `COPIES` copies, each placed at the level
 /// `choose` gives for its distance; the three levels are registered once.
-fn triangles_drawn(choose: impl Fn(f32) -> usize) -> usize {
+fn triangles_drawn(choose: impl Fn(f32) -> usize) -> Drawn {
     let mut backend = CountingBackend::new();
     let sphere = backend.register_mesh(&[[0.0; 3]]);
     let cube = backend.register_mesh(&[[0.0; 3]]);
@@ -203,7 +213,17 @@ fn triangles_drawn(choose: impl Fn(f32) -> usize) -> usize {
         .render::<NoActor, NoActor>(&mut backend, &[], &[], sphere, cube, camera(VERTICAL_FOV))
         .expect("the counting backend always begins a frame");
 
-    backend.drawn_triangles
+    Drawn {
+        triangles: backend.drawn_triangles,
+        instances: backend.drawn_instances,
+        unknown: backend.unknown_instances,
+    }
+}
+
+struct Drawn {
+    triangles: usize,
+    instances: usize,
+    unknown: usize,
 }
 
 #[test]
@@ -214,10 +234,19 @@ fn two_hundred_copies_to_300_m_draw_half_the_triangles() {
         pick_level(size, &SWITCHES, None)
     });
 
-    assert_eq!(lod0_only, COPIES * TRIANGLES[0]);
+    assert_eq!(lod0_only.triangles, COPIES * TRIANGLES[0]);
+    for drawn in [&lod0_only, &by_size] {
+        assert_eq!(drawn.instances, COPIES, "every copy is drawn");
+        assert_eq!(drawn.unknown, 0, "no copy draws a mesh nobody registered");
+    }
     assert!(
-        by_size * 2 <= lod0_only,
-        "{by_size} triangles against {lod0_only} at lod0 only"
+        by_size.triangles * 2 <= lod0_only.triangles,
+        "{} triangles against {} at lod0 only",
+        by_size.triangles,
+        lod0_only.triangles
     );
-    assert!(by_size > 0, "the copies are drawn");
+    // Copy i is 10 + 290 i / 199 m away. Size is 1 / (d tan 35 deg), so lod0 holds to
+    // d = 14.28 m (copies 0 to 2), lod1 to d = 35.70 m (copies 3 to 17), lod2 beyond
+    // (copies 18 to 199): 3 * 1000 + 15 * 400 + 182 * 150.
+    assert_eq!(by_size.triangles, 36_300);
 }
