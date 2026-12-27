@@ -494,6 +494,7 @@ pub struct Animator {
     arms: Option<Arms>,
     hand_targets: [Option<HandTarget>; 2],
     hand_weight: f32,
+    elbow_directions: [Option<Vec3>; 2],
 }
 
 impl Animator {
@@ -513,7 +514,32 @@ impl Animator {
             arms: None,
             hand_targets: [None; 2],
             hand_weight: 0.0,
+            elbow_directions: [None; 2],
         }
+    }
+
+    /// Hold the left and right elbow directions, in the model's frame (+Y up, +Z front, before
+    /// the root transform), until set again. `None` leaves that elbow on the clip's side.
+    ///
+    /// # Panics
+    /// In debug builds, when a direction is not finite or is zero.
+    pub fn set_elbow_directions(&mut self, left: Option<Vec3>, right: Option<Vec3>) {
+        for direction in [left, right].into_iter().flatten() {
+            debug_assert!(
+                direction.is_finite(),
+                "elbow direction must be finite, got {direction}"
+            );
+            debug_assert!(
+                direction != Vec3::ZERO,
+                "elbow direction must be non-zero, got {direction}"
+            );
+        }
+        self.elbow_directions = [left, right];
+    }
+
+    /// The held `[left, right]` elbow directions; `None` until set.
+    pub fn elbow_directions(&self) -> [Option<Vec3>; 2] {
+        self.elbow_directions
     }
 
     /// Replace the arms the hand targets reach, or clear them with `None`.
