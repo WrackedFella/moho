@@ -110,13 +110,13 @@ jobs:
         id: app
         if: vars.REVIEWER_APP_ID != ''
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
       # The scripts come from the default branch, never from the PR head they judge.
       - name: Fetch the review scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
@@ -246,7 +246,7 @@ jobs:
         id: rtoken
         if: vars.REVIEWER_APP_ID != '' && steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
@@ -275,7 +275,7 @@ jobs:
         run: trusted/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
       - name: Check out the PR head
         if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Switch to the PR branch
@@ -306,7 +306,7 @@ jobs:
       - name: Review
         id: review
         if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           PR_REVIEW_MAX_ROUNDS: ${{ env.MAX_ROUNDS }}
@@ -370,7 +370,7 @@ jobs:
         id: ptoken
         if: vars.REVIEWER_APP_ID != '' && (steps.review.outcome == 'success' || steps.carry.outputs.carried == 'true')
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
@@ -389,7 +389,7 @@ jobs:
       # A forge outage that outlasts pr-post's retries would otherwise lose a finished review.
       - name: Keep the unposted review
         if: always() && steps.post.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pr-review-unposted-${{ github.run_id }}
           path: /tmp/pr-review.json
@@ -455,7 +455,7 @@ jobs:
       # job that never starts).
       - name: Fetch the gate script
         if: always() && steps.pr.outcome != 'skipped'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/review-gate.sh
@@ -547,7 +547,7 @@ jobs:
           && steps.verdict.outputs.route == 'fix'
           && steps.pr.outputs.agent == 'true'
           && fromJSON(steps.verdict.outputs.round || '0') <= fromJSON(env.MAX_ROUNDS)
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
         with:
@@ -628,7 +628,7 @@ jobs:
       DEVFLOW_SHARDED_REVIEW: ${{ inputs.dry_run_sharded == 'default' && '' || inputs.dry_run_sharded }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Check inputs
@@ -680,7 +680,7 @@ jobs:
           save-if: false
       - name: Review
         id: review
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
         with:
@@ -728,7 +728,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the review and usage record
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pr-review-dry-run-${{ github.run_id }}
           path: |

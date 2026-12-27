@@ -51,7 +51,7 @@ jobs:
       AGENT_MAX_RUNS: ${{ vars.AGENT_MAX_RUNS }}
       CHAIN_ENDED: ${{ inputs.ended }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Ensure queue label
         run: gh label create agent-queued --color 0E8A16 --description "Approved; starts unattended once every blocking issue is closed" || true
       - name: Decide

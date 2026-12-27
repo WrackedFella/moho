@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       # Installs the pinned Rust toolchain and the gate's tools (just, nextest, ...).
@@ -62,7 +62,7 @@ jobs:
           repo=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.head.repo.full_name // empty')
           [ "$repo" = "$GH_REPO" ] && echo "same_repo=true" >> "$GITHUB_OUTPUT"
           exit 0
-      - uses: anthropics/claude-code-action@v1
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         id: claude
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
