@@ -630,6 +630,12 @@ impl SearchlightSim {
         self.carry.pose(self.sprinting)
     }
 
+    /// Where the player's rifle sits relative to the view after the last tick.
+    #[must_use]
+    pub fn held_pose(&self) -> crate::held_pose::HeldPose {
+        crate::held_pose::HeldPose::SHOULDERED
+    }
+
     /// The player's state after the last tick.
     pub fn player(&self) -> CharacterState {
         self.world

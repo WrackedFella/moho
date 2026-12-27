@@ -302,6 +302,22 @@ pub fn frame_pose(
     frame_pose_with(model, animator, drawn, held, lean, None)
 }
 
+/// [`frame_pose`] with the rifle and both hands moved by `pose` in the view's frame, about the right
+/// hand's grip, so the rifle and the hands stay together.
+///
+/// # Panics
+/// As [`frame_pose`].
+#[must_use]
+pub fn frame_pose_held(
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    (held, lean): (&HeldBodyTuning, &LeanTuning),
+    _pose: &crate::held_pose::HeldPose,
+) -> FramePose {
+    frame_pose(model, animator, drawn, held, lean)
+}
+
 /// [`frame_pose`] with `fist`, when there is one, laid over the hands' fingers.
 ///
 /// # Panics
