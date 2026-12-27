@@ -11,7 +11,7 @@ use super::fixtures::{
     pos, press, presses, rect, stack_of,
 };
 use super::{Frame, ItemList, ItemLists, ListId, ListLayout, ListRow, Place, Rect};
-use crate::menu::MenuStack;
+use crate::menu::{MenuItem, MenuScreen, MenuStack};
 use crate::paint_role::PaintRole;
 
 const EPSILON: f32 = 0.01;
@@ -503,4 +503,268 @@ fn a_strip_grid_draws_no_lines_fills_or_scrollbar() {
         rect([448.0, TOP], [832.0, TOP + 4.0 * CELL]),
         "the item's row and three empty ones, as on a frame"
     );
+}
+
+#[test]
+fn a_framed_grid_with_no_empty_rows_ending_on_the_last_row_in_view_has_no_scroll_or_bar() {
+    let fit = rows_that_fit();
+    let last_row = u16::try_from(fit - 1).expect("a few rows");
+    let mut stack = framed(vec![grid_of(
+        1,
+        8,
+        0,
+        vec![
+            on_grid("Probe", 1, gcell(0, 0, 1, 1)),
+            on_grid("Last", 2, gcell(0, last_row, 1, 1)),
+        ],
+    )]);
+    let body = body_of(&stack, 0, "Probe");
+    let before = cell_of(&stack, "Last").rect;
+
+    stack.scroll(1000.0, body.centre(), SIZE);
+    let after = cell_of(&stack, "Last").rect;
+
+    assert_eq!(before, after, "nothing to scroll to");
+    assert!(
+        (before.min[1] - (body.top() + f32::from(last_row) * body.pitch)).abs() < EPSILON,
+        "the item is on the last row in view"
+    );
+    assert_eq!(rects_of(&stack, TRACK), [], "no track");
+    assert_eq!(rects_of(&stack, THUMB), [], "no thumb");
+}
+
+#[test]
+fn a_strip_grid_with_no_empty_rows_and_no_items_is_one_cell_tall_and_survives_input() {
+    let mut stack = stack_of(vec![grid_of(1, 8, 0, vec![])]);
+    let band = rect([448.0, TOP], [832.0, TOP + CELL]);
+
+    for key in [
+        Key::ArrowDown,
+        Key::ArrowUp,
+        Key::ArrowLeft,
+        Key::ArrowRight,
+        Key::Enter,
+        Key::ArrowDown,
+        Key::Escape,
+    ] {
+        press(&mut stack, key);
+    }
+    stack.scroll(3.0, [640.0, 100.0], SIZE);
+    stack.scroll(-3.0, [0.0, 0.0], SIZE);
+    let bands = stack.visible_rows(SIZE);
+
+    assert_eq!(bands[1], band, "one cell tall, never none");
+}
+
+#[test]
+fn items_straddling_the_top_and_bottom_of_the_band_are_filled_only_inside_it() {
+    let mut stack = framed(vec![grid_of(
+        1,
+        8,
+        1,
+        vec![
+            on_grid("Probe", 1, gcell(0, 4, 1, 1)),
+            on_grid("Top", 2, gcell(1, 0, 1, 3)),
+            on_grid("Bottom", 3, gcell(2, 6, 1, 6)),
+            on_grid("Far", 4, gcell(0, 19, 1, 1)),
+        ],
+    )]);
+    let body = body_of(&stack, 0, "Probe");
+
+    stack.scroll(1.0, body.centre(), SIZE);
+    let fills = rects_of(&stack, FILL);
+    let lines = rects_of(&stack, LINE);
+
+    let top_item = cell_of(&stack, "Top").rect;
+    assert!(
+        top_item.min[1] < body.top(),
+        "the item starts above the band"
+    );
+    for shown in fills.iter().chain(&lines) {
+        assert!(
+            shown.min[1] >= body.top() - EPSILON
+                && shown.max[1] <= body.rect.max[1] + EPSILON
+                && shown.min[0] >= body.left() - EPSILON
+                && shown.max[0] <= body.rect.max[0] + EPSILON,
+            "{shown:?} leaves the body {:?}",
+            body.rect
+        );
+    }
+    assert!(
+        fills
+            .iter()
+            .any(|fill| (fill.min[1] - body.top()).abs() < EPSILON
+                && (fill.max[1] - top_item.max[1]).abs() < EPSILON),
+        "the top item's fill is cut at the band's top: {fills:?}"
+    );
+    assert!(
+        fills
+            .iter()
+            .any(|fill| (fill.max[1] - body.rect.max[1]).abs() < EPSILON),
+        "the bottom item's fill is cut at the body's foot: {fills:?}"
+    );
+}
+
+#[test]
+fn a_window_with_no_room_for_a_row_paints_no_look_and_survives_every_input() {
+    for size in [[1280.0, 50.0], [1280.0, 0.0], [100.0, 0.0], [0.0, 0.0]] {
+        let mut stack = framed(vec![grid_of(
+            1,
+            8,
+            1,
+            (0..30u16)
+                .map(|at| on_grid("Item", u32::from(at), gcell(0, at, 1, 1)))
+                .collect(),
+        )]);
+        let middle = [size[0] / 2.0, size[1] / 2.0];
+
+        stack.scroll(3.0, middle, size);
+        stack.hover(middle, size);
+        for key in [Key::ArrowDown, Key::Enter, Key::ArrowDown, Key::Enter] {
+            press(&mut stack, key);
+        }
+        stack.scroll(-1000.0, [0.0, 0.0], size);
+        stack.scroll(1000.0, [0.0, 0.0], size);
+        let look = stack.grid_look(size).expect("a framed screen");
+
+        assert_eq!(
+            look.len(),
+            0,
+            "no lines, fills, track or thumb at {size:?}: {look:?}"
+        );
+    }
+}
+
+/// Two side by side tall grids with the second focused, then the wheel at the point `at` picks
+/// from the two wells.
+fn second_focused_then_wheel_at(at: impl Fn(&[Rect]) -> [f32; 2]) -> MenuStack<u32> {
+    let mut stack = two_tall_grids();
+    let second = body_of(&stack, 1, "b0");
+    stack.hover(second.over(0, 0), SIZE);
+    let wells: Vec<Rect> = stack
+        .backing(SIZE)
+        .expect("a framed screen")
+        .iter()
+        .skip(1)
+        .map(|fill| fill.rect)
+        .collect();
+
+    stack.scroll(3.0, at(&wells), SIZE);
+
+    stack
+}
+
+#[test]
+fn the_wheel_on_a_wells_border_or_in_the_gap_between_wells_scrolls_the_focused_list() {
+    let middle = |well: Rect| (well.min[1] + well.max[1]) / 2.0;
+    let stacks = [
+        second_focused_then_wheel_at(|wells| [wells[0].max[0], middle(wells[0])]),
+        second_focused_then_wheel_at(|wells| {
+            [(wells[0].max[0] + wells[1].min[0]) / 2.0, middle(wells[0])]
+        }),
+        second_focused_then_wheel_at(|wells| [wells[1].min[0], middle(wells[1])]),
+    ];
+
+    for stack in &stacks {
+        assert_only_the_second_grid_turned(stack);
+    }
+}
+
+#[test]
+fn the_wheel_over_a_menu_screen_ignores_the_pointer() {
+    let scrolled = |point: [f32; 2]| {
+        let mut stack = MenuStack::new();
+        stack.push(MenuScreen {
+            items: (0..40u32)
+                .map(|at| MenuItem::Button {
+                    label: format!("Item {at}"),
+                    action: at,
+                })
+                .collect(),
+            ..MenuScreen::default()
+        });
+        stack.scroll(5.0, point, SIZE);
+        (stack.visible_rows(SIZE), stack.texts(SIZE))
+    };
+
+    let (here, here_texts) = scrolled([5.0, 5.0]);
+    let (there, there_texts) = scrolled([640.0, 360.0]);
+
+    assert_eq!(here, there, "the same rows either way");
+    assert_eq!(here_texts, there_texts, "and the same texts");
+    assert!(
+        here_texts.iter().all(|text| text.text != "Item 0"),
+        "the menu did scroll: {here_texts:?}"
+    );
+}
+
+#[test]
+fn the_wheel_stays_clamped_and_the_thumb_on_its_track_at_both_ends() {
+    let fit = rows_that_fit();
+    let last_row = u16::try_from(2 * fit - 1).expect("a few rows");
+    let mut stack = framed(vec![grid_of(
+        1,
+        8,
+        0,
+        vec![
+            on_grid("Probe", 1, gcell(0, 0, 1, 1)),
+            on_grid("Last", 2, gcell(0, last_row, 1, 1)),
+        ],
+    )]);
+    let body = body_of(&stack, 0, "Probe");
+    let track = rects_of(&stack, TRACK)[0];
+
+    stack.scroll(-5.0, body.centre(), SIZE);
+    let top = rects_of(&stack, THUMB)[0];
+    for _ in 0..fit + 5 {
+        stack.scroll(1.0, body.centre(), SIZE);
+    }
+    let foot = rects_of(&stack, THUMB)[0];
+    let last = cell_of(&stack, "Last").rect;
+
+    assert!(
+        (top.min[1] - track.min[1]).abs() < EPSILON,
+        "scrolling up at the top leaves the thumb at the head: {top:?}"
+    );
+    assert!(
+        (foot.max[1] - track.max[1]).abs() < EPSILON && foot.min[1] >= track.min[1],
+        "the thumb ends at the track's foot: {foot:?} on {track:?}"
+    );
+    assert!(
+        (last.min[1] - (body.top() + (fit - 1) as f32 * body.pitch)).abs() < EPSILON,
+        "the last row is the grid's last, not past it: {last:?}"
+    );
+}
+
+#[test]
+fn three_empty_rows_after_a_short_grid_still_fill_the_well_and_a_drop_on_its_last_row_names_it() {
+    let fit = rows_that_fit();
+    let mut stack = framed(vec![
+        grid_of(
+            1,
+            8,
+            3,
+            vec![
+                on_grid("Probe", 1, gcell(0, 0, 1, 1)),
+                on_grid("Second", 2, gcell(0, 1, 1, 1)),
+            ],
+        ),
+        grid_of(2, 2, 1, vec![on_grid("Bandage", 7, gcell(0, 0, 1, 1))]),
+    ]);
+    let body = body_of(&stack, 0, "Probe");
+    let source = cell_of(&stack, "Bandage").rect;
+    let from = [
+        (source.min[0] + source.max[0]) / 2.0,
+        (source.min[1] + source.max[1]) / 2.0,
+    ];
+
+    drag(&mut stack, from, body.over(3, fit - 1));
+
+    let row = u16::try_from(fit - 1).expect("a few rows");
+    assert!(fit > 5, "the well holds more than the five rows asked for");
+    assert_eq!(
+        placements(&mut stack),
+        [(7, ListId(2), ListId(1), Some(Place::Cell(pos(3, row))))]
+    );
+    assert_eq!(rects_of(&stack, TRACK), [], "the well is just filled");
 }
