@@ -5,7 +5,7 @@ use glam::{Affine3A, Mat3A, Quat, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
-use crate::anim::limb::{ARM, at, mark_subtree, move_marked, reach};
+use crate::anim::limb::{ARM, at, mark_subtree, move_marked, reach, reach_toward};
 
 /// One arm's node indices into [`Model::nodes`], resolved once by the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +45,10 @@ pub struct HandTarget {
 /// globals are resolved on `pose` before either arm moves, so a target anchored inside one arm
 /// does not follow the other's reach.
 ///
+/// An arm with an elbow direction (in the model's frame, any length) turns about its
+/// shoulder-to-hand line to put the elbow there, by `weight` of the way; an arm without one
+/// reaches as ever. A direction on an arm with no target does nothing.
+///
 /// # Panics
 /// When an arm's or a target's node index is not a node of `model`.
 pub(crate) fn grip(
@@ -52,6 +56,7 @@ pub(crate) fn grip(
     pose: Pose,
     arms: &Arms,
     targets: [Option<HandTarget>; 2],
+    elbows: [Option<Vec3>; 2],
     weight: f32,
 ) -> Pose {
     if weight == 0.0 || targets.iter().all(Option::is_none) {
@@ -61,9 +66,12 @@ pub(crate) fn grip(
     let mut nodes = pose.nodes;
     let mut mask = vec![false; nodes.len()];
 
-    for (arm, goal) in [(&arms.right, globals[1]), (&arms.left, globals[0])] {
+    for (arm, goal, elbow) in [
+        (&arms.right, globals[1], elbows[1]),
+        (&arms.left, globals[0], elbows[0]),
+    ] {
         if let Some(goal) = goal {
-            reach_arm(model, &mut nodes, &mut mask, arm, &goal, weight);
+            reach_arm(model, &mut nodes, &mut mask, arm, &goal, elbow, weight);
         }
     }
     Pose::new(nodes)
@@ -76,6 +84,7 @@ fn reach_arm(
     mask: &mut [bool],
     arm: &Arm,
     goal: &Affine3A,
+    elbow: Option<Vec3>,
     weight: f32,
 ) {
     let (wrist, grip) = (at(nodes, arm.hand), at(nodes, arm.grip));
@@ -87,14 +96,19 @@ fn reach_arm(
     let wrist_goal = grip_goal - turn * (grip - wrist);
     let dropped_hand = nodes[arm.hand];
 
-    let new_wrist = reach(
-        model,
-        nodes,
-        mask,
-        [arm.upper, arm.lower, arm.hand],
-        wrist_goal,
-        ARM,
-    );
+    let joints = [arm.upper, arm.lower, arm.hand];
+    let new_wrist = match elbow {
+        Some(toward) => reach_toward(
+            model,
+            nodes,
+            mask,
+            joints,
+            wrist_goal,
+            ARM,
+            (toward, weight),
+        ),
+        None => reach(model, nodes, mask, joints, wrist_goal, ARM),
+    };
 
     mark_subtree(model, arm.hand, mask);
     let turned_hand = Affine3A {
@@ -221,7 +235,7 @@ mod tests {
             };
             let targets = [Some(target(left)), right.map(target)];
 
-            let held = grip(&model, clip.clone(), &arms(), targets, weight);
+            let held = grip(&model, clip.clone(), &arms(), targets, [None; 2], weight);
 
             for node in held.nodes() {
                 prop_assert!(node.to_cols_array().iter().all(|v| v.is_finite()), "{node:?}");
@@ -255,7 +269,14 @@ mod tests {
                 offset: Affine3A::from_rotation_translation(turn, goal - origin(&clip, CHEST)),
             };
 
-            let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
+            let held = grip(
+                &model,
+                clip.clone(),
+                &arms(),
+                [Some(target), None],
+                [None; 2],
+                1.0,
+            );
 
             let at = origin(&held, LEFT.grip);
             prop_assert!(at.distance(goal) <= 1e-3, "grip {at} != {goal}");
@@ -288,7 +309,14 @@ mod tests {
                 offset: Affine3A::from_translation(goal - origin(&clip, CHEST)),
             };
 
-            let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
+            let held = grip(
+                &model,
+                clip.clone(),
+                &arms(),
+                [Some(target), None],
+                [None; 2],
+                1.0,
+            );
 
             for node in held.nodes() {
                 assert!(
@@ -336,8 +364,22 @@ mod tests {
             offset: Affine3A::from_rotation_translation(turn, in_chest),
         };
 
-        let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
-        let held_small = grip(&model, small.clone(), &arms(), [Some(target), None], 1.0);
+        let held = grip(
+            &model,
+            clip.clone(),
+            &arms(),
+            [Some(target), None],
+            [None; 2],
+            1.0,
+        );
+        let held_small = grip(
+            &model,
+            small.clone(),
+            &arms(),
+            [Some(target), None],
+            [None; 2],
+            1.0,
+        );
 
         let (_, posed, _) = held_small.nodes()[LEFT.grip].to_scale_rotation_translation();
         assert!(posed.angle_between(turn) <= 1e-3, "grip turned {posed:?}");
@@ -374,7 +416,14 @@ mod tests {
             offset: Affine3A::from_rotation_translation(turn, in_chest),
         };
 
-        let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
+        let held = grip(
+            &model,
+            clip.clone(),
+            &arms(),
+            [Some(target), None],
+            [None; 2],
+            1.0,
+        );
 
         assert!(
             origin(&held, LEFT.grip).abs_diff_eq(goal, 1e-3),

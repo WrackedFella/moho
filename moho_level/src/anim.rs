@@ -474,12 +474,13 @@ impl ClipPlayer {
 /// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch, look pitch and aim
 /// yaw, then the feet, then the hands.
 ///
-/// The arms, a target per hand and a hand weight are held the same way; the targets ride a
-/// posed node, so a held item moves with the aimed and dropped torso (see [`HandTarget`]).
+/// The arms, a target per hand, an elbow direction per arm (in the model's frame, like the foot
+/// targets) and a hand weight are held the same way; the targets ride a posed node, so a held
+/// item moves with the aimed and dropped torso (see [`HandTarget`]).
 /// Nothing interpolates between ticks: `pose` poses the held tick state only. Presentation
-/// interpolation, when it lands, blends the target points (lerp), the target ups (nlerp) and
-/// the weight beside clip time, never the posed bones, which would let a sole drift off the
-/// surface mid-blend.
+/// interpolation, when it lands, blends the target points (lerp), the target ups and elbow
+/// directions (nlerp) and the weight beside clip time, never the posed bones, which would let a
+/// sole drift off the surface mid-blend.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animator {
     base: ClipPlayer,
@@ -494,6 +495,7 @@ pub struct Animator {
     arms: Option<Arms>,
     hand_targets: [Option<HandTarget>; 2],
     hand_weight: f32,
+    elbow_directions: [Option<Vec3>; 2],
 }
 
 impl Animator {
@@ -513,7 +515,32 @@ impl Animator {
             arms: None,
             hand_targets: [None; 2],
             hand_weight: 0.0,
+            elbow_directions: [None; 2],
         }
+    }
+
+    /// Hold the left and right elbow directions, in the model's frame (+Y up, +Z front, before
+    /// the root transform), until set again. `None` leaves that elbow on the clip's side.
+    ///
+    /// # Panics
+    /// In debug builds, when a direction is not finite or is zero.
+    pub fn set_elbow_directions(&mut self, left: Option<Vec3>, right: Option<Vec3>) {
+        for direction in [left, right].into_iter().flatten() {
+            debug_assert!(
+                direction.is_finite(),
+                "elbow direction must be finite, got {direction}"
+            );
+            debug_assert!(
+                direction != Vec3::ZERO,
+                "elbow direction must be non-zero, got {direction}"
+            );
+        }
+        self.elbow_directions = [left, right];
+    }
+
+    /// The held `[left, right]` elbow directions; `None` until set.
+    pub fn elbow_directions(&self) -> [Option<Vec3>; 2] {
+        self.elbow_directions
     }
 
     /// Replace the arms the hand targets reach, or clear them with `None`.
@@ -784,6 +811,14 @@ impl Animator {
     /// stretching. With no arms, no target or a hand weight of exactly 0 the pose is the
     /// unheld one, bit for bit.
     ///
+    /// An arm with an elbow direction (see [`Animator::set_elbow_directions`]) turns about its
+    /// shoulder-to-hand line, the hand staying on its target, until the elbow lies on the side
+    /// of that line the direction points to; at hand weight `w` it goes `w` of the angle from
+    /// the side it has without a direction. A direction within about 0.6 degrees of the line
+    /// (a square part of its unit vector of 0.01 or less) gives no side, and the elbow keeps the
+    /// clip's. Each bone turns so that the elbow stays a hinge about the same axis of the bone
+    /// as in the clip. An arm without a direction is posed as above, bit for bit.
+    ///
     /// # Panics
     /// When `model` has fewer clips than a player was made on, or when a link's node is not a
     /// node of `model` (with yaw shares set every link is checked; otherwise only a link whose
@@ -795,7 +830,14 @@ impl Animator {
             None => pose,
         };
         match &self.arms {
-            Some(arms) => hands::grip(model, pose, arms, self.hand_targets, self.hand_weight),
+            Some(arms) => hands::grip(
+                model,
+                pose,
+                arms,
+                self.hand_targets,
+                self.elbow_directions,
+                self.hand_weight,
+            ),
             None => pose,
         }
     }
