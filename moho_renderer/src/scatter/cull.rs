@@ -15,7 +15,7 @@ pub(crate) const SCOPING_IN_CELL_BUILDS_PER_FRAME: usize = 16;
 
 /// The cells of the ground grid whose square lies within `reach` metres of `eye` on X and Z.
 pub(crate) fn cells_within(eye: Vec3, reach: f32) -> Vec<CellCoord> {
-    let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
+    let cell_of = |value: f32| value.div_euclid(SCATTER_CELL_METRES) as i32;
     let xs = cell_of(eye.x - reach)..=cell_of(eye.x + reach);
     let zs = cell_of(eye.z - reach)..=cell_of(eye.z + reach);
     xs.flat_map(|x| zs.clone().map(move |z| CellCoord { x, z }))
