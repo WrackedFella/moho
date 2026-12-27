@@ -35,6 +35,12 @@ impl Stage {
         self.scene.effects_mut().set_quality(quality);
     }
 
+    pub(super) fn set_scatter_quality(&mut self, quality: u32) {
+        self.scene
+            .scatter_mut()
+            .set_detail(moho_renderer::ScatterDetail::from_quality(quality));
+    }
+
     /// The console shell. Never hold the guard across `draw`: the renderer locks the shell
     /// itself when it pulls the UI frame.
     pub(super) fn shell(&self) -> MutexGuard<'_, UiShell<ConsoleCommand, MenuAction>> {

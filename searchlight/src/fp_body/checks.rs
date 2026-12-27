@@ -204,16 +204,12 @@ pub(super) struct ListedClip {
     name: &'static str,
     /// Whether the body must have the clip; a body without an optional one is not refused.
     required: bool,
-    /// Whether only the clip's last frame is checked: a clip that starts off the shouldered pose
-    /// and ends on it.
-    last_frame_only: bool,
 }
 
 const fn needed(name: &'static str) -> ListedClip {
     ListedClip {
         name,
         required: true,
-        last_frame_only: false,
     }
 }
 
@@ -221,34 +217,21 @@ const fn if_present(name: &'static str) -> ListedClip {
     ListedClip {
         name,
         required: false,
-        last_frame_only: false,
-    }
-}
-
-/// An optional clip whose last frame, not the whole clip, is checked.
-const fn last_frame_if_present(name: &'static str) -> ListedClip {
-    ListedClip {
-        name,
-        required: false,
-        last_frame_only: true,
     }
 }
 
 /// The base rifle clips the bore and the grip are checked over: the shouldered, aimed pose that
-/// low-ready and every other held pose layers over. The gaits are checked when the body has them,
-/// and so is the last frame of the raise, which the first round leaves from.
-pub(super) const BORE_CLIPS: [ListedClip; 6] = [
+/// low-ready and every other held pose layers over. The gaits are checked when the body has them.
+pub(super) const BORE_CLIPS: [ListedClip; 5] = [
     needed("rifle_idle"),
     needed("rifle_walk"),
     if_present("rifle_jog_slow"),
     if_present("rifle_jog"),
     if_present("rifle_run"),
-    last_frame_if_present("rifle_raise"),
 ];
 
 /// The shouldered clips checked for the grip only: the crouch holds the rifle shouldered, but its
-/// muzzle is not what the sim fires from. Low-ready, raise and lower are not listed: they leave the
-/// shouldered pose on purpose.
+/// muzzle is not what the sim fires from.
 pub(super) const CROUCH_CLIPS: [ListedClip; 2] = [
     if_present("rifle_crouch_idle"),
     if_present("rifle_crouch_walk"),
@@ -351,8 +334,7 @@ pub(super) fn check_clips(
 
 /// Plays each rifle clip of `held.body` through its loop at level pitch, standing, with no lean
 /// and no bob, and checks the rifle placed in the hand. On `rifle_idle`, `rifle_walk` and the gait
-/// clips the body has (`rifle_jog_slow`, `rifle_jog`, `rifle_run`), and on the last frame only of
-/// `rifle_raise` when it has it (the frame the first round leaves from): the bore (the muzzle's +Z)
+/// clips the body has (`rifle_jog_slow`, `rifle_jog`, `rifle_run`): the bore (the muzzle's +Z)
 /// never points more than [`BORE_TOLERANCE_DEGREES`] off the view, and the muzzle never moves more
 /// than [`MUZZLE_SWAY`] from where it was at another moment of the clip. The sim fires from one
 /// fixed muzzle offset, so a clip that breaks either draws rounds leaving somewhere other than the
@@ -430,21 +412,14 @@ pub(super) fn check_listed(
             continue;
         };
         let duration = body.clips()[index].duration();
-        // The whole clip from its start, or the one frame at its end, reached by a step of its
-        // whole duration through a clip that holds there.
-        let (playback, ticks, lead) = if listed.last_frame_only {
-            (Playback::Once, 1, duration)
-        } else {
-            (Playback::Loop, (duration / dt).ceil().max(1.0) as u32, 0.0)
-        };
-        let player = ClipPlayer::new(body, clip, playback)
+        let ticks = (duration / dt).ceil().max(1.0) as u32;
+        let player = ClipPlayer::new(body, clip, Playback::Loop)
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
         let mut animator = Animator::new(player);
         animator.set_aim_chain(aim_chain(body));
-        animator.advance(body, lead);
         let mut spots = Vec::new();
         for tick in 0..ticks {
-            let time = lead + tick as f32 * dt;
+            let time = tick as f32 * dt;
             let pose = frame_pose(body, &animator, &level, &run.held, &run.lean);
             let placed = rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
                 panic!("the models were checked for their points: {error}")

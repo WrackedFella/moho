@@ -78,6 +78,7 @@ opened there still saves to the default path).
 | | `bloom` | unsigned integer, clamped to 0 (Off) to 2 (High); 1 is Low | `2` |
 | | `reflections` | unsigned integer, clamped to 0 (Off) to 2 (High); 1 is Low (half-resolution screen-space reflections); a missing key reads as `2` | `2` |
 | | `mirror_quality` | unsigned integer, clamped to 0 (Off) to 2 (Full); 1 is Half resolution; a missing key reads as `2` | `2` |
+| | `scatter_quality` | unsigned integer, clamped to 1 (Low) to 4 (Ultra); there is no Off (`r_scatter` toggles the layer); a missing key reads as `3`; Searchlight hands it to `ScatterLayer::set_detail` at start and when Apply is pressed | `3` |
 | | `brightness` | finite float, clamped to 0.5 to 2.0, written with 2 decimals; NaN, infinity or text is malformed and gives the default | `1.00` |
 | | `auto_exposure` | `true` \| `false`; whether exposure adapts to the scene's brightness, with Brightness as a bias on top; a missing key reads as `true` | `true` |
 | `[video]` | `window_mode` | `Windowed` \| `Fullscreen` \| `Borderless`, exact case | `Windowed` |

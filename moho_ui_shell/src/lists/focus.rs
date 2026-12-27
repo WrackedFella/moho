@@ -132,6 +132,9 @@ impl<A> OpenLists<A> {
         let index = self.hit(point, size).map_or(self.focus, |hit| hit.list);
         self.settle(index, size);
         let columns = self.columns(size);
+        if columns.covered.get(index).copied().unwrap_or(false) {
+            return;
+        }
         let (Some(list), Some(view), Some(area)) = (
             self.data.lists.get(index),
             self.views.get_mut(index),
@@ -233,14 +236,24 @@ impl<A: Clone> OpenLists<A> {
             .collect()
     }
 
-    /// Focuses the first list of the next column, wrapping at either end.
+    /// Focuses the first list of the next column that is not covered, wrapping at either end;
+    /// the focus stays when there is none.
     fn step_list(&mut self, forward: bool) {
         let columns = self.column_lists();
         let Some(at) = columns.iter().position(|lists| lists.contains(&self.focus)) else {
             return;
         };
-        let next = wrap(at, columns.len(), forward);
-        if next == at && columns[at].len() > 1 {
+        let covered = self.covered_lists();
+        let mut next = at;
+        let mut found = false;
+        for _ in 0..columns.len() {
+            next = wrap(next, columns.len(), forward);
+            if !covered[columns[next][0]] {
+                found = true;
+                break;
+            }
+        }
+        if !found || (next == at && columns[at].len() > 1) {
             return;
         }
         self.focus_list(columns[next][0]);
@@ -305,6 +318,17 @@ impl<A: Clone> OpenLists<A> {
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
     /// grid they jump to the nearest item, or with an item held to move step the place marker.
     fn arrow(&mut self, direction: Direction) {
+        if self
+            .covered_lists()
+            .get(self.focus)
+            .copied()
+            .unwrap_or(false)
+        {
+            if matches!(direction, Direction::Left | Direction::Right) {
+                self.step_list(direction == Direction::Right);
+            }
+            return;
+        }
         if self
             .data
             .lists
