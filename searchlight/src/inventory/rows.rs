@@ -219,8 +219,8 @@ pub fn occupant_at(list: &ItemList<MenuAction>, at: moho_ui_shell::Place) -> Opt
     list.rows.iter().rposition(|row| match at {
         Spot::Slot(slot) => row.slot == Some(slot),
         Spot::Cell(pos) => row.cell.is_some_and(|cell| {
-            let inside = |start: u16, size: u16, at: u16| {
-                at >= start && u32::from(at) < u32::from(start) + u32::from(size.max(1))
+            let inside = |start: u16, size: u16, coord: u16| {
+                coord >= start && u32::from(coord) < u32::from(start) + u32::from(size.max(1))
             };
             inside(cell.at.column, cell.width, pos.column)
                 && inside(cell.at.row, cell.height, pos.row)

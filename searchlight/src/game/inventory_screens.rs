@@ -133,6 +133,7 @@ impl SearchlightGame {
         to: ListId,
         at: Option<moho_ui_shell::Place>,
     ) -> Option<u32> {
+        let at = at?;
         let sim = self.mode.sim();
         let dragged = usize::try_from(row).ok()?;
         let Some(Source::Inventory(index)) = inventory::source_of(
@@ -154,13 +155,15 @@ impl SearchlightGame {
         let mut shell = self.stage.shell();
         let lists = shell.menu_mut().top_lists()?;
         let list = lists.lists.iter().find(|list| list.id == to)?;
-        let occupant = inventory::occupant_at(list, at?)?;
-        list.rows[occupant]
+        let occupant = inventory::occupant_at(list, at)?;
+        let offers_load = list.rows[occupant]
             .actions
             .iter()
-            .any(|action| action.action == MenuAction::ItemAction(inventory::ItemAction::Load))
-            .then(|| u32::try_from(occupant).ok())
-            .flatten()
+            .any(|action| action.action == MenuAction::ItemAction(inventory::ItemAction::Load));
+        if !offers_load {
+            return None;
+        }
+        u32::try_from(occupant).ok()
     }
 
     /// Queues the move of the magazine on row `row` of list `list` to a free slot, or says on the
