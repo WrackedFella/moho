@@ -577,3 +577,197 @@ fn popup_reports_the_pin_before_the_compared_tooltip() {
     );
     assert_eq!(unpinned, Some(Popup::Compared));
 }
+
+fn two_columns() -> Vec<Column> {
+    vec![column(vec![part(1), details()]), column(vec![part(2)])]
+}
+
+/// The pack of 40 rows `r00`.. (items 1..) and the crate, the card under the pack.
+fn long_pack() -> MenuStack<u32> {
+    let mut stack = MenuStack::new();
+    stack.push_lists(super::ItemLists {
+        frame: Some(Frame {
+            columns: two_columns(),
+            ..Frame::default()
+        }),
+        ..lists_of(vec![
+            list(1, "Pack", super::fixtures::rows_named("r", 40, 1)),
+            list(2, "Crate", vec![bandage("Stops bleeding.")]),
+        ])
+    });
+    stack
+}
+
+fn row_state(stack: &MenuStack<u32>) -> (Vec<crate::text::ScreenText>, String) {
+    (stack.texts(SIZE), focused_labels(stack))
+}
+
+#[test]
+fn a_column_shorter_than_its_header_and_short_card_paints_no_inverted_rect() {
+    let long = vec!["A line of the tooltip."; 40].join("\n");
+    for size in [
+        [300.0, 120.0],
+        [300.0, 60.0],
+        [100.0, 40.0],
+        [1280.0, 200.0],
+    ] {
+        let mut stack = screen_with(&long, two_columns());
+        stack.pin_tooltip(rifle_note());
+        press(&mut stack, Key::ArrowRight);
+
+        let paints = stack.tooltips(size, &ten);
+        stack.texts(size);
+        let wells: Vec<Rect> = stack
+            .backing(size)
+            .expect("a framed screen paints wells")
+            .iter()
+            .skip(1)
+            .map(|fill| fill.rect)
+            .collect();
+
+        let well = wells[0];
+        for paint in &paints {
+            let panel = paint.panel;
+            assert!(
+                panel.min[0] <= panel.max[0] && panel.min[1] <= panel.max[1],
+                "{size:?}: inverted {panel:?}"
+            );
+            if paint.role == PaintRole::Well && height(panel) > 0.0 {
+                assert!(
+                    panel.min[1] >= well.min[1] - EPSILON && panel.max[1] <= well.max[1] + EPSILON,
+                    "{size:?}: {panel:?} leaves the column {well:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pin_with_no_line_covers_nothing_and_the_arrows_behave_as_before() {
+    let mut control = screen();
+    let mut stack = screen();
+    let empty = Pin {
+        caption: None,
+        tooltip: crate::tooltip::Tooltip::default(),
+        ..rifle_note()
+    };
+
+    stack.pin_tooltip(empty);
+    let mut seen = Vec::new();
+    let mut expected = Vec::new();
+    for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowDown] {
+        press(&mut stack, key);
+        press(&mut control, key);
+        seen.push(focused_labels(&stack));
+        expected.push(focused_labels(&control));
+    }
+
+    assert_eq!(seen, expected);
+    assert!(shows(&stack, "Rifle") && shows(&stack, "Medkit"));
+    assert!(header_y(&stack, "Pack").is_some());
+    assert_eq!(cards(&stack), cards(&control));
+    assert_eq!(stack.popup(), control.popup());
+}
+
+#[test]
+fn pinning_and_unpinning_keeps_a_covered_lists_scroll_and_focus() {
+    let mut stack = long_pack();
+    stack.scroll(5.0, [0.0, 0.0], SIZE);
+    for _ in 0..3 {
+        press(&mut stack, Key::ArrowDown);
+    }
+    let before = row_state(&stack);
+
+    stack.pin_tooltip(pin_on(1, 1));
+    stack.tooltips(SIZE, &ten);
+    stack.scroll(7.0, [0.0, 0.0], SIZE);
+    press(&mut stack, Key::ArrowDown);
+    press(&mut stack, Key::ArrowUp);
+    stack.unpin_tooltip();
+    let after = row_state(&stack);
+
+    assert!(!before.1.is_empty(), "a row is focused");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn the_wheel_and_presses_over_the_expanded_card_or_a_covered_lists_old_place_do_nothing() {
+    let mut stack = long_pack();
+    let before = row_state(&stack);
+    let old_row = stack
+        .texts(SIZE)
+        .iter()
+        .find(|text| text.text == "r05")
+        .map(|text| [text.offset[0] + 20.0, y_of(text)])
+        .expect("a row");
+    stack.pin_tooltip(pin_on(1, 1));
+
+    stack.scroll(5.0, old_row, SIZE);
+    stack.click(old_row, SIZE, false);
+    stack.left_release(old_row, SIZE);
+    let unpainted = stack.take_events();
+    let card = only_card(&stack).panel;
+    let middle = [
+        (card.min[0] + card.max[0]) / 2.0,
+        (card.min[1] + card.max[1]) / 2.0,
+    ];
+    stack.scroll(5.0, middle, SIZE);
+    stack.scroll(-9.0, old_row, SIZE);
+    stack.click(old_row, SIZE, false);
+    stack.left_release(old_row, SIZE);
+    let painted = stack.take_events();
+    stack.unpin_tooltip();
+
+    for events in [unpainted, painted] {
+        assert!(
+            events
+                .iter()
+                .all(|event| matches!(event, MenuEvent::PressedEmpty { .. })),
+            "nothing beneath was hit: {events:?}"
+        );
+    }
+    assert_eq!(row_state(&stack), before, "no scroll, no focus change");
+}
+
+#[test]
+fn a_pin_whose_list_is_not_on_the_screen_leaves_it_as_it_was() {
+    let control = screen();
+    let mut missing = screen();
+    let mut gone = screen();
+
+    missing.pin_tooltip(pin_on(1, 99));
+    gone.pin_tooltip(rifle_note());
+    gone.set_lists(super::ItemLists {
+        frame: Some(Frame {
+            columns: two_columns(),
+            ..Frame::default()
+        }),
+        ..lists_of(vec![list(2, "Crate", vec![bandage("Stops bleeding.")])])
+    });
+
+    assert_eq!(cards(&missing), cards(&control));
+    assert_eq!(missing.popup(), control.popup());
+    assert!(shows(&missing, "Rifle") && header_y(&missing, "Pack").is_some());
+    let on_bandage = cards(&gone);
+    assert_eq!(on_bandage.len(), 1);
+    assert_eq!(lines(&on_bandage[0]), ["Stops bleeding."]);
+    assert!(shows(&gone, "Bandage"));
+    assert_eq!(gone.popup(), Some(Popup::Compared));
+}
+
+#[test]
+fn a_pin_with_the_focus_on_a_row_with_no_tooltip_has_the_whole_column() {
+    let mut stack = screen();
+    press(&mut stack, Key::ArrowRight);
+    press(&mut stack, Key::ArrowDown);
+    let before = only_card(&stack);
+
+    stack.pin_tooltip(rifle_note());
+    let pinned = cards(&stack);
+
+    assert_eq!(focused_labels(&stack), "Stone");
+    assert_eq!(pinned.len(), 1, "no short card: {pinned:?}");
+    assert_eq!(lines(&pinned[0]), PINNED_LINES);
+    assert!(pinned[0].panel.min[1] < before.panel.min[1] - EPSILON);
+    assert!((pinned[0].panel.max[1] - before.panel.max[1]).abs() < EPSILON);
+}
