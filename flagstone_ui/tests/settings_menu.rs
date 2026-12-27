@@ -742,3 +742,130 @@ fn run_ui(
     output.textures_delta.clear();
     output
 }
+
+fn modifier_frame(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(modifiers)]);
+}
+
+fn all_bindings(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+/// Takes the open conflict prompt and returns the text it shows.
+fn prompt_text(menu: &mut SettingsMenu) -> String {
+    use flagstone_ui::screens::Screen;
+
+    let mut modal = Screen::take_pending_modal(menu).expect("a conflict prompt is open");
+    let ctx = egui::Context::default();
+    let output = run_ui(&ctx, egui::RawInput::default(), |ui| {
+        modal.render(ui);
+    });
+    rendered_text(&output)
+}
+
+/// Rebinding Move Forward, then Shift (held by Sprint) and release, leaves the prompt open.
+fn open_shift_prompt(menu: &mut SettingsMenu) {
+    menu.start_listening(0);
+    modifier_frame(menu, egui::Modifiers::SHIFT);
+    modifier_frame(menu, egui::Modifiers::NONE);
+}
+
+/// Shift, then Alt as a fresh lone press, while the Shift prompt is open.
+fn open_shift_prompt_then_press_alt(menu: &mut SettingsMenu) {
+    open_shift_prompt(menu);
+    modifier_frame(menu, egui::Modifiers::ALT);
+    modifier_frame(menu, egui::Modifiers::NONE);
+}
+
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    modifier_frame(&mut shift_menu, egui::Modifiers::SHIFT);
+    let mut s_menu = SettingsMenu::with_prefs(Prefs::default());
+    s_menu.start_listening(0);
+    render_frame(&mut s_menu, vec![key_event(egui::Key::S, true)]);
+
+    let shift_text = prompt_text(&mut shift_menu);
+    let s_text = prompt_text(&mut s_menu);
+
+    assert!(
+        shift_text.contains("'Shift'") && shift_text.contains("Sprint"),
+        "Shift prompt text:\n{shift_text}"
+    );
+    assert!(
+        s_text.contains("'S'") && s_text.contains("Move Back"),
+        "S prompt text:\n{s_text}"
+    );
+}
+
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_bindings(&menu);
+
+    open_shift_prompt_then_press_alt(&mut menu);
+
+    assert!(!menu.is_listening(), "row must stop listening at conflict");
+    assert_eq!(all_bindings(&menu), before);
+    assert!(
+        before
+            .iter()
+            .chain(all_bindings(&menu).iter())
+            .all(|b| !b.contains(&Binding::key(Key::Alt)))
+    );
+}
+
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    open_shift_prompt_then_press_alt(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert!(
+        all_bindings(&menu)
+            .iter()
+            .all(|b| !b.contains(&Binding::key(Key::Alt)))
+    );
+    assert!(!menu.is_listening());
+}
+
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_bindings(&menu);
+    open_shift_prompt_then_press_alt(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+}
