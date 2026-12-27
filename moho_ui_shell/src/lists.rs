@@ -42,6 +42,7 @@ mod layout;
 mod paint;
 #[cfg(test)]
 mod pin_tests;
+mod prompts;
 #[cfg(test)]
 mod prompts_tests;
 mod replace;
@@ -475,6 +476,9 @@ pub(crate) struct OpenLists<A> {
     views: Vec<View>,
     /// The index of the focused list.
     focus: usize,
+    /// Whether the focused list's header has the focus rather than one of its rows. Only read
+    /// through `header_has_focus`, which also checks the header still has something to choose.
+    header_focus: bool,
     held: Option<Held<A>>,
     /// Set by a left press on an item; ends at the next release.
     grab: Option<Grab>,
@@ -748,6 +752,7 @@ impl<A> OpenLists<A> {
             data: Box::new(data),
             views,
             focus: 0,
+            header_focus: false,
             held: None,
             grab: None,
             selected: None,

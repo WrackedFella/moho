@@ -68,13 +68,18 @@ impl<A: Clone> MenuStack<A> {
         if !pressed {
             return;
         }
-        if !repeat
-            && self.bar_is_live()
-            && !self.reserved_by_screen(input)
-            && let Some(at) = chosen(self.bar(), input, self.modifiers)
-        {
-            self.events.extend(self.bar_event(at));
-            return;
+        if !repeat && self.bar_is_live() && !self.reserved_by_screen(input) {
+            // A live prompt wins a key it shares with a bar entry; with none live the bar runs.
+            if let Some(Layer::Lists(open)) = self.screens.last()
+                && let Some(event) = open.prompt_event(input, self.modifiers)
+            {
+                self.events.push(event);
+                return;
+            }
+            if let Some(at) = chosen(self.bar(), input, self.modifiers) {
+                self.events.extend(self.bar_event(at));
+                return;
+            }
         }
         let Some(layer) = self.screens.last_mut() else {
             return;
@@ -162,6 +167,13 @@ impl<A: Clone> MenuStack<A> {
     /// On a lists screen a `double` press picks the row's first action; elsewhere `double` is
     /// ignored.
     pub fn click(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
+        if let Some(Layer::Lists(open)) = self.screens.last()
+            && let Some(event) = open.click_prompt(point, size)
+        {
+            self.dragging = None;
+            self.events.push(event);
+            return;
+        }
         if let Some(at) = self.bar_entry_at(point, size) {
             self.dragging = None;
             self.events.extend(self.bar_event(at));

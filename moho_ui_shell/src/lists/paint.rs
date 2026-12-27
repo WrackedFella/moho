@@ -1,5 +1,6 @@
 use super::grid::{self, TITLE_LINE};
 use super::header::{self, HeaderBox, HeaderPaint, HeaderText, screen_rect};
+use super::prompts::header_line;
 use super::{
     ACTION_WIDTH, Anchor, Caption, CellPaint, ColumnPart, Columns, Corners, FOCUS_STROKE,
     FillPaint, GridCell, HELD_MARK, Header, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette,
@@ -235,6 +236,17 @@ impl<A> OpenLists<A> {
                 }
                 let shown = &list.header;
                 let band = area.title;
+                if index == self.focus && self.header_has_focus() {
+                    let line = header_line(area);
+                    let at = HeaderBox {
+                        line,
+                        window: size,
+                        title_size: LIST_HEADER_SIZE,
+                        value_size: LIST_HEADER_SIZE,
+                    };
+                    let prompts = self.header_prompts(line, palette, size);
+                    return header::layout_focused(shown, &at, prompts, measure, palette);
+                }
                 if !framed && shown.is_title_alone() {
                     let centre = [
                         band.min[0] + area.width() / 2.0 - size[0] / 2.0,
@@ -330,7 +342,7 @@ impl<A> OpenLists<A> {
             for row in self.visible(index, &columns) {
                 let y =
                     area.top() + ROW_HEIGHT * (row - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0;
-                let focused = index == self.focus && row == view.focus;
+                let focused = self.rows_have_focus(index) && row == view.focus;
                 let color = if focused { focus } else { normal };
                 let item = &list.rows[row];
                 let label = self.row_label(list, row);
@@ -414,7 +426,7 @@ impl<A> OpenLists<A> {
                 let Some(cell) = &list.rows[row].cell else {
                     continue;
                 };
-                let focused = index == self.focus && row == self.views[index].focus;
+                let focused = self.rows_have_focus(index) && row == self.views[index].focus;
                 let color = palette.color(if focused {
                     PaintRole::CellFocused
                 } else {
@@ -470,7 +482,8 @@ impl<A> OpenLists<A> {
             let visible = crosses(rect, band);
             let paint = match part {
                 PanelPart::Slot(place) => {
-                    let focused = index == self.focus && slots_seen == self.views[index].focus;
+                    let focused =
+                        self.rows_have_focus(index) && slots_seen == self.views[index].focus;
                     slots_seen += 1;
                     visible.then(|| self.slot_paint(palette, list, place, focused, rect, band))
                 }
