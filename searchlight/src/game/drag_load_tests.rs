@@ -479,6 +479,55 @@ fn a_second_drop_in_the_same_tick_is_dropped() {
 }
 
 #[test]
+fn a_drop_on_a_loading_magazine_falls_to_the_move() {
+    let (mut game, mut clock) =
+        gear_over(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+    load_from_the_menu(&mut game);
+    tick_and_frame(&mut game, &mut clock);
+    assert!(game.sim().loading().is_some(), "the menu load is under way");
+    let (magazine, _) = magazine_and_other(&game);
+    let at = grid_rows(&game)[magazine].0;
+    let status = game.stage.status.clone();
+
+    game.queue_move(
+        box_row(&game),
+        INVENTORY,
+        INVENTORY,
+        cell(at.column, at.row),
+    );
+    let command = game.command();
+
+    assert_eq!(command.inventory, the_box_moves_within_the_pack(&game));
+    assert_eq!(game.stage.status, status);
+}
+
+#[test]
+fn a_drop_on_a_magazine_on_the_loot_screen_falls_to_the_move() {
+    let mut config = with_round_defs(weighed_loot_config(1.0, 0.0));
+    config.loadout = config
+        .loadout
+        .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 5)]);
+    let (mut game, _clock) = game_looting(config);
+    let body_at = position_of(&game, crate::inventory::BODY);
+    let inventory_at = position_of(&game, INVENTORY);
+    press_keys_on(&mut game, &vec![Key::ArrowRight; inventory_at - body_at]);
+    let (magazine, _) = magazine_and_other(&game);
+    let at = grid_rows(&game)[magazine].0;
+    let status = game.stage.status.clone();
+
+    game.queue_move(
+        box_row(&game),
+        INVENTORY,
+        INVENTORY,
+        cell(at.column, at.row),
+    );
+    let command = game.command();
+
+    assert_eq!(command.inventory, the_box_moves_within_the_pack(&game));
+    assert_eq!(game.stage.status, status);
+}
+
+#[test]
 fn a_drag_on_the_loot_screen_loads_nothing() {
     let mut config = with_round_defs(weighed_loot_config(1.0, 0.0));
     config.loadout = config

@@ -146,6 +146,25 @@ fn occupant_at_on_an_empty_list_is_none() {
 }
 
 #[test]
+fn occupant_at_a_cell_of_size_zero_covers_its_own_cell_only() {
+    let list = grid(vec![on_grid(0, 2, 2, 0, 0)]);
+    let wide_only = grid(vec![on_grid(0, 2, 2, 0, 3)]);
+    let tall_only = grid(vec![on_grid(0, 2, 2, 3, 0)]);
+
+    assert_eq!(occupant_at(&list, at(2, 2)), Some(0));
+    assert_eq!(
+        occupant_at(&list, at(3, 2)),
+        None,
+        "not the cell to the right"
+    );
+    assert_eq!(occupant_at(&list, at(2, 3)), None, "not the cell below");
+    assert_eq!(occupant_at(&wide_only, at(2, 4)), Some(0));
+    assert_eq!(occupant_at(&wide_only, at(3, 2)), None);
+    assert_eq!(occupant_at(&tall_only, at(4, 2)), Some(0));
+    assert_eq!(occupant_at(&tall_only, at(2, 3)), None);
+}
+
+#[test]
 fn occupant_at_skips_a_grid_row_without_a_cell() {
     let list = grid(vec![
         ListRow::new("no cell", MenuAction::Item(0)),
