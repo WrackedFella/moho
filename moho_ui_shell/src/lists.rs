@@ -22,6 +22,8 @@ mod columns_edge_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
+mod expanded_tests;
+#[cfg(test)]
 mod fixtures;
 mod focus;
 #[cfg(test)]
