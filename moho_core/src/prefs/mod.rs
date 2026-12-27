@@ -4,6 +4,8 @@
 //! key bindings, mouse sensitivity, input filtering, audio volumes, and video settings.
 
 mod reader;
+#[cfg(test)]
+mod scatter_quality_tests;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -70,7 +72,8 @@ pub struct Prefs {
     graphics_reflections: u32,    // 0=Off, 1=Low, 2=High
     graphics_brightness: f32,
     graphics_auto_exposure: bool,
-    graphics_mirror_quality: u32, // 0=Off, 1=Half, 2=Full
+    graphics_mirror_quality: u32,  // 0=Off, 1=Half, 2=Full
+    graphics_scatter_quality: u32, // 1=Low, 2=Medium, 3=High, 4=Ultra
     // Video settings
     window_mode: WindowMode,
     window_resolution: (u32, u32),
@@ -321,6 +324,15 @@ impl Prefs {
         self.graphics_ssao_quality = quality.min(MAX_GRAPHICS_QUALITY);
     }
 
+    /// Scatter detail: 1=Low, 2=Medium, 3=High, 4=Ultra.
+    pub fn scatter_quality(&self) -> u32 {
+        self.graphics_scatter_quality
+    }
+
+    pub fn set_scatter_quality(&mut self, quality: u32) {
+        self.graphics_scatter_quality = quality;
+    }
+
     /// Stores the bloom quality, clamped to `0..=2`.
     pub fn set_bloom(&mut self, quality: u32) {
         self.graphics_bloom = quality.min(MAX_BLOOM_QUALITY);
@@ -426,6 +438,7 @@ impl Default for Prefs {
             graphics_brightness: DEFAULT_BRIGHTNESS,
             graphics_auto_exposure: true,
             graphics_mirror_quality: MAX_MIRROR_QUALITY,
+            graphics_scatter_quality: 3,
             // Default video settings
             window_mode: WindowMode::Windowed,
             window_resolution: (1920, 1080),

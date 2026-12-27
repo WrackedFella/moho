@@ -156,6 +156,10 @@ const KNOWN_KEYS: &[(&str, &str, Setter)] = &[
         p.set_mirror_quality(parse_u32(s)?);
         Some(())
     }),
+    ("graphics", "scatter_quality", |p, s| {
+        p.set_scatter_quality(parse_u32(s)?);
+        Some(())
+    }),
     ("video", "window_mode", |p, s| {
         set(&mut p.window_mode, WindowMode::parse(s))
     }),

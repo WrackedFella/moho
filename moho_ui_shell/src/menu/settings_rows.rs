@@ -324,6 +324,7 @@ mod tests {
                 shadow_quality: 3,
                 ssao_quality: 3,
                 effects_quality: 3,
+                scatter_quality: 3,
                 window_mode: WindowMode::Windowed,
                 resolution: (1920, 1080),
             }
@@ -746,6 +747,7 @@ mod tests {
                 shadow_quality: 3,
                 ssao_quality: 3,
                 effects_quality: 3,
+                scatter_quality: 3,
                 window_mode: WindowMode::Windowed,
                 resolution: (1920, 1080),
             }

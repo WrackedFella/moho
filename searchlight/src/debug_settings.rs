@@ -526,6 +526,7 @@ mod tests {
             shadow_quality: 1,
             ssao_quality: 4,
             effects_quality: 3,
+            scatter_quality: 3,
             window_mode: WindowMode::Borderless,
             resolution: (2560, 1440),
         };
@@ -562,6 +563,7 @@ mod tests {
             shadow_quality: 3,
             ssao_quality: 3,
             effects_quality: 3,
+            scatter_quality: 3,
             window_mode: WindowMode::Windowed,
             resolution: (1920, 1080),
         };

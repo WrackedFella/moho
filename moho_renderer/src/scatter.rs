@@ -75,6 +75,40 @@ impl Default for FadeBand {
     }
 }
 
+/// How much scatter is drawn, and how far: the graphics setting for the scatter layer.
+///
+/// The field is placed once at [`Self::PLACED_DENSITY_SCALE`]; a lower level draws the
+/// lowest-ranked share of each cell, so its pieces are a subset of the next level's.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum ScatterDetail {
+    Low,
+    Medium,
+    #[default]
+    High,
+    Ultra,
+}
+
+impl ScatterDetail {
+    /// The density scale the game builds its field with: the densest level's.
+    pub const PLACED_DENSITY_SCALE: f32 = 2.0;
+
+    /// The multiple of a rule's density this level draws.
+    pub fn density_scale(self) -> f32 {
+        1.0
+    }
+
+    /// The distance band this level fades over.
+    pub fn fade(self) -> FadeBand {
+        FadeBand::default()
+    }
+
+    /// The level for a prefs quality, 1 (Low) to 4 (Ultra); 0 and values above 4 clamp.
+    pub fn from_quality(quality: u32) -> Self {
+        let _ = quality;
+        Self::default()
+    }
+}
+
 #[derive(Debug)]
 struct BuiltPart {
     mesh: WorldMeshId,
@@ -167,6 +201,12 @@ impl ScatterLayer {
     /// Set the fade band at the reference zoom; 40 to 60 m by default.
     pub fn set_fade(&mut self, band: FadeBand) {
         self.fade = band;
+    }
+
+    /// Set how much scatter is drawn and how far: the level's share of each cell's pieces and
+    /// its fade band.
+    pub fn set_detail(&mut self, detail: ScatterDetail) {
+        let _ = detail;
     }
 
     /// Draw scatter (the default) or not.
@@ -352,5 +392,7 @@ fn fill_instances(
     }));
 }
 
+#[cfg(test)]
+mod detail_tests;
 #[cfg(test)]
 mod tests;

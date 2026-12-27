@@ -89,6 +89,8 @@ mod low_ready_key_tests;
 #[cfg(test)]
 mod read_checks;
 #[cfg(test)]
+mod scatter_detail_tests;
+#[cfg(test)]
 mod scatter_tests;
 #[cfg(test)]
 mod shipped_arena_tests;

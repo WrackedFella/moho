@@ -19,6 +19,8 @@ pub struct EngineSettings {
     pub shadow_quality: u32,
     pub ssao_quality: u32,
     pub effects_quality: u32,
+    /// Scatter detail on the prefs scale: 1 (Low) to 4 (Ultra); there is no Off.
+    pub scatter_quality: u32,
     pub window_mode: WindowMode,
     pub resolution: (u32, u32),
 }
@@ -37,6 +39,7 @@ pub enum EngineSetting {
     WindowMode,
     Resolution,
     EffectsQuality,
+    ScatterDetail,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,6 +180,7 @@ impl EngineSetting {
             EngineSetting::WindowMode => "Window mode",
             EngineSetting::Resolution => "Resolution",
             EngineSetting::EffectsQuality => "Effects quality",
+            EngineSetting::ScatterDetail => "Scatter detail",
         }
     }
 
@@ -200,6 +204,7 @@ impl EngineSetting {
             EngineSetting::ShadowQuality
             | EngineSetting::SsaoQuality
             | EngineSetting::EffectsQuality
+            | EngineSetting::ScatterDetail
             | EngineSetting::WindowMode
             | EngineSetting::Resolution => Control::Choice,
         }
@@ -223,6 +228,7 @@ impl EngineSettings {
             shadow_quality: prefs.shadow_quality(),
             ssao_quality: prefs.ssao_quality(),
             effects_quality: prefs.effects_quality(),
+            scatter_quality: prefs.scatter_quality(),
             window_mode: prefs.window_mode(),
             resolution: prefs.window_resolution(),
         }
@@ -240,6 +246,7 @@ impl EngineSettings {
         prefs.set_shadow_quality(self.shadow_quality);
         prefs.set_ssao_quality(self.ssao_quality);
         prefs.set_effects_quality(self.effects_quality);
+        prefs.set_scatter_quality(self.scatter_quality);
         prefs.set_window_mode(self.window_mode);
         prefs.set_window_resolution(self.resolution.0, self.resolution.1);
     }
@@ -302,6 +309,7 @@ impl EngineSettings {
             EngineSetting::UiVolume => format!("{:.1}", self.ui_volume),
             EngineSetting::MouseSmoothing => on_off(self.mouse_smoothing).to_owned(),
             EngineSetting::InvertMouseY => on_off(self.invert_mouse_y).to_owned(),
+            EngineSetting::ScatterDetail => String::new(),
             EngineSetting::ShadowQuality
             | EngineSetting::SsaoQuality
             | EngineSetting::EffectsQuality
@@ -457,6 +465,7 @@ mod tests {
             shadow_quality: 4,
             ssao_quality: 0,
             effects_quality: 2,
+            scatter_quality: 3,
             window_mode: WindowMode::Windowed,
             resolution: (1280, 720),
         }
@@ -513,6 +522,7 @@ mod tests {
                 shadow_quality: 1,
                 ssao_quality: 2,
                 effects_quality: 1,
+                scatter_quality: 3,
                 window_mode: WindowMode::Borderless,
                 resolution: (2560, 1440),
             }
@@ -715,6 +725,110 @@ mod tests {
     }
 
     #[test]
+    fn scatter_detail_lists_four_levels_and_no_off() {
+        let settings = EngineSettings {
+            scatter_quality: 3,
+            ..settings()
+        };
+
+        let choices = settings.choices(EngineSetting::ScatterDetail);
+
+        assert_eq!(EngineSetting::ScatterDetail.label(), "Scatter detail");
+        assert_eq!(EngineSetting::ScatterDetail.control(), Control::Choice);
+        assert_eq!(choices, ["Low", "Medium", "High", "Ultra"]);
+        assert!(!choices.contains(&"Off".to_owned()));
+        assert_eq!(settings.value_text(EngineSetting::ScatterDetail), "High");
+    }
+
+    #[test]
+    fn scatter_detail_choices_follow_the_prefs_scale_from_one() {
+        for (quality, index, label) in [
+            (1, 0, "Low"),
+            (2, 1, "Medium"),
+            (3, 2, "High"),
+            (4, 3, "Ultra"),
+        ] {
+            let mut staged = EngineSettings {
+                scatter_quality: 0,
+                ..settings()
+            };
+
+            staged.set_choice_index(EngineSetting::ScatterDetail, index);
+            let shown = EngineSettings {
+                scatter_quality: quality,
+                ..settings()
+            };
+
+            assert_eq!(staged.scatter_quality, quality, "choice {index}");
+            assert_eq!(shown.choice_index(EngineSetting::ScatterDetail), index);
+            assert_eq!(shown.value_text(EngineSetting::ScatterDetail), label);
+        }
+    }
+
+    #[test]
+    fn a_scatter_quality_outside_the_levels_shows_the_nearest_one() {
+        let below = EngineSettings {
+            scatter_quality: 0,
+            ..settings()
+        };
+        let above = EngineSettings {
+            scatter_quality: 9,
+            ..settings()
+        };
+
+        assert_eq!(below.value_text(EngineSetting::ScatterDetail), "Low");
+        assert_eq!(above.value_text(EngineSetting::ScatterDetail), "Ultra");
+        assert_eq!(below.choice_index(EngineSetting::ScatterDetail), 0);
+        assert_eq!(above.choice_index(EngineSetting::ScatterDetail), 3);
+    }
+
+    #[test]
+    fn scatter_detail_survives_a_relaunch_through_the_prefs_file() {
+        for quality in 1..=4 {
+            let mut prefs = Prefs::default();
+            let mut staged = EngineSettings::from_prefs(&prefs);
+            staged.set_choice_index(EngineSetting::ScatterDetail, quality as usize - 1);
+            staged.write_to(&mut prefs);
+
+            let (reloaded, issues) = Prefs::parse(&prefs.to_ini_string());
+
+            assert_eq!(issues, vec![], "scatter detail {quality}");
+            assert_eq!(
+                EngineSettings::from_prefs(&reloaded).scatter_quality,
+                quality
+            );
+            assert_eq!(reloaded.scatter_quality(), quality);
+        }
+    }
+
+    #[test]
+    fn scatter_detail_is_staged_until_apply_and_dropped_by_back() {
+        let mut prefs = Prefs::default();
+        let mut staged = EngineSettings::from_prefs(&prefs);
+
+        staged.set_choice_index(EngineSetting::ScatterDetail, 3);
+        let before_apply = prefs.scatter_quality();
+        staged.write_to(&mut prefs);
+
+        assert_eq!(before_apply, 3);
+        assert_eq!(prefs.scatter_quality(), 4);
+    }
+
+    #[test]
+    fn write_to_leaves_the_other_graphics_rows_when_scatter_detail_changes() {
+        let mut prefs = distinctive_prefs();
+        let mut staged = EngineSettings::from_prefs(&prefs);
+
+        staged.set_choice_index(EngineSetting::ScatterDetail, 0);
+        staged.write_to(&mut prefs);
+
+        assert_eq!(prefs.scatter_quality(), 1);
+        assert_eq!(prefs.effects_quality(), 1);
+        assert_eq!(prefs.shadow_quality(), 1);
+        assert_eq!(prefs.ssao_quality(), 2);
+    }
+
+    #[test]
     fn each_row_has_the_control_the_design_lists() {
         let volume = Control::Slider {
             min: 0.0,
@@ -797,6 +911,7 @@ mod tests {
                         shadow_quality: shadow,
                         ssao_quality: ssao,
                         effects_quality: effects,
+                        scatter_quality: 3,
                         window_mode: mode,
                         resolution: size,
                     }

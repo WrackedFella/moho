@@ -388,6 +388,7 @@ mod tests {
                 shadow_quality: 2,
                 ssao_quality: 4,
                 effects_quality: 3,
+                scatter_quality: 3,
                 window_mode: Saved::Windowed,
                 resolution: (1280, 720),
             }

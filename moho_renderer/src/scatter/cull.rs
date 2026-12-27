@@ -86,6 +86,14 @@ pub(crate) fn build_order(
         .collect()
 }
 
+/// How many of a cell part's instances each level draws, as `[Low, Medium, High, Ultra]`.
+/// `ranks` are the instances' ranks in ascending order; a level draws those below its share of
+/// the placed density, so each count is a prefix of the next level's.
+pub(crate) fn level_counts(ranks: &[f32]) -> [u32; 4] {
+    let _ = ranks;
+    todo!("count the instances below each level's share")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
