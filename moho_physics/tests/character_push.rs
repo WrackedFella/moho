@@ -484,3 +484,123 @@ fn shoves_replay_identically() {
         "the script did not push any can: {last:?}"
     );
 }
+
+/// A sphere, a cylinder and a box of `mass` kg, the small ones lower than the 0.5 m step
+/// height and the tall ones above it, each 0.1 m off the walk line at z = 1.5.
+fn shapes_of(mass: f32, tall: bool) -> [(&'static str, LooseSpawn); 3] {
+    let (radius, half) = if tall { (0.35, 0.35) } else { (0.05, 0.05) };
+    let at = |half_height: f32, shape| LooseSpawn {
+        position: Vec3::new(0.1, half_height, 1.5),
+        ..LooseSpawn::new(shape, mass)
+    };
+    [
+        ("sphere", at(radius, LooseShape::Sphere { radius })),
+        (
+            "cylinder",
+            at(
+                half,
+                LooseShape::Cylinder {
+                    half_height: half,
+                    radius: 0.1,
+                },
+            ),
+        ),
+        (
+            "box",
+            at(
+                half,
+                LooseShape::Box {
+                    half_extents: Vec3::splat(half),
+                },
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn objects_of_exactly_the_shove_mass_are_shoved_aside_whatever_their_shape() {
+    for (name, spawn) in shapes_of(1.0, false) {
+        let (slowest, hardest, _) = walk_into(&spawn);
+
+        assert!(
+            slowest >= 0.9,
+            "{name}: the walker kept only {slowest} of its free speed"
+        );
+        assert!(
+            hardest < 0.5,
+            "{name}: a shoved object is not a hard impact, got {hardest} m/s"
+        );
+    }
+}
+
+#[test]
+fn objects_just_over_the_shove_mass_block_the_walker_whatever_their_shape() {
+    for (name, spawn) in shapes_of(1.01, true) {
+        let (_, hardest, _) = walk_into(&spawn);
+
+        assert!(
+            hardest >= 0.5,
+            "{name}: the walker reports no bump into it, hardest {hardest} m/s"
+        );
+    }
+}
+
+#[test]
+fn a_retreating_walker_does_not_drag_a_can_after_it() {
+    let (mut world, walker, ids) = scene(&[can(0.0, 0.3)]);
+    let back = CharacterCommand {
+        forward: -1.0,
+        ..CharacterCommand::default()
+    };
+    let gap = |world: &PhysicsWorld| {
+        loose_state(world, ids[0]).position.z - walker_state(world, walker).position.z
+    };
+    let start = gap(&world);
+
+    for step in 0..60 {
+        tick(&mut world, walker, &back, Some(PUSH));
+
+        let toward_walker = -loose_state(&world, ids[0]).linear_velocity.z;
+        assert!(
+            toward_walker <= 1e-3,
+            "tick {step}: the can moves at {toward_walker} m/s toward the retreating walker"
+        );
+        let now = gap(&world);
+        assert!(
+            now >= start - 1e-3,
+            "tick {step}: the can is {now} m ahead of the walker, closer than the start's {start}"
+        );
+    }
+}
+
+#[test]
+fn a_walker_grazing_a_heavy_box_leaves_it_where_it_was() {
+    let cap = PUSH.max_force * DT;
+    let (mut world, walker, ids) = scene(&[cube(500.0, 0.6, 0.8, 1.5)]);
+    let start = loose_state(&world, ids[0]).position;
+    let diagonal = CharacterCommand {
+        forward: 1.0,
+        right: 1.0,
+        ..CharacterCommand::default()
+    };
+
+    for step in 0..60 {
+        let before = loose_state(&world, ids[0]).linear_velocity;
+        tick(&mut world, walker, &diagonal, Some(PUSH));
+        let after = loose_state(&world, ids[0]).linear_velocity;
+
+        let given = 500.0 * horizontal_speed(after - before);
+        assert!(
+            given <= cap + 1e-2,
+            "tick {step}: the box took {given} N·s, over the {cap} N·s cap"
+        );
+    }
+
+    let displaced = loose_state(&world, ids[0]).position.distance(start);
+    assert!(displaced < 1e-3, "the box was displaced {displaced} m");
+    let after = walker_state(&world, walker).position;
+    assert!(
+        after.z > 2.0 && after.x < 0.25,
+        "the walker slid past along the box's face, at {after}"
+    );
+}
