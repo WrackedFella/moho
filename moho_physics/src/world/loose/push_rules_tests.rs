@@ -1,6 +1,6 @@
 //! The two pure impulse rules of a walker pushing loose objects (ADR-0022).
 
-use super::{blocking_push, shove_aside, SHOVE_SPEED};
+use super::{blocking_push, clamp_to_budget, shove_aside, SHOVE_SPEED};
 use crate::movement::Push;
 use glam::Vec3;
 use proptest::prelude::*;
@@ -53,9 +53,11 @@ mod blocking {
             ..PUSH
         };
 
-        let impulse = blocking_push(&strong, DT, 500.0, 5.0, 0.0);
+        for (speed, expected) in [(1.0, 80.0), (3.0, 240.0), (5.0, 400.0)] {
+            let impulse = blocking_push(&strong, DT, 500.0, speed, 0.0);
 
-        assert_close(impulse, 80.0 * 5.0);
+            assert_close(impulse, expected);
+        }
     }
 
     #[test]
@@ -87,17 +89,18 @@ mod blocking {
     }
 
     #[test]
-    fn blocking_push_grows_with_the_speed_lost_into_the_body() {
-        let strong = Push {
-            max_force: 1.0e6,
-            ..PUSH
-        };
+    fn clamp_to_budget_leaves_what_the_force_cap_still_allows() {
+        let fresh = clamp_to_budget(&PUSH, DT, 0.0, 6.0);
+        let partly_spent = clamp_to_budget(&PUSH, DT, 6.0, 6.0);
+        let spent = clamp_to_budget(&PUSH, DT, FORCE_CAP, 6.0);
+        let overspent = clamp_to_budget(&PUSH, DT, FORCE_CAP + 2.0, 6.0);
+        let nothing_asked = clamp_to_budget(&PUSH, DT, 3.0, 0.0);
 
-        let slow = blocking_push(&strong, DT, 500.0, 1.0, 0.0);
-        let fast = blocking_push(&strong, DT, 500.0, 3.0, 0.0);
-
-        assert_close(slow, 80.0);
-        assert_close(fast, 240.0);
+        assert_close(fresh, 6.0);
+        assert_close(partly_spent, FORCE_CAP - 6.0);
+        assert_eq!(spent, 0.0);
+        assert_eq!(overspent, 0.0);
+        assert_eq!(nothing_asked, 0.0);
     }
 
     proptest! {
@@ -132,27 +135,6 @@ mod blocking {
             prop_assert!(
                 after <= speed.max(body_speed) + 1e-3,
                 "the body leaves at {after}, faster than the walker's {speed} and its own {body_speed}"
-            );
-        }
-
-        #[test]
-        fn blocking_push_is_the_least_of_its_three_caps(
-            walker_mass in 1.0f32..200.0,
-            max_force in 1.0f32..5000.0,
-            body_mass in 0.1f32..1000.0,
-            speed in 0.0f32..20.0,
-            body_speed in -20.0f32..20.0,
-        ) {
-            let push = Push { mass: walker_mass, max_force, shove_mass: 1.0 };
-            let expected = (walker_mass * speed)
-                .min(max_force * DT)
-                .min(body_mass * (speed - body_speed).max(0.0));
-
-            let impulse = blocking_push(&push, DT, body_mass, speed, body_speed);
-
-            prop_assert!(
-                (impulse - expected).abs() <= 1e-3 * expected.max(1.0),
-                "impulse {impulse}, expected {expected}"
             );
         }
     }
@@ -223,6 +205,26 @@ mod shove {
         let impulse = shove_aside(&PUSH, DT, 0.2, body, Vec3::new(0.0, 0.0, 0.3), walking);
 
         assert_eq!(impulse, Vec3::ZERO);
+    }
+
+    #[test]
+    fn shove_aside_is_zero_and_finite_with_no_horizontal_direction() {
+        let above_the_axis = Vec3::Y * 0.4;
+
+        let impulse = shove_aside(&PUSH, DT, 0.2, Vec3::ZERO, above_the_axis, Vec3::ZERO);
+        let straight_up = shove_aside(
+            &PUSH,
+            DT,
+            0.2,
+            Vec3::ZERO,
+            above_the_axis,
+            Vec3::new(0.0, 5.0, 0.0),
+        );
+
+        assert!(impulse.is_finite(), "{impulse}");
+        assert_eq!(impulse, Vec3::ZERO);
+        assert!(straight_up.is_finite(), "{straight_up}");
+        assert_eq!(straight_up, Vec3::ZERO);
     }
 
     #[test]

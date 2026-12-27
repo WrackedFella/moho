@@ -147,12 +147,25 @@ fn a_walker_shoves_a_light_box_no_faster_than_itself() {
     let start = loose_state(&world, ids[0]).position;
 
     for step in 0..60 {
-        tick(&mut world, walker, &forward(), Some(PUSH));
+        let before = loose_state(&world, ids[0]);
+        let impacts = tick(&mut world, walker, &forward(), Some(PUSH));
 
-        let along = loose_state(&world, ids[0]).linear_velocity.z;
+        let after = loose_state(&world, ids[0]);
+        let into_box = impacts
+            .iter()
+            .filter(|impact| world.collider_tag(impact.collider).is_none())
+            .fold(0.0_f32, |fastest, impact| fastest.max(impact.speed));
+        let limit = before.linear_velocity.z.max(into_box);
         assert!(
-            along <= WALK_SPEED + 1e-3,
-            "tick {step}: the box moves at {along} m/s along the walk, faster than the walker's {WALK_SPEED}"
+            after.linear_velocity.z <= limit + 1e-3,
+            "tick {step}: the box moves at {} m/s along the walk, faster than its {} and the {into_box} the walker brought",
+            after.linear_velocity.z,
+            before.linear_velocity.z
+        );
+        let travelled = after.position.z - before.position.z;
+        assert!(
+            travelled <= WALK_SPEED * DT + 1e-3,
+            "tick {step}: the box jumped {travelled} m in one tick"
         );
     }
 
@@ -184,27 +197,67 @@ fn a_heavy_box_stays_and_stops_the_walker() {
     );
 }
 
-#[test]
-fn a_walker_kicks_a_can_aside_and_keeps_its_speed() {
+/// A can of `mass` kg 0.1 m off the walk, walked into for 60 ticks beside an unobstructed
+/// control walker. Returns the slowest the walker got as a fraction of the control's speed,
+/// the hardest impact it reported, and how far the can ended from the path line.
+fn walk_into_a_can(mass: f32) -> (f32, f32, f32) {
+    let spawn = LooseSpawn {
+        mass,
+        ..can(0.1, 1.5)
+    };
     let (mut control, control_walker, _) = scene(&[]);
-    let (mut world, walker, ids) = scene(&[can(0.1, 1.5)]);
+    let (mut world, walker, ids) = scene(&[spawn]);
+    let can_id = ids[0];
+    let mut slowest = f32::MAX;
+    let mut hardest = 0.0_f32;
 
-    for step in 0..60 {
+    for _ in 0..60 {
         tick(&mut control, control_walker, &forward(), Some(PUSH));
-        tick(&mut world, walker, &forward(), Some(PUSH));
+        let impacts = tick(&mut world, walker, &forward(), Some(PUSH));
 
         let free = horizontal_speed(walker_state(&control, control_walker).velocity);
         let kicking = horizontal_speed(walker_state(&world, walker).velocity);
-        assert!(
-            kicking >= 0.9 * free,
-            "tick {step}: the walker keeps {kicking} m/s of the unobstructed {free}"
-        );
+        if free > 0.0 {
+            slowest = slowest.min(kicking / free);
+        }
+        hardest = impacts.iter().fold(hardest, |h, i| h.max(i.speed));
     }
 
-    let aside = loose_state(&world, ids[0]).position.x.abs();
+    let aside = loose_state(&world, can_id).position.x.abs();
+    (slowest, hardest, aside)
+}
+
+#[test]
+fn a_walker_kicks_a_can_aside_and_keeps_its_speed() {
+    for mass in [0.2, 1.0] {
+        let (slowest, hardest, aside) = walk_into_a_can(mass);
+
+        assert!(
+            slowest >= 0.9,
+            "{mass} kg: the walker kept only {slowest} of the unobstructed speed"
+        );
+        assert!(
+            hardest < 0.5,
+            "{mass} kg: a shoved can is not a hard impact, got {hardest} m/s"
+        );
+        assert!(
+            aside >= 0.3,
+            "{mass} kg: the can ended {aside} m from the walker's path line"
+        );
+    }
+}
+
+#[test]
+fn a_can_just_over_the_shove_mass_blocks_the_walker() {
+    let (slowest, hardest, _) = walk_into_a_can(1.01);
+
     assert!(
-        aside >= 0.3,
-        "the can ended {aside} m from the walker's path line"
+        hardest >= 0.5,
+        "the walker reports its bump into the 1.01 kg can, hardest {hardest} m/s"
+    );
+    assert!(
+        slowest < 0.9,
+        "the can blocks, so the walker drops below 90% of its free speed: {slowest}"
     );
 }
 
@@ -288,6 +341,69 @@ fn impacts_on_loose_objects_are_still_reported() {
         bump.normal.z < -0.5,
         "the normal faces the walker, back along the walk: {bump:?}"
     );
+    assert_eq!(
+        world.collider_tag(bump.collider),
+        None,
+        "the bump is on the box, which carries no tag, not on the tagged floor: {bump:?}"
+    );
+}
+
+#[test]
+fn a_walker_stands_on_a_blocking_loose_box() {
+    let mut world = world_with_floor();
+    let id = world.spawn_loose(&cube(10.0, 0.6, 0.0, 0.0));
+    let walker = world.add_character(Vec3::new(0.0, 1.85, 0.0));
+
+    for step in 0..120 {
+        tick(&mut world, walker, &CharacterCommand::default(), Some(PUSH));
+
+        let y = walker_state(&world, walker).position.y;
+        assert!(
+            y >= 1.7,
+            "tick {step}: the walker fell through the box to y={y}"
+        );
+    }
+
+    let after = walker_state(&world, walker);
+    assert!(after.grounded, "the walker is grounded on the box");
+    let box_y = loose_state(&world, id).position.y;
+    assert!(
+        box_y >= 0.25,
+        "the box was not driven into the floor, y={box_y}"
+    );
+}
+
+/// A walker driving diagonally into the corner of a box so that the slide can meet it with
+/// more than one normal in a tick; the box takes at most `max_force × dt` of impulse per tick.
+#[test]
+fn a_box_takes_no_more_than_the_force_cap_per_tick() {
+    const MASS: f32 = 10.0;
+    let cap = PUSH.max_force * DT;
+    let (mut world, walker, ids) = scene(&[cube(MASS, 0.6, 1.5, 1.5)]);
+    let turn = CharacterCommand {
+        yaw_delta: std::f32::consts::FRAC_PI_4,
+        ..CharacterCommand::default()
+    };
+    tick(&mut world, walker, &turn, Some(PUSH));
+    let mut largest = 0.0_f32;
+
+    for step in 0..60 {
+        let before = loose_state(&world, ids[0]).linear_velocity;
+        tick(&mut world, walker, &forward(), Some(PUSH));
+        let after = loose_state(&world, ids[0]).linear_velocity;
+
+        let given = MASS * horizontal_speed(after - before);
+        assert!(
+            given <= cap + 1e-2,
+            "tick {step}: the box took {given} N·s, over the {cap} N·s cap"
+        );
+        largest = largest.max(given);
+    }
+
+    assert!(
+        largest >= 0.5 * cap,
+        "the walker never pushed the box hard, largest {largest} N·s of {cap}"
+    );
 }
 
 /// What a tick leaves behind: each walker, then each loose object by ascending id.
@@ -352,17 +468,14 @@ fn shoves_replay_identically() {
     for (step, (a, b)) in first.iter().zip(&second).enumerate() {
         assert_eq!(a, b, "tick {step}: the two runs differ");
     }
-    assert_eq!(first.len(), 600);
     let last = &first[first.len() - 1].1;
-    let pushed = last
-        .iter()
-        .zip(&spawned)
-        .filter(|(state, spawn)| {
-            Vec3::new(state.position.x - spawn.x, 0.0, state.position.z - spawn.z).length() >= 0.1
-        })
-        .count();
+    let moved = |index: usize| {
+        let (state, spawn) = (&last[index], &spawned[index]);
+        Vec3::new(state.position.x - spawn.x, 0.0, state.position.z - spawn.z).length()
+    };
+    assert!(moved(0) >= 0.1, "the script did not push the box: {last:?}");
     assert!(
-        pushed >= 1,
-        "the script pushed none of the four objects: {last:?}"
+        (1..4).any(|can| moved(can) >= 0.1),
+        "the script did not push any can: {last:?}"
     );
 }

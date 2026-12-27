@@ -625,12 +625,22 @@ pub(super) fn blocking_push(
     0.0
 }
 
+/// `impulse` cut to what the force cap `push.max_force × dt` still allows after `applied` N·s
+/// already went to the same body this tick (ADR-0022). Never negative.
+///
+/// A body hit with several normals in one move takes the sum of its blocking impulses, so the
+/// adapter clamps each one against what the body has taken so far.
+pub(super) fn clamp_to_budget(push: &Push, dt: f32, applied: f32, impulse: f32) -> f32 {
+    let _ = (push, dt, applied);
+    impulse
+}
+
 /// The impulse, N·s, a walker hands a loose body that overlaps its hull and is at or below the
 /// shove mass (ADR-0022).
 ///
 /// `to_body` is the vector from the walker's axis to the body's centre; its horizontal part
 /// gives the direction `n`, falling back to the horizontal part of `walker_velocity` when that
-/// is zero. The size is the least of `body_mass × max(0, s + SHOVE_SPEED − body_velocity·n)`
+/// is zero; when both are zero the result is `Vec3::ZERO`, never NaN. The size is the least of `body_mass × max(0, s + SHOVE_SPEED − body_velocity·n)`
 /// (`s` is the walker's horizontal speed along `n`) and `push.max_force × dt`. The result is
 /// horizontal.
 pub(super) fn shove_aside(
