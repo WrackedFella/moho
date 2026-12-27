@@ -83,6 +83,7 @@ impl SearchlightGame {
         self.stage.shell().menu_mut().clear();
         // Whatever was pressed or moved over the menu must not act in the arena.
         self.input.release_all();
+        self.latch_cleared_by_host = true;
         self.input.discard_edges();
         self.input.reset_look();
         self.stage.capture_cursor();

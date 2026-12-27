@@ -5,7 +5,7 @@ use moho_input::bindings::ActionMode;
 use moho_input::key::MouseButton;
 use searchlight_rules::CarryRequest;
 
-use super::test_fixtures::{arena_arena, arena_config, game};
+use super::test_fixtures::{TAB, arena_arena, arena_config, game};
 use super::*;
 use crate::input::{build_action_map, load_bindings};
 
@@ -154,6 +154,19 @@ fn the_new_fields_change_no_sim_state_until_the_sim_reads_them() {
 }
 
 #[test]
+fn two_taps_in_one_tick_leave_the_weapon_as_it_was() {
+    let mut game = game_with_low_ready(ActionMode::Toggle);
+
+    b(&mut game, true);
+    b(&mut game, false);
+    b(&mut game, true);
+    b(&mut game, false);
+    let request = game.command().low_ready;
+
+    assert_eq!(request, None);
+}
+
+#[test]
 fn in_hold_mode_a_tap_inside_one_tick_ends_raised() {
     let mut game = game_with_low_ready(ActionMode::Hold);
 
@@ -233,6 +246,21 @@ fn lowered_by_a_toggle_press() -> SearchlightGame {
     b(&mut game, false);
     assert_eq!(game.command().low_ready, None);
     game
+}
+
+#[test]
+fn in_toggle_mode_an_inventory_opened_and_closed_within_one_tick_sends_no_request() {
+    let mut game = lowered_by_a_toggle_press();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    game.route_input(&mut ctx, TAB, true, false);
+    assert_eq!(game.screen, Screen::Inventory);
+    game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+    let next = game.command().low_ready;
+
+    assert_eq!(game.screen, Screen::Playing);
+    assert_eq!(next, None);
 }
 
 #[test]
