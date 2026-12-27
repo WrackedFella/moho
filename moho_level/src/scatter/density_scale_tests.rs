@@ -59,9 +59,8 @@ fn an_infinite_density_scale_places_what_the_maximum_scale_places() {
 
 #[test]
 fn nan_zero_and_negative_density_scales_place_nothing() {
-    // -0.1 is there because a fractional piece count still places pieces without a
-    // sign check, whereas at -1 every expected count on this quad at 4 per m² is a
-    // whole number, so a missing check would go unnoticed.
+    // -0.1 catches a missing sign check; at -1 the counts on this quad are whole numbers
+    // and would hide it.
     for scale in [f32::NAN, 0.0, -0.1, -1.0, f32::NEG_INFINITY] {
         assert_eq!(count(&placed_with(scale)), 0, "scale {scale}");
     }
