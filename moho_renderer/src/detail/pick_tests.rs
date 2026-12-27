@@ -234,6 +234,13 @@ fn a_zero_sized_copy_at_distance_zero_is_an_infinite_size() {
     assert_eq!(size, f32::INFINITY);
 }
 
+#[test]
+fn a_zero_sized_copy_at_a_zero_field_of_view_is_an_infinite_size() {
+    let size = projected_size(0.0, 10.0, 0.0);
+
+    assert_eq!(size, f32::INFINITY);
+}
+
 proptest! {
     #[test]
     fn sizes_within_seven_percent_of_a_switch_never_change_the_level(
