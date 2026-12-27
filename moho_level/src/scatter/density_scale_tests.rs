@@ -52,13 +52,17 @@ fn count(sets: &[PieceSet]) -> usize {
 fn an_infinite_density_scale_places_what_the_maximum_scale_places() {
     let capped = placed_with(MAX_DENSITY_SCALE);
 
-    assert!(count(&capped) > 0);
+    // The maximum scale is 8, the rule places 4 per m², the quad is 20 m x 20 m.
+    assert_eq!(count(&capped), 8 * 4 * 20 * 20);
     assert_eq!(placed_with(f32::INFINITY), capped);
 }
 
 #[test]
 fn nan_zero_and_negative_density_scales_place_nothing() {
-    for scale in [f32::NAN, 0.0, -0.0, -1.0, f32::NEG_INFINITY] {
+    // -0.1 is there because a fractional piece count still places pieces without a
+    // sign check, whereas at -1 every expected count on this quad at 4 per m² is a
+    // whole number, so a missing check would go unnoticed.
+    for scale in [f32::NAN, 0.0, -0.1, -1.0, f32::NEG_INFINITY] {
         assert_eq!(count(&placed_with(scale)), 0, "scale {scale}");
     }
 }
