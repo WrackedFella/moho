@@ -553,6 +553,10 @@ const STROKE: f32 = 1.0;
 const FOCUS_STROKE: f32 = 2.0;
 
 impl ListLayout {
+    fn is_rows(&self) -> bool {
+        matches!(self, Self::Rows)
+    }
+
     fn is_grid(&self) -> bool {
         matches!(self, Self::Grid { .. })
     }

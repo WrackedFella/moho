@@ -1,6 +1,5 @@
-use super::grid::{self, TITLE_LINE};
+use super::grid;
 use super::header::{self, HeaderBox, HeaderPaint, HeaderText, screen_rect};
-use super::prompts::header_line;
 use super::{
     ACTION_WIDTH, Anchor, Caption, CellPaint, ColumnPart, Columns, Corners, FOCUS_STROKE,
     FillPaint, GridCell, HELD_MARK, Header, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette,
@@ -163,10 +162,7 @@ impl<A> OpenLists<A> {
     ) -> Option<HeaderPaint> {
         let band = columns.card?.title;
         let shown = self.card_header()?;
-        let line = rect_of(
-            [band.min[0], band.max[1] - TITLE_LINE],
-            [band.max[0], band.max[1]],
-        );
+        let line = grid::title_line(band);
         let at = HeaderBox {
             line,
             window: size,
@@ -237,7 +233,7 @@ impl<A> OpenLists<A> {
                 let shown = &list.header;
                 let band = area.title;
                 if index == self.focus && self.header_has_focus() {
-                    let line = header_line(area);
+                    let line = grid::title_line(band);
                     let at = HeaderBox {
                         line,
                         window: size,
@@ -268,10 +264,7 @@ impl<A> OpenLists<A> {
                         bars: Vec::new(),
                     };
                 }
-                let line = rect_of(
-                    [band.min[0], band.max[1] - TITLE_LINE],
-                    [band.max[0], band.max[1]],
-                );
+                let line = grid::title_line(band);
                 let at = HeaderBox {
                     line,
                     window: size,

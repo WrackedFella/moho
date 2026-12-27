@@ -7,14 +7,14 @@
 
 use moho_input::bindings::{Input, Modifiers};
 
-use super::grid::TITLE_LINE;
+use super::grid::title_line;
 use super::header::{HeaderText, screen_rect};
 use super::tooltips::own_shown;
 use super::{
-    Anchor, Area, Columns, Element, ListLayout, MenuEvent, OpenLists, PaintRole, Palette, Prompt,
-    Rect, ScreenText, Shown, TooltipPaint, inside, list_by_id, rect_of, tooltip,
+    Anchor, Columns, Element, MenuEvent, OpenLists, PaintRole, Palette, Prompt, Rect, ScreenText,
+    Shown, TooltipPaint, inside, list_by_id, rect_of, tooltip,
 };
-use crate::key_bar::{KeyBarEntry, bar_uses, chosen, entry_text};
+use crate::key_bar::{bar_uses, chosen, entry_text};
 
 /// Font size of a prompt, in points.
 const PROMPT_SIZE: f32 = 14.0;
@@ -28,14 +28,6 @@ const PROMPT_WIDTH: f32 = 192.0;
 struct Placed {
     index: usize,
     rect: Rect,
-}
-
-/// The line of a list's header where its title sits, in the header's band.
-pub(super) fn header_line(area: &Area) -> Rect {
-    rect_of(
-        [area.title.min[0], area.title.max[1] - TITLE_LINE],
-        [area.title.max[0], area.title.max[1]],
-    )
 }
 
 /// The line at the foot of the card part `rect`, which holds its prompts.
@@ -86,16 +78,13 @@ impl<A> OpenLists<A> {
     }
 
     /// The prompts on `element`, in screen order, with their place in `ItemLists::prompts`.
-    fn prompts_on(&self, element: Element) -> Vec<(usize, &Prompt<A>)> {
-        if !self.on_screen(element) {
-            return Vec::new();
-        }
+    fn prompts_on(&self, element: Element) -> impl Iterator<Item = (usize, &Prompt<A>)> {
+        let on_screen = self.on_screen(element);
         self.data
             .prompts
             .iter()
             .enumerate()
-            .filter(|(_, prompt)| prompt.on == element)
-            .collect()
+            .filter(move |(_, prompt)| on_screen && prompt.on == element)
     }
 
     /// Whether list `index`'s header has a prompt the player could choose: one that is not greyed,
@@ -106,7 +95,6 @@ impl<A> OpenLists<A> {
     fn header_offers(&self, index: usize) -> bool {
         self.data.lists.get(index).is_some_and(|list| {
             self.prompts_on(Element::List(list.id))
-                .iter()
                 .any(|(_, prompt)| !prompt.entry.greyed)
         })
     }
@@ -177,7 +165,6 @@ impl<A> OpenLists<A> {
     fn placed(&self, element: Element, line: Rect) -> Vec<Placed> {
         let shown: Vec<usize> = self
             .prompts_on(element)
-            .into_iter()
             .filter(|(_, prompt)| !prompt.entry.hidden)
             .map(|(index, _)| index)
             .collect();
@@ -252,7 +239,6 @@ impl<A> OpenLists<A> {
         let drawn = self.live_element() == Some(Element::Details)
             && self
                 .prompts_on(Element::Details)
-                .iter()
                 .any(|(_, prompt)| !prompt.entry.hidden);
         if drawn { PROMPT_LINE } else { 0.0 }
     }
@@ -294,14 +280,14 @@ impl<A> OpenLists<A> {
     where
         A: Clone,
     {
-        let entries: Vec<KeyBarEntry<A>> = self
-            .data
-            .prompts
-            .iter()
-            .filter(|prompt| self.on_screen(prompt.on))
-            .map(|prompt| prompt.entry.clone())
-            .collect();
-        bar_uses(&entries, input)
+        bar_uses(
+            self.data
+                .prompts
+                .iter()
+                .filter(|prompt| self.on_screen(prompt.on))
+                .map(|prompt| &prompt.entry),
+            input,
+        )
     }
 }
 
@@ -319,22 +305,26 @@ impl<A: Clone> OpenLists<A> {
     /// The event of the live prompt `input` chooses while `held` modifiers are down, if any. A
     /// hidden prompt is live and matched; a greyed one is not.
     pub(crate) fn prompt_event(&self, input: Input, held: Modifiers) -> Option<MenuEvent<A>> {
-        let live = self.prompts_on(self.live_element()?);
-        let entries: Vec<KeyBarEntry<A>> = live
-            .iter()
-            .map(|(_, prompt)| prompt.entry.clone())
-            .collect();
-        let at = chosen(&entries, input, held)?;
-        Some(self.chosen_event(live[at].0))
+        let live = self.live_element()?;
+        let at = chosen(
+            self.prompts_on(live).map(|(_, prompt)| &prompt.entry),
+            input,
+            held,
+        )?;
+        let (index, _) = self.prompts_on(live).nth(at)?;
+        Some(self.chosen_event(index))
     }
 
     /// The event of a click at `point` on a window `size` points across when it lands on a live
     /// prompt that is drawn and not greyed.
     pub(crate) fn click_prompt(&self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
+        let live = self.live_element()?;
         self.settle_all(size);
         let columns = self.columns(size);
-        let (element, line) = match self.live_element()? {
-            element @ Element::List(_) => (element, header_line(columns.areas.get(self.focus)?)),
+        let (element, line) = match live {
+            element @ Element::List(_) => {
+                (element, title_line(columns.areas.get(self.focus)?.title))
+            }
             Element::Details => (
                 Element::Details,
                 foot_line(self.card_prompt_target(&columns)?),
@@ -345,15 +335,5 @@ impl<A: Clone> OpenLists<A> {
             .into_iter()
             .find(|placed| inside(placed.rect, point))?;
         (!self.data.prompts[under.index].entry.greyed).then(|| self.chosen_event(under.index))
-    }
-}
-
-impl<A> OpenLists<A> {
-    /// Whether rows list `index` lays its rows out one per line, so its focus wraps.
-    pub(super) fn is_rows_list(&self, index: usize) -> bool {
-        self.data
-            .lists
-            .get(index)
-            .is_some_and(|list| matches!(list.layout, ListLayout::Rows))
     }
 }

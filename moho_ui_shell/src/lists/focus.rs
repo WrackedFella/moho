@@ -126,6 +126,9 @@ impl<A> OpenLists<A> {
     /// Pointing at the header of a list that can take the focus focuses it; pointing at the
     /// Details card gives the focus back to the rows. Whether `point` did either.
     fn hover_header(&mut self, point: [f32; 2], size: [f32; 2]) -> bool {
+        if self.data.prompts.is_empty() {
+            return false;
+        }
         self.settle_all(size);
         let columns = self.columns(size);
         let over = (0..self.data.lists.len()).find(|&index| {
@@ -439,7 +442,7 @@ impl<A: Clone> OpenLists<A> {
         match direction {
             Direction::Left | Direction::Right => self.step_list(direction == Direction::Right),
             Direction::Down => {
-                if self.is_rows_list(self.focus) {
+                if self.data.lists[self.focus].layout.is_rows() {
                     self.views[self.focus].focus = 0;
                 }
                 self.leave_header();
@@ -448,7 +451,7 @@ impl<A: Clone> OpenLists<A> {
                 let column = self.focus_column();
                 if let Some(above) = self.beside_in(&column, false) {
                     self.focus_list(above);
-                } else if column.len() < 2 && self.is_rows_list(self.focus) {
+                } else if column.len() < 2 && self.data.lists[self.focus].layout.is_rows() {
                     let last = self.data.lists[self.focus].rows.len().saturating_sub(1);
                     self.views[self.focus].focus = last;
                     self.leave_header();
