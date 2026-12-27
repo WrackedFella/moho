@@ -115,6 +115,40 @@ fn a_values_line_wider_than_the_card_is_cut_to_stay_inside_it() {
 }
 
 #[test]
+fn a_values_line_that_loses_pairs_ends_its_last_value_with_an_ellipsis() {
+    let tip = Tooltip {
+        parts: vec![pairs(&[
+            ("Damage", "34"),
+            ("Range", "120 m"),
+            ("Weight", "4.2 kg"),
+        ])],
+    };
+    let stack = card_stack(tip);
+
+    let card = card_of(&stack, &ten);
+
+    let last = &card.texts.last().expect("the card shows text").text;
+    assert!(last.ends_with('…'), "last text {last:?} has no ellipsis");
+    assert_texts_inside(&card, &ten);
+}
+
+#[test]
+fn a_values_line_that_fits_has_no_ellipsis() {
+    let tip = Tooltip {
+        parts: vec![pairs(&[("Damage", "34"), ("Range", "120 m")])],
+    };
+    let stack = card_stack(tip);
+
+    let card = card_of(&stack, &ten);
+
+    assert!(
+        card.texts.iter().all(|shown| !shown.text.contains('…')),
+        "unexpected ellipsis in {:?}",
+        card.texts
+    );
+}
+
+#[test]
 fn a_bar_with_a_long_label_is_cut_to_stay_inside_the_card() {
     let tip = Tooltip {
         parts: vec![bar(
