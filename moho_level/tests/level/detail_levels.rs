@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use glam::{Affine3A, Vec3};
-use moho_level::{LevelErrorKind, Model, load_model};
+use moho_level::{DetailLevel, LevelErrorKind, Model, load_model};
 use moho_physics::{HitTag, PhysicsWorld, RayQuery};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use serde_json::{Value, json};
@@ -48,6 +48,13 @@ fn detail_error(scene: &Scene) -> (String, String) {
     }
 }
 
+/// The switch of a level past level 0.
+fn switch(levels: &[DetailLevel], level: usize) -> f32 {
+    levels[level]
+        .switch_size
+        .unwrap_or_else(|| panic!("level {level} has a switch: {levels:?}"))
+}
+
 fn mesh_ids(model: &Model, level: usize) -> Vec<usize> {
     let mut ids: Vec<usize> = model
         .placements_at(Affine3A::IDENTITY, level)
@@ -78,8 +85,8 @@ fn three_lod_nodes_load_as_three_levels() {
     let levels = model.detail_levels();
 
     assert_eq!(levels.len(), 3);
-    assert!((levels[1].switch_size - 0.10).abs() < 1e-6, "{levels:?}");
-    assert!((levels[2].switch_size - 0.04).abs() < 1e-6, "{levels:?}");
+    assert!((switch(levels, 1) - 0.10).abs() < 1e-6, "{levels:?}");
+    assert!((switch(levels, 2) - 0.04).abs() < 1e-6, "{levels:?}");
     assert_eq!(mesh_ids(&model, 0), vec![0]);
     assert_eq!(mesh_ids(&model, 1), vec![1]);
     assert_eq!(mesh_ids(&model, 2), vec![2]);
@@ -184,7 +191,7 @@ fn a_fourth_level_defaults_to_the_geometric_switch() {
     let levels = model.detail_levels();
 
     assert_eq!(levels.len(), 4);
-    assert!((levels[3].switch_size - 0.016).abs() < 1e-6, "{levels:?}");
+    assert!((switch(levels, 3) - 0.016).abs() < 1e-6, "{levels:?}");
 }
 
 #[test]
@@ -355,9 +362,9 @@ fn extras_set_the_switch() {
 
     let levels = model.detail_levels();
     assert_eq!(levels.len(), 3);
-    assert!((levels[1].switch_size - 0.25).abs() < 1e-6, "{levels:?}");
+    assert!((switch(levels, 1) - 0.25).abs() < 1e-6, "{levels:?}");
     assert!(
-        (levels[2].switch_size - 0.04).abs() < 1e-6,
+        (switch(levels, 2) - 0.04).abs() < 1e-6,
         "a level without extras keeps its default: {levels:?}"
     );
 }
@@ -409,8 +416,8 @@ fn a_default_switch_not_below_a_small_explicit_finer_one_follows_it() {
     let model = load_model(&path).expect("a default never fails the strict check");
 
     let levels = model.detail_levels();
-    assert!((levels[1].switch_size - 0.01).abs() < 1e-7, "{levels:?}");
-    assert!((levels[2].switch_size - 0.004).abs() < 1e-7, "{levels:?}");
+    assert!((switch(levels, 1) - 0.01).abs() < 1e-7, "{levels:?}");
+    assert!((switch(levels, 2) - 0.004).abs() < 1e-7, "{levels:?}");
 }
 
 #[test]
@@ -422,10 +429,10 @@ fn a_default_switch_equal_to_the_finer_one_follows_it() {
     let model = load_model(&path).expect("a default never fails the strict check");
 
     let levels = model.detail_levels();
-    assert_eq!(levels[1].switch_size, default, "{levels:?}");
-    assert!(levels[2].switch_size < default, "{levels:?}");
+    assert_eq!(switch(levels, 1), default, "{levels:?}");
+    assert!(switch(levels, 2) < default, "{levels:?}");
     assert!(
-        (levels[2].switch_size - 0.4 * default).abs() < 1e-9,
+        (switch(levels, 2) - 0.4 * default).abs() < 1e-9,
         "{levels:?}"
     );
 }
@@ -436,7 +443,7 @@ fn a_default_switch_already_below_the_finer_one_is_kept() {
 
     let model = load_model(&path).expect("model loads");
 
-    assert!((model.detail_levels()[2].switch_size - 0.04).abs() < 1e-7);
+    assert!((switch(model.detail_levels(), 2) - 0.04).abs() < 1e-7);
 }
 
 #[test]

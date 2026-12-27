@@ -34,8 +34,10 @@ pub struct DetailLevel {
     /// The projected size below which this level replaces the finer one: from the level
     /// node's `moho_switch` extra, else `0.10 * 0.4^(N-1)` for level N, or 0.4 times the finer
     /// level's switch when that default would not be below it. Level 0 is the finest and has
-    /// no switch above it, so it holds [`f32::INFINITY`].
-    pub switch_size: f32,
+    /// no switch above it, so it holds `None`; every other level holds `Some`. The `Some`
+    /// values, in order, are the `n - 1` descending switches a size-based picker takes:
+    /// `levels.iter().filter_map(|l| l.switch_size)`.
+    pub switch_size: Option<f32>,
 }
 
 /// The `<base>_lodN` group of a model; empty when the model has none.
@@ -210,13 +212,13 @@ fn read_detail(
     let mut level_of_node: Vec<Option<usize>> = vec![None; nodes.len()];
     for (level, &at) in node_of[..count].iter().flatten().enumerate() {
         level_of_node[at] = Some(level);
-        let Some(finer) = levels.last().map(|l| l.switch_size) else {
+        let Some(finer) = levels.last() else {
             refuse_level_zero_switch(base, extras[at].as_deref())?;
-            levels.push(DetailLevel {
-                switch_size: f32::INFINITY,
-            });
+            levels.push(DetailLevel { switch_size: None });
             continue;
         };
+        // Nothing bounds level 1 from above: level 0 has no switch.
+        let finer = finer.switch_size.unwrap_or(f32::INFINITY);
         let raw = extras[at].as_deref();
         let default = DEFAULT_FIRST_SWITCH * DEFAULT_SWITCH_RATIO.powi(level as i32 - 1);
         let default = if default < finer {
@@ -234,7 +236,9 @@ fn read_detail(
                 ),
             ));
         }
-        levels.push(DetailLevel { switch_size });
+        levels.push(DetailLevel {
+            switch_size: Some(switch_size),
+        });
     }
     let mesh_level = meshes
         .iter()
