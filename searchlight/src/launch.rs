@@ -627,4 +627,20 @@ mod tests {
         assert!(text.contains("rifle_idle"), "{text}");
         assert!(text.contains("off the view"), "{text}");
     }
+
+    #[test]
+    fn every_shipped_level_launches_with_the_shipped_content() {
+        let assets = asset_roots(&Launch::default(), &assets_root()).unwrap();
+
+        for shipped in levels::LEVELS {
+            let choice = levels::choose(Some(OsString::from(shipped.name).as_os_str())).unwrap();
+            let (file, _) = resolve_shipped(&choice, &assets).unwrap();
+            let (level, markers) = arena::load(&file).unwrap();
+            let arena = crate::arena::Arena::from_level(&level, &markers).unwrap();
+
+            let config = load_start_kit_with_gives(&content_root(), &[], &arena.give_items());
+
+            assert!(config.is_ok(), "{}: {:?}", shipped.name, config.err());
+        }
+    }
 }

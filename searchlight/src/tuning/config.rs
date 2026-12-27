@@ -844,4 +844,168 @@ round = { caliber = "plasma", muzzle_velocity = 900.0, drag = 1.0, damage = 25, 
             );
         }
     }
+
+    /// An SMG whose barrel launches rounds at `factor` of their muzzle velocity.
+    fn smg_with_barrel(id: &str, factor: f32) -> String {
+        format!(
+            r#"
+[{id}]
+name = "Barrelled SMG"
+class = "weapon"
+size = [2, 3]
+weight = 2.8
+condition = 100
+
+[{id}.weapon]
+well = "smg"
+slot = "long_gun"
+fire = "full_auto"
+cooldown_ticks = 6
+remove_ticks = 33
+seat_ticks = 62
+charge_ticks = 50
+check_ticks = 54
+check_look_at = 0.6
+draw_ticks = 28
+muzzle_velocity_factor = {factor}
+muzzle = {{ side = 0.10, down = 0.25, forward = 0.60 }}
+"#
+        )
+    }
+
+    /// A second magazine type of the `smg` well, ordered after `mag_smg`, in another caliber.
+    const TT_MAGAZINE: &str = r#"
+[mag_smg_tt]
+name = "SMG 7.62x25 magazine"
+class = "gear"
+size = [1, 2]
+weight = 0.3
+magazine = { well = "smg", caliber = "7.62x25", capacity = 30, slot = "pistol" }
+"#;
+
+    fn tt_round(muzzle_velocity: f32) -> String {
+        format!(
+            r#"
+[round_tt]
+name = "7.62x25 round"
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+round = {{ caliber = "7.62x25", muzzle_velocity = {muzzle_velocity:?}, drag = 1.0, damage = 20, box_size = 30 }}
+"#
+        )
+    }
+
+    #[test]
+    fn a_round_reaching_a_given_gun_by_a_second_magazine_type_is_launch_checked() {
+        let extra = format!(
+            "{}{TT_MAGAZINE}{}",
+            smg_with_barrel("smg_half", 0.5),
+            tt_round(190.0)
+        );
+        let (_dir, roots) = content_with_extra_items(&extra);
+
+        let loaded = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[
+                ItemId::new("smg_half"),
+                ItemId::new("mag_smg_tt"),
+                ItemId::new("round_tt"),
+            ],
+        );
+
+        let Err(error) = loaded else {
+            panic!("a round the given SMG's barrel slows to 95 m/s loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    round: given,
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                } if *weapon == ItemId::new("smg_half")
+                    && *round == ItemId::new("round_tt")
+                    && *given == ItemId::new("round_tt")
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_given_round_is_launch_checked_against_a_lootable_gun() {
+        let fast = r#"
+[round_pistol_fast]
+name = "9x19 fast round"
+class = "consumable"
+size = [1, 1]
+weight = 0.008
+round = { caliber = "9x19", muzzle_velocity = 500.0, drag = 2.5, damage = 20, box_size = 30 }
+"#;
+        let extra = format!("{}{fast}", smg_with_barrel("smg_slow", 0.25));
+        let (dir, _) = content_with_extra_items(&extra);
+        let kits = std::fs::read_to_string(dir.path().join("kits.toml")).expect("kits.toml");
+        let carried = r#"round = "round_rifle_ball" } }
+magazines = [
+    { magazine = "mag_rifle", round = "round_rifle_ball", rounds = 12 },
+]"#;
+        let looted = r#"round = "round_rifle_ball" }, secondary = { weapon = "smg_slow", magazine = "mag_smg", round = "round_pistol_fast", rounds = 20 } }
+magazines = [
+    { magazine = "mag_rifle", round = "round_rifle_ball", rounds = 12 },
+]"#;
+        assert!(kits.contains(carried), "the enemy kit changed shape");
+        std::fs::write(
+            dir.path().join("kits.toml"),
+            kits.replacen(carried, looted, 1),
+        )
+        .expect("kits.toml");
+        let roots = ContentRoots::base(dir.path()).expect("the edited content");
+
+        let loaded = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("round_pistol_ball")],
+        );
+
+        let Err(error) = loaded else {
+            panic!("a given round the enemy's SMG slows to 95 m/s loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    round: given,
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                } if *weapon == ItemId::new("smg_slow")
+                    && *round == ItemId::new("round_pistol_ball")
+                    && *given == ItemId::new("round_pistol_ball")
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_round_no_magazine_of_the_gun_takes_is_not_checked_against_it() {
+        let slow_rifle_round = r#"
+[round_rifle_slow]
+name = "Slow 5.56 round"
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }
+"#;
+        let extra = format!("{}{slow_rifle_round}", smg_with_barrel("smg_half", 0.5));
+        let (_dir, roots) = content_with_extra_items(&extra);
+
+        let loaded = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("smg_half"), ItemId::new("round_rifle_slow")],
+        );
+
+        assert!(loaded.is_ok(), "{:?}", loaded.err());
+    }
 }
