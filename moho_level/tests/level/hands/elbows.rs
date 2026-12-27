@@ -278,8 +278,8 @@ fn a_direction_for_the_left_elbow_leaves_the_right_arm_bit_equal() {
     );
 }
 
-/// The pose before the elbow directions existed, hashed: FNV-1a over the bits of every node of
-/// every tick of `without_a_direction_the_pose_is_bit_equal_to_the_recorded_one`.
+/// FNV-1a over the bits of every node of every tick of the pose with no elbow direction, as
+/// `without_a_direction_the_pose_is_bit_equal_to_the_recorded_one` hashes it.
 const RECORDED_HASH: u64 = 0x512b_a339_45d2_ffee;
 
 #[test]
