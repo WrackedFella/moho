@@ -58,6 +58,19 @@ fn an_infinite_density_scale_places_what_the_maximum_scale_places() {
 }
 
 #[test]
+fn a_density_scale_of_one_places_the_rule_density_over_the_area() {
+    // 4 per m² on a 20 m x 20 m quad.
+    assert_eq!(count(&placed_with(1.0)), 4 * 20 * 20);
+}
+
+#[test]
+fn the_smallest_positive_density_scale_places_almost_nothing() {
+    let placed = count(&placed_with(f32::MIN_POSITIVE));
+
+    assert!(placed <= 2, "placed {placed}");
+}
+
+#[test]
 fn nan_zero_and_negative_density_scales_place_nothing() {
     // -0.1 catches a missing sign check; at -1 the counts on this quad are whole numbers
     // and would hide it.
