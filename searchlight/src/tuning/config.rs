@@ -996,4 +996,200 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
 
         assert!(loaded.is_ok(), "{:?}", loaded.err());
     }
+
+    /// A weapon of `well` whose barrel launches rounds at `factor` of their muzzle velocity, a
+    /// magazine of `well` taking `caliber`, and a round of `caliber` at `muzzle_velocity`.
+    fn gun_set(id: &str, well: &str, caliber: &str, factor: &str, muzzle_velocity: &str) -> String {
+        format!(
+            r#"
+[{id}]
+name = "Gun {id}"
+class = "weapon"
+size = [2, 3]
+weight = 2.0
+condition = 100
+
+[{id}.weapon]
+slot = "long_gun"
+well = "{well}"
+fire = "semi_auto"
+cooldown_ticks = 6
+remove_ticks = 45
+seat_ticks = 75
+charge_ticks = 20
+check_ticks = 54
+check_look_at = 0.6
+draw_ticks = 28
+muzzle_velocity_factor = {factor}
+muzzle = {{ side = 0.10, down = 0.25, forward = 0.60 }}
+
+[mag_{well}]
+name = "Magazine {well}"
+class = "gear"
+size = [1, 1]
+weight = 0.2
+magazine = {{ well = "{well}", caliber = "{caliber}", capacity = 10, slot = "pistol" }}
+
+[round_{caliber}]
+name = "Round {caliber}"
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+round = {{ caliber = "{caliber}", muzzle_velocity = {muzzle_velocity}, drag = 1.0, damage = 20, box_size = 10 }}
+"#
+        )
+    }
+
+    #[test]
+    fn the_first_weapon_in_id_order_reports_its_own_first_slow_round() {
+        let extra = format!(
+            "{}{}",
+            gun_set("a_gun", "wa", "z", "0.5", "150.0"),
+            gun_set("b_gun", "wb", "a", "0.5", "150.0")
+        );
+        let (_dir, roots) = content_with_extra_items(&extra);
+        let gives = ["b_gun", "mag_wb", "round_a", "a_gun", "mag_wa", "round_z"].map(ItemId::new);
+
+        let loaded = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &gives,
+        );
+
+        let Err(error) = loaded else {
+            panic!("two guns that slow a given round loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    round: given,
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                } if *weapon == ItemId::new("a_gun")
+                    && *round == ItemId::new("round_z")
+                    && *given == ItemId::new("round_z")
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_start_kit_weapon_is_checked_against_a_given_round_only_an_enemy_kit_magazine_takes() {
+        let shipped = crate::content_root();
+        let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
+        let items = items.replacen(
+            "charge_ticks = 60",
+            "charge_ticks = 60\nmuzzle_velocity_factor = 0.5",
+            1,
+        );
+        let second = r#"
+[mag_rifle_x]
+name = "Rifle magazine x"
+class = "gear"
+size = [1, 2]
+weight = 0.25
+magazine = { well = "rifle", caliber = "7.62x39", capacity = 30, slot = "rifle" }
+
+[round_x_fast]
+name = "7.62x39 fast round"
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+round = { caliber = "7.62x39", muzzle_velocity = 300.0, drag = 1.0, damage = 20, box_size = 20 }
+
+[round_x_slow]
+name = "7.62x39 slow round"
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+round = { caliber = "7.62x39", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }
+"#;
+        let kits = std::fs::read_to_string(shipped.join("kits.toml")).expect("kits.toml");
+        let anchor = r#"round = "round_rifle_ball" } }
+magazines = [
+    { magazine = "mag_rifle", round = "round_rifle_ball", rounds = 12 },
+]"#;
+        assert!(kits.contains(anchor), "the enemy kit changed shape");
+        let kits = kits.replacen(
+            anchor,
+            r#"round = "round_rifle_ball" } }
+magazines = [
+    { magazine = "mag_rifle_x", round = "round_x_fast", rounds = 12 },
+]"#,
+            1,
+        );
+        let dir = tempfile::tempdir().expect("a temporary content folder");
+        std::fs::write(dir.path().join("items.toml"), format!("{items}{second}")).expect("items");
+        std::fs::write(dir.path().join("kits.toml"), kits).expect("kits");
+        for file in ["player.toml", "carry.toml"] {
+            std::fs::copy(shipped.join(file), dir.path().join(file)).expect("the file copies");
+        }
+        let roots = ContentRoots::base(dir.path()).expect("the edited content");
+
+        let loaded = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("round_x_slow")],
+        );
+
+        let Err(error) = loaded else {
+            panic!("a round the start rifle's barrel slows to 75 m/s loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                    ..
+                } if *weapon == ItemId::new("rifle") && *round == ItemId::new("round_x_slow")
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_round_whose_launch_speed_overflows_in_a_second_magazine_type_is_refused() {
+        let extra = format!(
+            "{}{TT_MAGAZINE}{}",
+            smg_with_barrel("smg_big", 1000.0),
+            r#"
+[round_tt]
+name = "Huge round"
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+round = { caliber = "7.62x25", muzzle_velocity = 1e37, drag = 1.0, damage = 20, box_size = 30 }
+"#
+        );
+        let (_dir, roots) = content_with_extra_items(&extra);
+
+        let loaded = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[
+                ItemId::new("smg_big"),
+                ItemId::new("mag_smg_tt"),
+                ItemId::new("round_tt"),
+            ],
+        );
+
+        let Err(error) = loaded else {
+            panic!("a round whose launch speed overflows loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    round: given,
+                    source: KitError::NotFiniteFromWeapon { weapon, round },
+                } if *weapon == ItemId::new("smg_big")
+                    && *round == ItemId::new("round_tt")
+                    && *given == ItemId::new("round_tt")
+            ),
+            "{error:?}"
+        );
+    }
 }
