@@ -358,3 +358,86 @@ fn held_models_check_refuses_a_full_body_without_hold_r() {
         "{refused:?}"
     );
 }
+
+/// The placeholder body whose left forearm and hand are `factor` of their length: a short arm
+/// that reaches the rifle level and runs out of reach looking steeply.
+fn body_with_a_short_left_arm(factor: f64) -> Model {
+    let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+    let edited = edit_glb_json(&bytes, |json| {
+        for name in ["lowerarm_l", "hand_l"] {
+            let bone = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == name)
+                .unwrap_or_else(|| panic!("the body has {name}"));
+            for axis in 0..3 {
+                let at = bone["translation"][axis].as_f64().expect("a placed bone");
+                bone["translation"][axis] = serde_json::json!(at * factor);
+            }
+        }
+    });
+    model_from(&edited, "body.glb")
+}
+
+/// The placeholder rifle with `grip_l` at `at`.
+fn rifle_with_grip_l_at(at: Vec3) -> Model {
+    let bytes = std::fs::read(assets_root().join(RIFLE)).expect("the placeholder rifle");
+    let edited = edit_glb_json(&bytes, |json| {
+        let grip = json["nodes"]
+            .as_array_mut()
+            .expect("nodes")
+            .iter_mut()
+            .find(|node| node["name"] == "grip_l")
+            .expect("the rifle has grip_l");
+        grip["translation"] = serde_json::json!([at.x, at.y, at.z]);
+    });
+    model_from(&edited, "rifle.glb")
+}
+
+#[test]
+fn a_left_hand_that_grips_level_but_runs_out_of_reach_looking_steeply_is_refused() {
+    let body = body_with_a_short_left_arm(0.5);
+    let run = BobRun::shipped();
+    let level = Drawn {
+        yaw: 0.0,
+        pitch: 0.0,
+        eye: Vec3::Y * run.eye_height,
+        feet: Vec3::ZERO,
+        lean: Lean::default(),
+        hold: VerticalHold::Floor,
+    };
+    let animator = super::test_fixtures::animator(&body);
+    let pose = frame_pose(&body, &animator, &level, &run.held, &run.lean);
+    let plain = rifle();
+    let hand = pose.world(super::test_fixtures::node(&body, "hold_l"));
+    let at_the_hand = rifle_transform(&body, &pose, &plain)
+        .expect("the rifle has grip_r")
+        .inverse()
+        .transform_point3(hand.translation.into());
+    let held = HeldModels {
+        body: Arc::new(body),
+        rifle: Arc::new(rifle_with_grip_l_at(at_the_hand)),
+        ..held_models()
+    };
+    let placed = rifle_transform(&held.body, &pose, &held.rifle).expect("the rifle has grip_r");
+    let grip_l = held
+        .rifle
+        .node("grip_l")
+        .expect("the rifle has grip_l")
+        .rest;
+    let level_distance =
+        Vec3::from(hand.translation).distance((placed * grip_l).translation.into());
+
+    let result = bore_check(&held, &run);
+
+    assert!(
+        level_distance < 1e-3,
+        "level, the hand is {level_distance} m off"
+    );
+    let Err(BoreFault::HandOffGrip { clip, distance, .. }) = result else {
+        panic!("expected the left hand off its grip looking steeply, got {result:?}");
+    };
+    assert_eq!(clip, "rifle_idle");
+    assert!(distance > GRIP_TOLERANCE, "{distance}");
+}

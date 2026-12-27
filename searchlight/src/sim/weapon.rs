@@ -244,7 +244,7 @@ impl SearchlightSim {
 
     /// Where the player's muzzle is: the configured offset from `eye` in the view looking along
     /// `forward`, rolled with the lean.
-    pub(super) fn muzzle_position(&self, eye: Vec3, forward: Vec3) -> Vec3 {
+    pub(crate) fn muzzle_position(&self, eye: Vec3, forward: Vec3) -> Vec3 {
         let (right, up) = aim_basis(forward);
         let (sin, cos) = sin_cos(self.lean.roll(&self.lean_view_tuning()));
         self.handling()

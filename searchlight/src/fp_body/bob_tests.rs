@@ -5,7 +5,7 @@ use moho_level::load_model;
 use super::checks::{
     View, bob_stretches, cap_crossing, posed_vertices, segment_meets_box, skin_in_view, widest_pair,
 };
-use super::test_fixtures::{animator, drawn, load, posed};
+use super::test_fixtures::{drawn, load, posed};
 use super::*;
 use crate::assets_root;
 use crate::body::node_name;
@@ -35,7 +35,8 @@ fn bob_check_reports_skin_in_view_nearer_than_the_clearance() {
     let model = load(PLAYER_BODY);
     let neck_height = model.node("neck_01").expect("neck_01").rest.translation.y;
     let run = BobRun {
-        eye_height: neck_height,
+        // Chest height, level with the raised arms.
+        eye_height: neck_height - 0.20,
         ..BobRun::shipped()
     };
 
@@ -53,7 +54,7 @@ fn bob_check_reports_skin_in_view_nearer_than_the_clearance() {
     };
     assert_eq!(
         tick, 0,
-        "an eye at the neck is too close from the first tick"
+        "an eye among the arms is too close from the first tick"
     );
     assert_ne!(bone, "head", "the head is allowed under the eye");
     assert!(distance < SKIN_CLEARANCE, "{distance}");
@@ -85,7 +86,9 @@ fn top_of_the_skin(model: &Model, pose: &FramePose) -> (Vec3, String) {
 #[test]
 fn skin_straight_ahead_inside_the_clearance_is_reported_and_skin_behind_is_not() {
     let model = load(PLAYER_BODY);
-    let pose = posed(&model, &animator(&model), &drawn(0.0, Lean::default()));
+    // Standing with the arms down, so the chest is the highest skin and no arm is near its top.
+    let idle = ClipPlayer::new(&model, "idle", Playback::Loop).expect("the body idles");
+    let pose = posed(&model, &Animator::new(idle), &drawn(0.0, Lean::default()));
     let (top, owner) = top_of_the_skin(&model, &pose);
     let above = top + Vec3::Y * 0.03;
     let mut palette = Vec::new();

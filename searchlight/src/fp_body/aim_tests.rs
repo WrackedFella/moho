@@ -138,9 +138,19 @@ fn frame_pose_uses_drawn_pitch_and_leaves_sim_animator() {
     ] {
         assert_eq!(pose.nodes().len(), expected.nodes().len(), "{what}");
         for (i, (got, want)) in pose.nodes().iter().zip(expected.nodes()).enumerate() {
-            assert!(got.abs_diff_eq(*want, 1e-5), "{what}: node {i}");
+            assert!(
+                in_an_arm(&model, i) || got.abs_diff_eq(*want, 1e-5),
+                "{what}: node {i}"
+            );
         }
     }
+}
+
+/// Whether node `index` of `model` is an arm bone or rides one: the view places the arms.
+fn in_an_arm(model: &Model, index: usize) -> bool {
+    ["upperarm_l", "upperarm_r"]
+        .iter()
+        .any(|arm| crate::body::is_under(model, index, node(model, arm)))
 }
 
 #[test]
@@ -183,7 +193,7 @@ fn leaned_upper_body_head_lands_at_lean_shift_legs_stay() {
             now.translation.y,
             was.translation.y
         );
-        let rigid = ["spine_01", "neck_01", "head", "hand_r", "hand_l"];
+        let rigid = ["spine_01", "neck_01", "head"];
         for (i, a) in rigid.iter().enumerate() {
             for b in &rigid[i + 1..] {
                 let (a, b) = (node(&model, a), node(&model, b));
@@ -400,6 +410,9 @@ fn a_model_with_no_spine_bones_has_an_empty_aim_chain_and_still_poses() {
 
     assert!(chain.is_empty(), "{chain:?}");
     for (i, (a, b)) in level.nodes().iter().zip(up.nodes()).enumerate() {
-        assert!(a.abs_diff_eq(*b, 1e-6), "pitch moved node {i}");
+        assert!(
+            in_an_arm(&model, i) || a.abs_diff_eq(*b, 1e-6),
+            "pitch moved node {i}"
+        );
     }
 }
