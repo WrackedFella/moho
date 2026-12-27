@@ -86,6 +86,21 @@ fn three_lod_nodes_load_as_three_levels() {
 }
 
 #[test]
+fn only_level_zero_has_no_switch() {
+    let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
+
+    let switches: Vec<Option<f32>> = model
+        .detail_levels()
+        .iter()
+        .map(|level| level.switch_size)
+        .collect();
+
+    assert_eq!(switches.len(), 3);
+    assert_eq!(switches[0], None);
+    assert!(switches[1..].iter().all(Option::is_some), "{switches:?}");
+}
+
+#[test]
 fn placements_of_a_model_with_levels_yield_level_zero_only() {
     let (_dir, model) = load_group(&["rock_lod0", "rock_lod1", "rock_lod2"]);
 

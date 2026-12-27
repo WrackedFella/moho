@@ -226,6 +226,42 @@ struct Drawn {
     unknown: usize,
 }
 
+/// A model file with the three-level group `rock_lod0` to `rock_lod2` and no meshes.
+fn three_level_model() -> moho_level::Model {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("detail_levels_draw.gltf");
+    let gltf = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [
+            { "name": "model", "children": [1, 2, 3] },
+            { "name": "rock_lod0" },
+            { "name": "rock_lod1" },
+            { "name": "rock_lod2" },
+        ],
+    });
+    std::fs::write(&path, gltf.to_string()).expect("the temp dir is writable");
+    moho_level::load_model(&path).expect("the group loads")
+}
+
+#[test]
+fn a_loaded_models_own_switches_pick_every_level_in_order() {
+    let model = three_level_model();
+    let switches: Vec<f32> = model
+        .detail_levels()
+        .iter()
+        .filter_map(|level| level.switch_size)
+        .collect();
+
+    assert_eq!(model.detail_levels().len(), 3);
+    assert_eq!(switches.len(), 2, "n - 1 switches for n levels");
+    let picks: Vec<usize> = [1.0, 0.5, 0.099, 0.039, 0.001]
+        .into_iter()
+        .map(|size| pick_level(size, &switches, None))
+        .collect();
+    assert_eq!(picks, vec![0, 0, 1, 2, 2]);
+}
+
 #[test]
 fn two_hundred_copies_to_300_m_draw_half_the_triangles() {
     let lod0_only = triangles_drawn(|_| 0);
