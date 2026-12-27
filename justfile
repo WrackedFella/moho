@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -252,6 +252,14 @@ progress-test:
     f=scripts/fixtures/progress
     diff <(scripts/progress.sh build "$f/facts.json") "$f/expected.json" >&2
     echo "progress: OK"
+
+# Self-test of the merge report: facts fixture in, expected report out.
+merge-report-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/merge-report
+    diff <(scripts/merge-report.sh build "$f/facts.json") "$f/expected.json" >&2
+    echo "merge-report: OK"
 
 # Self-test of the replay hash comparison against fixtures.
 replay-hashes-test:
