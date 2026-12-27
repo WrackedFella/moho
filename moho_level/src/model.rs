@@ -69,9 +69,10 @@ fn refuse(base: &str, reason: impl Into<String>) -> LevelErrorKind {
 /// for `usize` is `usize::MAX`.
 fn lod_name(name: &str) -> Option<(&str, usize)> {
     let (base, digits) = name.rsplit_once("_lod")?;
-    let plain_number =
-        digits.bytes().all(|b| b.is_ascii_digit()) && (digits == "0" || !digits.starts_with('0'));
-    if base.is_empty() || digits.is_empty() || !plain_number {
+    let plain_number = !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'));
+    if base.is_empty() || !plain_number {
         return None;
     }
     Some((base, digits.parse().unwrap_or(usize::MAX)))
@@ -177,14 +178,8 @@ fn read_detail(
     let mesh_level = meshes
         .iter()
         .map(|mesh| {
-            let mut at = Some(mesh.node);
-            while let Some(node) = at {
-                if level_of_node[node].is_some() {
-                    return level_of_node[node];
-                }
-                at = nodes[node].parent;
-            }
-            None
+            std::iter::successors(Some(mesh.node), |&node| nodes[node].parent)
+                .find_map(|node| level_of_node[node])
         })
         .collect();
     Ok(Detail { levels, mesh_level })
@@ -515,16 +510,13 @@ impl Model {
     /// the farthest vertex. A model with no vertices has a point at the origin.
     pub fn bounds(&self) -> ModelBounds {
         let vertices = || {
-            self.meshes
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| self.detail.level_of(*i).is_none_or(|level| level == 0))
-                .flat_map(|(_, mesh)| {
-                    let rest = self.nodes[mesh.node].rest;
-                    mesh.mesh
+            self.placements_at(Affine3A::IDENTITY, 0)
+                .flat_map(|(mesh, placed)| {
+                    self.meshes[mesh]
+                        .mesh
                         .positions()
                         .iter()
-                        .map(move |p| rest.transform_point3(Vec3::from(*p)))
+                        .map(move |p| placed.transform_point3(Vec3::from(*p)))
                 })
         };
         let (min, max) = vertices().fold(
@@ -551,8 +543,11 @@ impl Model {
         level: usize,
     ) -> impl Iterator<Item = (usize, Affine3A)> + '_ {
         let level = level.min(self.detail.levels.len().saturating_sub(1));
-        self.placed(root, |node| self.nodes[node].rest)
-            .filter(move |(mesh, _)| self.detail.level_of(*mesh).is_none_or(|of| of == level))
+        self.meshes
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| self.detail.level_of(*i).is_none_or(|of| of == level))
+            .map(move |(i, m)| (i, root * self.nodes[m.node].rest))
     }
 
     /// For each mesh in order, its index and `root * transform(mesh.node)`.
