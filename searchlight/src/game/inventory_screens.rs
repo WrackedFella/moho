@@ -134,22 +134,7 @@ impl SearchlightGame {
         at: Option<moho_ui_shell::Place>,
     ) -> Option<u32> {
         let at = at?;
-        let sim = self.mode.sim();
-        let dragged = usize::try_from(row).ok()?;
-        let Some(Source::Inventory(index)) = inventory::source_of(
-            from,
-            dragged,
-            sim.loadout(),
-            None,
-            sim.weapon_item(),
-            |id| sim.item_def(id),
-        ) else {
-            return None;
-        };
-        if !matches!(
-            sim.loadout().inventory().get(index),
-            Some(searchlight_rules::Item::AmmoBox(_))
-        ) {
+        if !self.dragged_ammo_box(row, from) {
             return None;
         }
         let mut shell = self.stage.shell();
@@ -164,6 +149,25 @@ impl SearchlightGame {
             return None;
         }
         u32::try_from(occupant).ok()
+    }
+
+    /// Whether row `row` of list `from` is an ammo box of the player's inventory.
+    fn dragged_ammo_box(&self, row: u32, from: ListId) -> bool {
+        let sim = self.mode.sim();
+        let Ok(row) = usize::try_from(row) else {
+            return false;
+        };
+        let Some(Source::Inventory(index)) =
+            inventory::source_of(from, row, sim.loadout(), None, sim.weapon_item(), |id| {
+                sim.item_def(id)
+            })
+        else {
+            return false;
+        };
+        matches!(
+            sim.loadout().inventory().get(index),
+            Some(searchlight_rules::Item::AmmoBox(_))
+        )
     }
 
     /// Queues the move of the magazine on row `row` of list `list` to a free slot, or says on the
