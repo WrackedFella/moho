@@ -18,6 +18,7 @@ mod backdrop;
 mod console;
 mod lists;
 mod menu;
+mod scale;
 mod shapes;
 mod text;
 

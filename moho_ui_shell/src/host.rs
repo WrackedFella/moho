@@ -2,6 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::collections::HashSet;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,16 @@ fn line_width(ctx: &egui::Context, text: &str, size: f32) -> f32 {
     })
 }
 
+/// Physical pixels per point for a window `window_px` pixels across on a system scaling its
+/// display by `system_scale`, given the screen size `design` the UI is laid out for.
+fn pixels_per_point(
+    design: Option<[NonZeroU16; 2]>,
+    _window_px: [u32; 2],
+    system_scale: f64,
+) -> f64 {
+    design.map_or(system_scale, |_| system_scale)
+}
+
 /// Owns the egui context, the console it draws and the menu screens a game with actions `A`
 /// pushes.
 pub struct UiShell<G, A> {
@@ -63,6 +74,8 @@ pub struct UiShell<G, A> {
     /// `TexturesDelta` panics.
     kept_set: Vec<(egui::TextureId, egui::epaint::ImageDelta)>,
     kept_free: Vec<egui::TextureId>,
+    /// The screen size in points the UI is laid out for; `None` follows the system's scaling.
+    design: Option<[NonZeroU16; 2]>,
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -89,6 +102,7 @@ impl<G, A> UiShell<G, A> {
             shapes: Vec::new(),
             kept_set: Vec::new(),
             kept_free: Vec::new(),
+            design: None,
         }
     }
 
@@ -113,6 +127,12 @@ impl<G, A> UiShell<G, A> {
         }
     }
 
+    /// Lays the UI out for a screen `width` by `height` points and scales it to the window.
+    /// Without it the UI follows the system's display scaling.
+    pub fn set_design_size(&mut self, width: NonZeroU16, height: NonZeroU16) {
+        self.design = Some([width, height]);
+    }
+
     /// The window's size in logical points, so a game projects into and places on the screen
     /// the shell paints. With no window attached it is 1280 by 720, which a frame drawn at
     /// another size does not match.
@@ -122,7 +142,10 @@ impl<G, A> UiShell<G, A> {
                 let size = window.inner_size().to_logical::<f32>(window.scale_factor());
                 [size.width, size.height]
             }
-            None => [1280.0, 720.0],
+            None => {
+                let scale = pixels_per_point(self.design, [1280, 720], 1.0) as f32;
+                [1280.0 / scale, 720.0 / scale]
+            }
         }
     }
 
