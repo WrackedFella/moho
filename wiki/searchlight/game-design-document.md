@@ -69,6 +69,7 @@ Secondary loops (run away, wait it out) exist but are smaller and obvious.
   | Interact: tap picks up or searches, hold uses or equips | F |
   | Inventory | Tab or I |
   | Drop the selected item (inventory screens only) | G |
+  | Load magazine (gear screen) / Take all (loot screen) | R |
   | Lower weapon / More (lowering is a toggle) | Alt |
   | Walk (toggle) | `/` |
   | Hands: stow the weapon *(the melee weapon, once it exists)* | 1 |
