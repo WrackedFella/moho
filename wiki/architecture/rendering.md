@@ -343,7 +343,12 @@ model, a clip and a time; it never changes the model.
   Each grip goes to the clip grip blended toward the target point by the weight and turns
   toward the target's rotation by the same blend; the elbow bends in the clip's upper-arm and
   forearm plane and an out-of-reach arm straightens without stretching. No arms, no target or
-  hand weight 0 give the unheld pose bit for bit.
+  hand weight 0 give the unheld pose bit for bit. `set_elbow_directions` optionally holds an
+  elbow direction per arm (in the model's frame, any length): the arm turns about its
+  shoulder-to-hand line, the hand staying on its target, until the elbow lies on that side of
+  the line, by the hand weight of the way from the clip's side. A direction nearly parallel to
+  the line gives no side and the elbow keeps the clip's. An arm without a direction poses as
+  above, bit for bit.
 - `Eye` (`moho_level/src/anim/eye.rs`) places a character's eye: a pivot node (the head bone
   origin) and an offset in the view's frame. `Eye::point(nodes, root, view)` is the pivot's
   posed origin placed by `root` plus the offset turned by `view`; only the pivot's translation

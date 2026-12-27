@@ -1,10 +1,10 @@
 use super::grid::{self, TITLE_LINE};
 use super::header::{self, HeaderBox, HeaderPaint, HeaderText, screen_rect};
 use super::{
-    ACTION_WIDTH, Anchor, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint, GridCell,
-    HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
-    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, fitting, list_by_id,
-    rect_of, row_in_slot,
+    ACTION_WIDTH, Anchor, Caption, CellPaint, ColumnPart, Columns, Corners, FOCUS_STROKE,
+    FillPaint, GridCell, HELD_MARK, Header, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette,
+    PanelPart, Purpose, ROW_HEIGHT, ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace,
+    crosses, fitting, list_by_id, rect_of, row_in_slot,
 };
 use crate::tooltip::Fill;
 
@@ -65,6 +65,8 @@ impl<A> OpenLists<A> {
                 self.grid_look(palette, index, columns, &mut fills);
             }
         }
+        let rule = columns.card.and_then(|card| card.rule);
+        fills.extend(rule.map(|rule| role_fill(palette, rule, PaintRole::GridLine)));
         Some(fills)
     }
 
@@ -146,7 +148,45 @@ impl<A> OpenLists<A> {
         frame
             .into_iter()
             .chain(self.list_headers(&columns, palette, size, measure))
+            .chain(self.card_header_paint(&columns, palette, size, measure))
             .collect()
+    }
+
+    /// The Details card's header laid out; `None` when the screen has no card.
+    fn card_header_paint(
+        &self,
+        columns: &Columns,
+        palette: &Palette,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Option<HeaderPaint> {
+        let band = columns.card?.title;
+        let shown = self.card_header()?;
+        let line = rect_of(
+            [band.min[0], band.max[1] - TITLE_LINE],
+            [band.max[0], band.max[1]],
+        );
+        let at = HeaderBox {
+            line,
+            window: size,
+            title_size: LIST_HEADER_SIZE,
+            value_size: LIST_HEADER_SIZE,
+        };
+        Some(header::layout(shown, &at, measure, palette))
+    }
+
+    /// The header of the Details card the screen draws, if its frame names one.
+    pub(super) fn card_header(&self) -> Option<&Header> {
+        self.data
+            .frame
+            .as_ref()?
+            .columns
+            .iter()
+            .flat_map(|column| &column.parts)
+            .find_map(|part| match part {
+                ColumnPart::Details(header) => Some(header),
+                ColumnPart::List(_) => None,
+            })
     }
 
     /// The frame's header laid out; `None` when the screen has no frame or the frame's header is
@@ -312,6 +352,10 @@ impl<A> OpenLists<A> {
                     )));
                 }
             }
+        }
+        if headers {
+            let card = self.card_header_paint(&columns, palette, size, &no_measure);
+            texts.extend(card.iter().flat_map(shown_headers));
         }
         if framed {
             return texts;

@@ -14,6 +14,8 @@ use tempfile::TempDir;
 
 use crate::support::humanoid::{HumanoidSpec, write_humanoid};
 
+mod elbows;
+
 const TICK: f32 = 1.0 / 60.0;
 
 const TOLERANCE: f32 = 1e-3;

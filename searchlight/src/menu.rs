@@ -42,6 +42,9 @@ pub enum MenuAction {
     Item(u32),
     /// An action a row of the item lists offers.
     ItemAction(ItemAction),
+    /// Runs the first action of the selected row that needs no second row, on an inventory
+    /// screen's key bar.
+    UseSelected,
     /// Opens a Settings page.
     Page(SettingsPage),
 }
@@ -135,6 +138,7 @@ impl MenuAction {
             MenuAction::Cancel => "Cancel",
             MenuAction::Item(_) => "Item",
             MenuAction::ItemAction(_) => "Item action",
+            MenuAction::UseSelected => "Use",
             MenuAction::Page(page) => page.label(),
         }
     }
