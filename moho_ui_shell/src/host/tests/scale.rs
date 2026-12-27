@@ -210,3 +210,57 @@ fn ctrl_plus_in_the_console_does_not_change_the_scale() {
         "egui's own zoom keys must be off"
     );
 }
+
+#[test]
+fn a_ctrl_plus_key_event_leaves_the_shells_scale_alone() {
+    let mut shell = shell();
+    shell.set_design_size(nonzero(1920), nonzero(1080));
+    shell.console_mut().open();
+    let before = shell.ui_frame([1280, 720]).expect("an open console draws");
+    let ctrl_plus = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1920.0, 1080.0),
+        )),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Plus,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                ctrl: true,
+                command: true,
+                ..egui::Modifiers::NONE
+            },
+        }],
+        ..egui::RawInput::default()
+    };
+
+    let mut output = shell.context.run_ui(ctrl_plus, |_| {});
+    output.textures_delta.set.clear();
+    output.textures_delta.free.clear();
+    let mut next = shell.context.run_ui(egui::RawInput::default(), |_| {});
+    next.textures_delta.set.clear();
+    next.textures_delta.free.clear();
+
+    assert!((before.pixels_per_point - 2.0 / 3.0).abs() < 1e-4);
+    assert!(
+        (shell.context.zoom_factor() - before.pixels_per_point).abs() < 1e-6,
+        "the key changed egui's zoom to {}",
+        shell.context.zoom_factor()
+    );
+}
+
+#[test]
+fn measuring_text_before_any_frame_warms_up_at_the_design_scale() {
+    let mut shell = shell();
+    shell.set_design_size(nonzero(1920), nonzero(1080));
+
+    shell.text_width("Medkit", 16.0).expect("a valid size");
+
+    assert!(
+        (shell.context.pixels_per_point() - 2.0 / 3.0).abs() < 1e-4,
+        "the warm-up pass ran at {} pixels per point",
+        shell.context.pixels_per_point()
+    );
+}

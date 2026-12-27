@@ -127,9 +127,10 @@ impl<G, A> UiShell<G, A> {
         &mut self.menu
     }
 
-    /// The cursor moved to `physical` pixels from the window's top left, on a window scaled by
-    /// `scale`; hovers the menu, or drags its slider, in logical points unless the console is
-    /// open over it.
+    /// The cursor moved to `physical` pixels from the window's top left, on a window the system
+    /// scales by `scale`; hovers the menu, or drags its slider, in points unless the console is
+    /// open over it. With a design size the points follow the design's scale and `scale` is
+    /// used only while a side of the window is 0.
     /// `on_window_event` delegates here with the attached window's scale factor, or 1 when none
     /// is attached.
     pub fn cursor_moved(&mut self, physical: [f64; 2], scale: f64) {
@@ -154,9 +155,10 @@ impl<G, A> UiShell<G, A> {
         self.design = Some([width, height]);
     }
 
-    /// The window's size in logical points, so a game projects into and places on the screen
-    /// the shell paints. With no window attached it is 1280 by 720, which a frame drawn at
-    /// another size does not match.
+    /// The window's size in points, so a game projects into and places on the screen the shell
+    /// paints: logical points at the system's scale, or points at the design size's scale after
+    /// [`set_design_size`](Self::set_design_size). With no window attached it is 1280 by 720
+    /// pixels over that scale, which a frame drawn at another size does not match.
     pub fn screen_points(&self) -> [f32; 2] {
         let pixels = self.window_pixels(STAND_IN_PIXELS);
         let scale = self.points_scale(pixels);
