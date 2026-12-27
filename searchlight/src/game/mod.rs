@@ -545,7 +545,8 @@ impl Game for SearchlightGame {
 
     fn command(&mut self) -> SearchlightCommand {
         self.apply_console_commands();
-        if std::mem::take(&mut self.latch_cleared_by_host) {
+        // The host or a screen released every input, clearing the latches.
+        if std::mem::take(&mut self.latch_cleared_by_host) || self.input_captured() {
             self.seen_latches = LatchLevels::default();
         }
         let walk_mode = self.input.bindings().mode(SearchlightAction::Walk);
@@ -554,8 +555,6 @@ impl Game for SearchlightGame {
         // instead, so a press made as the console opened does not act when it closes.
         if self.input_captured() {
             self.input.discard_edges();
-            // A screen released every input, clearing the latches.
-            self.seen_latches = LatchLevels::default();
             self.lean_side = None;
             self.aiming = false;
             // A held key was released with the input; a toggled Walk lives on in the game.
