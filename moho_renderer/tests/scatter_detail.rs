@@ -409,18 +409,35 @@ fn raising_detail_never_lowers_count_or_fade() {
 
 #[test]
 fn each_level_sends_its_fade_band_to_the_backend() {
-    for level in LEVELS {
+    let bands = [(20.0, 30.0), (30.0, 45.0), (40.0, 60.0), (60.0, 90.0)];
+
+    for (level, band) in LEVELS.into_iter().zip(bands) {
         let mut rig = Rig::new(strip_field(7), Some(level));
 
         rig.render(along_strip());
 
-        let band = level.fade();
-        assert_eq!(
-            rig.backend.fades.last(),
-            Some(&(band.start(), band.end())),
-            "{level:?}"
-        );
+        assert_eq!(rig.backend.fades.last(), Some(&band), "{level:?}");
     }
+}
+
+#[test]
+fn a_layer_never_given_a_detail_draws_every_placed_piece_in_the_default_band() {
+    let field = strip_field(7);
+    let mut rig = Rig::new(field.clone(), None);
+
+    rig.render(along_strip());
+
+    let mut expected: Vec<u32> = (1..=4).map(|k| pieces_below(&field, k, 1.0)).collect();
+    expected.sort_unstable();
+    let mut drawn: Vec<u32> = rig
+        .backend
+        .draws_in(0)
+        .iter()
+        .map(|d| d.range.end)
+        .collect();
+    drawn.sort_unstable();
+    assert_eq!(rig.backend.fades.last(), Some(&(40.0, 60.0)));
+    assert_eq!(drawn, expected, "cells 1 to 4, whole");
 }
 
 #[test]
@@ -525,4 +542,54 @@ fn changing_detail_uploads_nothing_for_built_cells() {
         low > 0 && low < high && high < ultra,
         "pieces drawn at Ultra, High, Low: {ultra}, {high}, {low}"
     );
+}
+
+#[test]
+fn raising_detail_builds_only_the_new_cells_and_draws_the_built_ones_whole() {
+    let field = strip_field(7);
+    let mut rig = Rig::new(field.clone(), Some(ScatterDetail::Low));
+
+    rig.render(along_strip());
+    let low_sets: Vec<u32> = rig.backend.uploads_in(0).iter().map(|u| u.set).collect();
+    rig.set_detail(ScatterDetail::Ultra);
+    rig.render(along_strip());
+    rig.render(along_strip());
+
+    assert_eq!(low_sets.len(), 2, "Low builds the two cells in its band");
+    assert!(
+        rig.backend.uploads_in(1).len() <= 4,
+        "{} cells built in one frame, past the per-frame cap",
+        rig.backend.uploads_in(1).len()
+    );
+    assert!(
+        rig.backend.uploads_in(2).is_empty(),
+        "a third frame still builds cells"
+    );
+    let mut built_cells_drawn: Vec<u32> = rig
+        .backend
+        .draws_in(1)
+        .iter()
+        .filter(|d| low_sets.contains(&d.set))
+        .map(|d| {
+            assert_eq!(d.range.start, 0);
+            d.range.end
+        })
+        .collect();
+    built_cells_drawn.sort_unstable();
+    let mut whole: Vec<u32> = (1..=2).map(|k| pieces_below(&field, k, 1.0)).collect();
+    whole.sort_unstable();
+    assert_eq!(
+        built_cells_drawn, whole,
+        "the cells Low built are drawn whole at Ultra, without a new upload"
+    );
+    let mut every_cell: Vec<u32> = rig
+        .backend
+        .draws_in(2)
+        .iter()
+        .map(|d| d.range.end)
+        .collect();
+    every_cell.sort_unstable();
+    let mut expected: Vec<u32> = (1..=6).map(|k| pieces_below(&field, k, 1.0)).collect();
+    expected.sort_unstable();
+    assert_eq!(every_cell, expected, "all six cells drawn after two frames");
 }

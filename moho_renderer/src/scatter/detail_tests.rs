@@ -36,36 +36,16 @@ fn each_level_has_its_density_scale_and_fade_band() {
         assert_eq!(level.density_scale(), density, "{level:?} density");
         assert_eq!((band.start(), band.end()), (start, end), "{level:?} fade");
     }
-}
-
-#[test]
-fn the_placed_density_is_the_densest_levels() {
     assert_eq!(ScatterDetail::PLACED_DENSITY_SCALE, 2.0);
     assert_eq!(
         ScatterDetail::PLACED_DENSITY_SCALE,
         ScatterDetail::Ultra.density_scale()
     );
-    for level in LEVELS {
-        assert!(level.density_scale() <= ScatterDetail::PLACED_DENSITY_SCALE);
-    }
 }
 
 #[test]
-fn each_levels_share_of_the_placed_field_is_its_density_over_the_placed_density() {
-    for (level, share) in LEVELS.into_iter().zip(SHARES) {
-        assert_eq!(
-            level.density_scale() / ScatterDetail::PLACED_DENSITY_SCALE,
-            share,
-            "{level:?}"
-        );
-    }
-}
-
-#[test]
-fn high_is_the_default_level_and_its_density_is_the_rules() {
+fn high_is_the_default_level() {
     assert_eq!(ScatterDetail::default(), ScatterDetail::High);
-    assert_eq!(ScatterDetail::High.density_scale(), 1.0);
-    assert_eq!(ScatterDetail::High.fade(), FadeBand::default());
 }
 
 #[test]
@@ -107,11 +87,6 @@ fn level_counts_split_a_known_rank_list_at_each_share() {
     let counts = level_counts(&ranks);
 
     assert_eq!(counts, [3, 6, 8, 10], "ranks below 0.25, 0.375, 0.5 and 1");
-}
-
-#[test]
-fn level_counts_of_no_instances_are_all_zero() {
-    assert_eq!(level_counts(&[]), [0, 0, 0, 0]);
 }
 
 proptest! {

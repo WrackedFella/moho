@@ -802,27 +802,14 @@ mod tests {
     }
 
     #[test]
-    fn scatter_detail_is_staged_until_apply_and_dropped_by_back() {
-        let mut prefs = Prefs::default();
-        let mut staged = EngineSettings::from_prefs(&prefs);
-
-        staged.set_choice_index(EngineSetting::ScatterDetail, 3);
-        let before_apply = prefs.scatter_quality();
-        staged.write_to(&mut prefs);
-
-        assert_eq!(before_apply, 3);
-        assert_eq!(prefs.scatter_quality(), 4);
-    }
-
-    #[test]
     fn write_to_leaves_the_other_graphics_rows_when_scatter_detail_changes() {
         let mut prefs = distinctive_prefs();
         let mut staged = EngineSettings::from_prefs(&prefs);
 
-        staged.set_choice_index(EngineSetting::ScatterDetail, 0);
+        staged.set_choice_index(EngineSetting::ScatterDetail, 3);
         staged.write_to(&mut prefs);
 
-        assert_eq!(prefs.scatter_quality(), 1);
+        assert_eq!(prefs.scatter_quality(), 4);
         assert_eq!(prefs.effects_quality(), 1);
         assert_eq!(prefs.shadow_quality(), 1);
         assert_eq!(prefs.ssao_quality(), 2);

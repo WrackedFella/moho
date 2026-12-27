@@ -30,9 +30,8 @@ fn fixture_arena() -> Arc<Arena> {
     Arc::new(Arena::from_level(&level, &markers).expect("the fixture level builds"))
 }
 
-/// A playing game on the fixture level with its scatter drawn and the default prefs saved
-/// under `dir`.
-fn scattered_game(arena: &Arc<Arena>, dir: &tempfile::TempDir) -> SearchlightGame {
+/// A playing game on the fixture level with its scatter drawn and `prefs` saved under `dir`.
+fn scattered_game(arena: &Arc<Arena>, dir: &tempfile::TempDir, prefs: Prefs) -> SearchlightGame {
     let mode = ArenaMode::without_waves(
         Arc::clone(arena),
         test_config(rifle_from(mag(30, 30)), vec![]),
@@ -49,7 +48,7 @@ fn scattered_game(arena: &Arc<Arena>, dir: &tempfile::TempDir) -> SearchlightGam
         .with_scatter(&shipped_rules(), arena, &placeholder_assets())
         .expect("the fixture's scatter pieces load")
         .with_debug_settings(DebugSettings::new(
-            Prefs::default(),
+            prefs,
             dir.path().join("searchlight.ini"),
         ))
 }
@@ -58,8 +57,19 @@ fn scattered_game(arena: &Arc<Arena>, dir: &tempfile::TempDir) -> SearchlightGam
 #[derive(Default)]
 struct PieceCounter {
     next_handle: u32,
-    next_set: u32,
-    pieces_this_frame: u32,
+    /// The size of each uploaded set, in upload order (set `n` is entry `n - 1`).
+    set_sizes: Vec<usize>,
+    /// This frame's draws as (set, pieces drawn).
+    draws_this_frame: Vec<(u32, u32)>,
+}
+
+impl PieceCounter {
+    fn pieces(&self) -> u32 {
+        self.draws_this_frame
+            .iter()
+            .map(|&(_, pieces)| pieces)
+            .sum()
+    }
 }
 
 impl RendererBackend for PieceCounter {
@@ -85,7 +95,7 @@ impl RendererBackend for PieceCounter {
     }
     fn unregister_mesh(&mut self, _mesh: u32) {}
     fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
-        self.pieces_this_frame = 0;
+        self.draws_this_frame.clear();
         Ok(())
     }
     fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -104,12 +114,12 @@ impl RendererBackend for PieceCounter {
         quality
     }
     fn set_ssao_quality(&mut self, _quality: u8) {}
-    fn register_instances(&mut self, _instances: &[InstanceGpu]) -> u32 {
-        self.next_set += 1;
-        self.next_set
+    fn register_instances(&mut self, instances: &[InstanceGpu]) -> u32 {
+        self.set_sizes.push(instances.len());
+        u32::try_from(self.set_sizes.len()).expect("few sets")
     }
-    fn enqueue_retained_draw(&mut self, _mesh: u32, _set: u32, range: std::ops::Range<u32>) {
-        self.pieces_this_frame += range.end - range.start;
+    fn enqueue_retained_draw(&mut self, _mesh: u32, set: u32, range: std::ops::Range<u32>) {
+        self.draws_this_frame.push((set, range.end - range.start));
     }
 }
 
@@ -120,11 +130,13 @@ struct Outcome {
     pieces: u32,
 }
 
-/// Looks down at the grass, pauses, opens Graphics, presses `keys` on the Scatter detail row (none
-/// leaves it alone), applies and draws two frames.
-fn through_the_graphics_page(arena: &Arc<Arena>, keys: &[Key]) -> Outcome {
-    let dir = tempfile::tempdir().unwrap();
-    let mut game = scattered_game(arena, &dir);
+/// A game with `prefs` that has looked down at the grass.
+fn game_looking_at_the_grass(
+    arena: &Arc<Arena>,
+    dir: &tempfile::TempDir,
+    prefs: Prefs,
+) -> (SearchlightGame, GameClock) {
+    let mut game = scattered_game(arena, dir, prefs);
     let mut clock = GameClock::default();
     let look_down = SearchlightCommand {
         movement: CharacterCommand {
@@ -134,6 +146,25 @@ fn through_the_graphics_page(arena: &Arc<Arena>, keys: &[Key]) -> Outcome {
         ..SearchlightCommand::default()
     };
     tick_with(&mut game, &mut clock, &look_down);
+    (game, clock)
+}
+
+/// Draws two frames, so the settings queued by the game apply and the cells build.
+fn two_frames(game: &mut SearchlightGame, clock: &GameClock) -> PieceCounter {
+    let mut renderer = PieceCounter::default();
+    for _ in 0..2 {
+        let backend: &mut dyn RendererBackend = &mut renderer;
+        let mut frame = FrameContext::new(test_fixtures::TICK, clock, Some(backend), None);
+        game.frame(&mut frame, test_fixtures::ALPHA);
+    }
+    renderer
+}
+
+/// Looks down at the grass, pauses, opens Graphics, presses `keys` on the Scatter detail row (none
+/// leaves it alone), applies and draws two frames.
+fn through_the_graphics_page(arena: &Arc<Arena>, keys: &[Key]) -> Outcome {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut game, clock) = game_looking_at_the_grass(arena, &dir, Prefs::default());
     let mut ctx = EventContext::new(&clock, None, None);
     press_keys(&mut game, &mut ctx, &[Key::Escape]);
     press_keys(&mut game, &mut ctx, &[Key::ArrowDown, Key::Enter]);
@@ -152,17 +183,81 @@ fn through_the_graphics_page(arena: &Arc<Arena>, keys: &[Key]) -> Outcome {
         .expect("the game holds debug settings")
         .prefs()
         .scatter_quality();
-    let mut renderer = PieceCounter::default();
-    for _ in 0..2 {
-        let backend: &mut dyn RendererBackend = &mut renderer;
-        let mut frame = FrameContext::new(test_fixtures::TICK, &clock, Some(backend), None);
-        game.frame(&mut frame, test_fixtures::ALPHA);
-    }
+    let renderer = two_frames(&mut game, &clock);
     Outcome {
         staged,
         saved,
-        pieces: renderer.pieces_this_frame,
+        pieces: renderer.pieces(),
     }
+}
+
+#[test]
+fn a_saved_low_scatter_detail_draws_fewer_pieces_on_the_first_frames_without_the_menu() {
+    let arena = fixture_arena();
+    let pieces_with = |quality| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::default();
+        prefs.set_scatter_quality(quality);
+        let (mut game, clock) = game_looking_at_the_grass(&arena, &dir, prefs);
+        two_frames(&mut game, &clock).pieces()
+    };
+
+    let (default, low) = (pieces_with(3), pieces_with(1));
+
+    assert!(low > 0, "Low draws no scatter at all");
+    assert!(
+        low < default,
+        "saved Low draws {low} pieces, the default {default}"
+    );
+}
+
+#[test]
+fn the_game_places_the_field_at_the_densest_level_and_draws_half_of_it_at_high() {
+    let arena = fixture_arena();
+    let rules = shipped_rules();
+    let surfaces = arena
+        .meshes
+        .iter()
+        .zip(&arena.material_names)
+        .enumerate()
+        .map(|(index, (mesh, name))| moho_level::ScatterSurface {
+            key: index as u32,
+            mesh,
+            material: name.as_deref().unwrap_or(""),
+        });
+    let rules: Vec<_> = rules.iter().collect();
+    let field = moho_level::ScatterField::new(
+        surfaces,
+        rules.iter().copied(),
+        SCATTER_SEED,
+        moho_renderer::ScatterDetail::PLACED_DENSITY_SCALE,
+    );
+    let placed_sizes: std::collections::BTreeSet<usize> = field
+        .cells()
+        .flat_map(|cell| field.place_cell(cell))
+        .map(|set| set.instances.len())
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut game, clock) = game_looking_at_the_grass(&arena, &dir, Prefs::default());
+
+    let renderer = two_frames(&mut game, &clock);
+
+    let drawn_sets = &renderer.draws_this_frame;
+    assert!(!drawn_sets.is_empty(), "the view at High shows no scatter");
+    let (mut drawn, mut placed) = (0.0_f32, 0.0_f32);
+    for &(set, pieces) in drawn_sets {
+        let size = renderer.set_sizes[set as usize - 1];
+        assert!(
+            placed_sizes.contains(&size),
+            "a built cell of {size} pieces is not one the densest placement makes"
+        );
+        drawn += pieces as f32;
+        placed += size as f32;
+    }
+    assert!(
+        (drawn / placed - 0.5).abs() < 0.1,
+        "High draws {drawn} of {placed} placed pieces, not about half"
+    );
 }
 
 #[test]

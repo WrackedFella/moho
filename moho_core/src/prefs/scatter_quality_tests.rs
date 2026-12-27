@@ -99,14 +99,22 @@ fn a_malformed_scatter_quality_warns_and_stays_high() {
 #[test]
 fn scatter_quality_leaves_the_other_graphics_values_alone() {
     let mut prefs = Prefs::default();
-    prefs.set_effects_quality(1);
-    prefs.set_shadow_quality(2);
+    prefs.set_effects_quality(2);
+    prefs.set_shadow_quality(1);
+    prefs.set_ssao_quality(2);
+    prefs.set_bloom(1);
+    prefs.set_reflections(1);
+    prefs.set_mirror_quality(1);
 
-    prefs.set_scatter_quality(1);
+    prefs.set_scatter_quality(4);
     let (loaded, warnings) = saved_and_loaded(&prefs);
 
     assert_eq!(warnings, vec![]);
-    assert_eq!(loaded.scatter_quality(), 1);
-    assert_eq!(loaded.effects_quality(), 1);
-    assert_eq!(loaded.shadow_quality(), 2);
+    assert_eq!(loaded.scatter_quality(), 4);
+    assert_eq!(loaded.effects_quality(), 2);
+    assert_eq!(loaded.shadow_quality(), 1);
+    assert_eq!(loaded.ssao_quality(), 2);
+    assert_eq!(loaded.bloom(), 1);
+    assert_eq!(loaded.reflections(), 1);
+    assert_eq!(loaded.mirror_quality(), 1);
 }
