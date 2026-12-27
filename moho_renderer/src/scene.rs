@@ -92,6 +92,7 @@ impl Scene {
     {
         self.effects.draw(&mut self.world_meshes, camera.eye);
         self.world_meshes.flush(renderer);
+        self.scatter.update(renderer, camera);
 
         // Prepare scene: collect instances, process materials, separate by transparency
         let prepared = ScenePreparation::prepare(
@@ -146,6 +147,8 @@ impl Scene {
         for (mesh, instances) in &shadow_only_draws {
             renderer.enqueue_shadow_only_draw(*mesh, instances);
         }
+
+        self.scatter.submit(renderer, &self.world_meshes);
 
         // Render transparent instances (back-to-front sorted)
         Self::enqueue_transparent(renderer, prepared.transparent_entries, camera.eye);

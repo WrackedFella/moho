@@ -122,6 +122,64 @@ impl MarkerBuffers {
     }
 }
 
+/// Instance sets uploaded once and kept until freed, each in its own buffer. A set's
+/// handle is its slot plus one, so 0 never names a set.
+#[derive(Debug, Default)]
+pub(crate) struct RetainedSets {
+    slots: Vec<Option<RetainedSet>>,
+    free: Vec<usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct RetainedSet {
+    pub(crate) buffer: wgpu::Buffer,
+    pub(crate) count: u32,
+}
+
+impl RetainedSets {
+    /// Upload `instances` into a new buffer and return its handle; 0 (no set) for none.
+    pub(crate) fn register(&mut self, device: &wgpu::Device, instances: &[GpuInstance]) -> u32 {
+        if instances.is_empty() {
+            return 0;
+        }
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("retained-instance-set"),
+            contents: bytemuck::cast_slice(instances),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let set = RetainedSet {
+            buffer,
+            count: u32::try_from(instances.len()).expect("an instance set fits a u32 count"),
+        };
+        let slot = if let Some(slot) = self.free.pop() {
+            self.slots[slot] = Some(set);
+            slot
+        } else {
+            self.slots.push(Some(set));
+            self.slots.len() - 1
+        };
+        u32::try_from(slot + 1).expect("fewer than u32::MAX sets are live")
+    }
+
+    /// Free the set `handle` names; a handle that names no live set is ignored.
+    pub(crate) fn unregister(&mut self, handle: u32) {
+        let Some(slot) = (handle as usize).checked_sub(1) else {
+            return;
+        };
+        if let Some(entry) = self.slots.get_mut(slot)
+            && entry.take().is_some()
+        {
+            self.free.push(slot);
+        }
+    }
+
+    /// The live set `handle` names.
+    pub(crate) fn get(&self, handle: u32) -> Option<&RetainedSet> {
+        let slot = (handle as usize).checked_sub(1)?;
+        self.slots.get(slot)?.as_ref()
+    }
+}
+
 impl ResourcePool {
     /// Create a new resource pool with all initial resources.
     ///

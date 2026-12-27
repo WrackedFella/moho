@@ -2,7 +2,7 @@
 //! each cell's box.
 
 use glam::{Vec3, Vec4};
-use moho_level::CellCoord;
+use moho_level::{CellCoord, SCATTER_CELL_METRES};
 
 /// An axis-aligned box as `(min, max)`.
 pub(crate) type Bounds = (Vec3, Vec3);
@@ -10,22 +10,44 @@ pub(crate) type Bounds = (Vec3, Vec3);
 /// Builds per frame once the field is first drawn; scoping in raises it.
 pub(crate) const MAX_CELL_BUILDS_PER_FRAME: usize = 4;
 
+/// Builds per frame while the zoom rises, so a scope reaches its far cells as it opens.
+pub(crate) const SCOPING_IN_CELL_BUILDS_PER_FRAME: usize = 16;
+
 /// The cells of the ground grid whose square lies within `reach` metres of `eye` on X and Z.
 pub(crate) fn cells_within(eye: Vec3, reach: f32) -> Vec<CellCoord> {
-    let _ = (eye, reach);
-    todo!("walk the grid around the eye")
+    let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
+    let xs = cell_of(eye.x - reach)..=cell_of(eye.x + reach);
+    let zs = cell_of(eye.z - reach)..=cell_of(eye.z + reach);
+    xs.flat_map(|x| zs.clone().map(move |z| CellCoord { x, z }))
+        .collect()
 }
 
 /// Whether the box, grown by `grow`, is within `end` metres of `eye`: a cell to build.
 pub(crate) fn in_reach(eye: Vec3, bounds: Bounds, grow: f32, end: f32) -> bool {
-    let _ = (eye, bounds, grow, end);
-    todo!("reach test")
+    distance_to(eye, grown(bounds, grow)) <= end
 }
 
 /// Whether a built cell is far enough past `end` to free: more than one cell past it.
 pub(crate) fn should_free(eye: Vec3, bounds: Bounds, grow: f32, end: f32) -> bool {
-    let _ = (eye, bounds, grow, end);
-    todo!("free test")
+    distance_to(eye, grown(bounds, grow)) > end + SCATTER_CELL_METRES
+}
+
+fn grown((min, max): Bounds, grow: f32) -> Bounds {
+    (min - Vec3::splat(grow), max + Vec3::splat(grow))
+}
+
+/// Distance from `eye` to the nearest point of the box; 0 inside it.
+fn distance_to(eye: Vec3, (min, max): Bounds) -> f32 {
+    eye.clamp(min, max).distance(eye)
+}
+
+/// Whether any of the box is on the inner side of every plane.
+fn in_frustum(frustum: &[Vec4; 6], (min, max): Bounds) -> bool {
+    frustum.iter().all(|plane| {
+        let normal = plane.truncate();
+        let farthest = Vec3::select(normal.cmpge(Vec3::ZERO), max, min);
+        normal.dot(farthest) + plane.w >= 0.0
+    })
 }
 
 /// Whether a built cell submits draws: its box grown by `grow` touches the frustum and lies
@@ -37,8 +59,7 @@ pub(crate) fn is_drawn(
     grow: f32,
     end: f32,
 ) -> bool {
-    let _ = (frustum, eye, bounds, grow, end);
-    todo!("draw test")
+    in_frustum(frustum, grown(bounds, grow)) && in_reach(eye, bounds, grow, end)
 }
 
 /// Up to `cap` of `candidates` to build now: those in the frustum first, then the nearest.
@@ -49,8 +70,20 @@ pub(crate) fn build_order(
     grow: f32,
     cap: usize,
 ) -> Vec<CellCoord> {
-    let _ = (eye, frustum, candidates, grow, cap);
-    todo!("build order")
+    let mut keyed: Vec<(bool, f32, CellCoord)> = candidates
+        .iter()
+        .map(|&(cell, bounds)| {
+            let bounds = grown(bounds, grow);
+            (!in_frustum(frustum, bounds), distance_to(eye, bounds), cell)
+        })
+        .collect();
+    // Stable, so equally near cells keep the candidates' order.
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    keyed
+        .into_iter()
+        .take(cap)
+        .map(|(_, _, cell)| cell)
+        .collect()
 }
 
 #[cfg(test)]

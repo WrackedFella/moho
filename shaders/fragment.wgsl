@@ -9,6 +9,32 @@ const SUN_CASCADES: u32 = 4u;
 const MOON_CASCADES: u32 = 2u;
 // Scales block light's additive term; can push colour past 1 next to strong emitters.
 const BLOCK_LIGHT_GAIN: f32 = 1.0;
+// Bit 8 of object_type: the instance dissolves over the fade band in lighting.params.zw.
+// The low byte keeps the object type (0 = terrain). Mirrors OBJECT_FADES in gpu_types.rs.
+const OBJECT_FADES: u32 = 0x100u;
+const OBJECT_TYPE_MASK: u32 = 0xffu;
+
+// The object type without its flag bits.
+fn object_kind(object_type: u32) -> u32 {
+    return object_type & OBJECT_TYPE_MASK;
+}
+
+// Interleaved gradient noise (Jimenez 2014): a per-pixel threshold in [0, 1) whose
+// neighbours differ, so a dither discard reads as a dissolve rather than a pattern.
+fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Whether a fading instance's fragment is dithered away: opaque before the band's start,
+// gone past its end.
+fn faded_out(in: VsOut) -> bool {
+    if ((in.object_type & OBJECT_FADES) == 0u) {
+        return false;
+    }
+    let distance_to_eye = distance(camera.cam_pos.xyz, in.world_pos);
+    let fade = 1.0 - smoothstep(lighting.params.z, lighting.params.w, distance_to_eye);
+    return interleaved_gradient_noise(in.clip.xy) > fade;
+}
 
 fn is_light_active(light_idx: u32) -> bool {
     return shadow_data.light_intensities[light_idx] > 0.01;
@@ -213,7 +239,7 @@ fn unreflective(color: vec4<f32>) -> Shaded {
 // geometry uses the material albedo.
 fn material_colour(in: VsOut) -> vec3<f32> {
     let mat = materials[in.material];
-    let is_terrain = in.object_type == 0u;
+    let is_terrain = object_kind(in.object_type) == 0u;
     let is_top_face = abs(normalize(in.normal).y) > 0.9;
     let voxel_albedo = select(mat.params.xyz, mat.albedo.xyz, is_top_face);
     return select(mat.albedo.xyz, voxel_albedo, is_terrain);
@@ -237,7 +263,7 @@ fn fs_planar(in: VsOut) -> @location(0) vec4<f32> {
 
 // Lights the fragment `in`, whose textured material colour is `final_albedo`.
 fn shade(in: VsOut, final_albedo: vec3<f32>) -> Shaded {
-    if (in.world_pos.y > camera.cam_pos.w) {
+    if (in.world_pos.y > camera.cam_pos.w || faded_out(in)) {
         discard;
     }
 
@@ -297,8 +323,8 @@ fn shade(in: VsOut, final_albedo: vec3<f32>) -> Shaded {
     // For terrain (object_type 0) params.xyz encodes the side-face colour, not
     // material properties — zero them out so we don't accidentally enter the
     // dielectric or metal branches below.
-    let is_terrain = in.object_type == 0u;
-    let fuzz    = select(mat.params.x, 0.0, is_terrain);
+    let is_terrain = object_kind(in.object_type) == 0u;
+    let fuzz   = select(mat.params.x, 0.0, is_terrain);
     let ref_idx = select(mat.params.y, 0.0, is_terrain);
     let gloss = select(0.0, clamp(mat.albedo.w, 0.0, 1.0), is_terrain);
 
