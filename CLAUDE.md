@@ -72,7 +72,7 @@ cargo run -p searchlight           # the FPS prototype
   - `moho_renderer/src/detail.rs`
   - `moho_input/src/action_map.rs`
   - `moho_input/src/bindings.rs`
-  Adapters, UI wiring and config are glue: the weekly full run mutates them, PRs don't.
+  Adapters, UI wiring and config are glue: a nightly slice mutates them, PRs don't.
 - **CI covers:** gate (`^Gate`), mutation (`^Mutants`). CI's `Gate` job runs `just check` and
   its `Mutants (diff)` job runs `just mutants` (exit 2 on a survivor fails the job), so
   devflow's defect finder does not rerun a command whose check passed on the head. Keep
