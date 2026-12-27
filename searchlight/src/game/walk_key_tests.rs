@@ -161,6 +161,33 @@ fn a_toggled_walk_outlasts_the_inventory_the_pause_menu_and_the_console() {
 }
 
 #[test]
+fn inventory_opened_and_closed_within_one_tick_keeps_a_toggled_walk() {
+    let mut game = toggled_on();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    game.route_input(&mut ctx, TAB, true, false);
+    assert_eq!(game.screen, Screen::Inventory);
+    game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+    let next = game.command().walk;
+
+    assert_eq!(game.screen, Screen::Playing);
+    assert!(next, "a toggled Walk outlasts the inventory");
+}
+
+#[test]
+fn character_screen_opened_and_closed_within_one_tick_keeps_a_toggled_walk() {
+    let mut game = toggled_on();
+
+    game.open_character();
+    assert_eq!(game.screen, Screen::Character);
+    game.enter_play();
+    let next = game.command().walk;
+
+    assert!(next, "a toggled Walk outlasts the character screen");
+}
+
+#[test]
 fn console_opened_and_closed_within_one_tick_keeps_a_toggled_walk() {
     let mut game = toggled_on();
     let clock = GameClock::default();

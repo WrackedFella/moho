@@ -71,6 +71,7 @@ impl SearchlightGame {
     /// Drops what play held or looked at and frees the cursor for a screen to use.
     pub(super) fn hand_input_to_screen(&mut self) {
         self.input.release_all();
+        self.latch_cleared_by_host = true;
         self.input.discard_edges();
         self.input.reset_look();
         self.stage.release_cursor();
