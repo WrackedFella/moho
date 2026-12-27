@@ -301,8 +301,8 @@ impl<G, A> UiShell<G, A> {
             return;
         }
         let pixels = self.window_pixels(STAND_IN_PIXELS);
-        self.apply_scale(pixels);
-        let [width, height] = self.screen_points();
+        let per_point = self.apply_scale(pixels);
+        let [width, height] = pixels.map(|side| (f64::from(side) / per_point) as f32);
         let scale = self.system_scale() as f32;
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
