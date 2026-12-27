@@ -352,10 +352,14 @@ fn left_and_right_skip_a_covered_column() {
             "Bandage", // Right: past the covered column
             "Stone",   // Left from the inventory: the list the player can see
             "Bandage", // Right
-            "Bandage", // Right: nothing further
-            "Stone",   // Left
-            "Rifle",   // unpinned: the slots are back
+            "Stone",   // Right from the last visible column wraps to the first, not into the slots
+            "Bandage", // Left wraps back
+            "Stone",   // unpinned, Right from the last column wraps to the first
         ]
+    );
+    assert!(
+        !seen.iter().any(|labels| labels == "Rifle"),
+        "the covered column is never focused: {seen:?}"
     );
 }
 
