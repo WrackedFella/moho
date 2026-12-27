@@ -218,10 +218,10 @@ pub struct SearchlightGame {
     /// the next command forgets the latch levels it saw, and neither a toggled low-ready nor a
     /// toggled Walk flips when the console opens and closes within one tick.
     latch_cleared_by_host: bool,
-    /// The Walk and low-ready latch levels the last command saw, in that order. A toggle flips
+    /// The Walk and low-ready latch levels the last command saw. A toggle flips
     /// when the level differs, so an odd number of taps inside one tick flips and an even number
     /// does not.
-    seen_latches: [bool; 2],
+    seen_latches: LatchLevels,
     /// Walk is on: a toggled Walk flips when its latch level changes and outlasts screens, a held
     /// one follows the key.
     walking: bool,
@@ -319,7 +319,7 @@ impl SearchlightGame {
             lean_side: None,
             focused: true,
             latch_cleared_by_host: false,
-            seen_latches: [false; 2],
+            seen_latches: LatchLevels::default(),
             walking: false,
             stage: Stage::new(),
             menu_feed: MenuFeed::new(Vec::new()),
@@ -511,6 +511,13 @@ impl SearchlightGame {
     }
 }
 
+/// The toggle latch levels of the Walk and low-ready keys at the end of a tick.
+#[derive(Clone, Copy, Debug, Default)]
+struct LatchLevels {
+    walk: bool,
+    low_ready: bool,
+}
+
 /// The carry request the low-ready key made this tick. A toggle-mode key sends one `Toggle` when
 /// its latch level differs from the level the previous tick saw (`latch_changed`), so an odd
 /// number of taps inside one tick toggles and an even number does not. A hold-mode key lowers on
@@ -540,7 +547,7 @@ impl Game for SearchlightGame {
     fn command(&mut self) -> SearchlightCommand {
         self.apply_console_commands();
         if std::mem::take(&mut self.latch_cleared_by_host) {
-            self.seen_latches = [false; 2];
+            self.seen_latches = LatchLevels::default();
         }
         let walk_mode = self.input.bindings().mode(SearchlightAction::Walk);
         // The paused loop asks every frame and drops the command; ending the tick would
@@ -549,7 +556,7 @@ impl Game for SearchlightGame {
         if self.input_captured() {
             self.input.discard_edges();
             // A screen released every input, clearing the latches.
-            self.seen_latches = [false; 2];
+            self.seen_latches = LatchLevels::default();
             self.lean_side = None;
             self.aiming = false;
             // A held key was released with the input; a toggled Walk lives on in the game.
@@ -573,15 +580,16 @@ impl Game for SearchlightGame {
         self.aiming = frame.held(SearchlightAction::Aim);
         command.aiming = self.aiming;
         let low_ready_mode = self.input.bindings().mode(SearchlightAction::LowReady);
-        let latches = [
-            frame.held(SearchlightAction::Walk),
-            frame.held(SearchlightAction::LowReady),
-        ];
+        let latches = LatchLevels {
+            walk: frame.held(SearchlightAction::Walk),
+            low_ready: frame.held(SearchlightAction::LowReady),
+        };
         let seen = std::mem::replace(&mut self.seen_latches, latches);
-        command.low_ready = low_ready_request(&frame, low_ready_mode, latches[1] != seen[1]);
+        command.low_ready =
+            low_ready_request(&frame, low_ready_mode, latches.low_ready != seen.low_ready);
         self.walking = match walk_mode {
-            ActionMode::Hold => latches[0],
-            ActionMode::Toggle => self.walking != (latches[0] != seen[0]),
+            ActionMode::Hold => latches.walk,
+            ActionMode::Toggle => self.walking != (latches.walk != seen.walk),
         };
         self.look_scale = if self.aiming {
             look_scale(self.zoom)
