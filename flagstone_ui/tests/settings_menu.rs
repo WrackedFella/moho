@@ -731,6 +731,140 @@ fn saving_a_toggle_writes_action_modes() {
     assert_eq!(saved.action_modes().get("move_forward"), None);
 }
 
+fn modifier_frame(ctx: &egui::Context, menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    let input = egui::RawInput {
+        events: vec![egui::Event::ModifiersChanged(modifiers)],
+        ..Default::default()
+    };
+    run_ui(ctx, input, |ui| {
+        menu.render(ui);
+    });
+}
+
+fn all_staged(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+/// Presses Shift while Move Forward listens, which Sprint holds, then takes the
+/// dialog the way the adapter does.
+fn open_shift_prompt(ctx: &egui::Context, menu: &mut SettingsMenu) -> Box<dyn flagstone_ui::Modal> {
+    use flagstone_ui::screens::Screen;
+
+    menu.start_listening(0);
+    modifier_frame(ctx, menu, egui::Modifiers::SHIFT);
+    Screen::take_pending_modal(menu).expect("Shift is held by Sprint, so a prompt opens")
+}
+
+fn assert_nothing_on_alt(menu: &SettingsMenu) {
+    assert!(
+        all_staged(menu)
+            .iter()
+            .flatten()
+            .all(|b| *b != Binding::key(Key::Alt)),
+        "nothing is bound to Alt"
+    );
+}
+
+/// The prompt names the key being taken and the action that holds it.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let ctx = egui::Context::default();
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let mut modal = open_shift_prompt(&ctx, &mut menu);
+
+    let output = run_ui(&egui::Context::default(), egui::RawInput::default(), |ui| {
+        modal.render(ui);
+    });
+
+    let text = rendered_text(&output);
+    assert!(
+        text.contains("The binding 'Shift' is currently used by:"),
+        "key missing in:\n{text}"
+    );
+    assert!(
+        text.lines().any(|l| l == "Sprint"),
+        "holder missing in:\n{text}"
+    );
+}
+
+/// Keys pressed while the prompt is open bind nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let ctx = egui::Context::default();
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_staged(&menu);
+    let _modal = open_shift_prompt(&ctx, &mut menu);
+
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::ALT);
+
+    assert!(!menu.is_listening(), "the conflict ended listening");
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(all_staged(&menu), before);
+    assert_nothing_on_alt(&menu);
+    assert!(!menu.has_unsaved_changes());
+}
+
+/// Confirming after a stray key applies only the prompted key.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let ctx = egui::Context::default();
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let _modal = open_shift_prompt(&ctx, &mut menu);
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::ALT);
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert_nothing_on_alt(&menu);
+    assert!(!menu.is_listening());
+}
+
+/// Cancelling after a stray key leaves every binding as it was.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let ctx = egui::Context::default();
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_staged(&menu);
+    let _modal = open_shift_prompt(&ctx, &mut menu);
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+    modifier_frame(&ctx, &mut menu, egui::Modifiers::ALT);
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(all_staged(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
+
 /// Runs one frame and clears its texture delta; egui asserts in debug builds
 /// that a non-empty delta is not dropped, and these tests never paint it.
 fn run_ui(
