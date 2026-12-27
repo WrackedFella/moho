@@ -76,6 +76,7 @@ jobs:
           tool: just,cargo-deny
 
       - run: just deny
+      - run: exit 1 # probe
 
   # `just check`: fmt, clippy, nextest, doctests, comment refs, layering. The same gate agents run.
   gate:
