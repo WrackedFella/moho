@@ -533,3 +533,227 @@ fn a_zero_tick_ease_is_on_its_goal_at_once() {
 
     assert_eq!(part_way.pose(), SHIPPED_LOW_READY);
 }
+
+/// `config` with the carry tuned to `lower` and `raise` ticks.
+fn tuned(lower: u32, raise: u32, rounds: u32, spares: Vec<Magazine>) -> SimConfig {
+    let mut config = config(rounds, spares);
+    config.rifle_carry = CarryTuning {
+        lower_ticks: lower,
+        raise_ticks: raise,
+    };
+    config
+}
+
+fn checking() -> SearchlightCommand {
+    SearchlightCommand {
+        check: true,
+        ..idle()
+    }
+}
+
+fn fields(pose: &HeldPose) -> [f32; 6] {
+    [
+        pose.down, pose.back, pose.side, pose.pitch, pose.yaw, pose.roll,
+    ]
+}
+
+/// The most each field moves in one tick of a whole ease of `ticks` ticks, either way between
+/// shouldered and low-ready.
+fn steepest_fields(ticks: u32) -> [f32; 6] {
+    let mut steepest = [0.0_f32; 6];
+    for (from, to) in [
+        (HeldPose::SHOULDERED, SHIPPED_LOW_READY),
+        (SHIPPED_LOW_READY, HeldPose::SHOULDERED),
+    ] {
+        let mut ease = HeldPoseEase::new(from);
+        ease.aim(to, ticks);
+        for _ in 0..ticks {
+            let before = fields(&ease.pose());
+            ease.step();
+            for (most, (b, a)) in steepest
+                .iter_mut()
+                .zip(before.iter().zip(fields(&ease.pose())))
+            {
+                *most = most.max((a - b).abs());
+            }
+        }
+    }
+    steepest
+}
+
+#[track_caller]
+fn assert_no_field_jumps(before: &HeldPose, after: &HeldPose, bound: &[f32; 6], what: &str) {
+    for (index, ((b, a), limit)) in fields(before)
+        .iter()
+        .zip(fields(after))
+        .zip(bound)
+        .enumerate()
+    {
+        assert!(
+            (a - b).abs() <= limit * 1.001 + 1e-6,
+            "{what}: field {index} moved {} in a tick, a whole ease moves it {limit} at most",
+            (a - b).abs()
+        );
+    }
+}
+
+#[test]
+fn a_carry_with_no_lower_or_raise_ticks_holds_each_pose_the_tick_the_carry_reaches_it() {
+    let model = player_body();
+    let mut sim = settled(&model, tuned(0, 0, 30, vec![]));
+
+    sim.tick(&requesting(CarryRequest::Lower), DT);
+
+    assert_eq!(sim.carry_pose(), CarryPose::LowReady);
+    assert_eq!(sim.held_pose(), SHIPPED_LOW_READY);
+
+    sim.tick(&idle(), DT);
+    assert_eq!(sim.held_pose(), SHIPPED_LOW_READY);
+
+    sim.tick(&requesting(CarryRequest::Raise), DT);
+
+    assert_eq!(sim.carry_pose(), CarryPose::Shouldered);
+    assert_eq!(sim.held_pose(), HeldPose::SHOULDERED);
+}
+
+#[test]
+fn a_magazine_check_at_low_ready_raises_the_rifle_and_lowers_it_after() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, config(30, vec![]));
+    let mut seen = Vec::new();
+
+    for command in std::iter::once(checking()).chain([idle(); 20]) {
+        sim.tick(&command, DT);
+        seen.push((sim.held_pose(), sim.check_view().is_some()));
+    }
+
+    let ended = seen
+        .iter()
+        .position(|(_, checking)| !checking)
+        .expect("the check ends");
+    assert!(
+        ended > RAISE_TICKS as usize,
+        "the check ends on tick {ended}, before the rifle is up"
+    );
+    for (index, (pose, _)) in seen
+        .iter()
+        .enumerate()
+        .take(ended)
+        .skip(RAISE_TICKS as usize)
+    {
+        assert_eq!(
+            *pose,
+            HeldPose::SHOULDERED,
+            "tick {index}: the rifle is down during the check"
+        );
+    }
+    let back_down = ended + LOWER_TICKS as usize + 2;
+    assert!(
+        back_down < seen.len(),
+        "the script ends before the rifle is down"
+    );
+    for (index, (pose, _)) in seen.iter().enumerate().skip(back_down) {
+        assert_eq!(
+            *pose, SHIPPED_LOW_READY,
+            "tick {index}: the rifle is not back at low-ready after the check"
+        );
+    }
+}
+
+#[test]
+fn quick_carry_taps_never_jump_the_rifle_and_it_is_shouldered_when_the_carry_is_up() {
+    const LOWER: u32 = 4;
+    const RAISE: u32 = 6;
+    let model = player_body();
+    let mut sim = settled(&model, tuned(LOWER, RAISE, 30, vec![]));
+    let bound: [f32; 6] =
+        std::array::from_fn(|i| steepest_fields(LOWER)[i].max(steepest_fields(RAISE)[i]));
+    let mut script = Vec::new();
+    for _ in 0..6 {
+        script.extend([
+            requesting(CarryRequest::Lower),
+            requesting(CarryRequest::Raise),
+        ]);
+    }
+    script.push(requesting(CarryRequest::Lower));
+    script.push(requesting(CarryRequest::Raise));
+    script.extend([idle(); 12]);
+    let mut before = sim.held_pose();
+    let mut moved = false;
+    let mut shouldered_events = 0;
+
+    for (index, command) in script.iter().enumerate() {
+        let was_up = sim.carry_pose() == CarryPose::Shouldered;
+        sim.tick(command, DT);
+
+        let now = sim.held_pose();
+        assert_no_field_jumps(&before, &now, &bound, &format!("tick {index}"));
+        moved |= now != before;
+        if !was_up && sim.carry_pose() == CarryPose::Shouldered {
+            shouldered_events += 1;
+            assert_eq!(
+                now,
+                HeldPose::SHOULDERED,
+                "tick {index}: the carry is up but the rifle is at {now:?}"
+            );
+        }
+        before = now;
+    }
+
+    assert!(moved, "the rifle never moved");
+    assert!(
+        shouldered_events >= 1,
+        "the carry never came up after the taps"
+    );
+    assert_eq!(sim.held_pose(), HeldPose::SHOULDERED);
+}
+
+#[test]
+fn a_reload_started_mid_lowering_raises_the_rifle_from_where_it_is_without_overshoot() {
+    const LOWER: u32 = 4;
+    const RAISE: u32 = 3;
+    let model = player_body();
+    let mut sim = settled(&model, tuned(LOWER, RAISE, 5, vec![mag(30, 30)]));
+    let bound: [f32; 6] =
+        std::array::from_fn(|i| steepest_fields(LOWER)[i].max(steepest_fields(RAISE)[i]));
+    let low = fields(&SHIPPED_LOW_READY);
+    let mut script = vec![requesting(CarryRequest::Lower), reload()];
+    script.extend([idle(); 6]);
+    let mut before = sim.held_pose();
+    let mut poses = Vec::new();
+
+    for (index, command) in script.iter().enumerate() {
+        sim.tick(command, DT);
+
+        let now = sim.held_pose();
+        assert_no_field_jumps(&before, &now, &bound, &format!("tick {index}"));
+        for (field, (value, low)) in fields(&now).iter().zip(low).enumerate() {
+            let (lo, hi) = (0.0_f32.min(low), 0.0_f32.max(low));
+            assert!(
+                (lo - 1e-6..=hi + 1e-6).contains(value),
+                "tick {index}: field {field} is {value}, outside shouldered ({lo}) to low-ready ({hi})"
+            );
+        }
+        assert!(
+            sim.is_reloading() || index == 0,
+            "tick {index}: the reload ended early"
+        );
+        poses.push(now);
+        before = now;
+    }
+
+    assert!(
+        poses[1] != HeldPose::SHOULDERED && poses[1] != SHIPPED_LOW_READY,
+        "the reload began mid-lowering, the rifle is at {:?}",
+        poses[1]
+    );
+    assert_eq!(
+        poses[1 + RAISE as usize],
+        HeldPose::SHOULDERED,
+        "the rifle is not up over the raise ticks"
+    );
+    assert!(
+        poses[1 + RAISE as usize - 1] != HeldPose::SHOULDERED,
+        "the rifle was up before the raise ticks"
+    );
+}
