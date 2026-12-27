@@ -25,11 +25,11 @@ pub enum KitLoadError {
         #[source]
         source: KitError,
     },
-    /// A round the player can hold, from a kit or the level's controls, does not launch from the
-    /// player's weapons or from a weapon the level's controls give.
-    #[error("round \"{round}\" held alongside the level's given weapons: {source}")]
+    /// A round the player can hold does not launch from a gun the player can hold (the start
+    /// kit's, looted from an enemy, or given by the level's controls) whose magazine takes it.
+    #[error("round \"{round}\" the player can hold, from a gun the player can hold: {source}")]
     Given {
-        /// The given round.
+        /// The round that launches badly.
         round: ItemId,
         /// What is wrong with it.
         #[source]
@@ -189,7 +189,7 @@ pub fn check_enemy_launch(
     enemy: &str,
     rounds: &BTreeMap<ItemId, RoundStats>,
 ) -> Result<(), KitLoadError> {
-    launch_failure(catalogue, rounds, &[])?.map_or(Ok(()), |(_, source)| {
+    launch_failure(catalogue, rounds)?.map_or(Ok(()), |source| {
         Err(KitLoadError::Kit {
             kit: enemy.to_owned(),
             source,
@@ -197,54 +197,52 @@ pub fn check_enemy_launch(
     })
 }
 
-/// A weapon a level's controls give, with the magazine item it arrives with.
-#[derive(Clone, Debug)]
-pub struct GivenWeapon {
-    /// The weapon item.
-    pub weapon: ItemId,
-    /// The weapon's definition.
-    pub def: FirearmDef,
-    /// The lowest-id magazine item of the weapon's well.
-    pub magazine: ItemId,
-    /// The caliber that magazine takes.
-    pub caliber: Caliber,
-}
-
-/// Checks every round `rounds` that a level's controls give against the player's weapons and
-/// against the weapons `weapons` that they give, as [`check_enemy_launch`] does for an enemy
-/// kit's.
+/// Checks every round of `items` against every weapon of `items`, for each magazine of the
+/// weapon's well that takes the round's caliber: a round no magazine of the weapon takes is not
+/// checked against it. `items` holds every definition the player can come to hold.
 ///
 /// # Errors
 ///
-/// [`KitLoadError::Given`] naming the round, as [`check_enemy_launch`] reports the kit;
-/// [`KitLoadError::Content`] when a round or weapon is not defined.
-pub fn check_given_launch(
-    catalogue: &Catalogue,
-    rounds: &BTreeMap<ItemId, RoundStats>,
-    weapons: &[GivenWeapon],
-) -> Result<(), KitLoadError> {
-    launch_failure(catalogue, rounds, weapons)?.map_or(Ok(()), |(round, source)| {
-        Err(KitLoadError::Given { round, source })
-    })
+/// [`KitLoadError::Given`] naming the first round (in id order) a weapon launches too slowly or
+/// at a speed that is not finite; its source names the weapon.
+pub fn check_held_launch(items: &BTreeMap<ItemId, ItemDef>) -> Result<(), KitLoadError> {
+    for (weapon_id, weapon_def) in items {
+        let ItemKind::Weapon(weapon) = &weapon_def.kind else {
+            continue;
+        };
+        for magazine in items.values().filter_map(|def| match &def.kind {
+            ItemKind::Magazine(spec) if spec.well == weapon.well => Some(spec),
+            _ => None,
+        }) {
+            for (round_id, round_def) in items {
+                let ItemKind::Round(spec) = &round_def.kind else {
+                    continue;
+                };
+                if spec.caliber != magazine.caliber {
+                    continue;
+                }
+                if let Err(source) = check_launch(weapon_id, weapon, round_id, &spec.stats()) {
+                    return Err(KitLoadError::Given {
+                        round: round_id.clone(),
+                        source,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
-/// The first round of `rounds` a weapon of the player, or a given weapon of `given`, launches
-/// badly, with why.
+/// The source of the first round of `rounds` a weapon of the player launches badly.
 fn launch_failure(
     catalogue: &Catalogue,
     rounds: &BTreeMap<ItemId, RoundStats>,
-    given: &[GivenWeapon],
-) -> Result<Option<(ItemId, KitError)>, ContentError> {
+) -> Result<Option<KitError>, ContentError> {
     let items = &catalogue.items;
     for (round, stats) in rounds {
         let ItemKind::Round(spec) = &items.require(round.as_str())?.kind else {
             continue;
         };
-        for gift in given.iter().filter(|gift| gift.caliber == spec.caliber) {
-            if let Err(source) = check_launch(&gift.weapon, &gift.def, round, stats) {
-                return Ok(Some((round.clone(), source)));
-            }
-        }
         for slot in WeaponSlot::ALL {
             let Some(gun) = catalogue.kit.loadout.weapon(slot) else {
                 continue;
@@ -260,7 +258,7 @@ fn launch_failure(
                 continue;
             };
             if let Err(source) = check_launch(id, weapon, round, stats) {
-                return Ok(Some((round.clone(), source)));
+                return Ok(Some(source));
             }
         }
     }
@@ -312,20 +310,20 @@ impl Catalogue {
             .collect()
     }
 
-    /// The weapons among `gives`, each with the lowest-id magazine item of its well.
-    /// `defined` holds the definition of every give.
+    /// The lowest-id magazine item of the well of each weapon among `gives`, the magazine the
+    /// weapon arrives with. `defined` holds the definition of every give.
     ///
     /// # Errors
     ///
     /// [`KitLoadError::GivenWeaponWithoutMagazine`] when no magazine item fits a weapon's well;
     /// [`KitLoadError::GivenWeaponWithoutRound`] when no round item has the caliber of that
     /// magazine.
-    pub fn given_weapons(
+    pub fn given_magazines(
         &self,
         defined: &BTreeMap<ItemId, ItemDef>,
         gives: &[ItemId],
-    ) -> Result<Vec<GivenWeapon>, KitLoadError> {
-        let mut weapons = Vec::new();
+    ) -> Result<Vec<ItemId>, KitLoadError> {
+        let mut magazines = Vec::new();
         for id in gives {
             let Some(ItemKind::Weapon(weapon)) = defined.get(id).map(|def| &def.kind) else {
                 continue;
@@ -347,14 +345,9 @@ impl Catalogue {
                     caliber: spec.caliber.clone(),
                 });
             }
-            weapons.push(GivenWeapon {
-                weapon: id.clone(),
-                def: weapon.clone(),
-                magazine,
-                caliber: spec.caliber.clone(),
-            });
+            magazines.push(magazine);
         }
-        Ok(weapons)
+        Ok(magazines)
     }
 }
 

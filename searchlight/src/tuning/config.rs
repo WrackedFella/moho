@@ -159,13 +159,14 @@ pub fn shipped_with_enemy(
 }
 
 /// [`shipped_with_enemy`] with every item of `gives` defined too, and the stats of every round
-/// among them checked against the player's barrel and joined to the round stats.
+/// among them joined to the round stats. Every round the player can hold is checked against
+/// every gun the player can hold (the start kit's, looted, or given) whose magazines take it.
 ///
 /// # Errors
 ///
 /// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks;
-/// [`KitLoadError::Given`] naming a given round the player's barrel or a given weapon's launches
-/// too slowly or at a speed that is not finite;
+/// [`KitLoadError::Given`] naming a round such a gun launches too slowly or at a speed that is
+/// not finite, its source naming the gun;
 /// [`KitLoadError::GivenWeaponWithoutMagazine`] and [`KitLoadError::GivenWeaponWithoutRound`]
 /// naming a given weapon that has no magazine item of its well, or whose magazine's caliber has
 /// no round item.
@@ -210,11 +211,7 @@ fn assemble(
         .into_iter()
         .collect();
     let mut items = catalogue.define(&ids)?;
-    let given_weapons = catalogue.given_weapons(&items, gives)?;
-    let magazines: Vec<ItemId> = given_weapons
-        .iter()
-        .map(|given| given.magazine.clone())
-        .collect();
+    let magazines = catalogue.given_magazines(&items, gives)?;
     items.extend(catalogue.define(&magazines)?);
     let given_rounds: BTreeMap<ItemId, RoundStats> = gives
         .iter()
@@ -223,16 +220,9 @@ fn assemble(
             _ => None,
         })
         .collect();
-    // Every round the player can come to hold (the kit's, the enemy's, each grade's and the
-    // level's gifts) must launch from each given weapon's barrel.
-    let held_rounds: BTreeMap<ItemId, RoundStats> = items
-        .iter()
-        .filter_map(|(id, def)| match &def.kind {
-            ItemKind::Round(spec) => Some((id.clone(), spec.stats())),
-            _ => None,
-        })
-        .collect();
-    crate::kit::check_given_launch(&catalogue, &held_rounds, &given_weapons)?;
+    // Every round the player can come to hold must launch from every gun the player can come to
+    // hold whose magazines take it.
+    crate::kit::check_held_launch(&items)?;
     let weapons = items
         .iter()
         .filter_map(|(id, def)| match &def.kind {
