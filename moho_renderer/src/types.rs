@@ -105,6 +105,43 @@ pub(crate) struct RetainedDraw {
     pub(crate) mesh: u32,
     pub(crate) set: u32,
     pub(crate) range: Range<u32>,
+    /// How many ordinary draws were queued before this one; it is recorded after them and
+    /// before the next, so a scene queued opaque, scatter, transparent draws in that order.
+    pub(crate) after: usize,
+}
+
+/// Why a retained draw was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RetainedDrawRefusal {
+    /// The set is not registered.
+    UnknownSet,
+    /// The range is reversed or ends past the set's `count`.
+    RangePastSet { count: u32 },
+}
+
+/// Check `range` against the set it draws: `set_count` is the set's instance count, or
+/// `None` when the set is not registered.
+pub(crate) fn check_retained_range(
+    set_count: Option<u32>,
+    range: &Range<u32>,
+) -> Result<(), RetainedDrawRefusal> {
+    let count = set_count.ok_or(RetainedDrawRefusal::UnknownSet)?;
+    if range.start > range.end || range.end > count {
+        return Err(RetainedDrawRefusal::RangePastSet { count });
+    }
+    Ok(())
+}
+
+/// The end of the run of `retained[recorded..]` due before ordinary draw `draw_index`
+/// (those queued after at most `draw_index` ordinary draws). Retained draws are queued in
+/// order, so `after` never decreases along the slice. Pass `usize::MAX` for those left
+/// once every ordinary draw is recorded.
+pub(crate) fn retained_due(retained: &[RetainedDraw], recorded: usize, draw_index: usize) -> usize {
+    recorded
+        + retained[recorded..]
+            .iter()
+            .take_while(|draw| draw.after <= draw_index)
+            .count()
 }
 
 /// What a queued draw binds: its mesh (always the index buffer), the vertex source and the
@@ -186,6 +223,74 @@ mod tests {
         for (pass, retained) in passes {
             assert_eq!(pass.draws_retained_sets(), retained, "{pass:?}");
         }
+    }
+
+    fn retained_after(after: usize) -> RetainedDraw {
+        RetainedDraw {
+            mesh: 0,
+            set: 1,
+            range: 0..1,
+            after,
+        }
+    }
+
+    #[test]
+    fn retained_draws_are_due_before_the_ordinary_draw_at_their_boundary() {
+        let retained = [retained_after(0), retained_after(2), retained_after(2)];
+
+        assert_eq!(retained_due(&retained, 0, 0), 1);
+        assert_eq!(retained_due(&retained, 1, 1), 1);
+        assert_eq!(retained_due(&retained, 1, 2), 3);
+    }
+
+    #[test]
+    fn retained_draws_queued_after_every_ordinary_draw_are_due_only_at_the_end() {
+        let retained = [retained_after(3)];
+
+        assert_eq!(retained_due(&retained, 0, 2), 0);
+        assert_eq!(retained_due(&retained, 0, usize::MAX), 1);
+    }
+
+    #[test]
+    fn retained_due_with_nothing_queued_is_the_recorded_count() {
+        assert_eq!(retained_due(&[], 0, usize::MAX), 0);
+    }
+
+    #[test]
+    fn a_retained_range_within_the_set_is_accepted() {
+        for range in [0..4, 1..3, 4..4, 0..0] {
+            assert_eq!(check_retained_range(Some(4), &range), Ok(()), "{range:?}");
+        }
+    }
+
+    #[test]
+    fn a_retained_range_past_the_set_is_refused() {
+        assert_eq!(
+            check_retained_range(Some(4), &(0..5)),
+            Err(RetainedDrawRefusal::RangePastSet { count: 4 })
+        );
+        assert_eq!(
+            check_retained_range(Some(4), &(5..6)),
+            Err(RetainedDrawRefusal::RangePastSet { count: 4 })
+        );
+    }
+
+    #[test]
+    fn a_reversed_retained_range_is_refused() {
+        let range = Range { start: 3, end: 1 };
+
+        assert_eq!(
+            check_retained_range(Some(4), &range),
+            Err(RetainedDrawRefusal::RangePastSet { count: 4 })
+        );
+    }
+
+    #[test]
+    fn a_retained_range_of_an_unregistered_set_is_refused() {
+        assert_eq!(
+            check_retained_range(None, &(0..1)),
+            Err(RetainedDrawRefusal::UnknownSet)
+        );
     }
 
     #[test]

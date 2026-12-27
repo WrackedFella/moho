@@ -471,12 +471,15 @@ the backend in a fixed sequence:
 sequenceDiagram
     participant S as Scene::render
     participant B as RendererBackend
+    S->>S: place effects, flush world meshes
+    S->>B: scatter update: free retired and far sets, build near cells<br/>(register_instances), set_scatter_fade, choose this frame's draws
     S->>S: prepare: collect instances, dedup materials,<br/>split opaque / transparent
-    S->>S: place effects, flush world meshes, group placements<br/>per mesh (shadowed, unshadowed and shadow-only), clear placements
+    S->>S: group placements per mesh (shadowed, unshadowed<br/>and shadow-only), clear placements
     S->>B: begin_frame(camera)<br/>upload camera, update shadow matrices,<br/>acquire surface
     S->>B: enqueue_draw(cubes, spheres, each world mesh<br/>with all its instances)
     S->>B: enqueue_unshadowed_draw(effects)
     S->>B: enqueue_shadow_only_draw(shadow-only placements)
+    S->>B: enqueue_retained_draw(scatter parts), after the opaque draws<br/>and before the transparent ones
     S->>B: enqueue_draw(transparent, sorted back-to-front)
     S->>B: enqueue_reflective_planes(planes)
     S->>B: enqueue_markers(fills, outlines, each sorted far to near)
@@ -485,6 +488,16 @@ sequenceDiagram
 
 `begin_frame` returns `FrameError` if the surface can't be acquired; the frame is
 skipped with a warning.
+
+Scatter (`ScatterLayer`, `moho_renderer/src/scatter.rs`) updates right after the world
+meshes flush, because its parts name uploaded world meshes. Each built cell's instances
+live in a retained set (`register_instances`, freed with `unregister_instances`), uploaded
+once. `enqueue_retained_draw(mesh, set, range)` queues a range of a set; the backend
+refuses an unregistered set or a range past the set's count with an error log. The backend
+keeps, with each retained draw, how many ordinary draws were queued before it, and the
+main pass records it at that point: after the opaque draws and before the transparent
+ones, since the main pipeline blends and writes depth. The shadow and planar reflection
+passes skip retained draws, so scatter casts no shadow and is not mirrored.
 
 The camera is a `ViewCamera` (`moho_render_api/src/view.rs`): the view matrix, the eye and a
 `Lens` (vertical field of view and near plane). A game never builds a projection; the renderer
@@ -505,7 +518,7 @@ flowchart LR
     A["flatten instances<br/>upload to instance buffer"] --> S["skinning compute<br/>skipped when none (5.2)"]
     S --> B["shadow passes<br/>shadow_ops"]
     B --> PL["planar reflection passes<br/>skipped when no mirror is selected (11)"]
-    PL --> C["main pass into HDR target<br/>and surface attachments<br/>skybox, then geometry<br/>main_pass_ops"]
+    PL --> C["main pass into HDR target<br/>and surface attachments<br/>skybox, then opaque draws, retained (scatter) draws,<br/>transparent draws<br/>main_pass_ops"]
     C --> R["screen-space reflections<br/>trace, then composite<br/>skipped when Off (5.3)"]
     R --> MS["mirror surfaces<br/>over the main colour and depth (11)"]
     MS --> WA["scene copy, then water surfaces<br/>skipped when no water is visible (11)"]
@@ -730,6 +743,8 @@ blending, sRGB vertex colours, no custom paint callbacks.
 | Tone map 0/1 | `r_tonemap <0\|1>` | `RendererBackend::set_tone_map`; session-only, on at start, not saved |
 | Auto-exposure on/off | `graphics.auto_exposure`, console `r_auto_exposure <0-1>`, Video tab checkbox (`RendererBackend::set_auto_exposure`) | On at start; adapts exposure to the scene, Brightness biases it ([§5](#5-pass-order)) |
 | Debug view | `r_debug_view <mode>` | `Lighting.params.y` |
+| Scatter on/off | `r_scatter <0\|1>` (searchlight) | `ScatterLayer::set_enabled`; on at every launch, not saved ([§4](#4-submission)) |
+| Scatter fade band | `ScatterLayer::set_fade`, `set_reference_fov` | Start and end in metres, default 40 to 60, stretched by the zoom of a narrower field of view; sent each frame through `RendererBackend::set_scatter_fade` into `Lighting.params.zw`, replacing a game's values there |
 | View-height cut | `r_view_height <metres\|off>` | `Renderer::set_view_height`; sticky; cuts world, markers and shadows; the binary caps the cut ([below](#3-cut-face-caps)) |
 | Cascade map size | 1024 / 2048 / 4096 / 8192 by tier | `ShadowTier::map_size` (`shadow/tier.rs`), clamped to the device's `max_texture_dimension_2d`; per layer, 6 layers |
 | Shadow distance | `SHADOW_DISTANCE` = 1000 (maximum and default; `RendererBackend::set_shadow_distance` lowers it, limited to `(0, SHADOW_DISTANCE]`) | `shadow.rs` |

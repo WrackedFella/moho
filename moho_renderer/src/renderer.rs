@@ -31,7 +31,8 @@ pub struct Renderer<'a> {
     pending_frame: Option<wgpu::SurfaceTexture>,
     pending_draws: Vec<(DrawKey, Vec<GpuInstance>)>,
     retained_sets: crate::resources::RetainedSets,
-    /// Draws of retained sets this frame, recorded in the main pass after `pending_draws`.
+    /// Draws of retained sets this frame, each recorded in the main pass at the point among
+    /// `pending_draws` where it was queued.
     pending_retained: Vec<crate::types::RetainedDraw>,
     /// The scatter fade band (start, end) in metres, written into `LightingGpu.params.zw`.
     scatter_fade: [f32; 2],
@@ -308,22 +309,30 @@ impl<'a> Renderer<'a> {
         if !MeshRenderer::validate_mesh(mesh, &self.mesh_table) {
             return;
         }
-        let Some(entry) = self.retained_sets.get(set) else {
-            tracing::error!(set, "retained draw of a set that is not registered");
-            return;
-        };
-        if range.start > range.end || range.end > entry.count {
-            tracing::error!(
-                set,
-                start = range.start,
-                end = range.end,
-                count = entry.count,
-                "retained draw range past the set"
-            );
-            return;
+        let count = self.retained_sets.get(set).map(|entry| entry.count);
+        match crate::types::check_retained_range(count, &range) {
+            Ok(()) => {}
+            Err(crate::types::RetainedDrawRefusal::UnknownSet) => {
+                tracing::error!(set, "retained draw of a set that is not registered");
+                return;
+            }
+            Err(crate::types::RetainedDrawRefusal::RangePastSet { count }) => {
+                tracing::error!(
+                    set,
+                    start = range.start,
+                    end = range.end,
+                    count,
+                    "retained draw range past the set"
+                );
+                return;
+            }
         }
-        self.pending_retained
-            .push(crate::types::RetainedDraw { mesh, set, range });
+        self.pending_retained.push(crate::types::RetainedDraw {
+            mesh,
+            set,
+            range,
+            after: self.pending_draws.len(),
+        });
     }
 
     /// Override the shader's debug view mode, now and in every later lighting update; `None`

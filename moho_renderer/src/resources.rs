@@ -126,8 +126,7 @@ impl MarkerBuffers {
 /// handle is its slot plus one, so 0 never names a set.
 #[derive(Debug, Default)]
 pub(crate) struct RetainedSets {
-    slots: Vec<Option<RetainedSet>>,
-    free: Vec<usize>,
+    sets: HandleSlots<RetainedSet>,
 }
 
 #[derive(Debug)]
@@ -147,22 +146,53 @@ impl RetainedSets {
             contents: bytemuck::cast_slice(instances),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
-        let set = RetainedSet {
+        self.sets.insert(RetainedSet {
             buffer,
             count: u32::try_from(instances.len()).expect("an instance set fits a u32 count"),
-        };
-        let slot = if let Some(slot) = self.free.pop() {
-            self.slots[slot] = Some(set);
-            slot
-        } else {
-            self.slots.push(Some(set));
-            self.slots.len() - 1
-        };
-        u32::try_from(slot + 1).expect("fewer than u32::MAX sets are live")
+        })
     }
 
     /// Free the set `handle` names; a handle that names no live set is ignored.
     pub(crate) fn unregister(&mut self, handle: u32) {
+        self.sets.remove(handle);
+    }
+
+    /// The live set `handle` names.
+    pub(crate) fn get(&self, handle: u32) -> Option<&RetainedSet> {
+        self.sets.get(handle)
+    }
+}
+
+/// Values behind handles that are a slot plus one (0 names nothing); a freed slot is
+/// reused by the next insert.
+#[derive(Debug)]
+struct HandleSlots<T> {
+    slots: Vec<Option<T>>,
+    free: Vec<usize>,
+}
+
+impl<T> Default for HandleSlots<T> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+}
+
+impl<T> HandleSlots<T> {
+    fn insert(&mut self, value: T) -> u32 {
+        let slot = if let Some(slot) = self.free.pop() {
+            self.slots[slot] = Some(value);
+            slot
+        } else {
+            self.slots.push(Some(value));
+            self.slots.len() - 1
+        };
+        u32::try_from(slot + 1).expect("fewer than u32::MAX values are live")
+    }
+
+    fn remove(&mut self, handle: u32) {
         let Some(slot) = (handle as usize).checked_sub(1) else {
             return;
         };
@@ -173,8 +203,7 @@ impl RetainedSets {
         }
     }
 
-    /// The live set `handle` names.
-    pub(crate) fn get(&self, handle: u32) -> Option<&RetainedSet> {
+    fn get(&self, handle: u32) -> Option<&T> {
         let slot = (handle as usize).checked_sub(1)?;
         self.slots.get(slot)?.as_ref()
     }
@@ -478,6 +507,61 @@ impl ResourcePool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handle_slots_hand_out_slot_plus_one_so_zero_names_nothing() {
+        let mut slots = HandleSlots::default();
+
+        let first = slots.insert("a");
+        let second = slots.insert("b");
+
+        assert_eq!((first, second), (1, 2));
+        assert_eq!(slots.get(0), None);
+        assert_eq!(slots.get(first), Some(&"a"));
+        assert_eq!(slots.get(second), Some(&"b"));
+    }
+
+    #[test]
+    fn handle_slots_reuse_a_freed_slot_for_the_next_insert() {
+        let mut slots = HandleSlots::default();
+        let first = slots.insert("a");
+        let second = slots.insert("b");
+
+        slots.remove(first);
+        let third = slots.insert("c");
+
+        assert_eq!(third, first);
+        assert_eq!(slots.get(third), Some(&"c"));
+        assert_eq!(slots.get(second), Some(&"b"));
+        assert_eq!(slots.insert("d"), 3);
+    }
+
+    #[test]
+    fn handle_slots_return_none_for_a_freed_or_unknown_handle() {
+        let mut slots = HandleSlots::default();
+        let handle = slots.insert("a");
+
+        slots.remove(handle);
+
+        assert_eq!(slots.get(handle), None);
+        assert_eq!(slots.get(99), None);
+    }
+
+    #[test]
+    fn handle_slots_free_a_slot_once_when_removed_twice() {
+        let mut slots = HandleSlots::default();
+        let first = slots.insert("a");
+
+        slots.remove(first);
+        slots.remove(first);
+        slots.remove(0);
+        slots.remove(99);
+        let a = slots.insert("b");
+        let b = slots.insert("c");
+
+        assert_eq!((a, b), (1, 2));
+        assert_eq!(slots.get(a), Some(&"b"));
+    }
 
     #[test]
     fn test_skybox_quad_generation() {
