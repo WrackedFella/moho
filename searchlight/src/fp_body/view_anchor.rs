@@ -7,6 +7,8 @@ use moho_level::anim::{Animator, Arm, Arms, HandTarget};
 use moho_level::humanoid::Bone;
 use searchlight_rules::prelude::*;
 
+use crate::held_pose::HeldPose;
+
 use super::{Drawn, LEFT_HAND, RIFLE_HAND, bone, lay_lean, node_index, view_forward};
 
 /// The view's frame in the world: X to the view's left, Y up, Z ahead, the origin at the eye, the
@@ -94,9 +96,24 @@ fn level_holds(
         .map(|name| level_view * in_the_world * nodes[hold_node(model, name)])
 }
 
+/// `holds` moved by `pose` in the view's frame: turned about the right hand's hold point, then
+/// moved by the pose's offsets, so the right hand stays on the rifle's grip and the left hand moves
+/// with the rifle.
+fn posed_holds([left, right]: [Affine3A; 2], pose: &HeldPose) -> [Affine3A; 2] {
+    let grip = Vec3::from(right.translation);
+    let turn = Quat::from_rotation_y(pose.yaw)
+        * Quat::from_rotation_x(pose.pitch)
+        * Quat::from_rotation_z(-pose.roll);
+    let about_the_grip = Affine3A::from_translation(Vec3::new(pose.side, -pose.down, -pose.back))
+        * Affine3A::from_translation(grip)
+        * Affine3A::from_quat(turn)
+        * Affine3A::from_translation(-grip);
+    [about_the_grip * left, about_the_grip * right]
+}
+
 /// The nodes of a clone of `animator` at `drawn.pitch` through the body's pitch limit, the hands
-/// reaching the hold points `source` puts them at when the view is level, carried with the view,
-/// and `drawn.lean` laid over the upper body.
+/// reaching the hold points `source` puts them at when the view is level, moved by `pose` and
+/// carried with the view, and `drawn.lean` laid over the upper body.
 ///
 /// `source` is the animator whose clip says where the hands hold the rifle; it is not the clip the
 /// body plays, so a crouched or prone body can take its hold points from the standing rifle clip.
@@ -105,10 +122,10 @@ pub(super) fn anchored_nodes(
     animator: &Animator,
     source: &Animator,
     drawn: &Drawn,
-    held: &HeldBodyTuning,
-    lean: &LeanTuning,
+    (held, lean): (&HeldBodyTuning, &LeanTuning),
+    pose: &HeldPose,
 ) -> Vec<Affine3A> {
-    let in_the_view = level_holds(model, source, drawn, held, lean);
+    let in_the_view = posed_holds(level_holds(model, source, drawn, held, lean), pose);
 
     let mut pitched = animator.clone();
     pitched.set_aim_pitch(body_pitch(drawn.pitch, held));

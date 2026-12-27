@@ -17,10 +17,11 @@ use searchlight_rules::prelude::*;
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::EnemyTuning;
+use crate::held_pose::{HeldPose, HeldPoseEase};
 use crate::input::SearchlightCommand;
 use crate::round::RoundInFlight;
 use crate::tag::SurfaceTag;
-use crate::tuning::SHIPPED_BODY;
+use crate::tuning::{SHIPPED_BODY, SHIPPED_LOW_READY};
 
 mod body;
 mod check;
@@ -280,6 +281,10 @@ pub struct SearchlightSim {
     /// How the rifle is carried, which decides when a pull may fire. Simulation state.
     carry: RifleCarry,
     carry_tuning: CarryTuning,
+    /// Where the player's rifle sits relative to the view: it eases between shouldered and
+    /// low-ready as the carry and the weapon's timed actions ask. Simulation state, so a replay
+    /// draws it the same; it feeds nothing back into the rules.
+    held_ease: HeldPoseEase,
     /// Whether the trigger's current press already reported an empty chamber, so a held trigger
     /// clicks once.
     dry_clicked: bool,
@@ -437,6 +442,7 @@ impl SearchlightSim {
             sprinting: false,
             carry: RifleCarry::default(),
             carry_tuning: config.rifle_carry,
+            held_ease: HeldPoseEase::new(HeldPose::SHOULDERED),
             dry_clicked: false,
             lean: Lean::default(),
             lean_tuning: config.lean,
@@ -549,14 +555,6 @@ impl SearchlightSim {
             },
             &self.carry_tuning,
         );
-        if let Some(body) = &mut self.held_body {
-            crate::fp_body::play_carry_pose(
-                &body.model,
-                &mut body.animator,
-                self.carry.pose(sprinting),
-                &self.carry_tuning,
-            );
-        }
         self.advance_weapon();
         // After the step, so a sprint that starts on the look tick keeps the reading that step
         // made. A sprint before the look cuts the check with no reading.
@@ -587,6 +585,7 @@ impl SearchlightSim {
         if command.check {
             self.begin_check();
         }
+        self.step_held_pose();
 
         self.fire_enemies(&firing, command.god_mode);
         self.remove_dead_enemies();
@@ -632,8 +631,25 @@ impl SearchlightSim {
 
     /// Where the player's rifle sits relative to the view after the last tick.
     #[must_use]
-    pub fn held_pose(&self) -> crate::held_pose::HeldPose {
-        crate::held_pose::HeldPose::SHOULDERED
+    pub fn held_pose(&self) -> HeldPose {
+        self.held_ease.pose()
+    }
+
+    /// Moves the rifle's pose on by a tick, then aims it at where the carry and the weapon now
+    /// want it, over the carry's own lowering or raise ticks so it is on its goal the tick the
+    /// carry phase becomes up. A timed action (a reload or a check) keeps the rifle shouldered.
+    /// After the weapon acts, so an action begun on this tick raises the rifle on it.
+    fn step_held_pose(&mut self) {
+        self.held_ease.step();
+        let timed = matches!(self.weapon, Weapon::Reloading { .. } | Weapon::Checking(_));
+        let lowered = matches!(self.carry.phase(), Phase::Lowering { .. } | Phase::Down);
+        if lowered && !timed {
+            self.held_ease
+                .aim(SHIPPED_LOW_READY, self.carry_tuning.lower_ticks);
+        } else {
+            self.held_ease
+                .aim(HeldPose::SHOULDERED, self.carry_tuning.raise_ticks);
+        }
     }
 
     /// The player's state after the last tick.

@@ -9,8 +9,6 @@ mod attach_tests;
 mod bob_tests;
 #[cfg(test)]
 mod bore_tests;
-#[cfg(test)]
-mod carry_pose_tests;
 mod checks;
 mod fist;
 #[cfg(test)]
@@ -57,9 +55,9 @@ pub(crate) use fist::lay_fists;
 pub use fist::{FingerBones, Fist, FistError, finger_bones, finger_report};
 pub(crate) use fist::{lay_fists_for, posed_nodes};
 
-use crate::body::{
-    ACTION_CLIPS, BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, reload_clip,
-};
+use crate::held_pose::HeldPose;
+
+use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, reload_clip};
 
 /// How near the eye, in metres of view depth, the body's skin may come where a view can see it:
 /// 5 mm past the game's 0.05 m near plane, so the view never cuts the body open.
@@ -312,10 +310,10 @@ pub fn frame_pose_held(
     model: &Model,
     animator: &Animator,
     drawn: &Drawn,
-    (held, lean): (&HeldBodyTuning, &LeanTuning),
-    _pose: &crate::held_pose::HeldPose,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    pose: &HeldPose,
 ) -> FramePose {
-    frame_pose(model, animator, drawn, held, lean)
+    frame_pose_held_with(model, animator, drawn, tuning, None, pose)
 }
 
 /// [`frame_pose`] with `fist`, when there is one, laid over the hands' fingers.
@@ -331,8 +329,31 @@ pub fn frame_pose_with(
     lean: &LeanTuning,
     fist: Option<&Fist>,
 ) -> FramePose {
-    let nodes = drawn_nodes_with(model, animator, drawn, held, lean, fist);
-    let root = view_anchor::pinned_root(model, &nodes, drawn, held);
+    frame_pose_held_with(
+        model,
+        animator,
+        drawn,
+        (held, lean),
+        fist,
+        &HeldPose::SHOULDERED,
+    )
+}
+
+/// [`frame_pose_held`] with `fist`, when there is one, laid over the hands' fingers.
+///
+/// # Panics
+/// As [`frame_pose_with`].
+#[must_use]
+pub fn frame_pose_held_with(
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    fist: Option<&Fist>,
+    pose: &HeldPose,
+) -> FramePose {
+    let nodes = drawn_nodes_held(model, animator, drawn, tuning, fist, pose);
+    let root = view_anchor::pinned_root(model, &nodes, drawn, tuning.0);
     FramePose { root, nodes }
 }
 
@@ -351,24 +372,33 @@ pub(crate) fn drawn_nodes(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> Vec<Affine3A> {
-    drawn_nodes_with(model, animator, drawn, held, lean, None)
+    drawn_nodes_held(
+        model,
+        animator,
+        drawn,
+        (held, lean),
+        None,
+        &HeldPose::SHOULDERED,
+    )
 }
 
-/// [`drawn_nodes`] with `fist`, when there is one, laid over the hands' fingers after the lean.
-/// The arms are solved to hold points carried with the view, as in [`frame_pose`].
+/// [`drawn_nodes`] with `fist`, when there is one, laid over the hands' fingers after the lean, and
+/// the rifle and both hands moved by `pose`, as in [`frame_pose_held`]. The arms are solved to hold
+/// points carried with the view, as in [`frame_pose`].
 ///
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
 /// (`upperarm`, `lowerarm` and `hand`, both sides).
-pub(crate) fn drawn_nodes_with(
+pub(crate) fn drawn_nodes_held(
     model: &Model,
     animator: &Animator,
     drawn: &Drawn,
-    held: &HeldBodyTuning,
-    lean: &LeanTuning,
+    (held, lean): (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
+    pose: &HeldPose,
 ) -> Vec<Affine3A> {
-    let mut nodes = view_anchor::anchored_nodes(model, animator, animator, drawn, held, lean);
+    let mut nodes =
+        view_anchor::anchored_nodes(model, animator, animator, drawn, (held, lean), pose);
     lay_fists_for(model, &mut nodes, fist, animator);
     nodes
 }
@@ -643,104 +673,12 @@ pub(crate) fn play_upper_body_action(
     model: &Model,
     animator: &mut Animator,
     clip: &str,
-    ticks: std::num::NonZeroU32,
+    ticks: NonZeroU32,
 ) {
-    play_upper_body(model, animator, clip, Playback::Ticks(ticks));
-}
-
-/// Plays `clip` over the upper body of `animator`, from the spine down, as `playback` says.
-fn play_upper_body(model: &Model, animator: &mut Animator, clip: &str, playback: Playback) {
     let spine = bone(model, Bone::Spine);
     animator
-        .play_action(model, clip, playback, Region::From(spine))
+        .play_action(model, clip, Playback::Ticks(ticks), Region::From(spine))
         .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
-}
-
-/// The clip the carry plays over the upper body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpperClip {
-    /// `rifle_lower`, the rifle going down.
-    Lower,
-    /// `rifle_lowready`, the rifle held down.
-    LowReady,
-    /// `rifle_raise`, the rifle coming up.
-    Raise,
-}
-
-/// The carry clip the upper body plays: a `timed` clip (a reload or a check) keeps the upper body
-/// and gives none; else the `sprint` pose, else the `carry` pose, else none.
-#[must_use]
-pub fn upper_clip(
-    timed: bool,
-    sprint: Option<UpperClip>,
-    carry: Option<UpperClip>,
-) -> Option<UpperClip> {
-    if timed { None } else { sprint.or(carry) }
-}
-
-impl UpperClip {
-    /// The clip name: the asset contract with the art.
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Lower => ACTION_CLIPS[0],
-            Self::LowReady => ACTION_CLIPS[1],
-            Self::Raise => ACTION_CLIPS[2],
-        }
-    }
-
-    /// How the clip plays: the low-ready hold loops; the lower and the raise run across the
-    /// tuning's ticks.
-    fn playback(self, tuning: &CarryTuning) -> Playback {
-        let ticks = match self {
-            Self::Lower => tuning.lower_ticks,
-            Self::Raise => tuning.raise_ticks,
-            Self::LowReady => 0,
-        };
-        NonZeroU32::new(ticks).map_or(Playback::Loop, Playback::Ticks)
-    }
-
-    /// The clip a rifle drawn as `pose` plays: none when shouldered or sprint-lowered.
-    fn of_carry(pose: CarryPose) -> Option<Self> {
-        match pose {
-            CarryPose::Lowering => Some(Self::Lower),
-            CarryPose::LowReady => Some(Self::LowReady),
-            CarryPose::Raising => Some(Self::Raise),
-            CarryPose::Shouldered | CarryPose::SprintLow => None,
-        }
-    }
-}
-
-/// Plays the carry clip for a rifle drawn as `pose` over the upper body of `animator`: `rifle_lower`
-/// and `rifle_raise` once across the tuning's ticks, `rifle_lowready` looped, each started when the
-/// pose enters it and left running after. A timed action (a reload or a check) keeps the upper
-/// body, and the pose resumes after it. A body without the clips keeps the rifle shouldered.
-pub(crate) fn play_carry_pose(
-    model: &Model,
-    animator: &mut Animator,
-    pose: CarryPose,
-    tuning: &CarryTuning,
-) {
-    let playing = animator.action();
-    let carry_playing = playing.is_some_and(|action| {
-        model.clips()[action.clip()]
-            .name()
-            .is_some_and(|name| ACTION_CLIPS.contains(&name))
-    });
-    let timed = playing.is_some() && !carry_playing;
-    let Some(wanted) = upper_clip(timed, None, UpperClip::of_carry(pose)) else {
-        if carry_playing && playing.is_some_and(|action| !action.is_finished(model)) {
-            animator.cancel_action();
-        }
-        return;
-    };
-    let name = wanted.name();
-    let Some(clip) = model.clip(name) else {
-        return;
-    };
-    if playing.is_some_and(|action| action.clip() == clip) {
-        return;
-    }
-    play_upper_body(model, animator, name, wanted.playback(tuning));
 }
 
 /// Poses `animator` for a character in `state`: the clip its ground speed calls for

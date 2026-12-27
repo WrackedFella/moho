@@ -26,3 +26,4 @@ searchlight/src/sim/inventory.rs
 searchlight/src/brain.rs
 searchlight/src/lean.rs
 searchlight/src/sim/readout.rs
+searchlight/src/held_pose.rs

@@ -1,6 +1,8 @@
 //! staging
 
-use crate::fp_body::{Fist, check_magazine_place, drawn_nodes_with, frame_pose_with, posed_nodes};
+use crate::fp_body::{
+    Fist, check_magazine_place, drawn_nodes_held, frame_pose_held_with, posed_nodes,
+};
 
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
@@ -568,13 +570,13 @@ impl Stage {
     /// body or a sim posing one.
     pub(super) fn held_pose(&self, sim: &SearchlightSim, drawn: &Drawn) -> Option<FramePose> {
         let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
-        Some(frame_pose_with(
+        Some(frame_pose_held_with(
             &held.body.model,
             animator,
             drawn,
-            sim.held_body_tuning(),
-            &sim.lean_view_tuning(),
+            (sim.held_body_tuning(), &sim.lean_view_tuning()),
             held.fist.as_ref(),
+            &sim.held_pose(),
         ))
     }
 
@@ -595,13 +597,13 @@ impl Stage {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
-        let nodes = drawn_nodes_with(
+        let nodes = drawn_nodes_held(
             &held.enemy_body.model,
             animator,
             drawn,
-            sim.held_body_tuning(),
-            &sim.lean_view_tuning(),
+            (sim.held_body_tuning(), &sim.lean_view_tuning()),
             held.fist.as_ref(),
+            &sim.held_pose(),
         );
         let root =
             Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
