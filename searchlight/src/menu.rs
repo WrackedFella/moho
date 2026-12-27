@@ -109,7 +109,8 @@ pub fn page_of(setting: EngineSetting) -> SettingsPage {
         | EngineSetting::UiVolume => SettingsPage::Audio,
         EngineSetting::ShadowQuality
         | EngineSetting::SsaoQuality
-        | EngineSetting::EffectsQuality => SettingsPage::Graphics,
+        | EngineSetting::EffectsQuality
+        | EngineSetting::ScatterDetail => SettingsPage::Graphics,
         EngineSetting::WindowMode | EngineSetting::Resolution => SettingsPage::Display,
     }
 }
@@ -537,6 +538,7 @@ mod tests {
                 SettingsPage::Display,
                 SettingsPage::Display,
                 SettingsPage::Graphics,
+                SettingsPage::Graphics,
             ]
         );
     }
@@ -586,6 +588,7 @@ mod tests {
                 MenuItem::Setting(EngineSetting::ShadowQuality),
                 MenuItem::Setting(EngineSetting::SsaoQuality),
                 MenuItem::Setting(EngineSetting::EffectsQuality),
+                MenuItem::Setting(EngineSetting::ScatterDetail),
                 MenuItem::Apply,
                 MenuAction::Back.button(),
             ]

@@ -183,6 +183,7 @@ pub(super) fn scrolled_base() -> EngineSettings {
         shadow_quality: 3,
         ssao_quality: 3,
         effects_quality: 3,
+        scatter_quality: 3,
         window_mode: moho_core::prefs::WindowMode::Windowed,
         resolution: (1920, 1080),
     }
