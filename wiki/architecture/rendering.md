@@ -1,7 +1,7 @@
 # Rendering
 
 **Source:** `moho_render_api/src/` (`world_geometry.rs`, `texture.rs`, `reflective_plane.rs`), `moho_renderer/src/` (`scene.rs`, `sky.rs`,
-`world_meshes.rs`, `effects.rs`, `reflective_planes.rs`, `planar/`, `render_ops/planar_pass_ops.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `exposure.rs`, `exposure_pass.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
+`world_meshes.rs`, `effects.rs`, `detail.rs`, `reflective_planes.rs`, `planar/`, `render_ops/planar_pass_ops.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `exposure.rs`, `exposure_pass.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
 `shaders/`, `moho_level/src/`.
 **Decisions:** [ADR-0001](../../_todo/adr/0001-render-api-boundary.md),
 [ADR-0013](../../_todo/adr/0013-ui-reaches-the-renderer-as-paint-data.md),
@@ -174,6 +174,20 @@ It shares the buffer rules and `LevelError` of 2.1, but keeps node structure ins
   model;
 - `ModelMaterial` implements `RenderMaterial` under `MODEL_MATERIAL_VARIANT`; the game owns mesh
   ids and material indices;
+- detail levels: sibling nodes named `<base>_lod0`, `<base>_lod1`, ... (no leading zeros, level 7
+  at most, one group per model, all under one parent, no gaps from 0) hold one level's meshes each,
+  finest first. `Model::detail_levels` lists a `DetailLevel` per level; its `switch_size` is the
+  projected size below which the level replaces the finer one, read from the level node's
+  `moho_switch` extra (a number above 0, strictly below the finer level's) or else
+  `0.10 * 0.4^(N-1)`. A malformed group fails the load as `LevelErrorKind::DetailLevels`. Meshes
+  outside the group belong to every level. `Model::placements_at(root, level)` yields one level's
+  meshes plus the shared ones (a level past the coarsest is the coarsest; `placements` is level 0),
+  and `Model::bounds` is the level-0 bounding sphere (`ModelBounds`) the size is measured on.
+  The renderer's `moho_renderer::detail` picks the level: `projected_size(radius, distance, fov)`
+  is the sphere's height as a fraction of the viewport (infinite for a distance or field of view
+  that gives no size, so such a copy draws finest), and `pick_level(size, switches, previous)`
+  holds the previous level until the size passes a switch by `MARGIN` (15%) so a copy at the edge
+  does not flicker;
 - a glTF mesh shared by several nodes is converted once per node;
 - the vertex shader transforms normals by the cofactor of the instance's upper 3x3 (`normal_to_world`
   in `shaders/vertex.wgsl`), so non-uniform scale lights correctly. A mirrored root draws
