@@ -346,6 +346,8 @@ pub struct SearchlightGame {
     /// dropped while the live inventory differs from this; a shorter live one also ends a held
     /// `Load` pick.
     shown_inventory: Vec<searchlight_rules::Item>,
+    /// The row selected on the inventory screen, which the key bar's first entry acts on.
+    selected: Option<RowRef<MenuAction>>,
     /// The bindings being edited while the Controls page is open.
     controls: Option<ControlsDraft>,
     /// The action whose details the Controls page shows; at most one.
@@ -410,6 +412,7 @@ impl SearchlightGame {
             pending_settings: None,
             queued_inventory: None,
             shown_inventory: Vec::new(),
+            selected: None,
             controls: None,
             open_action: None,
             refused: None,
@@ -580,14 +583,6 @@ impl SearchlightGame {
                 self.latch_cleared_by_host = true;
             }
             Routing::Console | Routing::Closed => {}
-            Routing::Menu
-                if self.screen == Screen::Inventory
-                    && pressed
-                    && !repeat
-                    && self.is_bound(SearchlightAction::Inventory, input) =>
-            {
-                self.close_inventory();
-            }
             Routing::Menu
                 if self.screen == Screen::Character
                     && pressed

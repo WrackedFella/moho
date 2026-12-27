@@ -433,12 +433,16 @@ impl SearchlightGame {
             .as_ref()
             .filter(|_| self.screen == Screen::Inventory && !dead && lists > 0)
         {
-            if let Some(kg) = sim.looted_weight() {
+            let header = header_of(sheet);
+            // The thresholds line is left out on the loot screen: it runs under the key bar's Close.
+            let looted = sim.looted_weight();
+            if let Some(kg) = looted {
                 texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 1));
             }
-            let header = header_of(sheet);
             texts.push(weight_line(header.text, lists - 1, lists, 1));
-            texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
+            if looted.is_none() {
+                texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
+            }
         }
         if let Some(marks) = self.strip_marks().filter(|_| !dead) {
             texts.push(ScreenText {
@@ -915,15 +919,14 @@ mod tests {
     }
 
     #[test]
-    fn the_loot_screen_paints_both_weight_lines() {
+    fn the_loot_screen_paints_the_body_and_load_weight_lines() {
         let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
 
         let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
 
         let body = text_named(&texts, "4.2 kg");
         let load = text_named(&texts, "20.0 of 30.0 kg");
-        let marks = text_named(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0");
-        for (line, list) in [(body, 0), (load, 1), (marks, 1)] {
+        for (line, list) in [(body, 0), (load, 1)] {
             let centre = line.rect.center().x - 640.0;
             assert!(
                 (centre - list_centre_x(list, 2)).abs() <= 1.0,
@@ -937,9 +940,45 @@ mod tests {
                 line.rect
             );
         }
+    }
+
+    #[test]
+    fn no_weight_line_crosses_the_key_bar_at_1080p() {
+        let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+
+        let texts = texts_painted_at(&mut game, [1920.0, 1080.0]);
+
+        let entries = ["Use [F]", "Close [Tab / I]"].map(|text| text_named(&texts, text));
+        let weights = ["4.2 kg", "20.0 of 30.0 kg"].map(|text| text_named(&texts, text));
+        for weight in weights {
+            for entry in entries {
+                assert!(
+                    !weight.rect.intersects(entry.rect),
+                    "{:?} at {:?} crosses {:?} at {:?}",
+                    weight.text,
+                    weight.rect,
+                    entry.text,
+                    entry.rect
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_loot_screen_paints_no_thresholds_line() {
+        let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
+
         assert!(
-            load.rect.max.y <= marks.rect.min.y + 1.0,
-            "the load line sits over the thresholds line"
+            is_painted(&texts, "20.0 of 30.0 kg"),
+            "the setup: the load line is painted"
+        );
+        assert!(
+            !texts
+                .iter()
+                .any(|painted| painted.text.starts_with("slowed ")),
+            "the thresholds line is left out on the loot screen"
         );
     }
 

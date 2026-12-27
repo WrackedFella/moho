@@ -3,6 +3,7 @@
 
 use moho_ui_shell::ListId;
 
+mod bar;
 mod commands;
 mod gear;
 mod header;
@@ -16,6 +17,7 @@ mod test_fixtures;
 #[cfg(test)]
 mod tests;
 
+pub use bar::{default_action, key_bar_entries};
 pub use commands::{
     ItemAction, drop_command, equip_command, hand_reload_command, load_command, place_of,
     put_in_slot_command, source_of,

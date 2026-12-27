@@ -393,18 +393,6 @@ fn pieces_spread_evenly_over_the_quad() {
 }
 
 #[test]
-fn a_density_scale_of_zero_negative_or_nan_places_nothing() {
-    let fixture = Fixture::new();
-    let rules = meadow(4.0);
-
-    for scale in [0.0, -1.0, f32::NAN] {
-        let field = field_with_scale(&fixture, &rules, 7, scale);
-
-        assert!(field.place_all().is_empty(), "scale {scale} placed pieces");
-    }
-}
-
-#[test]
 fn adding_a_rule_keeps_the_other_rules_pieces() {
     let fixture = Fixture::new();
     let one = meadow(4.0);

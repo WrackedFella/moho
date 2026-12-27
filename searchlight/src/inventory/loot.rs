@@ -1,12 +1,12 @@
 //! The loot screen: a container's contents beside the player's inventory.
 
-use moho_ui_shell::{InputPassing, ItemLists};
+use moho_ui_shell::{ActionTarget, InputPassing, ItemLists, RowAction};
 use searchlight_rules::prelude::*;
 
 use super::gear::{Offers, mark_magazines, mark_weapons};
 use super::names::{Names, capitalised};
 use super::rows::list;
-use super::{BODY, INVENTORY};
+use super::{BODY, INVENTORY, ItemAction};
 use crate::menu::MenuAction;
 
 /// The loot screen, left to right: one container's flat contents under its header, then the
@@ -39,6 +39,13 @@ pub fn loot_lists<'a>(
     ] {
         mark_weapons(shown, entries);
         mark_magazines(shown, entries, loadout, None, &names, offers_put);
+    }
+    for row in &mut body.rows {
+        row.actions.push(RowAction {
+            label: "Take".to_owned(),
+            action: MenuAction::ItemAction(ItemAction::Take),
+            target: ActionTarget::Itself,
+        });
     }
     ItemLists {
         lists: vec![body, inventory],
