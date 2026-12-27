@@ -400,7 +400,7 @@ mod tests {
         }
         stack.click(over(0, 2, 0), SIZE, false);
         stack.right_click(over(0, 2, 0), SIZE);
-        stack.scroll(3.0);
+        stack.scroll(3.0, [0.0, 0.0], SIZE);
         let after_keys = (moves(&mut stack), marked(&stack), tip_texts(&stack));
         press(&mut stack, Key::ArrowRight);
         let on_rifle = tip_texts(&stack);

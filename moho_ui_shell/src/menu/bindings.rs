@@ -969,7 +969,7 @@ mod tests {
         let mut stack = MenuStack::<Bind>::new();
         let closed = stack.visible_rows(SIZE);
         stack.push(controls_screen(controls_of(30)));
-        stack.scroll(3.0);
+        stack.scroll(3.0, [0.0, 0.0], SIZE);
         assert!(!row_shown(&stack, 0), "the page must be scrolled");
 
         let rows = stack.visible_rows(SIZE);
@@ -996,7 +996,7 @@ mod tests {
 
         for scrolled in [false, true] {
             if scrolled {
-                stack.scroll(3.0);
+                stack.scroll(3.0, [0.0, 0.0], SIZE);
                 assert!(!row_shown(&stack, 0), "the page must be scrolled");
             }
             let texts = stack.texts(SIZE);

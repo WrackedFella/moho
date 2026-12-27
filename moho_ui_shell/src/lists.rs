@@ -20,6 +20,8 @@ mod focus;
 #[cfg(test)]
 mod frame_tests;
 mod grid;
+#[cfg(test)]
+mod grid_look_tests;
 mod header;
 #[cfg(test)]
 mod header_tests;
@@ -119,7 +121,12 @@ pub enum ListLayout {
     #[default]
     Rows,
     /// Boxes over a grid `width` cells wide; a width of 0 lays out as 1.
-    Grid { width: u16 },
+    Grid {
+        width: u16,
+        /// Rows of empty cells after the last item, for the player to scroll to and drop on. In a
+        /// frame the grid also fills its well.
+        empty_rows: u16,
+    },
     /// A panel of parts placed in cells at the screen's grid pitch.
     Slots { parts: Vec<PanelPart> },
 }
@@ -491,7 +498,7 @@ impl ListLayout {
     fn grid_width(&self) -> Option<u32> {
         match self {
             Self::Rows | Self::Slots { .. } => None,
-            Self::Grid { width } => Some(u32::from((*width).max(1))),
+            Self::Grid { width, .. } => Some(u32::from((*width).max(1))),
         }
     }
 

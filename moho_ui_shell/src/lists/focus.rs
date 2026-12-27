@@ -830,15 +830,15 @@ mod tests {
         let mut stack = forty_rows();
         let _ = stack.cells(SIZE);
 
-        stack.scroll(3.0);
+        stack.scroll(3.0, [0.0, 0.0], SIZE);
         let after_three = cell_of(&stack, "r03").rect;
         let row_two_is_out = !cell_labels(&stack).contains(&"r02".to_owned());
         let fourth = cell_of(&stack, "r04").rect;
-        stack.scroll(0.5);
+        stack.scroll(0.5, [0.0, 0.0], SIZE);
         let after_half = cell_of(&stack, "r04").rect;
-        stack.scroll(0.5);
+        stack.scroll(0.5, [0.0, 0.0], SIZE);
         let after_a_whole = cell_of(&stack, "r04").rect;
-        stack.scroll(1000.0);
+        stack.scroll(1000.0, [0.0, 0.0], SIZE);
         let at_the_end = cell_of(&stack, "r39").rect;
 
         assert_eq!(after_three.min[1], TOP, "row 3 is the first in view");
@@ -1096,7 +1096,7 @@ mod tests {
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Escape);
-        stack.scroll(1.0);
+        stack.scroll(1.0, [0.0, 0.0], SIZE);
         stack.right_click(over(0, 2, 0), SIZE);
         press(&mut stack, Key::Escape);
 

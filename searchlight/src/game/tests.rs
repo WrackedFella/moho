@@ -5445,7 +5445,7 @@ fn keys_while_holding(
         .flat_map(|(hop, at)| {
             let held_at = if hop == 0 { column } else { 0 };
             let (key, presses) = match (rightwards, &lists[at].layout) {
-                (true, moho_ui_shell::ListLayout::Grid { width }) => {
+                (true, moho_ui_shell::ListLayout::Grid { width, .. }) => {
                     (Key::ArrowRight, usize::from(*width) - held_at)
                 }
                 (true, _) => (Key::ArrowRight, 1),

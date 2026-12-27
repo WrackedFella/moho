@@ -761,7 +761,7 @@ mod tests {
         stack.hover(at, SIZE);
         stack.click(at, SIZE, false);
         stack.right_click(at, SIZE);
-        stack.scroll(3.0);
+        stack.scroll(3.0, [0.0, 0.0], SIZE);
         let _ = stack.texts(SIZE);
         let _ = stack.visible_rows(SIZE);
 
@@ -809,7 +809,7 @@ mod tests {
         let mut stack = stack_of(vec![grid_list(1, "Pack", 1, rows)]);
         let _ = stack.cells(SIZE);
 
-        stack.scroll(1.0);
+        stack.scroll(1.0, [0.0, 0.0], SIZE);
         let tall = cell_of(&stack, "Tall");
         stack.click([640.0, 30.0], SIZE, false);
         let in_the_title_band = stack.take_events();

@@ -62,7 +62,12 @@ fn invert_mouse_y_found_by_its_label_reads_checked_and_is_applied() {
 
     click_found(&mut harness, Role::CheckBox, "Invert mouse Y");
     let after = toggled_of(&harness, "Invert mouse Y");
-    harness.state_mut().stage.shell().menu_mut().scroll(1000.0);
+    harness
+        .state_mut()
+        .stage
+        .shell()
+        .menu_mut()
+        .scroll(1000.0, [0.0, 0.0], [SIZE.x, SIZE.y]);
     harness.run();
     click_found(&mut harness, Role::Button, "Apply");
 

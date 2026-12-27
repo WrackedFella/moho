@@ -728,7 +728,7 @@ fn a_frame_with_no_lists_or_a_tiny_window_does_not_panic() {
                 stack.left_release(point, size);
                 stack.right_click(point, size);
             }
-            stack.scroll(3.0);
+            stack.scroll(3.0, [0.0, 0.0], size);
             let _ = stack.take_events();
 
             assert_eq!(
@@ -820,7 +820,7 @@ fn a_scrolled_framed_grid_clips_its_cells_to_its_body() {
     let body = rect([left, top], [body_right(well), well.max[1] - WELL_PADDING]);
     let _ = stack.texts(SIZE);
 
-    stack.scroll(3.0);
+    stack.scroll(3.0, [0.0, 0.0], SIZE);
     let cells = stack.cells(SIZE);
     stack.click(
         [left + 30.0, well.min[1] + WELL_PADDING + 14.0],

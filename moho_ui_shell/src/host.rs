@@ -431,11 +431,17 @@ impl<G, A: Clone> UiShell<G, A> {
             && !self.console.is_open()
             && !self.menu.is_capturing()
         {
-            self.menu.scroll(match delta {
-                MouseScrollDelta::LineDelta(_, y) => -y * WHEEL_LINE_ROWS,
-                MouseScrollDelta::PixelDelta(position) => -(position.y as f32) / WHEEL_ROW_POINTS,
-            });
             let size = self.screen_points();
+            self.menu.scroll(
+                match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y * WHEEL_LINE_ROWS,
+                    MouseScrollDelta::PixelDelta(position) => {
+                        -(position.y as f32) / WHEEL_ROW_POINTS
+                    }
+                },
+                self.cursor,
+                size,
+            );
             self.menu.hover(self.cursor, size);
             return Routing::Menu;
         }
