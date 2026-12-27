@@ -69,12 +69,12 @@ Work runs in loose sprints (Justin, 2026-12-19). A sprint is capped twice: at ab
 | Sprint | Goal | Body, control and feel | UI beside it | Points |
 |---|---|---|---|---|
 | 3 | The body holds up in every stance | #1592 FPS-F8-27 rifle anchored to the view (5); #1593 FPS-F24-18 low-ready in view (5); [#1156](https://github.com/WrackedFella/moho/issues/1156) FPS-F4-14 crouched body (5); [#1362](https://github.com/WrackedFella/moho/issues/1362) FPS-F4-16 prone body (3) | None | 18 |
-| 4 | Arms and rifle look natural | [#1607](https://github.com/WrackedFella/moho/issues/1607) FPS-F12-17 stock stays in the shoulder (5); [#1632](https://github.com/WrackedFella/moho/issues/1632) FPS-F8-28 hands and elbows (about 5); #1147 FPS-F8-05 sprint pose (3); the reload raised into view (3, to file); #1586 FPS-F24-19 the control layout's weapon keys (3) | None | about 19 |
+| 4 | Arms and rifle look natural | [#1607](https://github.com/WrackedFella/moho/issues/1607) FPS-F12-17 stock stays in the shoulder (5); [#1632](https://github.com/WrackedFella/moho/issues/1632) FPS-F8-28 elbows hang down and rest on the ground (5), then [#1638](https://github.com/WrackedFella/moho/issues/1638) FPS-F8-29 hands turn with the forearms (3); #1147 FPS-F8-05 sprint pose (3); the reload raised into view (3, to file); #1586 FPS-F24-19 the control layout's weapon keys (3) | None | 22, over the cap; #1638 slips first |
 | 5 | Movement looks right, on the player and on enemies | #1594 FPS-F29-01 gait spike (5); [#1608](https://github.com/WrackedFella/moho/issues/1608) FPS-F12-18 barrel sway (3); [#1212](https://github.com/WrackedFella/moho/issues/1212) FPS-F24-10 enemies at low-ready (5) | #1214 FPS-F19-02 stacks (5) | 18 |
 | 6 | The body reacts to the world | #1239 FPS-F8-16 weapon gives way at walls, with #1238 folded in (5); the first part of the finished legs (about 5), if Justin keeps the spike | #1215 FPS-F19-03 condition, uses and rounds in the corner (5); #1219 FPS-F19-07 the short card, docked in the frame (5) | about 20 |
 | 7 | UI and UX | The rest of the legs, if kept (up to about 10) | #1549 FPS-F19-14 More (5), then #1618 FPS-F19-20 the setting that hides the key hints (2); #1218 FPS-F19-06 arranging and Sort (5) | cut to 20 when planned |
 
-- **Sprint 4 needs the engine:** #1632 waits for ENG-F56-06 [#1635](https://github.com/WrackedFella/moho/issues/1635), which way an elbow points (accepted from #1631). If that is late, #1632 moves to sprint 5.
+- **Sprint 4 needs the engine:** #1632 waits for ENG-F56-06 [#1635](https://github.com/WrackedFella/moho/issues/1635), which way an elbow points (accepted from #1631). If that is late, #1632 moves to sprint 5, and #1638, which waits for it, moves too.
 - **#1618 follows More** (#1549), because the setting also hides More's prompt.
 - **Before sprint 6:** the Tech Lead settles what #1239 still needs from #1238 and #1271, which block it today.
 
