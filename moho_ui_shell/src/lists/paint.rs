@@ -107,15 +107,15 @@ impl<A> OpenLists<A> {
                     [band.min[0], band.max[1] - TITLE_LINE],
                     [band.max[0], band.max[1]],
                 );
-                let (title_size, value_size) = if framed {
-                    (SETTING_SIZE, LIST_VALUE_SIZE)
+                let value_size = if framed {
+                    LIST_VALUE_SIZE
                 } else {
-                    (SETTING_SIZE, SETTING_SIZE)
+                    SETTING_SIZE
                 };
                 let at = HeaderBox {
                     line,
                     window: size,
-                    title_size,
+                    title_size: SETTING_SIZE,
                     value_size,
                 };
                 header::layout(shown, &at, measure, palette)

@@ -108,12 +108,9 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     painted.extend(crate::text::paint_cut(ctx, &header_texts));
     for bar in headers.iter().flat_map(|header| &header.bars) {
         paint_bar(&painter, bar);
-        let flats = [&bar.track, &bar.fill]
-            .into_iter()
-            .chain(&bar.spans)
-            .chain(&bar.marks);
         painted.extend(
-            flats.map(|flat| egui::Rect::from_min_max(flat.rect.min.into(), flat.rect.max.into())),
+            bar.fills()
+                .map(|flat| egui::Rect::from_min_max(flat.rect.min.into(), flat.rect.max.into())),
         );
     }
     if let Some(backing) = backing {
@@ -184,11 +181,7 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
 
 /// Fills a bar's rects in order: track, fill, spans, then marks.
 fn paint_bar(painter: &egui::Painter, bar: &BarPaint) {
-    let flats = [&bar.track, &bar.fill]
-        .into_iter()
-        .chain(&bar.spans)
-        .chain(&bar.marks);
-    for flat in flats {
+    for flat in bar.fills() {
         let rect = egui::Rect::from_min_max(flat.rect.min.into(), flat.rect.max.into());
         let [r, g, b, a] = flat.color;
         painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));

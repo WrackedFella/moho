@@ -174,6 +174,16 @@ pub(crate) struct BarPaint {
     pub marks: Vec<Fill>,
 }
 
+impl BarPaint {
+    /// Every rect in paint order: track, fill, spans, then marks.
+    pub(crate) fn fills(&self) -> impl Iterator<Item = &Fill> {
+        [&self.track, &self.fill]
+            .into_iter()
+            .chain(&self.spans)
+            .chain(&self.marks)
+    }
+}
+
 /// Lays out the focused row's tooltips beside `item` (the row's or box's rect), away from it on
 /// `side`, inside a window `size` points across; `measure` is the width the shell draws a line
 /// at, and `palette` gives the colours.
