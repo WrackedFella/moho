@@ -568,20 +568,81 @@ fn a_group_nested_under_another_groups_level_is_a_second_group() {
     );
 }
 
+fn level_zero_switch_error(value: Value) -> (String, String) {
+    let mut scene = group_scene(&["rock_lod0", "rock_lod1"]);
+    scene.nodes[1].extras = Some(json!({ "moho_switch": value }));
+    detail_error(&scene)
+}
+
 #[test]
-fn a_switch_on_level_zero_is_ignored() {
-    for ignored in [json!(0.5), json!(-1.0), json!("far")] {
-        let mut scene = group_scene(&["rock_lod0", "rock_lod1"]);
-        scene.nodes[1].extras = Some(json!({ "moho_switch": ignored }));
-        let (_dir, path) = write_gltf(&scene);
+fn a_malformed_switch_on_level_zero_fails_the_load() {
+    for malformed in [json!("far"), json!(-1.0)] {
+        let (base, reason) = level_zero_switch_error(malformed.clone());
 
-        let model = load_model(&path).expect("model loads");
-
-        let levels = model.detail_levels();
-        assert_eq!(levels.len(), 2, "{ignored}");
-        assert_eq!(levels[0].switch_size, f32::INFINITY, "{ignored}");
-        assert!((levels[1].switch_size - 0.10).abs() < 1e-6, "{ignored}");
+        assert_eq!(base, "rock", "{malformed}");
+        assert!(
+            reason.contains("finest") && reason.contains("moho_switch"),
+            "{malformed}: {reason}"
+        );
     }
+}
+
+#[test]
+fn a_well_formed_switch_on_level_zero_fails_the_load() {
+    let (base, reason) = level_zero_switch_error(json!(0.5));
+
+    assert_eq!(base, "rock");
+    assert!(
+        reason.contains("finest") && reason.contains("moho_switch"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_near_miss_sibling_of_a_real_group_fails_the_load() {
+    for near_miss in [
+        "rock_lod01",
+        "rock_LOD0",
+        "rock_lod1x",
+        "rock_lod8",
+        "Rock_lod2",
+    ] {
+        let (base, reason) = detail_error(&group_scene(&["rock_lod0", "rock_lod1", near_miss]));
+
+        assert_eq!(base, "rock", "{near_miss}");
+        assert!(reason.contains(near_miss), "{near_miss}: {reason}");
+    }
+}
+
+#[test]
+fn collider_named_siblings_of_a_real_group_load_beside_it() {
+    let (_dir, model) = load_group(&[
+        "rock_lod0",
+        "rock_lod1",
+        "rock_lod_collider",
+        "rock_lod0_collider",
+    ]);
+
+    assert_eq!(model.detail_levels().len(), 2);
+}
+
+#[test]
+fn a_near_miss_under_a_different_parent_than_the_group_loads() {
+    let mut scene = Scene::new();
+    scene.meshes = vec![vec![cube_prim()]; 3];
+    scene.nodes = vec![
+        named("model", None, vec![1, 2, 3]),
+        named("rock_lod0", Some(0), Vec::new()),
+        named("rock_lod1", Some(1), Vec::new()),
+        named("holder", None, vec![4]),
+        named("rock_lod01", Some(2), Vec::new()),
+    ];
+    scene.roots = vec![0];
+    let (_dir, path) = write_gltf(&scene);
+
+    let model = load_model(&path).expect("model loads");
+
+    assert_eq!(model.detail_levels().len(), 2);
 }
 
 #[test]
