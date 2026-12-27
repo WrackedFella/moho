@@ -869,7 +869,8 @@ fn a_rule_reads_from_toml() {
     assert_eq!(
         meadow.pieces(),
         [ScatterPiece {
-            model: "scatter/grass_clump.glb".to_owned()
+            model: "scatter/grass_clump.glb".to_owned(),
+            weight: 1.0,
         }]
     );
     assert_eq!(meadow.interaction(), Interaction::None);
@@ -905,7 +906,7 @@ fn a_rule_refuses_unknown_fields() {
     let on_rule = load_error(&format!("{MEADOW}colour = \"green\"\n"));
     let on_piece = load_error(
         "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
-             pieces = [{ model = \"a.glb\", weight = 2 }]\n",
+             pieces = [{ model = \"a.glb\", tint = 2 }]\n",
     );
 
     let (rule_id, rule_reason) = reason_of(&on_rule);
@@ -913,7 +914,7 @@ fn a_rule_refuses_unknown_fields() {
     assert_eq!(rule_id, "meadow");
     assert!(rule_reason.contains("colour"), "{rule_reason}");
     assert_eq!(piece_id, "meadow");
-    assert!(piece_reason.contains("weight"), "{piece_reason}");
+    assert!(piece_reason.contains("tint"), "{piece_reason}");
 }
 
 #[test]
@@ -938,21 +939,6 @@ fn a_rule_accepts_density_up_to_the_maximum() {
         let read = defs.get("meadow").expect("meadow").density();
 
         assert!((read - density).abs() < f32::EPSILON, "density {density}");
-    }
-}
-
-#[test]
-fn a_rule_refuses_zero_or_several_pieces() {
-    let none = load_error("[meadow]\nmaterial = \"grass\"\ndensity = 4.0\npieces = []\n");
-    let several = load_error(
-        "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
-             pieces = [{ model = \"a.glb\" }, { model = \"b.glb\" }]\n",
-    );
-
-    for error in [&none, &several] {
-        let (id, reason) = reason_of(error);
-        assert_eq!(id, "meadow");
-        assert!(reason.contains("piece"), "{reason}");
     }
 }
 
@@ -1363,6 +1349,9 @@ fn rounding_up_needs_the_draw_strictly_below_the_fraction() {
             id_hash,
             material: "grass".to_owned(),
             density: draw * 2.0,
+            cumulative_weights: vec![1.0],
+            size: [1.0, 1.0],
+            least_upness: 0.0,
         }],
         skipped: Vec::new(),
         cells: BTreeMap::new(),
@@ -1407,6 +1396,9 @@ fn rounding_up_places_one_piece_when_the_fraction_exceeds_the_draw() {
             id_hash,
             material: "grass".to_owned(),
             density: (draw * 2.0).next_up(),
+            cumulative_weights: vec![1.0],
+            size: [1.0, 1.0],
+            least_upness: 0.0,
         }],
         skipped: Vec::new(),
         cells: BTreeMap::new(),
@@ -1448,6 +1440,9 @@ fn a_polygon_larger_than_its_cell_places_only_a_whole_cells_pieces() {
             id_hash: fnv1a("meadow"),
             material: "grass".to_owned(),
             density: MAX_DENSITY,
+            cumulative_weights: vec![1.0],
+            size: [1.0, 1.0],
+            least_upness: 0.0,
         }],
         skipped: Vec::new(),
         cells: BTreeMap::new(),

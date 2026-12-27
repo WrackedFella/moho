@@ -1,9 +1,11 @@
 //! Scatter: small repeated pieces placed over level surfaces from rules the game supplies.
 //!
-//! A [`ScatterRule`] names a surface material, one piece and a density. A [`ScatterField`]
+//! A [`ScatterRule`] names a surface material, a density, weighted pieces, a size range and
+//! the steepest slope it places on. A [`ScatterField`]
 //! indexes surfaces by ground cell and places each cell's pieces as a pure function of the
 //! seed, the rule, the surface, the triangle and the cell, so a cell can be placed alone,
-//! in any order, and gives the same pieces every time on a build. Placed pieces are
+//! in any order, and gives the same pieces every time on a build. Each instance draws its
+//! position, yaw, rank, piece and scale from its own stream, in that order. Placed pieces are
 //! presentation: nothing here reaches the sim, a save or a replay.
 
 use std::collections::BTreeMap;
@@ -61,6 +63,13 @@ pub enum Interaction {
 pub struct ScatterPiece {
     /// Model path the game resolves.
     pub model: String,
+    /// Relative share of the rule's pieces this one takes; finite and above 0.
+    #[serde(default = "default_weight")]
+    pub weight: f32,
+}
+
+fn default_weight() -> f32 {
+    1.0
 }
 
 /// Why a rule was refused.
@@ -70,9 +79,38 @@ pub enum ScatterRuleError {
     /// The density is not finite or not in `(0, MAX_DENSITY]`.
     #[error("density {0} must be finite and in (0, 100]")]
     BadDensity(f32),
-    /// The rule does not list exactly one piece.
-    #[error("a rule needs exactly one piece, found {0}")]
-    PieceCount(usize),
+    /// The rule lists no piece.
+    #[error("a rule needs at least one piece")]
+    NoPieces,
+    /// The rule lists more pieces than a `u16` piece index can name.
+    #[error("a rule may list at most 65536 pieces, found {0}")]
+    TooManyPieces(usize),
+    /// A piece weight is not finite or not above 0.
+    #[error("piece weight {0} must be finite and above 0")]
+    BadWeight(f32),
+    /// The size range is not finite, not `0 < min <= max <= 100`.
+    #[error("size [{}, {}] must be finite with 0 < min <= max <= 100", .0[0], .0[1])]
+    BadSize([f32; 2]),
+    /// The slope limit is not finite or not in `0..=90` degrees.
+    #[error("max_slope {0} must be finite and in 0..=90 degrees")]
+    BadSlope(f32),
+}
+
+/// The largest size a rule's scale range may reach.
+const MAX_SIZE: f32 = 100.0;
+
+/// The steepest slope limit, which places on every surface.
+const MAX_SLOPE_DEGREES: f32 = 90.0;
+
+/// A slope test's tolerance on the normal's up component, so a surface exactly at the limit
+/// keeps its pieces despite rounding.
+const SLOPE_TOLERANCE: f64 = 1e-4;
+
+/// The scale range of a rule that names none: every piece at its model's own size.
+const UNIT_SIZE: [f32; 2] = [1.0, 1.0];
+
+fn default_max_slope() -> f32 {
+    MAX_SLOPE_DEGREES
 }
 
 #[derive(Deserialize)]
@@ -81,17 +119,23 @@ struct RawRule {
     material: String,
     density: f32,
     pieces: Vec<ScatterPiece>,
+    size: Option<[f32; 2]>,
+    #[serde(default = "default_max_slope")]
+    max_slope: f32,
     #[serde(default)]
     interaction: Interaction,
 }
 
-/// A scatter rule: which material, how dense, which piece.
+/// A scatter rule: which material, how dense, which pieces by weight, which size range and
+/// how steep a surface.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(try_from = "RawRule")]
 pub struct ScatterRule {
     material: String,
     density: f32,
     pieces: Vec<ScatterPiece>,
+    size: [f32; 2],
+    max_slope: f32,
     interaction: Interaction,
 }
 
@@ -102,13 +146,33 @@ impl TryFrom<RawRule> for ScatterRule {
         if !(raw.density.is_finite() && raw.density > 0.0 && raw.density <= MAX_DENSITY) {
             return Err(ScatterRuleError::BadDensity(raw.density));
         }
-        if raw.pieces.len() != 1 {
-            return Err(ScatterRuleError::PieceCount(raw.pieces.len()));
+        if raw.pieces.is_empty() {
+            return Err(ScatterRuleError::NoPieces);
+        }
+        if raw.pieces.len() > usize::from(u16::MAX) + 1 {
+            return Err(ScatterRuleError::TooManyPieces(raw.pieces.len()));
+        }
+        if let Some(piece) = raw
+            .pieces
+            .iter()
+            .find(|piece| !(piece.weight.is_finite() && piece.weight > 0.0))
+        {
+            return Err(ScatterRuleError::BadWeight(piece.weight));
+        }
+        let size = raw.size.unwrap_or(UNIT_SIZE);
+        let [min, max] = size;
+        if !(min.is_finite() && max.is_finite() && min > 0.0 && min <= max && max <= MAX_SIZE) {
+            return Err(ScatterRuleError::BadSize(size));
+        }
+        if !(raw.max_slope.is_finite() && (0.0..=MAX_SLOPE_DEGREES).contains(&raw.max_slope)) {
+            return Err(ScatterRuleError::BadSlope(raw.max_slope));
         }
         Ok(Self {
             material: raw.material,
             density: raw.density,
             pieces: raw.pieces,
+            size,
+            max_slope: raw.max_slope,
             interaction: raw.interaction,
         })
     }
@@ -125,9 +189,21 @@ impl ScatterRule {
         self.density
     }
 
-    /// The pieces the rule places.
+    /// The pieces the rule places, chosen per instance by weight; at least one, at most 65 536.
     pub fn pieces(&self) -> &[ScatterPiece] {
         &self.pieces
+    }
+
+    /// The uniform scale range each placed piece draws from: `0 < min <= max <= 100`,
+    /// default `1.0..=1.0`.
+    pub fn size(&self) -> std::ops::RangeInclusive<f32> {
+        self.size[0]..=self.size[1]
+    }
+
+    /// The steepest surface, in degrees from horizontal, the rule places on; in `0..=90`,
+    /// inclusive, default 90.
+    pub fn max_slope_degrees(&self) -> f32 {
+        self.max_slope
     }
 
     /// What the placed pieces do to the sim.
@@ -180,7 +256,7 @@ impl ScatterInstance {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PieceSet {
     pub rule: String,
-    /// Index into the rule's pieces.
+    /// Index into the rule's pieces; below 65 536.
     pub piece: usize,
     pub instances: Vec<ScatterInstance>,
 }
@@ -223,6 +299,44 @@ struct ActiveRule {
     id_hash: u64,
     material: String,
     density: f32,
+    /// The running total of the pieces' weights, so a draw in `[0, total)` picks a piece.
+    cumulative_weights: Vec<f64>,
+    size: [f32; 2],
+    /// `cos(max_slope)`, less the tolerance: the least `|n.y|` a triangle may have.
+    least_upness: f64,
+}
+
+impl ActiveRule {
+    fn of(id: &str, rule: &ScatterRule) -> Self {
+        let mut total = 0.0;
+        let cumulative_weights = rule
+            .pieces()
+            .iter()
+            .map(|piece| {
+                total += f64::from(piece.weight);
+                total
+            })
+            .collect();
+        Self {
+            id: id.to_owned(),
+            id_hash: fnv1a(id),
+            material: rule.material().to_owned(),
+            density: rule.density(),
+            cumulative_weights,
+            size: [*rule.size().start(), *rule.size().end()],
+            least_upness: f64::from(rule.max_slope_degrees()).to_radians().cos() - SLOPE_TOLERANCE,
+        }
+    }
+
+    /// The piece a draw `u` in `[0, 1)` picks: pieces own stretches of `[0, 1)` as long as
+    /// their share of the total weight.
+    fn choose_piece(&self, u: f32) -> usize {
+        let last = self.cumulative_weights.len() - 1;
+        let target = f64::from(u) * self.cumulative_weights[last];
+        self.cumulative_weights
+            .partition_point(|&upto| upto <= target)
+            .min(last)
+    }
 }
 
 /// One triangle of one surface clipped to one cell, for one rule.
@@ -243,7 +357,8 @@ impl ScatterField {
     /// [`skipped_rules`](Self::skipped_rules). Triangles that are not finite, have no area,
     /// lie within a degree of vertical or lie wholly beyond 8 192 m from the origin on X or Z
     /// place nothing. The part of any other triangle beyond 8 192 m is cut off and places
-    /// nothing. [`skipped_triangles`](Self::skipped_triangles) counts both kinds.
+    /// nothing. [`skipped_triangles`](Self::skipped_triangles) counts both kinds. A rule
+    /// places nothing on a triangle steeper than its `max_slope`, judged per triangle.
     pub fn new<'a>(
         surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
         rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
@@ -255,12 +370,7 @@ impl ScatterField {
         let mut skipped = Vec::new();
         for (id, rule) in by_id {
             if rule.interaction() == Interaction::None {
-                active.push(ActiveRule {
-                    id: id.to_owned(),
-                    id_hash: fnv1a(id),
-                    material: rule.material().to_owned(),
-                    density: rule.density(),
-                });
+                active.push(ActiveRule::of(id, rule));
             } else {
                 skipped.push(id.to_owned());
             }
@@ -287,6 +397,14 @@ impl ScatterField {
                     skipped_triangles += 1;
                     continue;
                 };
+                let climbable: Vec<usize> = matching
+                    .iter()
+                    .copied()
+                    .filter(|&rule| upness >= active[rule].least_upness)
+                    .collect();
+                if climbable.is_empty() {
+                    continue;
+                }
                 if reaches_past_range(&corners) {
                     skipped_triangles += 1;
                 }
@@ -295,7 +413,7 @@ impl ScatterField {
                     &corners,
                     patch_area_cap(upness),
                     (surface.key, triangle as u32),
-                    &matching,
+                    &climbable,
                 );
             }
         }
@@ -367,29 +485,35 @@ impl ScatterField {
         self.skipped_triangles
     }
 
-    fn place_into(&self, cell: CellCoord, merged: &mut BTreeMap<usize, Vec<ScatterInstance>>) {
+    fn place_into(&self, cell: CellCoord, merged: &mut Merged) {
         let Some(patches) = self.cells.get(&cell) else {
             return;
         };
+        let mut placed = Vec::new();
         for patch in patches {
-            let instances = merged.entry(patch.rule).or_default();
-            self.place_patch(cell, patch, instances);
+            self.place_patch(cell, patch, &mut placed);
+            for (piece, instance) in placed.drain(..) {
+                merged
+                    .entry((patch.rule, piece))
+                    .or_default()
+                    .push(instance);
+            }
         }
     }
 
-    fn sets_of(&self, merged: BTreeMap<usize, Vec<ScatterInstance>>) -> Vec<PieceSet> {
+    fn sets_of(&self, merged: Merged) -> Vec<PieceSet> {
         merged
             .into_iter()
-            .filter(|(_, instances)| !instances.is_empty())
-            .map(|(rule, instances)| PieceSet {
+            .map(|((rule, piece), instances)| PieceSet {
                 rule: self.rules[rule].id.clone(),
-                piece: 0,
+                piece,
                 instances,
             })
             .collect()
     }
 
-    fn place_patch(&self, cell: CellCoord, patch: &Patch, out: &mut Vec<ScatterInstance>) {
+    /// Appends the patch's instances, each with the index of its piece.
+    fn place_patch(&self, cell: CellCoord, patch: &Patch, out: &mut Vec<(usize, ScatterInstance)>) {
         let rule = &self.rules[patch.rule];
         let fans = Fans::of(&patch.polygon);
         let expected = fans.total.min(patch.max_area) * f64::from(rule.density) * self.scale;
@@ -406,21 +530,33 @@ impl ScatterField {
         let whole = expected.floor();
         let rounds_up = f64::from(Stream::new(key).next_f32()) < expected - whole;
         let count = whole as usize + usize::from(rounds_up);
-        out.reserve(count);
         for index in 0..count {
             let mut stream = Stream::new(fold_key(key, index as u64 + 1));
             let position = clamp_to_cell(fans.point(&patch.polygon, &mut stream), cell);
             let yaw = (stream.next_f32() * TAU).min(TAU.next_down());
             let rank = stream.next_f32();
-            out.push(ScatterInstance {
-                position,
-                yaw,
-                scale: 1.0,
-                rank,
-            });
+            let piece = rule.choose_piece(stream.next_f32());
+            let scale = scale_between(rule.size, stream.next_f32());
+            out.push((
+                piece,
+                ScatterInstance {
+                    position,
+                    yaw,
+                    scale,
+                    rank,
+                },
+            ));
         }
     }
 }
+
+/// The scale a draw `u` in `[0, 1)` gives in `[min, max]`.
+fn scale_between([min, max]: [f32; 2], u: f32) -> f32 {
+    min + u * (max - min)
+}
+
+/// Placed instances by rule index and piece index.
+type Merged = BTreeMap<(usize, usize), Vec<ScatterInstance>>;
 
 /// The triangles a convex polygon fans into from its first vertex, with their areas.
 struct Fans {
@@ -686,3 +822,6 @@ impl Stream {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rule_tests;
