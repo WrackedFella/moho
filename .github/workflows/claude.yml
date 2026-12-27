@@ -337,6 +337,14 @@ jobs:
               --ref "${{ github.event.repository.default_branch }}" -f pr="$pr"
           done
           [ -n "$prs" ] && exit 0
+          # Auto-merge can land the PR before the run ends, which takes it off the open list.
+          # A card merged into a feature branch leaves its issue open, so the PR is checked too.
+          reason=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --jq .state_reason || true)
+          [ "$reason" = completed ] && exit 0
+          head=$(git rev-parse HEAD)
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/pulls" \
+            --jq ".[] | select(.merged_at != null and .head.sha == \"$head\" and ((.body // \"\") | test(\"Closes #$ISSUE([^0-9]|$)\"))) | .number") || merged=
+          [ -n "$merged" ] && exit 0
           # A usage-limit cut-off is picked up by the Resume job.
           if [ -n "${{ steps.limit.outputs.resets }}" ]; then
             echo "::warning::Orchestrate #$ISSUE hit the usage limit; Resume restarts it"
