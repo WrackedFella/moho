@@ -549,8 +549,8 @@ fn pointing_at_a_header_focuses_it_and_at_the_card_gives_the_focus_back() {
 #[test]
 fn with_a_card_expanded_the_prompt_sits_on_the_focused_rows_short_card() {
     let mut stack = pack(vec![prompt(Element::Details)]);
-    stack.pin_tooltip(pin_on(1, 1));
     press(&mut stack, Key::ArrowDown);
+    stack.pin_tooltip(pin_on(1, 1));
     stack.take_events();
 
     let paints = tips(&stack);
@@ -585,10 +585,10 @@ fn the_expanded_card_has_the_prompt_when_no_short_card_shows() {
         (2, 3, "on a row with no tooltip"),
     ] {
         let mut stack = pack(vec![prompt(Element::Details)]);
-        stack.pin_tooltip(pin_on(1, 1));
         for _ in 0..downs {
             press(&mut stack, Key::ArrowDown);
         }
+        stack.pin_tooltip(pin_on(1, 1));
         stack.take_events();
 
         let paints = tips(&stack);
