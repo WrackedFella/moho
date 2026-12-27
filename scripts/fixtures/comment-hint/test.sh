@@ -34,11 +34,13 @@ expect() {
 }
 
 expect "resume on a paused issue" Resume false '["agent-paused"]' "" "" none
-expect "resume with an open PR" "resume. go" false '[]' 12 "" 'starting with `Decision`, then run `just review 12`'
+expect "resume with an open PR" "resume. go" false '[]' 12 "" 'start the comment with `Decision`, then run `just review 12`'
+expect "resume needing code" Resume false '[]' 12 "" 'starts with `Decision`, includes `@claude`'
 expect "resume with no PR" '**Resume**' false '[]' "" "" 'remove the `agent-ready` label'
 expect "resume on a PR" Resume true '[]' "" "" 'then run `just review 7`'
 expect "decision on a reviewed head" "Decision: keep it" false '[]' 12 99 'run `just review 12`'
 expect "decision on a reviewed PR" Decision true '[]' "" 99 'run `just review 7`'
+expect "decision needing code" Decision false '[]' 12 99 'comment on #12 with `@claude`'
 expect "decision before any review" Decision false '[]' 12 "" none
 expect "decision with no PR" Decision false '["agent-paused"]' "" "" none
 

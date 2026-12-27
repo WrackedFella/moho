@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # What to tell a person whose `Resume` or `Decision` comment starts nothing by itself:
 # `Resume` restarts only a paused issue, and a reviewed head is reviewed again only when
-# someone runs `just review <pr>`. comment-hint.yml decides who gets a reply.
+# someone runs `just review <pr>`. A decision that needs code changed goes in an `@claude`
+# comment instead. comment-hint.yml decides who gets a reply.
 #
 #   comment-hint.sh decide <facts.json>   print the reply, or nothing
 #   comment-hint.sh reply                 gather the facts for the event and post the reply
@@ -14,14 +15,15 @@ set -euo pipefail
 
 decide() {
     jq -r '
-        def answer($pr): "post a comment starting with `Decision`, then run `just review \($pr)`";
+        def change: "post one comment there that starts with `Decision`, includes `@claude` and says what to change";
+        def answer($pr): "comment on #\($pr). If no code has to change, start the comment with `Decision`, then run `just review \($pr)`. If code has to change, \(change): the review of the new commit reads it.";
         if .word == "decision" then
-            if .reviewed then "This `Decision` starts no review by itself: run `just review \(.pr)`." else empty end
+            if .reviewed then "This `Decision` starts no review by itself. If no code has to change, run `just review \(.pr)`. If code has to change, comment on #\(.pr) with `@claude` and what to change." else empty end
         elif .on_pr then
-            "Nothing started: `Resume` restarts a paused run from its issue, not from a pull request. To answer this pull request'\''s review, \(answer(.number)). To ask for a change, comment `@claude` with the request."
+            "Nothing started: `Resume` restarts a paused run from its issue, not from a pull request. To answer this pull request'\''s review, \(answer(.number))"
         elif (.labels | index("agent-paused")) then empty
         elif .pr then
-            "Nothing started: #\(.number) isn'\''t paused, so `Resume` starts no run. To answer the review on #\(.pr), \(answer(.pr))."
+            "Nothing started: #\(.number) isn'\''t paused, so `Resume` starts no run. To answer the review, \(answer(.pr))"
         else
             "Nothing started: #\(.number) isn'\''t paused, so `Resume` starts no run. A run already going continues; to start a new one, remove the `agent-ready` label and add it again."
         end' "$1"
