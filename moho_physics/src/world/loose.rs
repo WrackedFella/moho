@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 use std::f32::consts::FRAC_PI_2;
 
 /// The default rest slope: 5 degrees, in radians.
@@ -187,9 +187,9 @@ impl PhysicsWorld {
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass, half extent, half height or radius
-    /// that is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// that is not positive and finite, a friction, restitution or damping that is negative or
+    /// not finite, a position or velocity that is not finite, or a rotation that is not finite
+    /// or whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -306,24 +306,7 @@ impl PhysicsWorld {
                 continue;
             }
 
-            let mut on_ground = false;
-            let mut too_deep = false;
-            for &collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(collider) {
-                    let into_body = if pair.collider1 == collider {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    for manifold in pair.manifolds() {
-                        let normal = manifold.data.normal * into_body;
-                        for point in &manifold.points {
-                            too_deep |= point.dist < -DEEP_CONTACT;
-                            on_ground |= point.dist <= 0.0 && normal.dot(up) >= cos_limit;
-                        }
-                    }
-                }
-            }
+            let (on_ground, too_deep) = self.ground_contact(body, up, cos_limit);
             if !on_ground || too_deep {
                 continue;
             }
@@ -344,6 +327,32 @@ impl PhysicsWorld {
             body.set_linvel(linvel, false);
             body.set_angvel(angvel, false);
         }
+    }
+
+    /// Scan the contacts of `body` from the last step: whether some point at or inside a
+    /// surface has a normal, turned to point into the body, within `cos_limit` (the cosine of
+    /// the rest slope) of `up`, and whether any point is deeper than [`DEEP_CONTACT`].
+    fn ground_contact(&self, body: &RigidBody, up: Vec3, cos_limit: f32) -> (bool, bool) {
+        let mut on_ground = false;
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                let into_body = if pair.collider1 == collider {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for manifold in pair.manifolds() {
+                    let normal = manifold.data.normal * into_body;
+                    for point in &manifold.points {
+                        if point.dist < -DEEP_CONTACT {
+                            return (false, true);
+                        }
+                        on_ground = on_ground || (point.dist <= 0.0 && normal.dot(up) >= cos_limit);
+                    }
+                }
+            }
+        }
+        (on_ground, false)
     }
 }
 
