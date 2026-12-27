@@ -1,0 +1,322 @@
+//! The rifle and the hands are placed from the view, not from the body: wherever the view looks,
+//! the drawn rifle keeps its place in it and the arms reach for it.
+
+use std::num::NonZeroU32;
+
+use super::test_fixtures::{animator, lean_toward, load, node, rifle};
+use super::*;
+use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN};
+
+/// How far, in metres, a point of the rifle may sit from its place in the view and be in the
+/// same place: the right arm reaches the rifle exactly, so only the solver's precision is left.
+const SAME_SPOT: f32 = 0.01;
+
+/// The rifle's points that tell where it is and which way it points.
+const RIFLE_POINTS: [&str; 3] = ["muzzle", "magazine", "grip_l"];
+
+/// The pitches, in degrees, the rifle must hold its place at.
+const PITCHES: [f32; 4] = [-75.0, -45.0, 45.0, 75.0];
+
+/// Ticks a reload stage runs for in these tests, and the ticks of it that are looked at.
+const STAGE_TICKS: u32 = 48;
+const SEEN_TICKS: [u32; 5] = [0, 12, 24, 36, 47];
+
+/// A view turned and standing off the origin, `pitch_degrees` up, with `lean`: yaw and place
+/// differ from the body's own frame so a placement that ignores them is caught.
+fn view_at(pitch_degrees: f32, lean: Lean) -> Drawn {
+    Drawn {
+        yaw: 0.5,
+        pitch: pitch_degrees.to_radians(),
+        eye: Vec3::new(1.0, SHIPPED_BODY.standing.eye_height, 2.0),
+        feet: Vec3::new(1.0, 0.0, 2.0),
+        lean,
+        hold: VerticalHold::Floor,
+    }
+}
+
+/// The view's frame in the world, as the camera has it: X to the view's left, Y up, Z ahead, the
+/// origin at the eye, and the roll of the lean tipping the top toward the right.
+fn view_in_world(drawn: &Drawn, tuning: &LeanTuning) -> Affine3A {
+    let right = Quat::from_rotation_y(drawn.yaw) * -Vec3::X;
+    let forward = view_forward(drawn.yaw, drawn.pitch);
+    let up = right.cross(forward);
+    let (sin, cos) = drawn.lean.roll(tuning).sin_cos();
+    Affine3A::from_cols(
+        (up * sin - right * cos).into(),
+        (up * cos + right * sin).into(),
+        forward.into(),
+        drawn.eye.into(),
+    )
+}
+
+fn pose_of(body: &Model, animator: &Animator, drawn: &Drawn) -> FramePose {
+    frame_pose(body, animator, drawn, &SHIPPED_HELD_BODY, &SHIPPED_LEAN)
+}
+
+/// The drawn rifle's [`RIFLE_POINTS`] in the view's frame.
+fn rifle_in_view(body: &Model, rifle: &Model, pose: &FramePose, drawn: &Drawn) -> [Vec3; 3] {
+    let placed = rifle_transform(body, pose, rifle).expect("the rifle has grip_r");
+    let view = view_in_world(drawn, &SHIPPED_LEAN).inverse();
+    RIFLE_POINTS.map(|name| {
+        let point = rifle
+            .node(name)
+            .unwrap_or_else(|| panic!("the rifle has {name}"));
+        view.transform_point3((placed * point.rest).translation.into())
+    })
+}
+
+/// `hold_l`, and the rifle's `grip_l` it is held on, in the view's frame.
+fn left_hand_and_handguard(
+    body: &Model,
+    rifle: &Model,
+    pose: &FramePose,
+    drawn: &Drawn,
+) -> (Vec3, Vec3) {
+    let placed = rifle_transform(body, pose, rifle).expect("the rifle has grip_r");
+    let view = view_in_world(drawn, &SHIPPED_LEAN).inverse();
+    let hand = pose.world(node(body, LEFT_HAND.hold)).translation.into();
+    let grip = rifle.node(LEFT_HAND.grip).expect("the rifle has grip_l");
+    (
+        view.transform_point3(hand),
+        view.transform_point3((placed * grip.rest).translation.into()),
+    )
+}
+
+#[track_caller]
+fn assert_rifle_in_place(got: [Vec3; 3], want: [Vec3; 3], what: &str) {
+    for ((name, got), want) in RIFLE_POINTS.iter().zip(got).zip(want) {
+        assert!(
+            got.distance(want) < SAME_SPOT,
+            "{what}: the rifle's {name} is at {got:?} in the view, expected {want:?}"
+        );
+    }
+}
+
+#[test]
+fn the_muzzle_keeps_its_place_in_the_view_at_every_pitch() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let animator = animator(&body);
+    let level = view_at(0.0, Lean::default());
+    let expected = rifle_in_view(&body, &rifle, &pose_of(&body, &animator, &level), &level);
+
+    for pitch in PITCHES {
+        let looking = view_at(pitch, Lean::default());
+
+        let pose = pose_of(&body, &animator, &looking);
+
+        let seen = rifle_in_view(&body, &rifle, &pose, &looking);
+        assert_rifle_in_place(seen, expected, &format!("looking {pitch} degrees up"));
+    }
+}
+
+#[test]
+fn the_left_hand_stays_on_the_handguard_at_every_pitch() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let animator = animator(&body);
+    let level = view_at(0.0, Lean::default());
+    let (_, handguard_level) =
+        left_hand_and_handguard(&body, &rifle, &pose_of(&body, &animator, &level), &level);
+
+    for pitch in PITCHES {
+        let looking = view_at(pitch, Lean::default());
+
+        let pose = pose_of(&body, &animator, &looking);
+
+        let (hand, handguard) = left_hand_and_handguard(&body, &rifle, &pose, &looking);
+        assert!(
+            handguard.distance(handguard_level) < SAME_SPOT,
+            "looking {pitch} degrees up: the handguard is at {handguard:?} in the view, \
+             expected {handguard_level:?}"
+        );
+        assert!(
+            hand.distance(handguard) <= GRIP_TOLERANCE,
+            "looking {pitch} degrees up: the left hand is {} m off the handguard",
+            hand.distance(handguard)
+        );
+    }
+}
+
+#[test]
+fn a_level_view_draws_the_hands_where_the_clip_does() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let magazine = super::test_fixtures::magazine();
+    let animator = animator(&body);
+    let level = view_at(0.0, Lean::default());
+
+    let pose = pose_of(&body, &animator, &level);
+
+    let clip = FramePose::from_nodes(pose.root(), animator.pose(&body).nodes().to_vec());
+    for name in ["hand_l", "hand_r", "hold_l", "hold_r"] {
+        let (got, want) = (pose.world(node(&body, name)), clip.world(node(&body, name)));
+        assert!(
+            got.abs_diff_eq(want, 1e-3),
+            "{name}: {got:?}, the clip has {want:?}"
+        );
+    }
+    let drawn_rifle = rifle_transform(&body, &pose, &rifle).expect("the rifle has grip_r");
+    let clip_rifle = rifle_transform(&body, &clip, &rifle).expect("the rifle has grip_r");
+    assert!(
+        drawn_rifle.abs_diff_eq(clip_rifle, 1e-3),
+        "the rifle: {drawn_rifle:?}, the clip has {clip_rifle:?}"
+    );
+    let drawn_magazine =
+        magazine_transform(drawn_rifle, &rifle, &magazine).expect("both points exist");
+    let clip_magazine =
+        magazine_transform(clip_rifle, &rifle, &magazine).expect("both points exist");
+    assert!(
+        drawn_magazine.abs_diff_eq(clip_magazine, 1e-3),
+        "the magazine: {drawn_magazine:?}, the clip has {clip_magazine:?}"
+    );
+}
+
+#[test]
+fn the_drawn_muzzle_is_the_sims_muzzle_at_every_pitch() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let animator = animator(&body);
+    let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+        .expect("the shipped content");
+    let config =
+        crate::tuning::shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+
+    for pitch in [-75.0, -45.0, 45.0, 70.0, 75.0] {
+        let looking = view_at(pitch, Lean::default());
+        let view = view_in_world(&looking, &SHIPPED_LEAN);
+        let sims = config.muzzle.place(
+            looking.eye,
+            -Vec3::from(view.matrix3.x_axis),
+            Vec3::from(view.matrix3.y_axis),
+            Vec3::from(view.matrix3.z_axis),
+        );
+
+        let pose = pose_of(&body, &animator, &looking);
+
+        let placed = rifle_transform(&body, &pose, &rifle).expect("the rifle has grip_r");
+        let drawn_muzzle = Vec3::from(
+            (placed * rifle.node("muzzle").expect("the rifle has a muzzle").rest).translation,
+        );
+        assert!(
+            drawn_muzzle.distance(sims) < SAME_SPOT,
+            "looking {pitch} degrees up: the drawn muzzle is at {drawn_muzzle:?}, the sim fires \
+             from {sims:?}"
+        );
+    }
+}
+
+/// `animator` playing `clip` over the upper body, `tick` ticks in.
+fn reloading_at(body: &Model, clip: &str, tick: u32) -> Animator {
+    let mut animator = animator(body);
+    let ticks = NonZeroU32::new(STAGE_TICKS).expect("a stage runs for ticks");
+    play_upper_body_action(body, &mut animator, clip, ticks);
+    for _ in 0..tick {
+        animator.advance(body, 1.0 / crate::TICK_HZ as f32);
+    }
+    animator
+}
+
+/// Where `hold_l` is in the rifle's own frame: the left hand's work relative to the rifle.
+fn left_hand_on_rifle(body: &Model, rifle: &Model, pose: &FramePose) -> Vec3 {
+    let placed = rifle_transform(body, pose, rifle).expect("the rifle has grip_r");
+    placed
+        .inverse()
+        .transform_point3(pose.world(node(body, LEFT_HAND.hold)).translation.into())
+}
+
+#[test]
+fn a_reload_keeps_the_left_hands_path_relative_to_the_rifle() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let level = view_at(0.0, Lean::default());
+
+    for stage in [Stage::Remove, Stage::Seat, Stage::Charge] {
+        let clip = reload_clip(stage);
+        for tick in SEEN_TICKS {
+            let animator = reloading_at(&body, clip, tick);
+            let level_pose = pose_of(&body, &animator, &level);
+            let path = left_hand_on_rifle(&body, &rifle, &level_pose);
+            let place = rifle_in_view(&body, &rifle, &level_pose, &level);
+
+            for pitch in [-75.0, -40.0, 45.0] {
+                let looking = view_at(pitch, Lean::default());
+
+                let pose = pose_of(&body, &animator, &looking);
+
+                let what = format!("{clip} tick {tick}, looking {pitch} degrees up");
+                assert_rifle_in_place(rifle_in_view(&body, &rifle, &pose, &looking), place, &what);
+                let hand = left_hand_on_rifle(&body, &rifle, &pose);
+                assert!(
+                    hand.distance(path) <= GRIP_TOLERANCE,
+                    "{what}: the left hand is at {hand:?} on the rifle, level it is at {path:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_anchor_leaves_the_pelvis_and_legs_unchanged() {
+    let body = load(PLAYER_BODY);
+    let animator = animator(&body);
+    let spine = bone(&body, Bone::Spine);
+    let head = bone(&body, Bone::Head);
+
+    for pitch in PITCHES {
+        let looking = view_at(pitch, Lean::default());
+        let mut pitched = animator.clone();
+        pitched.set_aim_pitch(body_pitch(looking.pitch, &SHIPPED_HELD_BODY));
+        let unanchored = pitched.pose(&body);
+        let standing =
+            Affine3A::from_rotation_translation(Quat::from_rotation_y(looking.yaw), looking.feet);
+        let head_at = standing.transform_point3(unanchored.nodes()[head].translation.into());
+        let spot = head_spot(
+            looking.eye,
+            view_forward(looking.yaw, looking.pitch),
+            &SHIPPED_HELD_BODY,
+        );
+        let root = Affine3A::from_translation(pin_offset(head_at, spot, looking.hold)) * standing;
+
+        let pose = pose_of(&body, &animator, &looking);
+
+        assert!(
+            pose.root().abs_diff_eq(root, 1e-4),
+            "looking {pitch} degrees up: the body stands at {:?}, expected {root:?}",
+            pose.root()
+        );
+        for (index, (got, want)) in pose.nodes().iter().zip(unanchored.nodes()).enumerate() {
+            if !is_under(&body, index, spine) {
+                assert!(
+                    got.abs_diff_eq(*want, 1e-4),
+                    "looking {pitch} degrees up: node {index} is {got:?}, expected {want:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_leaned_view_carries_the_rifle_with_its_roll() {
+    let body = load(PLAYER_BODY);
+    let rifle = rifle();
+    let animator = animator(&body);
+    let level = view_at(0.0, Lean::default());
+    let expected = rifle_in_view(&body, &rifle, &pose_of(&body, &animator, &level), &level);
+
+    for side in [LeanSide::Left, LeanSide::Right] {
+        let lean = lean_toward(side, 10.0);
+        for pitch in [0.0, 30.0, -30.0] {
+            let leaning = view_at(pitch, lean);
+
+            let pose = pose_of(&body, &animator, &leaning);
+
+            let seen = rifle_in_view(&body, &rifle, &pose, &leaning);
+            assert_rifle_in_place(
+                seen,
+                expected,
+                &format!("leaning {side:?}, looking {pitch} degrees up"),
+            );
+        }
+    }
+}
