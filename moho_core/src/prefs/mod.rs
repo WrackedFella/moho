@@ -4,6 +4,8 @@
 //! key bindings, mouse sensitivity, input filtering, audio volumes, and video settings.
 
 mod reader;
+#[cfg(test)]
+mod scatter_quality_tests;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -70,7 +72,8 @@ pub struct Prefs {
     graphics_reflections: u32,    // 0=Off, 1=Low, 2=High
     graphics_brightness: f32,
     graphics_auto_exposure: bool,
-    graphics_mirror_quality: u32, // 0=Off, 1=Half, 2=Full
+    graphics_mirror_quality: u32,  // 0=Off, 1=Half, 2=Full
+    graphics_scatter_quality: u32, // 1=Low, 2=Medium, 3=High, 4=Ultra
     // Video settings
     window_mode: WindowMode,
     window_resolution: (u32, u32),
@@ -95,6 +98,9 @@ const MAX_MIRROR_QUALITY: u32 = 2;
 const MIN_BRIGHTNESS: f32 = 0.5;
 const MAX_BRIGHTNESS: f32 = 2.0;
 const DEFAULT_BRIGHTNESS: f32 = 1.0;
+/// Scatter detail has no Off: its levels are 1 (Low) to [`MAX_GRAPHICS_QUALITY`] (Ultra).
+const MIN_SCATTER_QUALITY: u32 = 1;
+const DEFAULT_SCATTER_QUALITY: u32 = 3;
 
 /// Why a name or value for a game-owned section was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -321,6 +327,16 @@ impl Prefs {
         self.graphics_ssao_quality = quality.min(MAX_GRAPHICS_QUALITY);
     }
 
+    /// Scatter detail: 1=Low, 2=Medium, 3=High, 4=Ultra.
+    pub fn scatter_quality(&self) -> u32 {
+        self.graphics_scatter_quality
+    }
+
+    /// Stores the scatter detail, clamped to `1..=4`: there is no Off level.
+    pub fn set_scatter_quality(&mut self, quality: u32) {
+        self.graphics_scatter_quality = quality.clamp(MIN_SCATTER_QUALITY, MAX_GRAPHICS_QUALITY);
+    }
+
     /// Stores the bloom quality, clamped to `0..=2`.
     pub fn set_bloom(&mut self, quality: u32) {
         self.graphics_bloom = quality.min(MAX_BLOOM_QUALITY);
@@ -426,6 +442,7 @@ impl Default for Prefs {
             graphics_brightness: DEFAULT_BRIGHTNESS,
             graphics_auto_exposure: true,
             graphics_mirror_quality: MAX_MIRROR_QUALITY,
+            graphics_scatter_quality: DEFAULT_SCATTER_QUALITY,
             // Default video settings
             window_mode: WindowMode::Windowed,
             window_resolution: (1920, 1080),
@@ -481,6 +498,7 @@ impl Prefs {
              brightness={brightness:.2}\n\
              auto_exposure={auto_exposure}\n\
              mirror_quality={mirror}\n\
+             scatter_quality={scatter}\n\
              \n[video]\n\
              window_mode={window_mode}\n\
              window_width={width}\n\
@@ -509,6 +527,7 @@ impl Prefs {
             brightness = self.graphics_brightness,
             auto_exposure = self.graphics_auto_exposure,
             mirror = self.graphics_mirror_quality,
+            scatter = self.graphics_scatter_quality,
             window_mode = self.window_mode.as_str(),
             width = self.window_resolution.0,
             height = self.window_resolution.1,

@@ -365,9 +365,9 @@ collect() {
         run_ids "$wf" |
         while read -r r; do
             [[ -n $r ]] || continue
-            gha "repos/$(repo)/actions/runs/$r/jobs?per_page=100" --jq ".jobs[] | select(.name == \"$name\") | .id" |
+            gha "repos/$(repo)/actions/runs/$r/jobs?per_page=100" --jq ".jobs[] | select(.conclusion != \"skipped\" and .name == \"$name\") | .id" |
             while read -r job; do
-                [[ -s $cache/$job.log ]] || gha "repos/$(repo)/actions/jobs/$job/logs" > "$cache/$job.log"
+                [[ -s $cache/$job.log ]] || "${BASH_SOURCE%/*}/gh-job-log.sh" "$(repo)" "$job" > "$cache/$job.log"
                 sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z ?//' "$cache/$job.log" | sed -n 's/^RUN-RECORD //p'
             done
         done

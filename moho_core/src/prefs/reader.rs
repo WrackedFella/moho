@@ -156,6 +156,10 @@ const KNOWN_KEYS: &[(&str, &str, Setter)] = &[
         p.set_mirror_quality(parse_u32(s)?);
         Some(())
     }),
+    ("graphics", "scatter_quality", |p, s| {
+        p.set_scatter_quality(parse_u32(s)?);
+        Some(())
+    }),
     ("video", "window_mode", |p, s| {
         set(&mut p.window_mode, WindowMode::parse(s))
     }),
@@ -1118,6 +1122,7 @@ mod tests {
              brightness=1.00\n\
              auto_exposure=true\n\
              mirror_quality=2\n\
+             scatter_quality=3\n\
              \n[video]\n\
              window_mode=Windowed\n\
              window_width=1920\n\

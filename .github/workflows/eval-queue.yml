@@ -49,15 +49,17 @@ jobs:
             --jq '[.[] | {number, head: .head.sha, base: .base.sha, draft, labels: [.labels[].name], body}]' > "$RUNNER_TEMP/prs.json"
           gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?per_page=100" \
             --jq '.workflow_runs[].display_title | ltrimstr("Orchestrate eval ")' > "$RUNNER_TEMP/labels.txt"
-          # Models: the latest production record and the latest eval record.
+          # Models: the latest production record, and every replay of the recent eval runs.
+          # One card's replays need not call every model, so a single run is not enough.
           prod=$(RUN_RECORD_SINCE=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ) scripts/run-record.sh collect | head -n 1 | jq -c '.models // {} | keys')
-          run=$(gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
-          evalm='[]'
-          if [ -n "$run" ]; then
-            job=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select(.name | test(" r[0-9]+$"))][0].id // empty')
-            [ -n "$job" ] && evalm=$(gh api "repos/$GH_REPO/actions/jobs/$job/logs" \
-              | sed -n 's/^.*EVAL-RECORD \({\)/\1/p' | head -n 1 | jq -c '.usage.models // {} | keys' || echo '[]')
-          fi
+          gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?status=success&per_page=10" \
+            --jq '.workflow_runs[].id' > "$RUNNER_TEMP/eval-runs.txt"
+          evalm=$(while read -r run; do
+              gh api "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" \
+                --jq '.jobs[] | select(.conclusion != "skipped" and (.name | test(" r[0-9]+$"))) | .id' |
+                while read -r job; do scripts/gh-job-log.sh "$GH_REPO" "$job"; done
+            done < "$RUNNER_TEMP/eval-runs.txt" |
+            sed -n 's/^.*EVAL-RECORD \({\)/\1/p' | jq -sc 'map(.usage.models // {} | keys) | add // [] | unique')
           jq -n --argjson p "${prod:-[]}" --argjson e "${evalm:-[]}" '{production: $p, eval: $e}' > "$RUNNER_TEMP/models.json"
           [ "$(jq '.production | length' "$RUNNER_TEMP/models.json")" -gt 0 ] && [ "$(jq '.eval | length' "$RUNNER_TEMP/models.json")" -gt 0 ] \
             || echo '{"production":[],"eval":[]}' > "$RUNNER_TEMP/models.json"
@@ -93,10 +95,12 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
       - name: Score finished sets
         run: |
-          # Queued treatment labels whose own runs and control runs have all finished.
+          # Queued treatment labels started in the last three days whose own runs and control
+          # runs have all finished. Older sets were reported on an earlier night.
           gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?per_page=100" \
-            --jq '.workflow_runs[] | [(.display_title | ltrimstr("Orchestrate eval ")), .status] | @tsv' > "$RUNNER_TEMP/runs.tsv"
-          awk -F'\t' '$1 ~ /^q[0-9]+-[0-9a-f]{7}$/ {print $1}' "$RUNNER_TEMP/runs.tsv" | sort -u | while read -r label; do
+            --jq '.workflow_runs[] | [(.display_title | ltrimstr("Orchestrate eval ")), .status, .created_at] | @tsv' > "$RUNNER_TEMP/runs.tsv"
+          since=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          awk -F'\t' -v since="$since" '$1 ~ /^q[0-9]+-[0-9a-f]{7}$/ && $3 >= since {print $1}' "$RUNNER_TEMP/runs.tsv" | sort -u | while read -r label; do
             awk -F'\t' -v l="$label" '($1 == l || $1 == l "-ctl") && $2 != "completed" {busy = 1} END {exit busy ? 0 : 1}' "$RUNNER_TEMP/runs.tsv" && continue
             pr=${label#q}; pr=${pr%%-*}
             # A replay's review dry run finishes after its run; wait for those too.
