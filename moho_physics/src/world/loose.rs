@@ -60,8 +60,38 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 /// sleep overlapped.
 const DEEP_CONTACT: f32 = 0.005;
 
+/// Below this, `axis × up` is too short to give a rolling direction: the shape stands on end.
+const MIN_ROLL_DIRECTION: f32 = 1e-6;
+
+/// Cut the spin about `axis` by `cut / radius` and the linear velocity along `axis × up` by
+/// `cut`, each to zero at most. `velocities` is `(linear, angular)`.
+fn braked_velocities(
+    velocities: (Vec3, Vec3),
+    axis: Vec3,
+    up: Vec3,
+    cut: f32,
+    radius: f32,
+) -> (Vec3, Vec3) {
+    let (linvel, angvel) = velocities;
+    let across = axis.cross(up);
+    let along = if across.length() > MIN_ROLL_DIRECTION {
+        across.normalize()
+    } else {
+        Vec3::ZERO
+    };
+    let spin = angvel.dot(axis);
+    let travel = linvel.dot(along);
+    let braked_spin = spin.signum() * (spin.abs() - cut / radius).max(0.0);
+    let braked_travel = travel.signum() * (travel.abs() - cut).max(0.0);
+    (
+        linvel + along * (braked_travel - travel),
+        angvel + axis * (braked_spin - spin),
+    )
+}
+
 /// A loose object's body and what the brake needs to know about its shape.
 pub(super) struct Loose {
+    /// The rigid body that carries the object's collider.
     pub(super) body: RigidBodyHandle,
     /// The radius of a capsule or cylinder; `None` for a box, which does not roll.
     roll_radius: Option<f32>,
@@ -183,9 +213,9 @@ impl PhysicsWorld {
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass, half extent, half height or radius
-    /// that is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// that is not positive and finite, a friction, restitution or damping that is negative or
+    /// not finite, a position or velocity that is not finite, or a rotation that is not finite
+    /// or whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -258,21 +288,9 @@ impl PhysicsWorld {
                 continue;
             }
             let axis = *body.rotation() * Vec3::Y;
-            let along = axis.cross(up);
-            let along = if along.length() > 1e-6 {
-                along.normalize()
-            } else {
-                Vec3::ZERO
-            };
-            let spin = body.angvel().dot(axis);
-            let travel = body.linvel().dot(along);
-            let braked_spin = spin.signum() * (spin.abs() - decel * dt / radius).max(0.0);
-            let braked_travel = travel.signum() * (travel.abs() - decel * dt).max(0.0);
-            updates.push((
-                loose.body,
-                body.linvel() + along * (braked_travel - travel),
-                body.angvel() + axis * (braked_spin - spin),
-            ));
+            let (linvel, angvel) =
+                braked_velocities((body.linvel(), body.angvel()), axis, up, decel * dt, radius);
+            updates.push((loose.body, linvel, angvel));
         }
         for (handle, linvel, angvel) in updates {
             if let Some(body) = self.rigid_body_set.get_mut(handle) {
