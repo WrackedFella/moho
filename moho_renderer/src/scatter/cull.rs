@@ -4,6 +4,8 @@
 use glam::{Vec3, Vec4};
 use moho_level::{CellCoord, SCATTER_CELL_METRES};
 
+use super::ScatterDetail;
+
 /// An axis-aligned box as `(min, max)`.
 pub(crate) type Bounds = (Vec3, Vec3);
 
@@ -90,8 +92,16 @@ pub(crate) fn build_order(
 /// `ranks` are the instances' ranks in ascending order; a level draws those below its share of
 /// the placed density, so each count is a prefix of the next level's.
 pub(crate) fn level_counts(ranks: &[f32]) -> [u32; 4] {
-    let _ = ranks;
-    todo!("count the instances below each level's share")
+    [
+        ScatterDetail::Low,
+        ScatterDetail::Medium,
+        ScatterDetail::High,
+        ScatterDetail::Ultra,
+    ]
+    .map(|level| {
+        let below = ranks.partition_point(|&rank| rank < level.share());
+        u32::try_from(below).expect("a 16 m cell holds far fewer than u32::MAX pieces")
+    })
 }
 
 #[cfg(test)]

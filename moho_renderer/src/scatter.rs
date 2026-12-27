@@ -94,18 +94,38 @@ impl ScatterDetail {
 
     /// The multiple of a rule's density this level draws.
     pub fn density_scale(self) -> f32 {
-        1.0
+        match self {
+            Self::Low => 0.5,
+            Self::Medium => 0.75,
+            Self::High => 1.0,
+            Self::Ultra => Self::PLACED_DENSITY_SCALE,
+        }
     }
 
     /// The distance band this level fades over.
     pub fn fade(self) -> FadeBand {
-        FadeBand::default()
+        let (start, end) = match self {
+            Self::Low => (20.0, 30.0),
+            Self::Medium => (30.0, 45.0),
+            Self::High => (40.0, 60.0),
+            Self::Ultra => (60.0, 90.0),
+        };
+        FadeBand { start, end }
     }
 
     /// The level for a prefs quality, 1 (Low) to 4 (Ultra); 0 and values above 4 clamp.
     pub fn from_quality(quality: u32) -> Self {
-        let _ = quality;
-        Self::default()
+        match quality {
+            0 | 1 => Self::Low,
+            2 => Self::Medium,
+            3 => Self::High,
+            _ => Self::Ultra,
+        }
+    }
+
+    /// The share of a placed cell this level draws.
+    fn share(self) -> f32 {
+        self.density_scale() / Self::PLACED_DENSITY_SCALE
     }
 }
 
@@ -113,7 +133,17 @@ impl ScatterDetail {
 struct BuiltPart {
     mesh: WorldMeshId,
     set: u32,
+    /// Every placed instance of the set.
     count: u32,
+    /// How many instances each level draws, by [`ScatterDetail`] order.
+    level_counts: [u32; 4],
+}
+
+impl BuiltPart {
+    /// The instances to draw at `detail`; all of them while no level is set.
+    fn drawn_at(&self, detail: Option<ScatterDetail>) -> u32 {
+        detail.map_or(self.count, |level| self.level_counts[level as usize])
+    }
 }
 
 #[derive(Debug)]
@@ -129,6 +159,8 @@ pub struct ScatterLayer {
     /// The largest piece radius, which grows every cell box.
     grow: f32,
     fade: FadeBand,
+    /// `None` until a game sets one: every placed piece is drawn.
+    detail: Option<ScatterDetail>,
     enabled: bool,
     reference_fov: Option<f32>,
     built: BTreeMap<CellCoord, BuiltCell>,
@@ -152,6 +184,7 @@ impl Default for ScatterLayer {
             pieces: Vec::new(),
             grow: 0.0,
             fade: FadeBand::default(),
+            detail: None,
             enabled: true,
             reference_fov: None,
             built: BTreeMap::new(),
@@ -204,9 +237,10 @@ impl ScatterLayer {
     }
 
     /// Set how much scatter is drawn and how far: the level's share of each cell's pieces and
-    /// its fade band.
+    /// its fade band, which replaces any set by [`Self::set_fade`]. Built cells are kept.
     pub fn set_detail(&mut self, detail: ScatterDetail) {
-        let _ = detail;
+        self.detail = Some(detail);
+        self.fade = detail.fade();
     }
 
     /// Draw scatter (the default) or not.
@@ -293,11 +327,16 @@ impl ScatterLayer {
         self.last_zoom = zoom;
 
         let mut cells_drawn = 0usize;
+        let detail = self.detail;
         for cell in self.built.values() {
             if cull::is_drawn(&frustum, eye, cell.bounds, grow, end) {
                 cells_drawn += 1;
-                self.draws
-                    .extend(cell.parts.iter().map(|p| (p.mesh, p.set, p.count)));
+                self.draws.extend(
+                    cell.parts
+                        .iter()
+                        .map(|p| (p.mesh, p.set, p.drawn_at(detail)))
+                        .filter(|&(_, _, count)| count > 0),
+                );
             }
         }
         if !self.logged_view && !self.draws.is_empty() {
@@ -342,6 +381,8 @@ impl ScatterLayer {
                 continue;
             };
             set.instances.sort_by(|a, b| a.rank.total_cmp(&b.rank));
+            let ranks: Vec<f32> = set.instances.iter().map(|i| i.rank).collect();
+            let level_counts = cull::level_counts(&ranks);
             for &(mesh, part, material) in &piece.parts {
                 fill_instances(&mut self.instance_scratch, &set.instances, part, material);
                 let count = u32::try_from(self.instance_scratch.len())
@@ -350,7 +391,12 @@ impl ScatterLayer {
                 // Set 0 is "no set": the backend keeps nothing, so there is nothing to draw
                 // or free. The cell still counts as built, so it is not registered again.
                 if set != 0 {
-                    parts.push(BuiltPart { mesh, set, count });
+                    parts.push(BuiltPart {
+                        mesh,
+                        set,
+                        count,
+                        level_counts,
+                    });
                 }
             }
         }

@@ -329,8 +329,9 @@ impl Prefs {
         self.graphics_scatter_quality
     }
 
+    /// Stores the scatter detail, clamped to `1..=4`: there is no Off level.
     pub fn set_scatter_quality(&mut self, quality: u32) {
-        self.graphics_scatter_quality = quality;
+        self.graphics_scatter_quality = quality.clamp(1, MAX_GRAPHICS_QUALITY);
     }
 
     /// Stores the bloom quality, clamped to `0..=2`.
@@ -494,6 +495,7 @@ impl Prefs {
              brightness={brightness:.2}\n\
              auto_exposure={auto_exposure}\n\
              mirror_quality={mirror}\n\
+             scatter_quality={scatter}\n\
              \n[video]\n\
              window_mode={window_mode}\n\
              window_width={width}\n\
@@ -522,6 +524,7 @@ impl Prefs {
             brightness = self.graphics_brightness,
             auto_exposure = self.graphics_auto_exposure,
             mirror = self.graphics_mirror_quality,
+            scatter = self.graphics_scatter_quality,
             window_mode = self.window_mode.as_str(),
             width = self.window_resolution.0,
             height = self.window_resolution.1,

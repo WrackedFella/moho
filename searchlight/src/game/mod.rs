@@ -485,8 +485,12 @@ impl SearchlightGame {
                 mesh,
                 material: name.as_deref().unwrap_or(""),
             });
-        let field =
-            moho_level::ScatterField::new(surfaces, rules.iter().copied(), SCATTER_SEED, 1.0);
+        let field = moho_level::ScatterField::new(
+            surfaces,
+            rules.iter().copied(),
+            SCATTER_SEED,
+            moho_renderer::ScatterDetail::PLACED_DENSITY_SCALE,
+        );
         for rule in field.skipped_rules() {
             tracing::warn!(rule, "scatter rule is not placed at run time");
         }
@@ -840,6 +844,7 @@ impl Game for SearchlightGame {
                 self.save_fallen_back_settings(applied);
             }
             self.stage.set_effects_quality(settings.effects_quality);
+            self.stage.set_scatter_quality(settings.scatter_quality);
             let mode = start_window_mode(settings.window_mode);
             if mode != ctx.window_mode() {
                 self.window_mode_applied(mode);

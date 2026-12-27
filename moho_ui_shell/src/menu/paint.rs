@@ -557,7 +557,7 @@ mod tests {
             .map(|setting| setting.label().to_owned())
             .collect();
         let expected_top: Vec<String> = all[..10].to_vec();
-        let mut expected_end: Vec<String> = all[4..].to_vec();
+        let mut expected_end: Vec<String> = all[5..].to_vec();
         expected_end.extend(["Apply".to_owned(), "Back".to_owned()]);
         assert_eq!(top, expected_top, "ten of the fourteen rows fit");
         assert_eq!(end, expected_end, "scrolled to the end");

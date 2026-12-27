@@ -9,9 +9,7 @@ use moho_level::ScatterRule;
 use moho_physics::CharacterCommand;
 use moho_ui_shell::EngineSetting;
 
-use super::test_fixtures::{
-    choose_page, focus_apply, focus_engine_row, press_keys, staged_settings, tick_with,
-};
+use super::test_fixtures::{choose_page, focus_apply, focus_engine_row, press_keys, tick_with};
 use super::*;
 use crate::arena::Arena;
 use crate::test_support::{mag, placeholder_assets, rifle_from, test_config};
@@ -123,9 +121,8 @@ impl RendererBackend for PieceCounter {
     }
 }
 
-/// What the row did: the value it staged and the pieces drawn two frames after Apply.
+/// What the row did: the value Apply saved and the pieces drawn two frames after it.
 struct Outcome {
-    staged: u32,
     saved: u32,
     pieces: u32,
 }
@@ -173,7 +170,6 @@ fn through_the_graphics_page(arena: &Arc<Arena>, keys: &[Key]) -> Outcome {
         focus_engine_row(&game, EngineSetting::ScatterDetail);
         press_keys(&mut game, &mut ctx, keys);
     }
-    let staged = staged_settings(&game).scatter_quality;
     focus_apply(&game);
     press_keys(&mut game, &mut ctx, &[Key::Enter]);
 
@@ -185,7 +181,6 @@ fn through_the_graphics_page(arena: &Arc<Arena>, keys: &[Key]) -> Outcome {
         .scatter_quality();
     let renderer = two_frames(&mut game, &clock);
     Outcome {
-        staged,
         saved,
         pieces: renderer.pieces(),
     }
@@ -270,11 +265,10 @@ fn the_graphics_page_row_sets_scatter_detail() {
     let ultra = through_the_graphics_page(&arena, &[Key::ArrowRight]);
 
     assert_eq!(
-        (untouched.staged, low.staged, ultra.staged),
+        (untouched.saved, low.saved, ultra.saved),
         (3, 1, 4),
-        "the row stages High, Low and Ultra"
+        "Apply saves High, Low and Ultra"
     );
-    assert_eq!((untouched.saved, low.saved, ultra.saved), (3, 1, 4));
     assert!(low.pieces > 0, "Low draws no scatter at all");
     assert!(
         low.pieces < untouched.pieces,

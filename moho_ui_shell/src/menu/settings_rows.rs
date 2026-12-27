@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_slider_press_and_drag_on_a_scrolled_settings_screen_hit_the_scrolled_row() {
-        let volume = EngineSetting::SoundEffectVolume;
+        let volume = EngineSetting::MusicVolume;
         let mut pressed = scrolled_settings_stack();
         let mut dragged = scrolled_settings_stack();
         let slider_y = text_y(&pressed, volume.label());
@@ -267,9 +267,9 @@ mod tests {
         dragged.left_release([712.0, slider_y], SIZE);
         dragged.click(apply_at, SIZE, false);
 
-        let applied = |sound_effect_volume| {
+        let applied = |music_volume| {
             vec![MenuEvent::SettingsApplied(EngineSettings {
-                sound_effect_volume,
+                music_volume,
                 ..scrolled_base()
             })]
         };
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_left_release_still_ends_a_slider_drag() {
-        let volume = EngineSetting::SoundEffectVolume;
+        let volume = EngineSetting::MusicVolume;
         let mut stack = scrolled_settings_stack();
         let slider_y = text_y(&stack, volume.label());
         let apply_at = [640.0, text_y(&stack, "Apply")];
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(
             stack.take_events(),
             [MenuEvent::SettingsApplied(EngineSettings {
-                sound_effect_volume: 3.0,
+                music_volume: 3.0,
                 ..scrolled_base()
             })],
             "a move after the release leaves the slider where the press put it"

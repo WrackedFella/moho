@@ -151,7 +151,7 @@ impl GameChoice {
 
 impl EngineSetting {
     /// Every row, in the order a Settings screen lists them.
-    pub const ALL: [EngineSetting; 12] = [
+    pub const ALL: [EngineSetting; 13] = [
         EngineSetting::MouseSensitivity,
         EngineSetting::MouseSmoothing,
         EngineSetting::InvertMouseY,
@@ -164,6 +164,7 @@ impl EngineSetting {
         EngineSetting::WindowMode,
         EngineSetting::Resolution,
         EngineSetting::EffectsQuality,
+        EngineSetting::ScatterDetail,
     ];
 
     pub fn label(self) -> &'static str {
@@ -212,6 +213,8 @@ impl EngineSetting {
 }
 
 pub(crate) const QUALITY_NAMES: [&str; 5] = ["Off", "Low", "Medium", "High", "Ultra"];
+/// Scatter detail has no Off: its levels are the prefs' 1 to 4.
+const SCATTER_NAMES: [&str; 4] = ["Low", "Medium", "High", "Ultra"];
 const WINDOW_MODES: [&str; 2] = ["Windowed", "Fullscreen"];
 
 impl EngineSettings {
@@ -266,6 +269,7 @@ impl EngineSettings {
             EngineSetting::ShadowQuality
             | EngineSetting::SsaoQuality
             | EngineSetting::EffectsQuality => QUALITY_NAMES.len(),
+            EngineSetting::ScatterDetail => SCATTER_NAMES.len(),
             EngineSetting::WindowMode => WINDOW_MODES.len(),
             EngineSetting::Resolution => {
                 RESOLUTION_PRESETS.len() + usize::from(!self.resolution_is_listed())
@@ -281,6 +285,9 @@ impl EngineSettings {
             | EngineSetting::SsaoQuality
             | EngineSetting::EffectsQuality => {
                 QUALITY_NAMES.get(index).map(|label| Cow::Borrowed(*label))
+            }
+            EngineSetting::ScatterDetail => {
+                SCATTER_NAMES.get(index).map(|label| Cow::Borrowed(*label))
             }
             EngineSetting::WindowMode => WINDOW_MODES.get(index).map(|label| Cow::Borrowed(*label)),
             EngineSetting::Resolution => {
@@ -309,10 +316,10 @@ impl EngineSettings {
             EngineSetting::UiVolume => format!("{:.1}", self.ui_volume),
             EngineSetting::MouseSmoothing => on_off(self.mouse_smoothing).to_owned(),
             EngineSetting::InvertMouseY => on_off(self.invert_mouse_y).to_owned(),
-            EngineSetting::ScatterDetail => String::new(),
             EngineSetting::ShadowQuality
             | EngineSetting::SsaoQuality
             | EngineSetting::EffectsQuality
+            | EngineSetting::ScatterDetail
             | EngineSetting::WindowMode
             | EngineSetting::Resolution => self
                 .choice_label(setting, self.choice_index(setting))
@@ -384,6 +391,9 @@ impl EngineSettings {
             EngineSetting::EffectsQuality => {
                 (self.effects_quality as usize).min(QUALITY_NAMES.len() - 1)
             }
+            EngineSetting::ScatterDetail => {
+                (self.scatter_quality as usize).clamp(1, SCATTER_NAMES.len()) - 1
+            }
             EngineSetting::WindowMode => usize::from(self.window_mode != WindowMode::Windowed),
             EngineSetting::Resolution => RESOLUTION_PRESETS
                 .iter()
@@ -400,6 +410,7 @@ impl EngineSettings {
             EngineSetting::ShadowQuality => self.shadow_quality = index as u32,
             EngineSetting::SsaoQuality => self.ssao_quality = index as u32,
             EngineSetting::EffectsQuality => self.effects_quality = index as u32,
+            EngineSetting::ScatterDetail => self.scatter_quality = index as u32 + 1,
             EngineSetting::WindowMode => {
                 self.window_mode = match (index, self.window_mode) {
                     (0, _) => WindowMode::Windowed,
@@ -650,6 +661,7 @@ mod tests {
                 "Window mode",
                 "Resolution",
                 "Effects quality",
+                "Scatter detail",
             ]
         );
     }
@@ -697,7 +709,7 @@ mod tests {
         assert_eq!(EngineSetting::EffectsQuality.control(), Control::Choice);
         assert_eq!(
             EngineSetting::ALL.last(),
-            Some(&EngineSetting::EffectsQuality)
+            Some(&EngineSetting::ScatterDetail)
         );
         assert_eq!(choices, ["Off", "Low", "Medium", "High", "Ultra"]);
         assert_eq!(settings.value_text(EngineSetting::EffectsQuality), "Medium");
@@ -839,6 +851,7 @@ mod tests {
                 volume,
                 volume,
                 volume,
+                Control::Choice,
                 Control::Choice,
                 Control::Choice,
                 Control::Choice,

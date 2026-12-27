@@ -1122,6 +1122,7 @@ mod tests {
              brightness=1.00\n\
              auto_exposure=true\n\
              mirror_quality=2\n\
+             scatter_quality=3\n\
              \n[video]\n\
              window_mode=Windowed\n\
              window_width=1920\n\
