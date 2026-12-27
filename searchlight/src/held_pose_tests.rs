@@ -318,8 +318,8 @@ fn the_rifle_is_shouldered_on_the_tick_the_first_round_leaves() {
             tick.pose
         );
     }
-    for index in 1..RAISE_TICKS as usize {
-        let pose = ticks[index].pose;
+    for (index, tick) in ticks.iter().enumerate().take(RAISE_TICKS as usize).skip(1) {
+        let pose = tick.pose;
         assert!(
             pose != SHIPPED_LOW_READY && pose != HeldPose::SHOULDERED,
             "tick {index}: the rifle is at {pose:?}, not part of the way up"
