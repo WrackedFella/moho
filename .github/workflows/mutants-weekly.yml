@@ -54,12 +54,14 @@ jobs:
 
       - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         with:
-          tool: just,cargo-nextest,cargo-mutants
+          tool: just,cargo-nextest
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: mutants
           cache-on-failure: true
+
+      - run: bash scripts/install-cargo-mutants.sh
 
       # A mutant that eats memory is OOM-killed inside this scope and reads as caught,
       # instead of taking the runner down. OOMPolicy=continue keeps systemd from

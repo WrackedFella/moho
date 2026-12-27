@@ -3,7 +3,8 @@
 # container: native deps, the pinned toolchain, and the gate tools. Idempotent, and each
 # step skips itself when its work is present, so a warm container finishes in seconds.
 # Run it from any thread that builds or tests; threads that only edit text do not need it.
-# Gate tools come as prebuilt binaries only: compiling them from source takes ~10 minutes.
+# Gate tools come as prebuilt binaries (compiling them all from source takes ~10 minutes),
+# except cargo-mutants, which is patched and builds in about a minute.
 set -euo pipefail
 
 # Installs apt packages with sudo, so it must not run on a developer machine.
@@ -53,7 +54,6 @@ gate_tools() {
   done <<TOOLS
 just $gh/casey/just/releases/download/1.58.0/just-1.58.0-$target-musl.tar.gz
 cargo-nextest $gh/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-$target-musl.tar.gz
-cargo-mutants $gh/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-$target-gnu.tar.gz
 cargo-deny $gh/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-$target-musl.tar.gz
 TOOLS
 }
@@ -64,6 +64,7 @@ rust_toolchain >"$log/rust.log" 2>&1 || { echo "cloud-tools step 'rust' FAILED:"
 
 step apt apt_deps
 step tools gate_tools
+step mutants bash scripts/install-cargo-mutants.sh
 
 fail=0
 for i in "${!pids[@]}"; do
