@@ -483,8 +483,8 @@ impl ScatterField {
     /// How many triangles of matching surfaces place less than their whole area: nothing, for
     /// being not finite, without area, near vertical or wholly outside the placement range,
     /// or only their part inside the range. A triangle too steep for every matching rule's
-    /// `max_slope` is not counted, even when it lies wholly or partly beyond the range, since
-    /// no rule would have placed on it.
+    /// `max_slope` is not counted when part of it lies inside the range; one wholly beyond the
+    /// range is counted, since it is rejected before its slope is judged.
     pub fn skipped_triangles(&self) -> usize {
         self.skipped_triangles
     }
