@@ -74,7 +74,7 @@ Work runs in loose sprints (Justin, 2026-12-19). A sprint is capped twice: at ab
 | 6 | The body reacts to the world | #1239 FPS-F8-16 weapon gives way at walls, with #1238 folded in (5); the first part of the finished legs (about 5), if Justin keeps the spike | #1215 FPS-F19-03 condition, uses and rounds in the corner (5); #1219 FPS-F19-07 the short card, docked in the frame (5) | about 20 |
 | 7 | UI and UX | The rest of the legs, if kept (up to about 10) | #1549 FPS-F19-14 More (5), then #1618 FPS-F19-20 the setting that hides the key hints (2); #1218 FPS-F19-06 arranging and Sort (5) | cut to 20 when planned |
 
-- **Sprint 4 needs the engine:** #1632 waits for [#1631](https://github.com/WrackedFella/moho/issues/1631), which way an elbow points. If that is late, #1632 moves to sprint 5.
+- **Sprint 4 needs the engine:** #1632 waits for ENG-F56-06 [#1635](https://github.com/WrackedFella/moho/issues/1635), which way an elbow points (accepted from #1631). If that is late, #1632 moves to sprint 5.
 - **#1618 follows More** (#1549), because the setting also hides More's prompt.
 - **Before sprint 6:** the Tech Lead settles what #1239 still needs from #1238 and #1271, which block it today.
 

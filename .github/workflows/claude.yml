@@ -185,9 +185,6 @@ jobs:
           # devflow's hooks (step-check, bash-guard) append each decision here; the step below
           # prints it, because the job summary is lost once the action's report fills 1 MiB.
           DEVFLOW_HOOK_LOG: ${{ runner.temp }}/devflow-hooks.log
-          # The Stop hook's push and pause fall back to the job's own token once the action's
-          # expires, an hour in (devflow D0098).
-          DEVFLOW_RESCUE_TOKEN: ${{ github.token }}
           # A diff-scoped `just mutants` ran up to 36 minutes in CI; the default ceiling of 10
           # minutes would push it to the background of a run that ends its turn first.
           BASH_MAX_TIMEOUT_MS: "3000000"
@@ -286,16 +283,27 @@ jobs:
             echo "RUN-RECORD $record"
             scripts/run-record.sh table <<<"$record" >> "$GITHUB_STEP_SUMMARY"
           } || echo "::warning::run record failed"
-      # The action's token expires after an hour, and a run's Stop hook pushes with it, so a
-      # run that stops later loses its last commits with the runner. Push the work branch with
-      # the job's own token (never the default branch), so a pause or a Resume starts from
-      # everything the run committed. The action restores .git/config after the session, which
-      # drops checkout's credential header, so the token goes in explicitly.
+      # The action's token expires after an hour, so a long run's last commits are still only
+      # on the runner when it stops. Push the work branch (never the default branch), so a
+      # pause or a Resume starts from everything the run committed. CI on a pull request head
+      # pushed with the job's own token waits for a person's approval, so the push uses a fresh
+      # reviewer App token; that is also why the Stop hook gets no rescue token. The job's token
+      # is the fallback when the App is absent. The action restores .git/config after the
+      # session, which drops checkout's credential header, so the token goes in explicitly.
+      - name: Push token
+        id: push_app
+        if: always() && vars.REVIEWER_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_KEY }}
+          permission-contents: write
       - name: Push the work branch
         if: always()
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.push_app.outputs.token || github.token }}
         run: |
           branch=$(git symbolic-ref --short -q HEAD) || exit 0
           case $branch in main|master|dev|"$DEFAULT_BRANCH") exit 0 ;; esac
@@ -329,6 +337,14 @@ jobs:
               --ref "${{ github.event.repository.default_branch }}" -f pr="$pr"
           done
           [ -n "$prs" ] && exit 0
+          # Auto-merge can land the PR before the run ends, which takes it off the open list.
+          # A card merged into a feature branch leaves its issue open, so the PR is checked too.
+          reason=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --jq .state_reason || true)
+          [ "$reason" = completed ] && exit 0
+          head=$(git rev-parse HEAD)
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/pulls" \
+            --jq ".[] | select(.merged_at != null and .head.sha == \"$head\" and ((.body // \"\") | test(\"Closes #$ISSUE([^0-9]|$)\"))) | .number") || merged=
+          [ -n "$merged" ] && exit 0
           # A usage-limit cut-off is picked up by the Resume job.
           if [ -n "${{ steps.limit.outputs.resets }}" ]; then
             echo "::warning::Orchestrate #$ISSUE hit the usage limit; Resume restarts it"
