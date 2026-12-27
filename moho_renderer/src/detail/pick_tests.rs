@@ -114,7 +114,7 @@ fn projected_size_matches_the_formula() {
 
     // 2 * 2 / (2 * 50 * tan 0.6) = 4 / (100 * 0.684137) = 0.058468
     assert!((unit - 1.0).abs() < 1e-5, "unit {unit}");
-    assert!((general - 0.058468).abs() < 1e-5, "{general}");
+    assert!((general - 0.058_468).abs() < 1e-5, "{general}");
 }
 
 #[test]

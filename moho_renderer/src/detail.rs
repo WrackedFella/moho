@@ -35,16 +35,26 @@ pub const MARGIN: f32 = 0.15;
 /// Height on screen as a fraction of the viewport: `2r / (2 d tan(fov/2))`. Narrower FOV,
 /// bigger size.
 pub fn projected_size(radius: f32, distance: f32, vertical_fov: f32) -> f32 {
-    let _ = (radius, distance, vertical_fov);
-    0.0
+    2.0 * radius / (2.0 * distance * (vertical_fov / 2.0).tan())
 }
 
 /// The level for `size`, kept at `previous` unless `size` leaves the switch by more than
 /// [`MARGIN`] either side. `switches[i]` is the size below which level `i + 1` replaces
-/// level `i`.
+/// level `i`, so a model of `n` levels has `n - 1` descending switches. Without `previous`,
+/// a size exactly at a switch is the finer level. A `previous` past the coarsest level is
+/// the coarsest.
 pub fn pick_level(size: f32, switches: &[f32], previous: Option<usize>) -> usize {
-    let _ = (size, switches, previous);
-    0
+    let Some(previous) = previous else {
+        return switches.iter().filter(|&&switch| size < switch).count();
+    };
+    let mut level = previous.min(switches.len());
+    while level < switches.len() && size < switches[level] * (1.0 - MARGIN) {
+        level += 1;
+    }
+    while level > 0 && size > switches[level - 1] * (1.0 + MARGIN) {
+        level -= 1;
+    }
+    level
 }
 
 #[cfg(test)]

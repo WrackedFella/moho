@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use glam::{Affine3A, Mat3A, Mat4, Quat, Vec3};
+use gltf::json::{Value, deserialize};
 use moho_render_api::{MaterialGpu, MaterialKey, RenderMaterial, Rgba8Image, WorldMesh};
 
 use crate::anim::{Clip, Pose, Region};
@@ -23,13 +24,166 @@ pub struct Model {
     images: Vec<ModelImage>,
     skins: Vec<ModelSkin>,
     clips: Vec<Clip>,
+    detail: Detail,
 }
 
 /// One level of detail of a model.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DetailLevel {
-    /// The projected size below which this level replaces the finer one.
+    /// The projected size below which this level replaces the finer one: from the level
+    /// node's `moho_switch` extra, else `0.10 * 0.4^(N-1)` for level N. Level 0 is the finest
+    /// and has no switch above it, so it holds [`f32::INFINITY`].
     pub switch_size: f32,
+}
+
+/// The `<base>_lodN` group of a model; empty when the model has none.
+#[derive(Debug, Default)]
+struct Detail {
+    levels: Vec<DetailLevel>,
+    /// Per mesh, the level whose node subtree holds it; `None` for a mesh outside the
+    /// group, which belongs to every level. Shorter than the meshes when there is no group.
+    mesh_level: Vec<Option<usize>>,
+}
+
+impl Detail {
+    fn level_of(&self, mesh: usize) -> Option<usize> {
+        self.mesh_level.get(mesh).copied().flatten()
+    }
+}
+
+/// The highest level number a `_lodN` node may carry.
+const MAX_LEVEL: usize = 7;
+/// Default switch of level 1; each coarser level is `DEFAULT_SWITCH_RATIO` times the last.
+const DEFAULT_FIRST_SWITCH: f32 = 0.10;
+const DEFAULT_SWITCH_RATIO: f32 = 0.4;
+
+fn refuse(base: &str, reason: impl Into<String>) -> LevelErrorKind {
+    LevelErrorKind::DetailLevels {
+        base: base.to_owned(),
+        reason: reason.into(),
+    }
+}
+
+/// `(base, N)` of a node named `<base>_lod<N>`; a number too big for `usize` is `usize::MAX`.
+fn lod_name(name: &str) -> Option<(&str, usize)> {
+    let (base, digits) = name.rsplit_once("_lod")?;
+    if base.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((base, digits.parse().unwrap_or(usize::MAX)))
+}
+
+/// The `moho_switch` of a level node's raw `extras` JSON, if it has one.
+fn explicit_switch(
+    base: &str,
+    level: usize,
+    raw: Option<&str>,
+) -> Result<Option<f32>, LevelErrorKind> {
+    let Some(raw) = raw else { return Ok(None) };
+    let extras = deserialize::from_str::<Value>(raw)
+        .map_err(|e| refuse(base, format!("level {level}: unreadable extras: {e}")))?;
+    let Some(entry) = extras.get("moho_switch") else {
+        return Ok(None);
+    };
+    match entry.as_f64() {
+        Some(size) if size.is_finite() && size > 0.0 => Ok(Some(size as f32)),
+        _ => Err(refuse(
+            base,
+            format!("level {level}: moho_switch must be a finite number above 0, got {entry}"),
+        )),
+    }
+}
+
+/// Read the model's `_lodN` group from its node names and the nodes' raw `extras`.
+fn read_detail(
+    nodes: &[ModelNode],
+    meshes: &[ModelMesh],
+    extras: &[Option<String>],
+) -> Result<Detail, LevelErrorKind> {
+    let members: Vec<(&str, usize, usize)> = nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(at, node)| {
+            let (base, level) = lod_name(node.name.as_deref()?)?;
+            Some((base, level, at))
+        })
+        .collect();
+    let Some(&(base, _, first)) = members.first() else {
+        return Ok(Detail::default());
+    };
+    if let Some(&(other, _, _)) = members.iter().find(|m| m.0 != base) {
+        return Err(refuse(
+            base,
+            format!("`{base}` and `{other}` are both detail groups; a model has at most one"),
+        ));
+    }
+    if members
+        .iter()
+        .any(|m| nodes[m.2].parent != nodes[first].parent)
+    {
+        return Err(refuse(base, "its level nodes are not all under one parent"));
+    }
+    let mut node_of: [Option<usize>; MAX_LEVEL + 1] = [None; MAX_LEVEL + 1];
+    for &(_, level, at) in &members {
+        if level > MAX_LEVEL {
+            return Err(refuse(
+                base,
+                format!("level {level} is past the last allowed, {MAX_LEVEL}"),
+            ));
+        }
+        if node_of[level].replace(at).is_some() {
+            return Err(refuse(base, format!("level {level} appears twice")));
+        }
+    }
+    let count = node_of.iter().take_while(|at| at.is_some()).count();
+    if count < members.len() {
+        return Err(refuse(
+            base,
+            if count == 0 {
+                format!("`{base}_lod0`, the full-detail level, is missing")
+            } else {
+                format!("level {count} (`{base}_lod{count}`) is missing; levels have no gaps")
+            },
+        ));
+    }
+    let mut levels: Vec<DetailLevel> = Vec::with_capacity(count);
+    let mut level_of_node: Vec<Option<usize>> = vec![None; nodes.len()];
+    for (level, &at) in node_of[..count].iter().flatten().enumerate() {
+        level_of_node[at] = Some(level);
+        let Some(finer) = levels.last().map(|l| l.switch_size) else {
+            levels.push(DetailLevel {
+                switch_size: f32::INFINITY,
+            });
+            continue;
+        };
+        let raw = extras[at].as_deref();
+        let default = DEFAULT_FIRST_SWITCH * DEFAULT_SWITCH_RATIO.powi(level as i32 - 1);
+        let switch_size = explicit_switch(base, level, raw)?.unwrap_or(default);
+        if switch_size >= finer {
+            return Err(refuse(
+                base,
+                format!(
+                    "level {level}: moho_switch {switch_size} is not below level {}'s {finer}",
+                    level - 1
+                ),
+            ));
+        }
+        levels.push(DetailLevel { switch_size });
+    }
+    let mesh_level = meshes
+        .iter()
+        .map(|mesh| {
+            let mut at = Some(mesh.node);
+            while let Some(node) = at {
+                if level_of_node[node].is_some() {
+                    return level_of_node[node];
+                }
+                at = nodes[node].parent;
+            }
+            None
+        })
+        .collect();
+    Ok(Detail { levels, mesh_level })
 }
 
 /// A bounding sphere in model space.
@@ -194,11 +348,19 @@ fn build(
             images: images.decoded,
             skins: Vec::new(),
             clips: Vec::new(),
+            detail: Detail::default(),
         },
     };
     for node in crate::scene_roots(document) {
         walk.node(&node, None)?;
     }
+    let mut extras: Vec<Option<String>> = vec![None; walk.model.nodes.len()];
+    for node in document.nodes() {
+        if let Some(at) = walk.index_of[node.index()] {
+            extras[at] = node.extras().as_ref().map(|raw| raw.get().to_owned());
+        }
+    }
+    walk.model.detail = read_detail(&walk.model.nodes, &walk.model.meshes, &extras)?;
     walk.model.skins = rig::skins(document, buffers, &walk.index_of)?;
     walk.model.clips = rig::clips(document, buffers, &walk.index_of)?;
     Ok(walk.model)
@@ -332,29 +494,61 @@ impl Model {
             .unwrap_or(&ModelMaterial::GLTF_DEFAULT)
     }
 
-    /// For each mesh in order, its index and `root * nodes[mesh.node].rest`.
+    /// For each mesh in order, its index and `root * nodes[mesh.node].rest`. A model with
+    /// detail levels yields level 0's meshes and the shared ones only, as
+    /// [`Model::placements_at`] does for level 0.
     pub fn placements(&self, root: Affine3A) -> impl Iterator<Item = (usize, Affine3A)> + '_ {
-        self.placed(root, |node| self.nodes[node].rest)
+        self.placements_at(root, 0)
     }
 
     /// Detail levels, finest first; empty for a model without `_lodN` nodes.
     pub fn detail_levels(&self) -> &[DetailLevel] {
-        &[]
+        &self.detail.levels
     }
 
-    /// Bounding sphere of level 0 in model space, for projected size.
+    /// The sphere around level 0's meshes and the shared ones, in model space, for projected
+    /// size: centred on the middle of the axis-aligned box of their vertices, as far out as
+    /// the farthest vertex. A model with no vertices has a point at the origin.
     pub fn bounds(&self) -> ModelBounds {
-        todo!("ModelBounds is not computed yet")
+        let vertices = || {
+            self.meshes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| self.detail.level_of(*i).is_none_or(|level| level == 0))
+                .flat_map(|(_, mesh)| {
+                    let rest = self.nodes[mesh.node].rest;
+                    mesh.mesh
+                        .positions()
+                        .iter()
+                        .map(move |p| rest.transform_point3(Vec3::from(*p)))
+                })
+        };
+        let (min, max) = vertices().fold(
+            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+            |(min, max), p| (min.min(p), max.max(p)),
+        );
+        if min.x > max.x {
+            return ModelBounds {
+                centre: Vec3::ZERO,
+                radius: 0.0,
+            };
+        }
+        let centre = (min + max) / 2.0;
+        let radius = vertices().map(|p| p.distance(centre)).fold(0.0, f32::max);
+        ModelBounds { centre, radius }
     }
 
-    /// As [`Model::placements`], but only level `level`'s meshes and the shared ones.
+    /// As [`Model::placements`] for level `level` of a model with detail levels: the meshes
+    /// under that level's node and the shared ones. A level past the coarsest is the
+    /// coarsest; a model without levels places every mesh at any level.
     pub fn placements_at(
         &self,
         root: Affine3A,
         level: usize,
     ) -> impl Iterator<Item = (usize, Affine3A)> + '_ {
-        let _ = level;
-        self.placements(root)
+        let level = level.min(self.detail.levels.len().saturating_sub(1));
+        self.placed(root, |node| self.nodes[node].rest)
+            .filter(move |(mesh, _)| self.detail.level_of(*mesh).is_none_or(|of| of == level))
     }
 
     /// For each mesh in order, its index and `root * transform(mesh.node)`.
@@ -560,6 +754,7 @@ impl Model {
             images: Vec::new(),
             skins: Vec::new(),
             clips,
+            detail: Detail::default(),
         }
     }
 }
@@ -647,6 +842,7 @@ mod tests {
             images: Vec::new(),
             skins: Vec::new(),
             clips: Vec::new(),
+            detail: super::Detail::default(),
         };
         let shifted = Affine3A::from_translation(Vec3::new(10.0, 0.0, 0.0));
         let doubled = Affine3A::from_scale(Vec3::splat(2.0));
@@ -891,6 +1087,7 @@ mod tests {
             images: Vec::new(),
             skins: Vec::new(),
             clips: Vec::new(),
+            detail: super::Detail::default(),
         };
 
         let found = model.node("twin").expect("twin exists");

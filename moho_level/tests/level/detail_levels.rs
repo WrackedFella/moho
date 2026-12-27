@@ -345,7 +345,7 @@ fn shared_meshes_are_in_every_level() {
     for level in 0..3 {
         assert_eq!(
             node_names(&model, level),
-            vec![format!("rock_lod{level}"), "moss".to_owned()],
+            vec!["moss".to_owned(), format!("rock_lod{level}")],
             "level {level}"
         );
     }
