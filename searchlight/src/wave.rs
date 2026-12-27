@@ -158,6 +158,12 @@ impl WaveState {
         spawn
     }
 
+    /// Starts the next wave when the running one is cleared (nothing left to spawn and none
+    /// alive); otherwise does nothing. Returns whether a wave started.
+    pub fn call_next(&mut self, _tuning: &WaveTuning, _alive: usize) -> bool {
+        false
+    }
+
     /// Gives back `count` enemies that [`step`](Self::step) asked for but that could not be
     /// spawned, so they stay to come.
     pub fn unspawned(&mut self, count: u32) {
@@ -423,6 +429,54 @@ mod tests {
         assert_eq!(state.grades().size(), 16);
         assert_eq!(state.grades().experienced_and_above(), 15);
         assert_eq!(counts(state.grades()), [0, 1, 5, 5, 5]);
+    }
+
+    #[test]
+    fn a_cleared_wave_does_not_advance_on_its_own() {
+        let tuning = tuning(2, 3, 10);
+        let mut state = WaveState::begin(&tuning);
+        state.step(&tuning, 0, 0, 2);
+
+        let spawned: Vec<u32> = (0..5).map(|_| state.step(&tuning, 2, 0, 10)).collect();
+
+        assert_eq!(spawned, [0; 5]);
+        assert_eq!(state.wave(), 1);
+        assert_eq!(state.to_spawn(), 0);
+    }
+
+    #[test]
+    fn calling_a_cleared_wave_starts_the_next() {
+        let tuning = tuning(2, 3, 10);
+        let mut state = WaveState::begin(&tuning);
+        state.step(&tuning, 0, 0, 2);
+        state.step(&tuning, 2, 0, 10);
+
+        let called = state.call_next(&tuning, 0);
+        let spawn = state.step(&tuning, 0, 0, 10);
+
+        assert!(called);
+        assert_eq!(state.wave(), 2);
+        assert_eq!(state.grades().size(), 5);
+        assert_eq!(spawn, 5);
+        assert_eq!(state.score(), 20);
+    }
+
+    #[test]
+    fn calling_with_enemies_alive_or_to_come_does_nothing() {
+        let tuning = tuning(3, 2, 10);
+        let mut state = WaveState::begin(&tuning);
+        let before_any_spawn = state.call_next(&tuning, 0);
+        state.step(&tuning, 0, 0, 1);
+        let some_still_to_come = state.call_next(&tuning, 0);
+        state.step(&tuning, 0, 1, 10);
+        let all_out_one_alive = state.call_next(&tuning, 1);
+
+        assert_eq!(
+            (before_any_spawn, some_still_to_come, all_out_one_alive),
+            (false, false, false)
+        );
+        assert_eq!(state.wave(), 1);
+        assert_eq!(state.to_spawn(), 0);
     }
 
     #[test]

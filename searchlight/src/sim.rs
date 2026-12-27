@@ -28,6 +28,9 @@ use crate::tuning::SHIPPED_BODY;
 /// off a wall.
 const LEAN_CLEARANCE: f32 = 0.15;
 
+/// How far from the eye a control can be used, in metres.
+pub const USE_REACH: f32 = 2.0;
+
 /// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
 /// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
 pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
@@ -834,6 +837,12 @@ impl SearchlightSim {
         }
     }
 
+    /// The control the player is looking at within [`USE_REACH`], if any: the first surface of
+    /// one ray from the leaned eye along the view, ignoring the player. `None` while dead.
+    pub fn control_in_reach(&self) -> Option<u16> {
+        None
+    }
+
     /// The player's state after the last tick.
     pub fn player(&self) -> CharacterState {
         self.world
@@ -1061,8 +1070,12 @@ mod tests {
     use searchlight_rules::{ItemId, Loadout, Magazine, MagazineLevel, Rig, RigSpec};
 
     use super::*;
+    use crate::control::ControlAction;
     use crate::tag::SurfaceTag;
-    use crate::test_support::{DT, flat_floor, foreign_mag, mag, rifle_from, room, test_config};
+    use crate::test_support::{
+        DT, arena_with_controls, flat_floor, foreign_mag, look_toward, mag, rifle_from, room,
+        test_config,
+    };
 
     fn rifle_with(rounds: u32) -> Rifle {
         rifle_from(mag(30, rounds))
@@ -1071,7 +1084,9 @@ mod tests {
     fn part_of(volume: &HitVolume) -> BodyPart {
         match SurfaceTag::try_from(volume.tag).expect("a body volume carries a body tag") {
             SurfaceTag::Part { part, .. } | SurfaceTag::Player(part) => part,
-            other @ SurfaceTag::World => panic!("not a body part: {other:?}"),
+            other @ (SurfaceTag::World | SurfaceTag::Control(_)) => {
+                panic!("not a body part: {other:?}")
+            }
         }
     }
 
@@ -1167,6 +1182,113 @@ mod tests {
 
     fn arena_sim(rifle: Rifle, spares: Vec<Magazine>) -> SearchlightSim {
         SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], test_config(rifle, spares))
+    }
+
+    /// A sim whose player stands at the origin facing +Z, over an arena with a `NextWave`
+    /// post on each of `posts` and the given extra `boxes`.
+    fn sim_with_posts(posts: &[Vec3], boxes: &[(Vec3, Vec3)]) -> SearchlightSim {
+        let controls: Vec<(Vec3, ControlAction)> = posts
+            .iter()
+            .map(|&at| (at, ControlAction::NextWave))
+            .collect();
+        let arena = arena_with_controls(boxes, Vec3::ZERO, &[], &[], &controls);
+        SearchlightSim::start(arena, test_config(rifle_with(5), vec![]))
+    }
+
+    /// Turns the view in one tick to look at `point`.
+    fn look_at(sim: &mut SearchlightSim, point: Vec3) {
+        let command = look_toward(sim, point);
+        sim.tick(&command, DT);
+    }
+
+    /// The middle of a post standing on the floor point `at`.
+    fn post_middle(at: Vec3) -> Vec3 {
+        at + Vec3::Y * 0.6
+    }
+
+    const NEAR_POST: Vec3 = Vec3::new(0.0, 0.0, 1.9);
+    const FAR_POST: Vec3 = Vec3::new(0.0, 0.0, 2.5);
+    const ELSEWHERE: Vec3 = Vec3::new(-8.0, 0.0, -8.0);
+
+    #[test]
+    fn a_control_in_view_and_reach_is_found() {
+        let mut sim = sim_with_posts(&[ELSEWHERE, NEAR_POST], &[]);
+        let before = sim.control_in_reach();
+
+        look_at(&mut sim, post_middle(NEAR_POST));
+
+        assert_eq!(before, None, "facing +Z at the start sees no post");
+        assert_eq!(sim.control_in_reach(), Some(1));
+    }
+
+    #[test]
+    fn a_control_out_of_view_is_not_found() {
+        let mut sim = sim_with_posts(&[NEAR_POST], &[]);
+        look_at(&mut sim, post_middle(NEAR_POST));
+        let looking = sim.control_in_reach();
+
+        look_at(&mut sim, post_middle(NEAR_POST) + Vec3::X * 3.0);
+        let beside = sim.control_in_reach();
+        look_at(&mut sim, Vec3::new(0.0, 1.0, -5.0));
+        let behind = sim.control_in_reach();
+
+        assert_eq!(looking, Some(0));
+        assert_eq!((beside, behind), (None, None));
+    }
+
+    #[test]
+    fn a_control_beyond_reach_is_not_found() {
+        let mut near = sim_with_posts(&[NEAR_POST], &[]);
+        let mut far = sim_with_posts(&[FAR_POST], &[]);
+
+        look_at(&mut near, post_middle(NEAR_POST));
+        look_at(&mut far, post_middle(FAR_POST));
+
+        assert_eq!(near.control_in_reach(), Some(0));
+        assert_eq!(far.control_in_reach(), None);
+        assert!(USE_REACH > 1.8 && USE_REACH < 2.4);
+    }
+
+    #[test]
+    fn a_control_behind_a_wall_is_not_found() {
+        let wall = (Vec3::new(-2.0, 0.0, 0.8), Vec3::new(2.0, 3.0, 1.0));
+        let mut open = sim_with_posts(&[NEAR_POST], &[]);
+        let mut walled = sim_with_posts(&[NEAR_POST], &[wall]);
+
+        look_at(&mut open, post_middle(NEAR_POST));
+        look_at(&mut walled, post_middle(NEAR_POST));
+
+        assert_eq!(open.control_in_reach(), Some(0));
+        assert_eq!(walled.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_is_not_found_while_the_player_is_dead() {
+        let mut sim = sim_with_posts(&[NEAR_POST], &[]);
+        look_at(&mut sim, post_middle(NEAR_POST));
+        let alive = sim.control_in_reach();
+
+        sim.kill_player();
+
+        assert_eq!(alive, Some(0));
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_shot_at_a_control_damages_nothing() {
+        let controls = [(NEAR_POST, ControlAction::NextWave)];
+        let mut arena = (*arena_with_controls(&[], Vec3::ZERO, &[], &[], &controls)).clone();
+        arena.dummy_spawns = vec![Vec3::new(0.0, 0.0, 3.0)];
+        let mut sim = SearchlightSim::start(Arc::new(arena), test_config(rifle_with(5), vec![]));
+        look_at(&mut sim, post_middle(NEAR_POST));
+        sim.drain_feedback();
+
+        sim.tick(&pull(), DT);
+
+        assert_eq!(sim.control_in_reach(), Some(0));
+        assert_eq!(sim.drain_feedback(), [Feedback::Fired]);
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
+        assert_eq!(sim.kills(), 0);
     }
 
     /// Ticks once per command in `script`, draining feedback after each tick.

@@ -9,18 +9,19 @@ use moho_input::Action;
 use moho_input::action_map::ActionMap;
 use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
-use moho_physics::{MoveSettings, PhysicsWorld};
+use moho_physics::{CharacterCommand, MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
     BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
-use crate::input::SearchlightAction;
+use crate::control::ControlAction;
+use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -225,13 +226,42 @@ pub(crate) fn arena_with(
     enemies: &[Vec3],
     route: &[Vec3],
 ) -> Arc<Arena> {
+    arena_with_controls(boxes, player, enemies, route, &[])
+}
+
+/// [`arena_with`] plus one control post (0.4 x 1.2 x 0.4 m) per `(floor point, action)`, in
+/// order; the navmesh is built from the arena and the posts.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(Vec3, ControlAction)],
+) -> Arc<Arena> {
     let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
         .collect();
-    let nav = Arc::new(NavMesh::build(&meshes, nav_profile()).expect("box worlds build a navmesh"));
+    let controls: Vec<ArenaControl> = controls
+        .iter()
+        .map(|&(at, action)| ArenaControl {
+            action,
+            mesh: box_mesh(
+                at + Vec3::new(-0.2, 0.0, -0.2),
+                at + Vec3::new(0.2, 1.2, 0.2),
+            ),
+        })
+        .collect();
+    let nav_meshes: Vec<WorldMesh> = meshes
+        .iter()
+        .cloned()
+        .chain(controls.iter().map(|control| control.mesh.clone()))
+        .collect();
+    let nav =
+        Arc::new(NavMesh::build(&nav_meshes, nav_profile()).expect("box worlds build a navmesh"));
     Arc::new(Arena {
+        controls,
         material_names: vec![None; meshes.len()],
         meshes,
         nav,
@@ -284,6 +314,28 @@ impl WaveScore for ArenaMode {
 
     fn score(&self) -> u32 {
         self.tally().expect("this mode runs waves").score
+    }
+}
+
+/// The command that turns `sim`'s view, in one tick, to look at `point`.
+pub(crate) fn look_toward(sim: &SearchlightSim, point: Vec3) -> SearchlightCommand {
+    let state = sim.player();
+    let to = point - sim.player_eye();
+    SearchlightCommand {
+        movement: CharacterCommand {
+            yaw_delta: to.x.atan2(to.z) - state.yaw,
+            pitch_delta: to.y.atan2(to.x.hypot(to.z)) - state.pitch,
+            ..CharacterCommand::default()
+        },
+        ..SearchlightCommand::default()
+    }
+}
+
+/// A command that presses use and nothing else.
+pub(crate) fn use_command() -> SearchlightCommand {
+    SearchlightCommand {
+        use_pressed: true,
+        ..SearchlightCommand::default()
     }
 }
 
