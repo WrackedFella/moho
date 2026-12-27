@@ -318,13 +318,15 @@ impl<A: Clone> OpenLists<A> {
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
     /// grid they jump to the nearest item, or with an item held to move step the place marker.
     fn arrow(&mut self, direction: Direction) {
-        if matches!(direction, Direction::Up | Direction::Down)
-            && self
-                .covered_lists()
-                .get(self.focus)
-                .copied()
-                .unwrap_or(false)
+        if self
+            .covered_lists()
+            .get(self.focus)
+            .copied()
+            .unwrap_or(false)
         {
+            if matches!(direction, Direction::Left | Direction::Right) {
+                self.step_list(direction == Direction::Right);
+            }
             return;
         }
         if self

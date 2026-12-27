@@ -535,12 +535,7 @@ fn a_press_on_the_expanded_card_reaches_no_slot_beneath() {
             && medkit[1] < card.max[1],
         "the card is over Medkit: {card:?} over {medkit:?}"
     );
-    assert!(
-        events
-            .iter()
-            .all(|event| matches!(event, MenuEvent::PressedEmpty { .. })),
-        "nothing beneath was pressed: {events:?}"
-    );
+    assert_eq!(events, [], "the card swallows the press");
     assert_eq!(
         picked,
         [action_picked(UNLOAD, 1, 1, None)],
@@ -718,14 +713,13 @@ fn the_wheel_and_presses_over_the_expanded_card_or_a_covered_lists_old_place_do_
     let painted = stack.take_events();
     stack.unpin_tooltip();
 
-    for events in [unpainted, painted] {
-        assert!(
-            events
-                .iter()
-                .all(|event| matches!(event, MenuEvent::PressedEmpty { .. })),
-            "nothing beneath was hit: {events:?}"
-        );
-    }
+    assert!(
+        unpainted
+            .iter()
+            .all(|event| matches!(event, MenuEvent::PressedEmpty { .. })),
+        "before the card is painted nothing beneath is hit: {unpainted:?}"
+    );
+    assert_eq!(painted, [], "the painted card swallows the press");
     assert_eq!(row_state(&stack), before, "no scroll, no focus change");
 }
 
@@ -770,4 +764,174 @@ fn a_pin_with_the_focus_on_a_row_with_no_tooltip_has_the_whole_column() {
     assert_eq!(lines(&pinned[0]), PINNED_LINES);
     assert!(pinned[0].panel.min[1] < before.panel.min[1] - EPSILON);
     assert!((pinned[0].panel.max[1] - before.panel.max[1]).abs() < EPSILON);
+}
+
+/// "Gear" (list 1, a slots panel with Long gun 1 and Armor full) in the card's column, "Ground"
+/// (list 3, one rows item) beside it. The focus starts on Gear's Helmet slot.
+fn gear_and_ground() -> MenuStack<u32> {
+    use super::fixtures::{gear_parts, in_slot, slots_list, unequip};
+
+    let long_gun = ListRow {
+        tooltip: Some("Short barrel.".into()),
+        actions: vec![unequip()],
+        ..in_slot("Long gun 1", 32, 2)
+    };
+    let mut stack = MenuStack::new();
+    stack.push_lists(super::ItemLists {
+        frame: Some(Frame {
+            columns: vec![column(vec![part(1), details()]), column(vec![part(3)])],
+            ..Frame::default()
+        }),
+        ..lists_of(vec![
+            slots_list(
+                1,
+                "Gear",
+                gear_parts(),
+                vec![long_gun, in_slot("Armor", 33, 3)],
+            ),
+            list(3, "Ground", vec![row("Stone", None, None, 6)]),
+        ])
+    });
+    stack
+}
+
+fn long_gun_pin() -> Pin<u32> {
+    pin_on(32, 1)
+}
+
+#[test]
+fn left_and_right_on_a_covered_slots_panel_leave_it_without_moving_its_focus() {
+    let mut stack = gear_and_ground();
+    press(&mut stack, Key::ArrowDown);
+    press(&mut stack, Key::ArrowLeft);
+    let focused_slot = super::fixtures::focused_cells(&stack);
+    stack.pin_tooltip(long_gun_pin());
+    stack.tooltips(SIZE, &ten);
+
+    press(&mut stack, Key::Space);
+    press(&mut stack, Key::Enter);
+    let picked = quiet(stack.take_events());
+    press(&mut stack, Key::ArrowRight);
+    let right = focused_labels(&stack);
+    press(&mut stack, Key::ArrowLeft);
+    let left = focused_labels(&stack);
+    stack.unpin_tooltip();
+    press(&mut stack, Key::ArrowLeft);
+    let back = super::fixtures::focused_cells(&stack);
+
+    assert_eq!(focused_slot, ["Long gun 1"]);
+    assert_eq!(
+        picked,
+        [action_picked(super::fixtures::UNEQUIP, 32, 1, None)],
+        "Enter still acts on the covered row"
+    );
+    assert_eq!(right, "Stone", "Right leaves the covered panel");
+    assert_eq!(left, "Stone", "the only visible column");
+    assert_eq!(back, ["Long gun 1"], "the covered panel kept its focus");
+}
+
+fn inventory_and_ground() -> MenuStack<u32> {
+    use super::fixtures::{gcell, grid_list, on_grid};
+
+    let mut stack = MenuStack::new();
+    stack.push_lists(super::ItemLists {
+        frame: Some(Frame {
+            columns: vec![column(vec![part(1), details()]), column(vec![part(3)])],
+            ..Frame::default()
+        }),
+        ..lists_of(vec![
+            grid_list(
+                1,
+                "Inventory",
+                8,
+                vec![
+                    ListRow {
+                        tooltip: Some("Semi-auto.".into()),
+                        ..on_grid("Rifle", 1, gcell(0, 0, 2, 1))
+                    },
+                    on_grid("Medkit", 2, gcell(3, 0, 1, 1)),
+                ],
+            ),
+            list(3, "Ground", vec![row("Stone", None, None, 6)]),
+        ])
+    });
+    stack
+}
+
+#[test]
+fn left_and_right_on_a_covered_grid_leave_it_whether_or_not_an_item_is_held() {
+    let mut idle = inventory_and_ground();
+    let mut held = inventory_and_ground();
+    press(&mut held, Key::Enter);
+    let holding = held.lists_holding();
+    idle.pin_tooltip(pin_on(1, 1));
+    held.pin_tooltip(pin_on(1, 1));
+    idle.tooltips(SIZE, &ten);
+    held.tooltips(SIZE, &ten);
+
+    press(&mut idle, Key::ArrowRight);
+    press(&mut held, Key::ArrowRight);
+    let after = (focused_labels(&idle), focused_labels(&held));
+    idle.unpin_tooltip();
+    press(&mut idle, Key::ArrowLeft);
+    let back = super::fixtures::focused_cells(&idle);
+
+    assert!(holding, "the item is held");
+    assert_eq!(after, ("Stone".to_owned(), "Stone".to_owned()));
+    assert_eq!(back, ["Rifle"], "the covered grid kept its focus");
+}
+
+#[test]
+fn a_press_on_the_header_the_rule_gap_or_the_short_card_is_swallowed_by_the_card() {
+    let mut stack = screen();
+    stack.pin_tooltip(rifle_note());
+    press(&mut stack, Key::ArrowRight);
+    let docked = cards(&stack);
+    let header = [
+        card_left(&stack) + 20.0,
+        header_y(&stack, "Details").expect("the header"),
+    ];
+    let gap = [
+        card_left(&stack) + 20.0,
+        (docked[0].panel.max[1] + docked[1].panel.min[1]) / 2.0,
+    ];
+    let short = [
+        card_left(&stack) + 20.0,
+        (docked[1].panel.min[1] + docked[1].panel.max[1]) / 2.0,
+    ];
+
+    stack.take_events();
+    let mut seen = Vec::new();
+    for point in [header, gap, short] {
+        stack.hover(point, SIZE);
+        stack.click(point, SIZE, false);
+        stack.left_release(point, SIZE);
+        stack.right_click(point, SIZE);
+        seen.push(stack.take_events());
+    }
+
+    assert_eq!(docked.len(), 2);
+    assert_eq!(seen, [vec![], vec![], vec![]]);
+    assert_eq!(focused_labels(&stack), "Bandage", "the focus stayed");
+    assert_eq!(stack.popup(), Some(Popup::Pinned), "nothing folded");
+}
+
+#[test]
+fn with_every_list_covered_left_and_right_keep_the_focus_and_enter_still_acts() {
+    let mut stack = screen_with(
+        "Stops bleeding.",
+        vec![column(vec![part(1), part(2), details()])],
+    );
+    stack.pin_tooltip(rifle_note());
+    stack.tooltips(SIZE, &ten);
+
+    for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight] {
+        press(&mut stack, key);
+    }
+    press(&mut stack, Key::Space);
+    press(&mut stack, Key::Enter);
+    let picked = quiet(stack.take_events());
+
+    assert!(!shows(&stack, "Rifle") && !shows(&stack, "Bandage"));
+    assert_eq!(picked, [action_picked(UNLOAD, 1, 1, None)]);
 }

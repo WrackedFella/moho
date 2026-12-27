@@ -139,7 +139,10 @@ impl<A> OpenLists<A> {
         };
         if let Some(pinned) = &self.pinned {
             let panel = if in_card {
-                columns.card.map(|card| card.body)
+                columns.card.map(|card| {
+                    let foot = card.short.map_or(card.body.max[1], |short| short.max[1]);
+                    rect_of(card.title.min, [card.body.max[0], foot])
+                })
             } else {
                 drawn.first().map(|paint| paint.panel)
             };
