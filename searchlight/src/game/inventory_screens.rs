@@ -11,7 +11,7 @@ impl SearchlightGame {
     pub(super) fn inventory_lists(&self) -> ItemLists<MenuAction> {
         let sim = self.mode.sim();
         let weapon = sim.weapon_item();
-        match sim.looted_remains() {
+        let mut lists = match sim.looted_remains() {
             Some(remains) => {
                 inventory::loot_lists(sim.loadout(), remains, sim.looted_grade(), weapon, |id| {
                     sim.item_def(id)
@@ -24,7 +24,13 @@ impl SearchlightGame {
                 sim.loading(),
                 sim.is_reloading(),
             ),
-        }
+        };
+        let default = self
+            .selected
+            .as_ref()
+            .and_then(|selected| inventory::default_action(&lists, selected));
+        lists.bar = inventory::key_bar_entries(self.input.bindings(), default);
+        lists
     }
 
     /// Opens the character screen over play, the world still running behind it.
@@ -53,6 +59,7 @@ impl SearchlightGame {
     /// Opens the inventory screen over play, the world still running behind it.
     pub(super) fn open_inventory(&mut self) {
         self.screen = Screen::Inventory;
+        self.selected = None;
         let lists = self.inventory_lists();
         self.shown_inventory = self.mode.sim().loadout().inventory().to_vec();
         self.stage.shell().menu_mut().push_lists(lists);
@@ -219,6 +226,76 @@ impl SearchlightGame {
         match equip {
             Ok(command) => self.queued_inventory = Some(command),
             Err(status) => self.stage.status = status.to_owned(),
+        }
+    }
+
+    /// Queues the move of row `row` of the body's list to the inventory, as a drag would, or says
+    /// on the status line why it cannot be. One command is sent per tick and a second request
+    /// before it is sent is dropped. A take after the body moved out of reach says so and queues
+    /// nothing; one on any other list is dropped.
+    pub(super) fn queue_take(&mut self, row: u32, list: ListId) {
+        if !self.can_queue_pick("take") {
+            return;
+        }
+        if self.refuse_out_of_reach_body_pick(list) {
+            return;
+        }
+        if list != inventory::BODY {
+            tracing::debug!(list = list.0, "take dropped: not a body row");
+            return;
+        }
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        let take = inventory::drop_command(
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            |id| sim.item_def(id),
+            (list, row),
+            inventory::INVENTORY,
+        );
+        match take {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => {
+                tracing::debug!(row, ?status, "take dropped: nothing to move on that row");
+            }
+        }
+    }
+
+    /// Runs `action` on row `row` of list `list`: the one dispatch the action list, the double
+    /// click and the key bar's first entry share. `Load` needs a second row, so it never comes
+    /// here.
+    pub(super) fn run_item_action(
+        &mut self,
+        action: inventory::ItemAction,
+        row: u32,
+        list: ListId,
+    ) {
+        match action {
+            inventory::ItemAction::Wear => self.queue_wear(row, list),
+            inventory::ItemAction::PutInSlot => self.queue_put_in_slot(row, list),
+            inventory::ItemAction::Equip => self.queue_equip(row, list),
+            inventory::ItemAction::Take => self.queue_take(row, list),
+            inventory::ItemAction::Load => {
+                tracing::debug!(row, list = list.0, "load dropped: it needs a second row");
+            }
+        }
+    }
+
+    /// Runs the first action of the selected row `selected` that needs no second row; does
+    /// nothing with no selection or no such action.
+    pub(super) fn use_selected(&mut self, selected: Option<&RowRef<MenuAction>>) {
+        let Some(selected) = selected else {
+            return;
+        };
+        let lists = self.inventory_lists();
+        let (Some(action), MenuAction::Item(row)) =
+            (inventory::default_action(&lists, selected), selected.item)
+        else {
+            return;
+        };
+        if let MenuAction::ItemAction(action) = action.action {
+            self.run_item_action(action, row, selected.list);
         }
     }
 
@@ -443,6 +520,42 @@ mod tests {
 
         assert_eq!(command.inventory, None);
         assert_eq!(game.stage.status, OUT_OF_REACH);
+    }
+
+    #[test]
+    fn take_from_a_body_out_of_reach_says_so() {
+        use crate::inventory::{BODY, OUT_OF_REACH};
+
+        let (mut game, mut clock) = game_looting(weighed_loot_config(1.0, 0.0));
+        let loadout = game.sim().loadout().clone();
+        back_away_from_the_body(&mut game, &mut clock);
+        assert!(game.sim().looted_out_of_reach(), "the body is out of reach");
+
+        game.queue_take(0, BODY);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, OUT_OF_REACH);
+        assert_eq!(game.sim().loadout(), &loadout);
+    }
+
+    #[test]
+    fn take_from_a_body_in_reach_queues_a_move_to_the_inventory() {
+        use crate::inventory::{BODY, OUT_OF_REACH};
+
+        let (mut game, _clock) = game_looting(weighed_loot_config(1.0, 0.0));
+
+        game.queue_take(0, BODY);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Move {
+                from: Source::BodyCarried(0),
+                to: Place::Inventory,
+            })
+        );
+        assert_ne!(game.stage.status, OUT_OF_REACH);
     }
 
     #[test]

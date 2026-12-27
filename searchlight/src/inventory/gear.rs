@@ -67,7 +67,7 @@ pub fn gear_lists_in_hand<'a>(
         let item = &loadout.inventory()[index];
         if Worn::of(item, &lookup).is_some() {
             row.actions.push(RowAction {
-                label: "Wear".to_owned(),
+                label: "Equip".to_owned(),
                 action: MenuAction::ItemAction(ItemAction::Wear),
                 target: ActionTarget::Itself,
             });
