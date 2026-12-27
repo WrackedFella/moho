@@ -1,14 +1,14 @@
-use super::loose::LOOSE;
+use super::loose::{blocking_push, clamp_to_budget, is_loose, shove_aside, LOOSE};
 use super::query::{encode_tag, HitTag};
 use super::slide::{shape_of, WorldQueries};
 use super::PhysicsWorld;
 use crate::movement::{
-    self, Anchor, CharacterBody, CharacterCommand, CharacterEffect, Impact, MoveSettings, Stance,
-    Tuning,
+    self, Anchor, CharacterBody, CharacterCommand, CharacterEffect, Impact, MoveSettings, Push,
+    Stance, Tuning,
 };
 use glam::{Quat, Vec3};
 use rapier3d::prelude::{
-    ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode, Pose,
+    Collider, ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode, Pose,
     QueryFilter, RigidBodyBuilder, RigidBodyHandle, SharedShape,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,11 @@ const CHARACTER_GROUPS: InteractionGroups = InteractionGroups::new(
     Group::ALL.difference(LOOSE),
     InteractionTestMode::And,
 );
+
+/// Query filter of a walker with push settings: it meets every collider, loose objects too; a
+/// predicate then hides the loose ones it only shoves aside (ADR-0022).
+const PUSHER_GROUPS: InteractionGroups =
+    InteractionGroups::new(Group::ALL, Group::ALL, InteractionTestMode::And);
 
 /// Opaque identity of one character in a [`PhysicsWorld`].
 ///
@@ -303,6 +308,11 @@ impl PhysicsWorld {
     ///
     /// Sensors, hit volumes among them, never block the slide.
     ///
+    /// With [`MoveSettings::push`] set, loose objects heavier than its shove mass block the
+    /// slide, and the push impulses (blocking and shove-aside) are applied after the step
+    /// returns, so the walker never moves a body inside the step (ADR-0022). Without it,
+    /// walkers ignore loose objects.
+    ///
     /// # Errors
     /// [`UnknownCharacter`] if `handle` was removed.
     pub fn move_character(
@@ -322,10 +332,21 @@ impl PhysicsWorld {
 
         // Transient QueryPipeline view without this character's capsule and hit volumes, nor
         // any other character's hit volumes; capsules still meet capsules.
-        let filter = QueryFilter::default()
+        // A walker with push settings also meets loose objects heavier than its shove mass,
+        // which block it like walls (ADR-0022).
+        let blocks = |_: ColliderHandle, collider: &Collider| {
+            !is_loose(collider)
+                || settings
+                    .push
+                    .is_some_and(|p| collider.mass() > p.shove_mass)
+        };
+        let mut filter = QueryFilter::default()
             .groups(CHARACTER_GROUPS)
             .exclude_rigid_body(handle.0)
             .exclude_sensors();
+        if settings.push.is_some() {
+            filter = filter.groups(PUSHER_GROUPS).predicate(&blocks);
+        }
         let queries = self.broad_phase.as_query_pipeline(
             self.narrow_phase.query_dispatcher(),
             &self.rigid_body_set,
@@ -360,7 +381,80 @@ impl PhysicsWorld {
             self.collider_set[collider_handle].set_shape(shape_of(body.pose(state.stance)));
         }
         self.place_body(handle, state.position, state.yaw);
+        if let Some(push) = settings.push {
+            self.walker_pushes(handle, &push, dt, &impacts, &state);
+        }
         Ok(impacts)
+    }
+
+    /// Hand loose objects the walker's push, after the step has moved it (ADR-0022): each
+    /// impact on a loose collider gets a [`blocking_push`] along its normal, no object taking
+    /// more than `max_force × dt` in all, then every light object overlapping the hull at its
+    /// new pose is [shoved aside](shove_aside). Impulses go in impact order, then ascending
+    /// collider handle, so the same call sequence pushes the same way.
+    fn walker_pushes(
+        &mut self,
+        handle: CharacterHandle,
+        push: &Push,
+        dt: f32,
+        impacts: &[Impact],
+        state: &CharacterState,
+    ) {
+        let mut given: Vec<(ColliderHandle, f32)> = Vec::new();
+        for impact in impacts {
+            let collider = impact.collider.0;
+            if !is_loose(&self.collider_set[collider]) {
+                continue;
+            }
+            let toward = -impact.normal;
+            let body = self.loose_contact(collider);
+            let impulse =
+                blocking_push(push, dt, body.mass, impact.speed, body.velocity.dot(toward));
+            let index = given
+                .iter()
+                .position(|&(c, _)| c == collider)
+                .unwrap_or_else(|| {
+                    given.push((collider, 0.0));
+                    given.len() - 1
+                });
+            let impulse = clamp_to_budget(push, dt, given[index].1, impulse);
+            given[index].1 += impulse;
+            self.impulse_loose(collider, toward * impulse);
+        }
+
+        let hull = self.characters[&handle].collider;
+        let hull = &self.collider_set[hull];
+        let pose = Pose::from_parts(state.position, Quat::from_rotation_y(state.yaw));
+        let light = |_: ColliderHandle, collider: &Collider| {
+            is_loose(collider) && collider.mass() <= push.shove_mass
+        };
+        let filter = QueryFilter::default()
+            .groups(PUSHER_GROUPS)
+            .exclude_sensors()
+            .predicate(&light);
+        let queries = self.broad_phase.as_query_pipeline(
+            self.narrow_phase.query_dispatcher(),
+            &self.rigid_body_set,
+            &self.collider_set,
+            filter,
+        );
+        let mut overlapping: Vec<ColliderHandle> = queries
+            .intersect_shape(pose, hull.shape())
+            .map(|(collider, _)| collider)
+            .collect();
+        overlapping.sort_by_key(|collider| collider.into_raw_parts());
+        for collider in overlapping {
+            let body = self.loose_contact(collider);
+            let impulse = shove_aside(
+                push,
+                dt,
+                body.mass,
+                body.velocity,
+                body.position - state.position,
+                state.velocity,
+            );
+            self.impulse_loose(collider, impulse);
+        }
     }
 
     /// Queue `effect` to apply at the start of the character's next step.
