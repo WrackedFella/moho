@@ -176,7 +176,9 @@ fn the_first_frame_after_a_resize_has_the_new_screen_size() {
         .fold(f32::MIN, f32::max);
     assert!((frame.pixels_per_point - 2560.0 / 1920.0).abs() < 1e-4);
     assert!(
-        (right_edge * frame.pixels_per_point - 2560.0).abs() <= 1.0,
+        // A stale 1280-pixel screen would end 1280 pixels short; the console's stroke and feather
+        // overhang the edge by under two pixels at this scale.
+        (right_edge * frame.pixels_per_point - 2560.0).abs() <= 2.0,
         "the console ends at {right_edge} points, not the new width"
     );
 }
