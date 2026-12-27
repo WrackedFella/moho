@@ -615,6 +615,37 @@ fn a_near_miss_sibling_of_a_real_group_fails_the_load() {
 }
 
 #[test]
+fn a_switch_on_level_zero_fails_the_load_in_any_node_order_or_group_size() {
+    let mut reversed = group_scene(&["rock_lod1", "rock_lod0"]);
+    reversed.nodes[2].extras = Some(json!({ "moho_switch": 0.5 }));
+    let mut lone = group_scene(&["rock_lod0"]);
+    lone.nodes[1].extras = Some(json!({ "moho_switch": 0.5 }));
+
+    for scene in [reversed, lone] {
+        let (base, reason) = detail_error(&scene);
+
+        assert_eq!(base, "rock");
+        assert!(reason.contains("finest"), "{reason}");
+    }
+}
+
+#[test]
+fn near_misses_with_no_digit_or_a_collider_in_the_middle_fail_the_load() {
+    for near_miss in [
+        "rock_lod",
+        "rock_lodx",
+        "rock_lod_x",
+        "rock_lod_collider2",
+        "rock_lod1_collider_x",
+    ] {
+        let (base, reason) = detail_error(&group_scene(&["rock_lod0", "rock_lod1", near_miss]));
+
+        assert_eq!(base, "rock", "{near_miss}");
+        assert!(reason.contains(near_miss), "{near_miss}: {reason}");
+    }
+}
+
+#[test]
 fn a_near_miss_is_matched_without_regard_to_the_case_of_the_base() {
     let (base, reason) = detail_error(&group_scene(&["Rock_lod0", "Rock_lod1", "rock_LOD1x"]));
 
