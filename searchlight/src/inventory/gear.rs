@@ -151,7 +151,7 @@ fn weapons_list(loadout: &Loadout, names: &Names<'_, '_>, reloading: bool) -> It
         .collect();
     ItemList {
         id: WEAPONS,
-        title: "Weapons".to_owned(),
+        header: "Weapons".into(),
         layout: ListLayout::Rows,
         rows,
     }
@@ -257,7 +257,7 @@ mod tests {
             .map(|list| {
                 (
                     list.id,
-                    list.title.clone(),
+                    list.header.title.clone(),
                     list.rows.iter().map(|row| row.label.clone()).collect(),
                     list.rows.iter().map(|row| row.count).collect(),
                 )
@@ -476,6 +476,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
                 .iter()
                 .find(|list| list.id == MAGAZINE_SLOTS)
                 .expect("the gear screen has the slot list")
+                .header
                 .title
                 .clone()
         };

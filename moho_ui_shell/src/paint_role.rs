@@ -61,6 +61,8 @@ pub enum PaintRole {
     Well,
     /// The panel behind a framed screen's action list.
     ActionPanel,
+    /// The names a list is within, on the dimmer line above a header's title.
+    HeaderWithin,
     /// A role the game names itself.
     Game(GameRole),
 }
@@ -93,9 +95,10 @@ impl PaintRole {
             | Self::ActionPanel => [16, 16, 24, 240],
             Self::Frame => [34, 36, 46, 245],
             Self::Well => [14, 14, 20, 255],
-            Self::KeyBarEntryGreyed | Self::SlotEmptyText | Self::TooltipValueName => {
-                [150, 150, 150, 255]
-            }
+            Self::KeyBarEntryGreyed
+            | Self::SlotEmptyText
+            | Self::TooltipValueName
+            | Self::HeaderWithin => [150, 150, 150, 255],
             Self::StatTrack => [60, 60, 70, 255],
             Self::StatBetter => [110, 200, 110, 255],
             Self::StatWorse => [220, 90, 80, 255],

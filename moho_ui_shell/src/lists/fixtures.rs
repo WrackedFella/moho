@@ -37,7 +37,7 @@ pub(super) fn row(
 pub(super) fn list(id: u32, title: &str, rows: Vec<ListRow<u32>>) -> ItemList<u32> {
     ItemList {
         id: ListId(id),
-        title: title.to_owned(),
+        header: title.into(),
         layout: ListLayout::Rows,
         rows,
     }

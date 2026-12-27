@@ -17,7 +17,7 @@ fn use_it() -> RowAction<Choice> {
 fn lists_shell() -> UiShell<Cmd, Choice> {
     let list = |id, rows| ItemList {
         id: ListId(id),
-        title: String::new(),
+        header: String::new().into(),
         layout: ListLayout::Rows,
         rows,
     };
@@ -148,7 +148,7 @@ fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
 fn two_lists(first: Vec<ListRow<Choice>>, second: Vec<ListRow<Choice>>) -> ItemLists<Choice> {
     let list = |id, rows| ItemList {
         id: ListId(id),
-        title: String::new(),
+        header: String::new().into(),
         layout: ListLayout::Rows,
         rows,
     };
@@ -297,7 +297,7 @@ fn a_right_click_on_a_list_row_opens_its_actions() {
         shell.menu_mut().push_lists(ItemLists {
             lists: vec![ItemList {
                 id: ListId(1),
-                title: "Rig".to_owned(),
+                header: "Rig".into(),
                 layout: crate::lists::ListLayout::Rows,
                 rows: vec![ListRow {
                     label: "Magazine".to_owned(),
