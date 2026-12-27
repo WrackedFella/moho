@@ -197,36 +197,41 @@ pub fn check_enemy_launch(
     })
 }
 
-/// Checks every round of `items` against every weapon of `items`, for each magazine of the
-/// weapon's well that takes the round's caliber: a round no magazine of the weapon takes is not
-/// checked against it. `items` holds every definition the player can come to hold.
+/// Checks every round of `items` against every weapon of `items` that a magazine of its well
+/// takes the round into: a round no such magazine takes is not checked against it. `items` holds
+/// every definition the player can come to hold.
 ///
 /// # Errors
 ///
 /// [`KitLoadError::Given`] naming the first round (in id order) a weapon launches too slowly or
 /// at a speed that is not finite; its source names the weapon.
 pub fn check_held_launch(items: &BTreeMap<ItemId, ItemDef>) -> Result<(), KitLoadError> {
+    let magazines: Vec<_> = items
+        .values()
+        .filter_map(|def| match &def.kind {
+            ItemKind::Magazine(spec) => Some(spec),
+            _ => None,
+        })
+        .collect();
     for (weapon_id, weapon_def) in items {
         let ItemKind::Weapon(weapon) = &weapon_def.kind else {
             continue;
         };
-        for magazine in items.values().filter_map(|def| match &def.kind {
-            ItemKind::Magazine(spec) if spec.well == weapon.well => Some(spec),
-            _ => None,
-        }) {
-            for (round_id, round_def) in items {
-                let ItemKind::Round(spec) = &round_def.kind else {
-                    continue;
-                };
-                if spec.caliber != magazine.caliber {
-                    continue;
-                }
-                if let Err(source) = check_launch(weapon_id, weapon, round_id, &spec.stats()) {
-                    return Err(KitLoadError::Given {
-                        round: round_id.clone(),
-                        source,
-                    });
-                }
+        for (round_id, round_def) in items {
+            let ItemKind::Round(spec) = &round_def.kind else {
+                continue;
+            };
+            let takes = magazines
+                .iter()
+                .any(|magazine| magazine.well == weapon.well && magazine.caliber == spec.caliber);
+            if !takes {
+                continue;
+            }
+            if let Err(source) = check_launch(weapon_id, weapon, round_id, &spec.stats()) {
+                return Err(KitLoadError::Given {
+                    round: round_id.clone(),
+                    source,
+                });
             }
         }
     }
