@@ -26,7 +26,13 @@ cargo run -p searchlight           # the FPS prototype
 
 - **Base branch:** `dev`. Branch `<type>/<ID>-<slug>`, PR into `dev`. `main` only
   receives promotions from `dev`. No skill merges; `pr-review.yml` merges eligible
-  agent PRs into `dev` (`_todo/WORKFLOW.md`), and a human merges the rest.
+  agent PRs into `dev` (`_todo/WORKFLOW.md`), and a human merges the rest, except
+  approved text (below).
+- **Approved text:** a thread merges its own PR into `dev` once the user has approved that
+  content in words in the thread and the required checks pass. It merges the commit the user
+  was shown (a later push needs a new approval) and comments on the PR with a link to the
+  approving message. Every changed file is Markdown, and none is `CLAUDE.md`, under
+  `.claude/` or `wiki/process/`, `_todo/WORKFLOW.md` or `_todo/_STANDARDS.md`.
 - **Feature integration branches:** until v1, card PRs go straight into `dev`. A
   feature gets `feature/<ID>-<slug>` off `dev` only when its cards can't land on
   their own (one would leave `dev` broken or half-moved without the others). That
@@ -81,9 +87,9 @@ cargo run -p searchlight           # the FPS prototype
   `agent-ready`).
 - **Append-only paths:** `scripts/sim-math.txt` (a gate list: a change that only adds lines
   is not a Sign-off or merge-eligibility stop; a deleted line is; claude-skills D0093).
-- **Sharded review:** off (`on` reviews a diff of 400 to 3000 lines in shards of at most 400
-  plus an integration pass instead of requiring a person's sign-off for size; set `on` only
-  after the release eval passes, claude-skills D0094).
+- **Sharded review:** on (a diff of 400 to 3000 lines is reviewed in shards of at most 400
+  plus an integration pass; a person's sign-off for size is needed only past that,
+  claude-skills D0094).
 - **Advisory reviewers:** `copilot-pull-request-reviewer[bot]`, `Copilot`
   (the automatic Copilot review: devflow pr-review sends its comments to the refuter as
   candidates, respond ignores them, and they don't block an agent merge; D0025).

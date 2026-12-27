@@ -8071,7 +8071,7 @@ fn the_observer_body_is_pitched_and_leaned_like_the_first_person_body() {
     let drawn = Drawn {
         yaw: forward.x.atan2(forward.z),
         pitch: forward.y.clamp(-1.0, 1.0).asin(),
-        eye: camera_eye(&renderer),
+        eye: sim.player_eye(),
         feet: Vec3::ZERO,
         lean: sim.player_lean(),
         hold: VerticalHold::Floor,
