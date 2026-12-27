@@ -380,6 +380,105 @@ fn a_levels_subtree_meshes_belong_to_that_level() {
 }
 
 #[test]
+fn names_that_are_not_exactly_base_lod_n_are_ordinary_nodes() {
+    let names = [
+        "rock_lod01",
+        "_lod0",
+        "rock_lod",
+        "rock_lodx",
+        "rock_LOD0",
+        "rock_lod1x",
+    ];
+
+    let (_dir, model) = load_group(&names);
+
+    assert!(model.detail_levels().is_empty());
+    assert_eq!(mesh_ids(&model, 0), (0..names.len()).collect::<Vec<_>>());
+    let placed: Vec<usize> = model
+        .placements(Affine3A::IDENTITY)
+        .map(|(mesh, _)| mesh)
+        .collect();
+    assert_eq!(placed, (0..names.len()).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_mesh_on_the_level_node_itself_belongs_to_that_level() {
+    let mut scene = Scene::new();
+    scene.meshes = vec![vec![cube_prim()]; 3];
+    scene.nodes = vec![
+        named("model", None, vec![1, 2]),
+        named("rock_lod0", Some(0), Vec::new()),
+        named("rock_lod1", Some(1), vec![3]),
+        named("chip", Some(2), Vec::new()),
+    ];
+    scene.roots = vec![0];
+    let (_dir, path) = write_gltf(&scene);
+
+    let model = load_model(&path).expect("model loads");
+
+    assert_eq!(node_names(&model, 0), vec!["rock_lod0".to_owned()]);
+    assert!(node_names(&model, 1).contains(&"rock_lod1".to_owned()));
+    assert!(!node_names(&model, 0).contains(&"rock_lod1".to_owned()));
+}
+
+#[test]
+fn a_group_nested_under_another_groups_level_is_a_second_group() {
+    let mut scene = Scene::new();
+    scene.meshes = vec![vec![cube_prim()]; 4];
+    scene.nodes = vec![
+        named("model", None, vec![1, 2]),
+        named("rock_lod0", Some(0), vec![3, 4]),
+        named("rock_lod1", Some(1), Vec::new()),
+        named("tree_lod0", Some(2), Vec::new()),
+        named("tree_lod1", Some(3), Vec::new()),
+    ];
+    scene.roots = vec![0];
+
+    let (_base, reason) = detail_error(&scene);
+
+    assert!(
+        reason.contains("rock") && reason.contains("tree"),
+        "the error names both groups: {reason}"
+    );
+}
+
+#[test]
+fn a_switch_on_level_zero_is_ignored() {
+    for ignored in [json!(0.5), json!(-1.0), json!("far")] {
+        let mut scene = group_scene(&["rock_lod0", "rock_lod1"]);
+        scene.nodes[1].extras = Some(json!({ "moho_switch": ignored }));
+        let (_dir, path) = write_gltf(&scene);
+
+        let model = load_model(&path).expect("model loads");
+
+        let levels = model.detail_levels();
+        assert_eq!(levels.len(), 2, "{ignored}");
+        assert_eq!(levels[0].switch_size, f32::INFINITY, "{ignored}");
+        assert!((levels[1].switch_size - 0.10).abs() < 1e-6, "{ignored}");
+    }
+}
+
+#[test]
+fn a_group_of_one_level_loads_and_draws_level_zero_and_the_shared_meshes() {
+    let mut scene = group_scene(&["rock_lod0"]);
+    scene.meshes.push(vec![floor_prim(0.0)]);
+    scene.nodes.push(named("moss", Some(1), Vec::new()));
+    scene.nodes[0].children.push(2);
+    let (_dir, path) = write_gltf(&scene);
+
+    let model = load_model(&path).expect("model loads");
+
+    assert_eq!(model.detail_levels().len(), 1);
+    for level in [0, 1, 7, usize::MAX] {
+        assert_eq!(
+            node_names(&model, level),
+            vec!["moss".to_owned(), "rock_lod0".to_owned()],
+            "level {level}"
+        );
+    }
+}
+
+#[test]
 fn bounds_are_the_sphere_of_level_zero() {
     let mut scene = group_scene(&["rock_lod0", "rock_lod1"]);
     scene.nodes[1].xform = Xform::translate([2.0, 0.0, 0.0]);

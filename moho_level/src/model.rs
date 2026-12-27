@@ -64,10 +64,14 @@ fn refuse(base: &str, reason: impl Into<String>) -> LevelErrorKind {
     }
 }
 
-/// `(base, N)` of a node named `<base>_lod<N>`; a number too big for `usize` is `usize::MAX`.
+/// `(base, N)` of a node named `<base>_lod<N>`, with a non-empty base and `N` in plain
+/// decimal (no sign, no leading zero); any other name is an ordinary node. A number too big
+/// for `usize` is `usize::MAX`.
 fn lod_name(name: &str) -> Option<(&str, usize)> {
     let (base, digits) = name.rsplit_once("_lod")?;
-    if base.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    let plain_number =
+        digits.bytes().all(|b| b.is_ascii_digit()) && (digits == "0" || !digits.starts_with('0'));
+    if base.is_empty() || digits.is_empty() || !plain_number {
         return None;
     }
     Some((base, digits.parse().unwrap_or(usize::MAX)))

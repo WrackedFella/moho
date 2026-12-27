@@ -134,6 +134,73 @@ fn a_narrower_field_of_view_gives_a_bigger_size() {
     assert!(narrow > wide, "narrow {narrow}, wide {wide}");
 }
 
+#[test]
+fn a_nan_size_is_level_zero_whatever_the_history() {
+    for previous in [None, Some(0), Some(1), Some(2)] {
+        let level = pick_level(f32::NAN, &SWITCHES, previous);
+
+        assert_eq!(level, 0, "previous {previous:?}");
+    }
+}
+
+#[test]
+fn an_infinite_size_is_level_zero_whatever_the_history() {
+    for previous in [None, Some(0), Some(1), Some(2)] {
+        let level = pick_level(f32::INFINITY, &SWITCHES, previous);
+
+        assert_eq!(level, 0, "previous {previous:?}");
+    }
+}
+
+#[test]
+fn a_zero_or_negative_size_is_the_coarsest_level_whatever_the_history() {
+    for size in [0.0, -0.0, -1.0, f32::NEG_INFINITY] {
+        for previous in [None, Some(0), Some(1), Some(2)] {
+            let level = pick_level(size, &SWITCHES, previous);
+
+            assert_eq!(level, 2, "size {size}, previous {previous:?}");
+        }
+    }
+}
+
+#[test]
+fn a_previous_level_past_the_coarsest_is_clamped_to_it() {
+    assert_eq!(pick_level(0.0, &SWITCHES, Some(99)), 2);
+    assert_eq!(pick_level(0.05, &SWITCHES, Some(99)), 1);
+    assert_eq!(pick_level(1.0, &SWITCHES, Some(99)), 0);
+    assert_eq!(pick_level(0.05, &[], Some(5)), 0);
+    assert_eq!(pick_level(0.0, &[], Some(5)), 0);
+}
+
+#[test]
+fn a_distance_that_is_not_positive_is_an_infinite_size() {
+    for distance in [0.0, -0.0, -1.0, -100.0, f32::NAN] {
+        let size = projected_size(1.0, distance, 1.2);
+
+        assert_eq!(size, f32::INFINITY, "distance {distance}");
+        assert_eq!(pick_level(size, &SWITCHES, None), 0);
+    }
+}
+
+#[test]
+fn a_field_of_view_outside_zero_to_pi_is_an_infinite_size() {
+    let bad = [
+        0.0,
+        -0.5,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        std::f32::consts::PI,
+        4.0,
+    ];
+    for fov in bad {
+        let size = projected_size(1.0, 50.0, fov);
+
+        assert_eq!(size, f32::INFINITY, "fov {fov}");
+        assert_eq!(pick_level(size, &SWITCHES, Some(2)), 0, "fov {fov}");
+    }
+}
+
 proptest! {
     #[test]
     fn sizes_within_seven_percent_of_a_switch_never_change_the_level(
