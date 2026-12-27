@@ -1533,6 +1533,151 @@ mod tests {
             assert!(read(&world, block).asleep, "the box sleeps");
         }
 
+        fn axis_spin(state: &LooseState) -> f32 {
+            state.angular_velocity.dot(state.rotation * Vec3::Y)
+        }
+
+        #[test]
+        fn a_negative_spin_is_braked_to_zero_and_never_flips() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let rotation = Quat::from_rotation_z(FRAC_PI_2);
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+                rotation,
+                angular_velocity: (rotation * Vec3::Y) * -20.0,
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            });
+            let mut previous = axis_spin(&read(&world, id));
+
+            for tick in 1..=300 {
+                world.step(DT);
+
+                let spin = axis_spin(&read(&world, id));
+                assert!(spin <= 1e-3, "tick {tick}: the spin flipped to {spin}");
+                assert!(
+                    spin.abs() <= previous.abs() + 1e-3,
+                    "tick {tick}: |spin| rose from {previous} to {spin}"
+                );
+                previous = spin;
+            }
+
+            let state = read(&world, id);
+            assert!(
+                state.asleep,
+                "the spinning capsule comes to rest, {state:?}"
+            );
+        }
+
+        #[test]
+        fn a_capsule_is_braked_rolling_either_way() {
+            for direction in [1.0f32, -1.0] {
+                let mut world = world_with_floor(&floor_mesh(0.0));
+                let id = world.spawn_loose(&LooseSpawn {
+                    linear_velocity: Vec3::new(0.0, 0.0, 2.0 * direction),
+                    angular_velocity: Vec3::new(direction * 2.0 / CAPSULE_RADIUS, 0.0, 0.0),
+                    ..flat_rolling_capsule()
+                });
+
+                run(&mut world, 300);
+
+                let state = read(&world, id);
+                assert!(state.asleep, "direction {direction}: not asleep, {state:?}");
+                assert!(
+                    state.position.length() <= 1.5,
+                    "direction {direction}: rolled to {:?}",
+                    state.position
+                );
+            }
+        }
+
+        #[test]
+        fn a_capsule_on_a_box_top_is_braked_whichever_was_spawned_first() {
+            for box_first in [true, false] {
+                let mut world = world_with_floor(&floor_mesh(0.0));
+                let block_spawn = LooseSpawn {
+                    position: Vec3::new(0.0, 0.2, 0.0),
+                    ..LooseSpawn::new(cube(0.2), 5.0)
+                };
+                let capsule_spawn = LooseSpawn {
+                    position: Vec3::new(0.0, 0.4 + CAPSULE_RADIUS, 0.0),
+                    rotation: Quat::from_rotation_z(FRAC_PI_2),
+                    linear_velocity: Vec3::new(0.0, 0.0, 0.3),
+                    angular_velocity: Vec3::new(0.3 / CAPSULE_RADIUS, 0.0, 0.0),
+                    ..LooseSpawn::new(CAPSULE, 0.2)
+                };
+                let capsule = if box_first {
+                    world.spawn_loose(&block_spawn);
+                    world.spawn_loose(&capsule_spawn)
+                } else {
+                    let capsule = world.spawn_loose(&capsule_spawn);
+                    world.spawn_loose(&block_spawn);
+                    capsule
+                };
+
+                run(&mut world, 300);
+
+                let state = read(&world, capsule);
+                assert!(
+                    state.asleep,
+                    "box first {box_first}: capsule awake, {state:?}"
+                );
+                assert!(
+                    state.position.y > 0.4 + CAPSULE_RADIUS - 0.005 && state.position.z.abs() < 0.2,
+                    "box first {box_first}: capsule left the box top, {state:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_rest_slope_rule_holds_at_other_gravities() {
+            for gravity in [9.0f32, 18.0] {
+                for (degrees, rolls) in [(4.9, false), (6.0, true)] {
+                    let (mut world, id) = on_slope(CAPSULE, degrees);
+                    world.set_gravity(gravity);
+                    world.set_rest_slope(5.5f32.to_radians());
+
+                    let (moved, asleep) = moved_in_five_seconds(&mut world, id);
+
+                    if rolls {
+                        assert!(moved > 1.0, "g {gravity}, {degrees} deg: rolled {moved} m");
+                    } else {
+                        assert!(moved < 0.02, "g {gravity}, {degrees} deg: moved {moved} m");
+                        assert!(asleep, "g {gravity}, {degrees} deg: not asleep");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn a_standing_cylinder_or_capsule_stays_finite() {
+            let standing = [
+                (CYLINDER, CYLINDER_HALF_HEIGHT),
+                (CAPSULE, CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS),
+            ];
+            for (shape, height) in standing {
+                let mut world = world_with_floor(&floor_mesh(0.0));
+                let id = world.spawn_loose(&LooseSpawn {
+                    position: Vec3::new(0.0, height, 0.0),
+                    linear_velocity: Vec3::new(1.5, 0.0, 0.5),
+                    angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+                    ..LooseSpawn::new(shape, 0.2)
+                });
+
+                for tick in 1..=300 {
+                    world.step(DT);
+
+                    let state = read(&world, id);
+                    assert!(
+                        state.position.is_finite()
+                            && state.rotation.is_finite()
+                            && state.linear_velocity.is_finite()
+                            && state.angular_velocity.is_finite(),
+                        "{shape:?} tick {tick}: non-finite state {state:?}"
+                    );
+                }
+            }
+        }
+
         #[test]
         fn a_tilted_cylinder_tips_over_instead_of_freezing_on_its_rim() {
             for degrees in (10..=45).step_by(5) {
