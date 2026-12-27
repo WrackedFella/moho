@@ -8,7 +8,9 @@ name: Chain
 #
 # Events: an issue closing (the usual next step), the queue label being added (starting a
 # chain), a Claude or eval replay run finishing (a run slot frees up), a schedule as a
-# backstop for a missed event, and by hand.
+# backstop for a missed event, and by hand. A run dispatched with the default token raises
+# no completion event, so claude.yml dispatches the chain itself and names that run in
+# `ended`, which is still in progress then and must not count.
 on:
   issues:
     types: [closed, labeled]
@@ -18,6 +20,10 @@ on:
   schedule:
     - cron: "17 */2 * * *"
   workflow_dispatch:
+    inputs:
+      ended:
+        description: Id of the Claude run that is finishing (set by claude.yml)
+        required: false
 
 permissions:
   contents: read
@@ -43,6 +49,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       AGENT_MAX_RUNS: ${{ vars.AGENT_MAX_RUNS }}
+      CHAIN_ENDED: ${{ inputs.ended }}
     steps:
       - uses: actions/checkout@v4
       - name: Ensure queue label
