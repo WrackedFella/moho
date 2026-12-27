@@ -52,7 +52,7 @@ impl LooseShape {
     }
 }
 
-/// Steepest ground, radians from level, on which loose objects are braked to rest.
+/// Steepest ground, radians from level, on which loose objects are braked toward rest.
 pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 
 /// A contact point deeper than this, in metres, means two bodies are still being pushed
@@ -203,8 +203,8 @@ impl PhysicsWorld {
     /// Drop a loose object into the world and return its id.
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity. A capsule
-    /// or cylinder touching ground within the world's rest slope of level is braked until it
-    /// stops (see [`PhysicsWorld::set_rest_slope`]); a box is not.
+    /// or cylinder touching ground within the world's rest slope of level is braked toward rest
+    /// (see [`PhysicsWorld::set_rest_slope`] for the limit); a box is not.
     ///
     /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
     /// onto like geometry, and any overlap shoves it because the solver treats the
@@ -250,7 +250,12 @@ impl PhysicsWorld {
     }
 
     /// Steepest ground, radians from level against gravity, on which loose objects are
-    /// braked to rest. 0 turns the brake off. Default 5 degrees.
+    /// braked toward rest. 0 turns the brake off. Default 5 degrees.
+    ///
+    /// The brake runs after the solver, so on ground steep enough that one tick of gravity
+    /// along the slope (`g·sin(slope)·dt`) exceeds rapier's sleep threshold, the object still
+    /// creeps and stays awake even inside the rest slope. The default at 60 Hz is well under
+    /// the threshold; only unusually large rest slopes hit it.
     ///
     /// # Panics
     /// If `slope` is not finite or not in `[0, π/2)`.
@@ -325,7 +330,7 @@ impl PhysicsWorld {
         grounded
     }
 
-    /// The steepest ground, radians from level, on which loose objects are braked to rest.
+    /// The steepest ground, radians from level, on which loose objects are braked toward rest.
     pub fn rest_slope(&self) -> f32 {
         self.rest_slope
     }
