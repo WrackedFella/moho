@@ -17,10 +17,7 @@ fn need_of<A>(lists: &[ItemList<A>], parts: &[Part<'_>]) -> Need {
                 if matches!(layout, ListLayout::Rows) {
                     need.fixed = need.fixed.max(LIST_WIDTH);
                 }
-                let cells = layout
-                    .grid_width()
-                    .or_else(|| layout.panel_size().map(|(columns, _)| columns));
-                need.cells = need.cells.max(cells.unwrap_or(0));
+                need.cells = need.cells.max(layout.cells_across().unwrap_or(0));
             }
             Part::Card(_) => need.card = true,
         }
@@ -74,8 +71,7 @@ fn strip_columns<A>(lists: &[ItemList<A>], size: [f32; 2]) -> Columns {
         .iter()
         .map(|list| {
             list.layout
-                .grid_width()
-                .or_else(|| list.layout.panel_size().map(|(columns, _)| columns))
+                .cells_across()
                 .map_or(LIST_WIDTH, |w| w as f32 * pitch)
         })
         .collect();
@@ -93,6 +89,7 @@ fn strip_columns<A>(lists: &[ItemList<A>], size: [f32; 2]) -> Columns {
         framed: None,
         frame_header: None,
         card: None,
+        column_of: (0..lists.len()).collect(),
     }
 }
 
@@ -103,8 +100,7 @@ impl<A> OpenLists<A> {
         let Some(frame) = &self.data.frame else {
             return strip_columns(lists, size);
         };
-        let ids: Vec<ListId> = lists.iter().map(|list| list.id).collect();
-        let arranged = columns::arrange(&frame.columns, &ids);
+        let arranged = self.arranged();
         let needs: Vec<Need> = arranged.iter().map(|parts| need_of(lists, parts)).collect();
         let pitch = grid::fit_pitch(size[0], needs.len(), frame.max_cell, |cell| {
             needs.iter().map(|need| need.width(cell)).sum()
@@ -114,7 +110,8 @@ impl<A> OpenLists<A> {
         let (outline, wells) = grid::framed_rects(size, frame.height, &widths, frame_height);
         let mut placed: Vec<(usize, Area)> = Vec::with_capacity(lists.len());
         let mut card = None;
-        for (parts, well) in arranged.iter().zip(&wells) {
+        let mut column_of = vec![0; lists.len()];
+        for (drawn, (parts, well)) in arranged.iter().zip(&wells).enumerate() {
             let inside = rect_of(
                 [
                     well.min[0] + grid::WELL_PADDING,
@@ -135,7 +132,10 @@ impl<A> OpenLists<A> {
                 .enumerate()
             {
                 match part {
-                    Part::List(index) => placed.push((*index, area)),
+                    Part::List(index) => {
+                        column_of[*index] = drawn;
+                        placed.push((*index, area));
+                    }
                     Part::Card(_) => {
                         let rule = (at > 0).then(|| {
                             let y = area.title.min[1] - columns::PART_GAP / 2.0;
@@ -170,6 +170,7 @@ impl<A> OpenLists<A> {
             framed: Some((outline, wells)),
             frame_header,
             card,
+            column_of,
         }
     }
 

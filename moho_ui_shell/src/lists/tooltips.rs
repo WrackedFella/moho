@@ -1,9 +1,8 @@
 use std::cell::Cell;
 
-use super::columns::{self, Part};
 use super::{
-    Beside, Compared, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT, Rect,
-    Role, Shown, Side, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
+    Beside, Columns, Compared, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT,
+    Rect, Role, Shown, Side, Tooltip, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
 };
 use crate::paint_role::PaintRole;
 
@@ -85,17 +84,18 @@ impl<A> OpenLists<A> {
     ) -> Vec<TooltipPaint> {
         self.settle_all(size);
         let beside = self.beside();
+        let columns = self.columns(size);
         let drawn = match beside {
             Beside::Actions if self.data.frame.is_some() => self.action_paint(palette, size),
             Beside::Actions | Beside::Nothing => Vec::new(),
-            Beside::Pin => self.pin_paint(palette, size, measure),
-            Beside::Focused => self.focused_paint(palette, size, measure),
+            Beside::Pin => self.pin_paint(&columns, palette, size, measure),
+            Beside::Focused => self.focused_paint(&columns, palette, size, measure),
         };
         if let Some(pinned) = &self.pinned {
             let first = drawn.first().map(|paint| paint.panel);
             pinned.rect.set(first.filter(|_| beside == Beside::Pin));
         }
-        self.card_paint(palette, size, measure)
+        self.card_paint(&columns, palette, size, measure)
             .into_iter()
             .chain(drawn)
             .collect()
@@ -105,22 +105,19 @@ impl<A> OpenLists<A> {
     /// `None` when the screen has no card. With nothing to show it is a panel with no texts.
     fn card_paint(
         &self,
+        columns: &Columns,
         palette: &Palette,
         size: [f32; 2],
         measure: &dyn Fn(&str, f32) -> f32,
     ) -> Option<TooltipPaint> {
-        let card = self.columns(size).card?;
+        let card = columns.card?;
         let tooltip = self
             .data
             .lists
             .get(self.focus)
             .zip(self.focus_row(self.focus))
             .and_then(|(list, row)| list.rows[row].tooltip.as_ref());
-        let shown = tooltip.map(|tooltip| Shown {
-            role: Role::Inner,
-            caption: None,
-            tooltip,
-        });
+        let shown = tooltip.map(own_shown);
         Some(tooltip::fill(
             card.body,
             shown.as_ref(),
@@ -130,24 +127,10 @@ impl<A> OpenLists<A> {
         ))
     }
 
-    /// The index among the drawn columns of the column that holds list `index`.
-    fn column_of(&self, index: usize) -> usize {
-        let ids: Vec<ListId> = self.data.lists.iter().map(|list| list.id).collect();
-        let no_columns = Vec::new();
-        let columns = self.data.frame.as_ref().map_or(&no_columns, |f| &f.columns);
-        columns::arrange(columns, &ids)
-            .iter()
-            .position(|parts| {
-                parts
-                    .iter()
-                    .any(|part| matches!(part, Part::List(at) if *at == index))
-            })
-            .unwrap_or(index)
-    }
-
     /// The pin laid out beside its row, in the pinned panel role; empty when its row is gone.
     fn pin_paint(
         &self,
+        columns: &Columns,
         palette: &Palette,
         size: [f32; 2],
         measure: &dyn Fn(&str, f32) -> f32,
@@ -160,7 +143,7 @@ impl<A> OpenLists<A> {
         };
         let mut paints = tooltip::place(
             item,
-            side_of(self.column_of(index)),
+            side_of(columns.column_of[index]),
             &[pinned.shown()],
             size,
             measure,
@@ -251,6 +234,7 @@ impl<A> OpenLists<A> {
     /// The focused row's own tooltip and its compared one beyond it.
     fn focused_paint(
         &self,
+        columns: &Columns,
         palette: &Palette,
         size: [f32; 2],
         measure: &dyn Fn(&str, f32) -> f32,
@@ -261,16 +245,21 @@ impl<A> OpenLists<A> {
         let own = row
             .tooltip
             .as_ref()
-            .filter(|_| self.card_header().is_none())
-            .map(|tooltip| Shown {
-                role: Role::Inner,
-                caption: None,
-                tooltip,
-            });
+            .filter(|_| columns.card.is_none())
+            .map(own_shown);
         let compared = row.compared.as_ref().map(compared_shown);
         let tips: Vec<Shown<'_>> = own.into_iter().chain(compared).collect();
-        let side = side_of(self.column_of(self.focus));
+        let side = side_of(columns.column_of[self.focus]);
         tooltip::place(item, side, &tips, size, measure, palette)
+    }
+}
+
+/// A row's own tooltip as laid out nearest its item, or on the card.
+fn own_shown(tooltip: &Tooltip) -> Shown<'_> {
+    Shown {
+        role: Role::Inner,
+        caption: None,
+        tooltip,
     }
 }
 

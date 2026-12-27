@@ -2,7 +2,7 @@
 //! its parts stack into. Pure functions over plain data.
 
 use super::grid::{CARD_WIDTH, TITLE_SPACE};
-use super::{Area, Column, ColumnPart, Header, ListId, Rect, rect_of};
+use super::{Area, Column, ColumnPart, Header, ListId, OpenLists, Rect, rect_of};
 
 /// Space between two parts of a column, in points.
 pub(super) const PART_GAP: f32 = 12.0;
@@ -16,13 +16,23 @@ pub(super) enum Part<'a> {
     Card(&'a Header),
 }
 
+impl<A> OpenLists<A> {
+    /// The columns the screen draws, left to right, each with its parts top to bottom; see
+    /// [`arrange`]. A screen with no frame has a column for each list.
+    pub(super) fn arranged(&self) -> Vec<Vec<Part<'_>>> {
+        let ids: Vec<ListId> = self.data.lists.iter().map(|list| list.id).collect();
+        let named = self.data.frame.as_ref().map_or(&[][..], |f| &f.columns);
+        arrange(named, &ids)
+    }
+}
+
 /// The columns to draw, left to right, each with its parts top to bottom.
 ///
 /// With no `columns`, every list has a column of its own, in list order. Otherwise a part naming
 /// a list not in `ids` is skipped, a list named twice is kept at its first place, only the first
 /// Details card is kept, a column left with no part is dropped, and each list no column names
 /// gets a column of its own after the others, in list order.
-pub(super) fn arrange<'a>(columns: &'a [Column], ids: &[ListId]) -> Vec<Vec<Part<'a>>> {
+fn arrange<'a>(columns: &'a [Column], ids: &[ListId]) -> Vec<Vec<Part<'a>>> {
     let mut named = vec![false; ids.len()];
     let mut card = false;
     let mut drawn: Vec<Vec<Part<'a>>> = Vec::new();
@@ -128,14 +138,9 @@ pub(super) fn stack(column: Rect, parts: &[Extent]) -> Vec<Area> {
                 None if at + 1 == count => column.max[1],
                 None => top + share,
             };
-            let (title_bottom, body_top) = if part.header > 0.0 {
-                let line = top + part.header;
-                (line, line + TITLE_SPACE)
-            } else {
-                (top, top)
-            };
+            let body_top = top + header_block(part.header);
             let area = Area {
-                title: rect_of([min_x, top], [max_x, title_bottom]),
+                title: rect_of([min_x, top], [max_x, top + part.header]),
                 body: rect_of([min_x, body_top], [max_x, end.max(body_top)]),
             };
             top = end + PART_GAP;

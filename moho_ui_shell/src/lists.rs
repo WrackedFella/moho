@@ -536,6 +536,12 @@ impl ListLayout {
         }
     }
 
+    /// The cells across a grid or a slots panel; `None` for a rows list.
+    fn cells_across(&self) -> Option<u32> {
+        self.grid_width()
+            .or_else(|| self.panel_size().map(|(columns, _)| columns))
+    }
+
     /// The empty rows after a grid's last item; 0 for other layouts.
     fn empty_rows(&self) -> u16 {
         match self {
@@ -594,6 +600,8 @@ struct Columns {
     frame_header: Option<Rect>,
     /// Where the Details card sits, when the screen has one.
     card: Option<CardArea>,
+    /// The index among the drawn columns of the column each list is in, in list order.
+    column_of: Vec<usize>,
 }
 
 /// Where the Details card sits: its header's band, its body, and the rule above it when a part

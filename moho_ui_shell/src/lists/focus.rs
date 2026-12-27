@@ -1,11 +1,11 @@
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
-use super::columns::{self, Part};
+use super::columns::Part;
 use super::grid::{self, Direction};
 use super::slots;
 use super::{
-    GridCell, GridPos, ListId, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, last_index,
+    GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, last_index,
     max_scroll, row_in_slot, wheel, wrap,
 };
 
@@ -218,10 +218,7 @@ impl<A: Clone> OpenLists<A> {
     /// The lists of each drawn column, top to bottom, left to right; a column with only the card
     /// holds none.
     fn column_lists(&self) -> Vec<Vec<usize>> {
-        let ids: Vec<ListId> = self.data.lists.iter().map(|list| list.id).collect();
-        let no_columns = Vec::new();
-        let named = self.data.frame.as_ref().map_or(&no_columns, |f| &f.columns);
-        columns::arrange(named, &ids)
+        self.arranged()
             .into_iter()
             .map(|parts| {
                 parts
@@ -246,40 +243,41 @@ impl<A: Clone> OpenLists<A> {
         if next == at && columns[at].len() > 1 {
             return;
         }
-        self.set_focus_list(columns[next][0]);
+        self.focus_list(columns[next][0]);
+    }
+
+    /// Focuses list `index`; an item held to move takes the place marker onto it.
+    fn focus_list(&mut self, index: usize) {
+        self.set_focus_list(index);
         if self.holding_to_move() {
             self.enter_focused_list();
         }
     }
 
-    /// The list above or below the focused one in its column, when its column holds several.
-    fn list_beside(&self, down: bool) -> Option<usize> {
-        let columns = self.column_lists();
-        let lists = columns.iter().find(|lists| lists.contains(&self.focus))?;
-        let at = lists.iter().position(|list| *list == self.focus)?;
-        if down {
-            lists.get(at + 1).copied()
-        } else {
-            lists.get(at.checked_sub(1)?).copied()
-        }
+    /// The lists of the focused list's column, top to bottom.
+    fn focus_column(&self) -> Vec<usize> {
+        self.column_lists()
+            .into_iter()
+            .find(|lists| lists.contains(&self.focus))
+            .unwrap_or_default()
     }
 
-    /// Whether the focused list shares its column with another.
-    fn is_stacked(&self) -> bool {
-        self.column_lists()
-            .iter()
-            .any(|lists| lists.len() > 1 && lists.contains(&self.focus))
+    /// The list above or below the focused one in `column`.
+    fn beside_in(&self, column: &[usize], down: bool) -> Option<usize> {
+        let at = column.iter().position(|list| *list == self.focus)?;
+        if down {
+            column.get(at + 1).copied()
+        } else {
+            column.get(at.checked_sub(1)?).copied()
+        }
     }
 
     /// Focuses the list below (or above) the focused one in its column; false when there is none.
     fn cross_list(&mut self, down: bool) -> bool {
-        let Some(next) = self.list_beside(down) else {
+        let Some(next) = self.beside_in(&self.focus_column(), down) else {
             return false;
         };
-        self.set_focus_list(next);
-        if self.holding_to_move() {
-            self.enter_focused_list();
-        }
+        self.focus_list(next);
         true
     }
 
@@ -294,10 +292,13 @@ impl<A: Clone> OpenLists<A> {
             .map_or(0, |list| list.rows.len());
         let focus = self.views.get(self.focus).map_or(0, |view| view.focus);
         let at_edge = if down { focus + 1 >= len } else { focus == 0 };
-        if !at_edge || !self.is_stacked() {
+        let column = self.focus_column();
+        if !at_edge || column.len() < 2 {
             return false;
         }
-        self.cross_list(down);
+        if let Some(next) = self.beside_in(&column, down) {
+            self.focus_list(next);
+        }
         true
     }
 
