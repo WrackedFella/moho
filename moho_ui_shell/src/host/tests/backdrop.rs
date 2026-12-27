@@ -42,7 +42,7 @@ fn a_selected_row_is_filled_in_the_selection_colour_over_the_panel() {
     shell.menu_mut().push_lists(ItemLists {
         lists: vec![ItemList {
             id: ListId(1),
-            title: String::new(),
+            header: String::new().into(),
             layout: ListLayout::Rows,
             rows: vec![
                 item("Medkit", Choice::Play, vec![]),
@@ -175,7 +175,7 @@ fn tooltip_panels_hold_their_painted_text() {
     };
     let list = |id, rows| ItemList {
         id: ListId(id),
-        title: String::new(),
+        header: String::new().into(),
         layout: ListLayout::Rows,
         rows,
     };

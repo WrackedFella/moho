@@ -204,7 +204,7 @@ pub(super) fn list<'a>(
     };
     let list = ItemList {
         id,
-        title: title.to_owned(),
+        header: title.into(),
         layout,
         rows: shown,
     };

@@ -908,7 +908,11 @@ pub(super) fn titles_on_top(game: &SearchlightGame) -> Vec<String> {
         .menu_mut()
         .top_lists()
         .expect("a lists screen is open");
-    lists.lists.iter().map(|list| list.title.clone()).collect()
+    lists
+        .lists
+        .iter()
+        .map(|list| list.header.title.clone())
+        .collect()
 }
 
 pub(super) fn open_gear_screen(game: &mut SearchlightGame) {

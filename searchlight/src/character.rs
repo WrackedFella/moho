@@ -38,7 +38,7 @@ pub fn character_lists(sim: &SearchlightSim) -> ItemLists<MenuAction> {
                 .collect();
             ItemList {
                 id: ListId(id),
-                title: title.to_owned(),
+                header: title.into(),
                 layout: ListLayout::Rows,
                 rows,
             }
@@ -102,7 +102,7 @@ mod tests {
         let list = screen
             .lists
             .iter()
-            .find(|list| list.title == "Stamina")
+            .find(|list| list.header.title == "Stamina")
             .expect("the screen lists stamina");
         list.rows.iter().map(|row| row.label.clone()).collect()
     }

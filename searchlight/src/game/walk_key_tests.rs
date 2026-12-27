@@ -53,6 +53,27 @@ fn a_second_press_returns_the_jog() {
 }
 
 #[test]
+fn several_taps_in_one_tick_flip_walk_only_when_odd() {
+    // (walking before, taps inside one tick)
+    let rows = [(false, 2), (true, 2), (false, 3), (true, 3)];
+
+    let after = rows.map(|(before, taps)| {
+        let mut game = if before {
+            toggled_on()
+        } else {
+            game_with_walk(ActionMode::Toggle)
+        };
+        for _ in 0..taps {
+            slash(&mut game, true);
+            slash(&mut game, false);
+        }
+        game.command().walk
+    });
+
+    assert_eq!(after, [false, true, true, false]);
+}
+
+#[test]
 fn in_hold_mode_walk_follows_the_key() {
     let mut game = game_with_walk(ActionMode::Hold);
     game.input_mut().key(Key::W, true);
@@ -137,6 +158,33 @@ fn a_toggled_walk_outlasts_the_inventory_the_pause_menu_and_the_console() {
     slash(&mut game, true);
     let one_press_later = game.command().walk;
     assert!(!one_press_later, "one press still turns it off");
+}
+
+#[test]
+fn inventory_opened_and_closed_within_one_tick_keeps_a_toggled_walk() {
+    let mut game = toggled_on();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    game.route_input(&mut ctx, TAB, true, false);
+    assert_eq!(game.screen, Screen::Inventory);
+    game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+    let next = game.command().walk;
+
+    assert_eq!(game.screen, Screen::Playing);
+    assert!(next, "a toggled Walk outlasts the inventory");
+}
+
+#[test]
+fn character_screen_opened_and_closed_within_one_tick_keeps_a_toggled_walk() {
+    let mut game = toggled_on();
+
+    game.open_character();
+    assert_eq!(game.screen, Screen::Character);
+    game.enter_play();
+    let next = game.command().walk;
+
+    assert!(next, "a toggled Walk outlasts the character screen");
 }
 
 #[test]

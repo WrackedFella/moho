@@ -29,7 +29,7 @@ fn grid_item(label: &str, item: u32, column: u16) -> ListRow<u32> {
 fn list(id: u32, title: &str, layout: ListLayout, rows: Vec<ListRow<u32>>) -> ItemList<u32> {
     ItemList {
         id: ListId(id),
-        title: title.to_owned(),
+        header: title.into(),
         layout,
         rows,
     }
@@ -57,6 +57,7 @@ fn painted(stack: &MenuStack<u32>) -> (Vec<egui::Shape>, Option<Vec<Fill>>) {
                 rows: &stack.visible_rows(SIZE),
                 selection: None,
                 backing: backing.as_deref(),
+                headers: &[],
                 cells: &stack.cells(SIZE),
                 tooltips: &stack.tooltips(SIZE, &ten),
                 bar: &[],

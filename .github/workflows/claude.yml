@@ -22,7 +22,8 @@ on:
         default: "1"
 
 # The chain reads the issue number from the run name to count slots (scripts/chain.sh).
-run-name: Claude #${{ github.event.issue.number || inputs.issue }}
+# Quoted, or YAML reads everything after ` #` as a comment and every run is named `Claude`.
+run-name: "Claude #${{ github.event.issue.number || inputs.issue }}"
 
 permissions:
   contents: write

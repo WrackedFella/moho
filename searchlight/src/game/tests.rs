@@ -5595,7 +5595,7 @@ fn character_screen(game: &mut SearchlightGame) -> Vec<(String, Vec<String>)> {
                 .iter()
                 .map(|list| {
                     let rows = list.rows.iter().map(|row| row.label.clone()).collect();
-                    (list.title.clone(), rows)
+                    (list.header.title.clone(), rows)
                 })
                 .collect()
         })
@@ -5732,6 +5732,7 @@ fn a_searched_body_opens_with_its_list_left_of_the_inventory() {
             .iter()
             .find(|candidate| candidate.id == list)
             .expect("the list is on the screen")
+            .header
             .title
             .clone()
     };
@@ -5897,7 +5898,7 @@ fn rows_of(game: &SearchlightGame, title: &str) -> Vec<String> {
     shell
         .menu_mut()
         .top_lists()
-        .and_then(|screen| screen.lists.iter().find(|list| list.title == title))
+        .and_then(|screen| screen.lists.iter().find(|list| list.header.title == title))
         .map(|list| list.rows.iter().map(|row| row.label.clone()).collect())
         .unwrap_or_default()
 }
