@@ -1,0 +1,96 @@
+name: Mutants (nightly)
+
+# Mutates the code outside CLAUDE.md's domain paths, one slice a night, so test-quality decay
+# in glue shows up; PRs gate the domain code themselves. A full pass takes `SLICES` nights.
+# Survivors are reviewed, not gated: the run fails only when a slice doesn't finish.
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      slice:
+        description: Slice to run, from 0 (empty for today's)
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  NEXTEST_PROFILE: ci
+  # Each slice must finish well inside the job timeout; raise this as the glue grows.
+  SLICES: 48
+
+jobs:
+  slice:
+    name: Slice
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
+
+      # The image's preinstalled SDKs leave too little disk for a full workspace build
+      # in cargo-mutants' scratch copy.
+      - name: Free disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install system deps
+        timeout-minutes: 5
+        run: |
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libudev-dev libasound2-dev libssl-dev
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+        with:
+          tool: just,cargo-nextest
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: mutants
+          cache-on-failure: true
+
+      - run: bash scripts/install-cargo-mutants.sh
+
+      # A mutant that eats memory is OOM-killed inside this scope and reads as caught,
+      # instead of taking the runner down. OOMPolicy=continue keeps systemd from
+      # stopping the whole scope, cargo-mutants included, when that happens.
+      - name: Mutate
+        env:
+          SLICE: ${{ inputs.slice }}
+        run: |
+          slice=${SLICE:-$(( $(date -u +%s) / 86400 % SLICES ))}
+          echo "Slice $slice of $SLICES" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          sudo --preserve-env systemd-run --scope --quiet \
+            --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=12G -p MemorySwapMax=0 -p OOMPolicy=continue \
+            -- env PATH="$PATH" just mutants-glue "$slice" "$SLICES" || status=$?
+          # 2 is survivors and 3 is timeouts: both are results, not a broken run.
+          case $status in 0 | 2 | 3) ;; *) exit "$status" ;; esac
+
+      - name: Summarize
+        if: always()
+        run: |
+          [[ -f mutants.out/outcomes.json ]] || exit 0
+          {
+            jq -r '"caught \(.caught)  missed \(.missed)  unviable \(.unviable)  timeout \(.timeout)"' mutants.out/outcomes.json
+            echo
+            echo '```'
+            cat mutants.out/missed.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: mutants-out
+          path: mutants.out
+          if-no-files-found: ignore

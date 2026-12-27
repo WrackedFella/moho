@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -55,7 +55,7 @@ cov:
 
 # Mutation-test domain code changed since branching from `base`, including uncommitted
 # work. Glue (adapters, UI, windowing) is out of scope: its tests can't reach it, and the
-# weekly full run covers it. The scope is CLAUDE.md's domain paths. Exit 2 means a mutant
+# nightly slice (`mutants-glue`) covers it. The scope is CLAUDE.md's domain paths. Exit 2 means a mutant
 # survived.
 mutants base=base:
     #!/usr/bin/env bash
@@ -70,32 +70,79 @@ mutants base=base:
 mutants-full:
     cargo mutants --workspace --all-features
 
-# Shard `k` of `n` of the full run, as the weekly CI matrix runs it. Round-robin spreads
-# the slow crates across shards; the timeout floor keeps a loaded runner from reading
-# slow tests as timeouts.
-mutants-shard k n:
-    cargo mutants --workspace --all-features --shard {{k}}/{{n}} --sharding round-robin --minimum-test-timeout 60
-
-# Self-test of the weekly run's shard merge against fixtures: missing, unfinished,
-# baseline-failed and truncated shards are reported and fail the merge.
-mutants-merge-test:
+# Slice `k` of `n` of the glue mutants: everything outside CLAUDE.md's domain paths, which
+# `just mutants` gates on each PR. The nightly CI run takes one slice. Round-robin spreads
+# the slow crates across slices; the timeout floor keeps a loaded runner from reading slow
+# tests as timeouts.
+mutants-glue k n:
     #!/usr/bin/env bash
     set -euo pipefail
-    out="$(mktemp -d)"
-    trap 'rm -rf "$out"' EXIT
-    fixtures=scripts/fixtures/mutants-merge
-    expect() {
-        local count=$1 status=$2 line=$3 got rc=0
-        got="$(scripts/mutants-merge.sh "$fixtures" "$count" "$out/$count")" || rc=$?
-        if [[ $rc != "$status" || $got != "$line" ]]; then
-            echo "mutants-merge $count shards: expected exit $status and '$line', got exit $rc and '$got'" >&2
-            exit 1
-        fi
-    }
-    expect 1 0 'caught 2  missed 1  unviable 0  timeout 1; complete 1/1; missing: none; incomplete: none'
-    expect 6 1 'caught 3  missed 1  unviable 2  timeout 1; complete 2/6; missing: 4; incomplete: 1 2 3'
-    diff <(printf '%s\n' 'a.rs:1:1: replace a' 'b.rs:2:2: replace b') "$out/6/missed.txt"
-    echo "mutants-merge: OK"
+    domain=$(scripts/domain-paths.sh)
+    scope=()
+    while IFS= read -r glob; do scope+=(--exclude "$glob"); done <<< "$domain"
+    cargo mutants --workspace --all-features "${scope[@]}" \
+        --shard {{k}}/{{n}} --sharding round-robin --minimum-test-timeout 60
+
+# Self-test of the job-log download against a fake `gh`, both sides of the escape-sequence flag.
+gh-job-log-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="$(mktemp -d)"
+    trap 'rm -rf "$d"' EXIT
+    cat > "$d/gh" <<'GH'
+    #!/usr/bin/env bash
+    if [[ $* == 'api --help' ]]; then
+        [[ $FAKE_GH == new ]] && echo '--allow-escape-sequences'
+        exit 0
+    fi
+    flagged=false
+    [[ " $* " == *' --allow-escape-sequences '* ]] && flagged=true
+    [[ $FAKE_GH == new && $flagged == false || $FAKE_GH == old && $flagged == true ]] && exit 1
+    echo "log of ${!#}"
+    GH
+    chmod +x "$d/gh"
+    for v in new old; do
+        got="$(FAKE_GH=$v GH_RETRY_SECONDS=0 PATH="$d:$PATH" scripts/gh-job-log.sh o/r 7)" \
+            || { echo "gh-job-log: failed against the $v gh" >&2; exit 1; }
+        [[ $got == 'log of repos/o/r/actions/jobs/7/logs' ]] || { echo "gh-job-log: $v gh printed '$got'" >&2; exit 1; }
+    done
+    # A job that never ran has no log: both collectors must pass over it rather than fail.
+    cat > "$d/gh" <<'GH'
+    #!/usr/bin/env bash
+    [[ $* == 'api --help' ]] && exit 0
+    path=$2 jq=.
+    while (($#)); do
+        case $1 in
+            --jq) jq=$2; shift ;;
+            repos/*) path=$1 ;;
+        esac
+        shift
+    done
+    case $path in
+        */jobs/1/logs) echo 'RUN-RECORD {"job":"ran"}'; echo 'EVAL-RECORD {"label":"x","id":"C","run":1,"head":"abc"}' ;;
+        */jobs/5/logs) echo 'gh: Bad Gateway (HTTP 502)' >&2; exit 1 ;;
+        */jobs/*/logs) echo '{"message":"Not Found"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+        */claude.yml/runs*) jq -n '{workflow_runs: [{id: 9, status: "completed", conclusion: "success"}]}' | jq -r "$jq" ;;
+        */orchestrate-eval.yml/runs*) jq -n '{workflow_runs: [{id: 9, status: "completed", created_at: "2026-01-01T00:00:00Z"}]}' | jq -r "$jq" ;;
+        */pr-review.yml/runs*) jq -n '{workflow_runs: [{id: 8, status: "completed", created_at: "2026-01-01T00:00:00Z"}]}' | jq -r "$jq" ;;
+        */runs/9/jobs*) jq -n '{jobs: [
+                {id: 1, name: "Orchestrate", conclusion: "success", steps: [1]},
+                {id: 2, name: "Orchestrate", conclusion: "failure", steps: [1]},
+                {id: 1, name: "C r1", conclusion: "success", steps: [1]},
+                {id: 3, name: "C r2", conclusion: "cancelled", steps: []}]}' | jq -r "$jq" ;;
+        */runs/8/jobs*) jq -n '{jobs: [{id: 4, name: "Review dry run", conclusion: "skipped", steps: []}]}' | jq -r "$jq" ;;
+        */actions/workflows/*) jq -n '{workflow_runs: []}' | jq -r "$jq" ;;
+        *) exit 1 ;;
+    esac
+    GH
+    export GITHUB_REPOSITORY=o/r GH_RETRY_SECONDS=0 RUN_RECORD_CACHE="$d/rr" EVAL_SCORE_CACHE="$d/es"
+    got="$(PATH="$d:$PATH" scripts/run-record.sh collect)" || { echo "gh-job-log: run-record collect failed" >&2; exit 1; }
+    [[ $got == '{"job":"ran"}' ]] || { echo "gh-job-log: run-record collected '$got'" >&2; exit 1; }
+    got="$(PATH="$d:$PATH" scripts/eval-score.sh collect x | jq -r .id)" || { echo "gh-job-log: eval-score collect failed" >&2; exit 1; }
+    [[ $got == C ]] || { echo "gh-job-log: eval-score collected '$got'" >&2; exit 1; }
+    ! got="$(PATH="$d:$PATH" scripts/gh-job-log.sh o/r 5 2>/dev/null)" && [[ -z $got ]] \
+        || { echo "gh-job-log: a 502 must fail and print nothing, got '$got'" >&2; exit 1; }
+    echo "gh-job-log: OK"
 
 # Self-test of the review usage records against fixtures: per-model token counts, the
 # unsplit fallback, the PR comment table and the totals.

@@ -214,7 +214,7 @@ jobs:
       - run: just deny
 
   # Mutation-tests the domain code this PR changes (CLAUDE.md's domain paths; glue is left to
-  # the weekly full run). A survivor fails the check: the new tests don't prove behavior.
+  # the nightly slice). A survivor fails the check: the new tests don't prove behavior.
   mutants:
     name: Mutants (diff)
     needs: plan

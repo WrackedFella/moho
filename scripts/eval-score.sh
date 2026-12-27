@@ -166,9 +166,9 @@ gha() {
 job_log() {
     local job=$1 cache=${EVAL_SCORE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/eval-score}
     mkdir -p "$cache"
-    [[ -s $cache/$job.log ]] || gha "repos/$(repo)/actions/jobs/$job/logs" > "$cache/$job.log"
+    [[ -s $cache/$job.log ]] || "${BASH_SOURCE%/*}/gh-job-log.sh" "$(repo)" "$job" > "$cache/$job.log"
     # Timestamps off; command echoes (ANSI-coloured) dropped.
-    grep -v $'\e' "$cache/$job.log" | sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z ?//'
+    sed -E -e $'/\e/d' -e 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z ?//' "$cache/$job.log"
 }
 
 collect() {
@@ -176,10 +176,18 @@ collect() {
     local r at job log head labels runs records since
     labels=$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(. != ""))')
     runs=$(gha "repos/$(repo)/actions/workflows/orchestrate-eval.yml/runs?per_page=${EVAL_SCORE_RUNS:-30}" \
-        --jq '.workflow_runs[] | select(.status == "completed") | "\(.id) \(.created_at)"')
+        --jq '.workflow_runs[] | select(.status == "completed") | "\(.id) \(.created_at) \(.display_title)"')
+    # Only the labels' own runs, so the cost does not grow with the eval history. Runs from
+    # before titles carried the label are read when no title matches.
+    runs=$(awk -v labels="$*" '
+        BEGIN { n = split(labels, want, " ") }
+        $5 == "" { untitled = untitled $0 "\n"; next }
+        { for (i = 1; i <= n; i++) if ($5 == want[i] || index($5, want[i] "-a") == 1) { print; found = 1; next } }
+        END { if (!found) printf "%s", untitled }
+    ' <<<"$runs")
     records=$(while read -r r _; do
         [[ -n $r ]] || continue
-        gha "repos/$(repo)/actions/runs/$r/jobs?per_page=100" --jq '.jobs[] | select(.name | test(" r[0-9]+$")) | .id' |
+        gha "repos/$(repo)/actions/runs/$r/jobs?per_page=100" --jq '.jobs[] | select(.conclusion != "skipped" and (.name | test(" r[0-9]+$"))) | .id' |
             while read -r job; do job_log "$job" | sed -n 's/^EVAL-RECORD //p'; done
     done <<<"$runs" | jq -sc --argjson labels "$labels" '
         map(select(.label as $l | $labels | any(. == $l or ($l | startswith(. + "-a")))))
@@ -191,7 +199,7 @@ collect() {
         --jq '.workflow_runs[] | select(.status == "completed") | "\(.id) \(.created_at)"' |
     while read -r r at; do
         [[ -n $r ]] || continue
-        job=$(gha "repos/$(repo)/actions/runs/$r/jobs" --jq '.jobs[] | select(.name == "Review dry run") | .id')
+        job=$(gha "repos/$(repo)/actions/runs/$r/jobs" --jq '.jobs[] | select(.conclusion != "skipped" and .name == "Review dry run") | .id')
         [[ -n $job ]] || continue
         log=$(job_log "$job")
         # The header names the reviewed range; the review's own Head line may be short.
