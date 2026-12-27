@@ -63,7 +63,7 @@ impl<A> OpenLists<A> {
     ) -> (f32, f32, usize) {
         let item = &self.data.lists[index].rows[row];
         let boxed = match columns.card {
-            Some(card) if self.is_covered(index) => rect_of(
+            Some(card) if columns.covered[index] => rect_of(
                 [card.title.min[0], card.title.min[1]],
                 [card.title.max[0], card.title.min[1] + ROW_HEIGHT],
             ),

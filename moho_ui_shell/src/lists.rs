@@ -611,6 +611,8 @@ struct Columns {
     card: Option<CardArea>,
     /// The index among the drawn columns of the column each list is in, in list order.
     column_of: Vec<usize>,
+    /// Whether each list is covered by the pin in the Details card, in list order.
+    covered: Vec<bool>,
 }
 
 /// Where the Details card sits: its header's band, its body, and the rule above it when a part

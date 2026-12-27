@@ -25,6 +25,11 @@ impl<A> OpenLists<A> {
         self.pinned = None;
     }
 
+    /// Whether the game hid the focused row's tooltips and the focus has not left that row.
+    fn tips_are_hidden(&self) -> bool {
+        self.tips_hidden.is_some() && self.tips_hidden == self.focus_key()
+    }
+
     /// Hides the focused row's tooltips until the focus moves to another row.
     pub(crate) fn hide_focused_tooltips(&mut self) {
         self.tips_hidden = self.focus_key();
@@ -73,7 +78,7 @@ impl<A> OpenLists<A> {
             })
         {
             Beside::Pin
-        } else if self.tips_hidden.is_some() && self.tips_hidden == self.focus_key() {
+        } else if self.tips_are_hidden() {
             Beside::Nothing
         } else {
             Beside::Focused
@@ -123,7 +128,7 @@ impl<A> OpenLists<A> {
             Beside::Actions if self.data.frame.is_some() => self.action_paint(palette, size),
             Beside::Actions | Beside::Nothing => Vec::new(),
             Beside::Pin if in_card => {
-                if self.tips_hidden.is_some() && self.tips_hidden == self.focus_key() {
+                if self.tips_are_hidden() {
                     Vec::new()
                 } else {
                     self.focused_paint(&columns, palette, size, measure)
@@ -252,12 +257,12 @@ impl<A> OpenLists<A> {
     fn focused_item(&self, size: [f32; 2]) -> Option<(Rect, &ListRow<A>)> {
         let index = self.focus;
         let list = self.data.lists.get(index)?;
-        if self.is_covered(index) {
+        let columns = self.columns(size);
+        if columns.covered[index] {
             return None;
         }
         let row_at = self.focus_row(index)?;
         let row = &list.rows[row_at];
-        let columns = self.columns(size);
         let view = &self.views[index];
         let area = &columns.areas[index];
         let at = self.item_box(index, row_at, &columns);

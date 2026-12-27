@@ -25,16 +25,24 @@ impl<A> OpenLists<A> {
         arrange(named, &ids)
     }
 
-    /// Whether list `index` is covered: it shares a column with the Details card while the pin
-    /// is drawn in the card.
-    pub(super) fn is_covered(&self, index: usize) -> bool {
-        self.pin_in_card().is_some()
-            && self.arranged().iter().any(|parts| {
-                parts.iter().any(|part| matches!(part, Part::Card(_)))
-                    && parts
-                        .iter()
-                        .any(|part| matches!(part, Part::List(at) if *at == index))
-            })
+    /// Whether each list is covered, in list order: it shares a column with the Details card
+    /// while the pin is drawn in the card. For callers with no [`Columns`](super::Columns) in
+    /// hand; ask once, not per list.
+    pub(super) fn covered_lists(&self) -> Vec<bool> {
+        let mut covered = vec![false; self.data.lists.len()];
+        if self.pin_in_card().is_none() {
+            return covered;
+        }
+        for parts in self.arranged() {
+            if parts.iter().any(|part| matches!(part, Part::Card(_))) {
+                for part in &parts {
+                    if let Part::List(at) = part {
+                        covered[*at] = true;
+                    }
+                }
+            }
+        }
+        covered
     }
 }
 

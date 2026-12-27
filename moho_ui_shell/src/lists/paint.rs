@@ -61,7 +61,7 @@ impl<A> OpenLists<A> {
         columns.framed.as_ref()?;
         let mut fills = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
-            if list.layout.is_grid() && !self.is_covered(index) {
+            if list.layout.is_grid() && !columns.covered[index] {
                 self.grid_look(palette, index, columns, &mut fills);
             }
         }
@@ -227,7 +227,7 @@ impl<A> OpenLists<A> {
             .zip(&columns.areas)
             .enumerate()
             .map(|(index, (list, area))| {
-                if self.is_covered(index) {
+                if columns.covered[index] {
                     return HeaderPaint {
                         texts: Vec::new(),
                         bars: Vec::new(),
@@ -324,7 +324,7 @@ impl<A> OpenLists<A> {
             if let Some(paint) = list_headers.get(index) {
                 texts.extend(shown_headers(paint));
             }
-            if list.layout.is_grid() || list.layout.is_slots() || self.is_covered(index) {
+            if list.layout.is_grid() || list.layout.is_slots() || columns.covered[index] {
                 continue;
             }
             for row in self.visible(index, &columns) {
@@ -399,7 +399,7 @@ impl<A> OpenLists<A> {
         let columns = self.columns(size);
         let mut cells = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
-            if self.is_covered(index) {
+            if columns.covered[index] {
                 continue;
             }
             if list.layout.is_slots() {
@@ -527,10 +527,10 @@ impl<A> OpenLists<A> {
         self.settle_all(size);
         let (index, list) = list_by_id(&self.data.lists, selected.list)?;
         let row = list.rows.get(selected.row)?;
-        if self.is_covered(index) {
+        let columns = self.columns(size);
+        if columns.covered[index] {
             return None;
         }
-        let columns = self.columns(size);
         let boxed =
             |rect: Rect, band: Rect| crosses(rect, band).then_some(FillPaint { rect, clip: band });
         if list.layout.is_slots() {

@@ -130,11 +130,11 @@ impl<A> OpenLists<A> {
             return;
         }
         let index = self.hit(point, size).map_or(self.focus, |hit| hit.list);
-        if self.is_covered(index) {
-            return;
-        }
         self.settle(index, size);
         let columns = self.columns(size);
+        if columns.covered.get(index).copied().unwrap_or(false) {
+            return;
+        }
         let (Some(list), Some(view), Some(area)) = (
             self.data.lists.get(index),
             self.views.get_mut(index),
@@ -243,11 +243,16 @@ impl<A: Clone> OpenLists<A> {
         let Some(at) = columns.iter().position(|lists| lists.contains(&self.focus)) else {
             return;
         };
+        let covered = self.covered_lists();
         let mut next = at;
-        let found = (0..columns.len()).any(|_| {
+        let mut found = false;
+        for _ in 0..columns.len() {
             next = wrap(next, columns.len(), forward);
-            !self.is_covered(columns[next][0])
-        });
+            if !covered[columns[next][0]] {
+                found = true;
+                break;
+            }
+        }
         if !found || (next == at && columns[at].len() > 1) {
             return;
         }
@@ -313,7 +318,13 @@ impl<A: Clone> OpenLists<A> {
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
     /// grid they jump to the nearest item, or with an item held to move step the place marker.
     fn arrow(&mut self, direction: Direction) {
-        if self.is_covered(self.focus) && matches!(direction, Direction::Up | Direction::Down) {
+        if matches!(direction, Direction::Up | Direction::Down)
+            && self
+                .covered_lists()
+                .get(self.focus)
+                .copied()
+                .unwrap_or(false)
+        {
             return;
         }
         if self
