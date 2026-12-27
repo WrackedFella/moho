@@ -434,11 +434,13 @@ impl SearchlightGame {
             .filter(|_| self.screen == Screen::Inventory && !dead && lists > 0)
         {
             let header = header_of(sheet);
-            if let Some(kg) = sim.looted_weight() {
+            // The thresholds line is left out on the loot screen: it runs under the key bar's Close.
+            let looted = sim.looted_weight();
+            if let Some(kg) = looted {
                 texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 1));
-                texts.push(weight_line(header.text, lists - 1, lists, 1));
-            } else {
-                texts.push(weight_line(header.text, lists - 1, lists, 1));
+            }
+            texts.push(weight_line(header.text, lists - 1, lists, 1));
+            if looted.is_none() {
                 texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
             }
         }
