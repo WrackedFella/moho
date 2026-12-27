@@ -789,6 +789,33 @@ fn conflicting_key_names_key_and_holder() {
     );
 }
 
+/// A letter key pressed through the egui key path names the key and its holder too.
+#[test]
+fn conflicting_letter_key_names_key_and_holder() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    render_frame(&mut menu, vec![key_event(egui::Key::S, true)]);
+    let mut modal =
+        Screen::take_pending_modal(&mut menu).expect("S is held by Move Back, so a prompt opens");
+
+    let output = run_ui(&egui::Context::default(), egui::RawInput::default(), |ui| {
+        modal.render(ui);
+    });
+
+    let text = rendered_text(&output);
+    assert!(
+        text.contains("The binding 'S' is currently used by:"),
+        "key missing in:\n{text}"
+    );
+    assert!(
+        text.lines().any(|l| l == "Move Back"),
+        "holder missing in:\n{text}"
+    );
+    assert!(!menu.is_listening());
+}
+
 /// Keys pressed while the prompt is open bind nothing.
 #[test]
 fn keys_pressed_while_prompt_open_bind_nothing() {
