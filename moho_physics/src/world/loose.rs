@@ -289,11 +289,10 @@ impl PhysicsWorld {
     /// by `a * dt / r` and the velocity along axis x up by `a * dt`, each to at most zero.
     /// Velocity along up and any tipping motion are untouched.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
-        let gravity = self.gravity.length();
-        if gravity <= 0.0 || self.rest_slope <= 0.0 {
+        let Some(up) = (-self.gravity).try_normalize() else {
             return;
-        }
-        let up = -self.gravity / gravity;
+        };
+        let gravity = self.gravity.length();
         let cos_limit = self.rest_slope.cos();
         let linear_cut = gravity * self.rest_slope.tan() * dt;
 
@@ -336,13 +335,12 @@ impl PhysicsWorld {
         let mut on_ground = false;
         for &collider in body.colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
                 for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * into_body;
+                    let normal = if pair.collider1 == collider {
+                        -manifold.data.normal
+                    } else {
+                        manifold.data.normal
+                    };
                     for point in &manifold.points {
                         if point.dist < -DEEP_CONTACT {
                             return (false, true);
@@ -1685,6 +1683,130 @@ mod tests {
                     );
                 }
             }
+        }
+
+        /// The linear velocity after one step of a world with `floor` and one `spawn`, with the
+        /// brake on or off, and the world itself.
+        fn one_step(floor: &WorldMesh, spawn: &LooseSpawn, braked: bool) -> (PhysicsWorld, Vec3) {
+            let mut world = world_with_floor(floor);
+            if !braked {
+                world.set_rest_slope(0.0);
+            }
+            let id = world.spawn_loose(spawn);
+            world.step(DT);
+            let velocity = read(&world, id).linear_velocity;
+            (world, velocity)
+        }
+
+        #[test]
+        fn an_axis_a_hair_off_vertical_is_not_braked_along_a_direction_it_cannot_roll() {
+            // The roll direction (axis x up) is only defined above a length of 1e-6. A capsule
+            // standing on a frictionless box sheds no torque, so after one step its axis is
+            // the spawned tilt plus a tiny deterministic drift. Bisect the spawned tilt until
+            // the post-step roll length is exactly 1e-6, then compare with the brake off.
+            let after_one_step = |tilt: f32, braked: bool| {
+                let mut world = world_with_floor(&floor_mesh(0.0));
+                if !braked {
+                    world.set_rest_slope(0.0);
+                }
+                world.spawn_loose(&LooseSpawn {
+                    friction: 0.0,
+                    position: Vec3::new(0.0, 0.5, 0.0),
+                    ..LooseSpawn::new(cube(0.5), 100.0)
+                });
+                let id = world.spawn_loose(&LooseSpawn {
+                    friction: 0.0,
+                    position: Vec3::new(0.0, 1.0 + CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS, 0.0),
+                    rotation: Quat::from_xyzw(0.0, 0.0, tilt, 1.0),
+                    linear_velocity: Vec3::new(0.0, 0.0, 0.5),
+                    ..LooseSpawn::new(CAPSULE, 0.2)
+                });
+                world.step(DT);
+                let state = read(&world, id);
+                let up = (-world.gravity)
+                    .try_normalize()
+                    .expect("the world has gravity");
+                let roll_length = (state.rotation * Vec3::Y).cross(up).length();
+                (roll_length, state.linear_velocity.z)
+            };
+            let limit = 1e-6_f32;
+            let (mut low, mut high) = (0.0_f32, 1e-5_f32);
+            for _ in 0..80 {
+                let middle = f32::from_bits((low.to_bits() + high.to_bits()) / 2);
+                if after_one_step(middle, false).0 < limit {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+
+            let mut at_the_limit = 0;
+            for bits in low.to_bits().saturating_sub(64)..low.to_bits() + 64 {
+                let tilt = f32::from_bits(bits);
+                if after_one_step(tilt, false).0.to_bits() != limit.to_bits() {
+                    continue;
+                }
+                at_the_limit += 1;
+
+                assert_eq!(
+                    after_one_step(tilt, true).1.to_bits(),
+                    after_one_step(tilt, false).1.to_bits(),
+                    "tilt {tilt:e}: a roll direction of length exactly 1e-6 was used"
+                );
+            }
+            assert!(
+                at_the_limit > 0,
+                "no tilt reached a roll length of exactly 1e-6"
+            );
+        }
+
+        #[test]
+        fn a_contact_exactly_at_the_deep_limit_is_still_braked() {
+            // A 1 cm capsule lying with its centre 5 mm above the floor has contact depth
+            // `0.005 - 0.01`, computed on a float grid fine enough to be exactly
+            // -DEEP_CONTACT. (A bigger capsule rounds every depth to a coarser grid that skips
+            // it.) Sweep the height in ulps so the test does not depend on how rapier rounds.
+            let tiny = LooseShape::Capsule {
+                half_height: 0.05,
+                radius: 0.01,
+            };
+            let height_bits = 0.005_f32.to_bits();
+            let floor_height = 0.0;
+            let mut hits = 0;
+            for offset in -8_i32..8 {
+                let spawn = LooseSpawn {
+                    position: Vec3::new(
+                        0.0,
+                        f32::from_bits(height_bits.wrapping_add_signed(offset)),
+                        0.0,
+                    ),
+                    rotation: Quat::from_rotation_z(FRAC_PI_2),
+                    linear_velocity: Vec3::new(0.0, 0.0, 2.0),
+                    ..LooseSpawn::new(tiny, 0.2)
+                };
+                let (world, braked) = one_step(&floor_mesh(floor_height), &spawn, true);
+                let at_limit = world.narrow_phase.contact_pairs().any(|pair| {
+                    pair.manifolds().iter().any(|manifold| {
+                        manifold
+                            .points
+                            .iter()
+                            .any(|point| point.dist.to_bits() == (-DEEP_CONTACT).to_bits())
+                    })
+                });
+                if !at_limit {
+                    continue;
+                }
+                hits += 1;
+
+                let (_, free) = one_step(&floor_mesh(floor_height), &spawn, false);
+
+                assert_ne!(
+                    braked.z.to_bits(),
+                    free.z.to_bits(),
+                    "floor {floor_height:e}: a contact exactly at the limit was not braked"
+                );
+            }
+            assert!(hits > 0, "no floor height gave a contact of exactly -5 mm");
         }
 
         #[test]
