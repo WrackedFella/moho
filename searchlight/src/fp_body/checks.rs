@@ -323,6 +323,11 @@ pub enum BoreFault {
     },
 }
 
+/// The clip whose grip is also checked looking steeply up and down, and the view pitches, in
+/// degrees, it is checked at: the view places the arms, so the hand must still reach the handguard.
+const STEEP_GRIP_CLIP: &str = "rifle_idle";
+const STEEP_GRIP_PITCHES: &[f32] = &[75.0, -75.0];
+
 /// How far the left hand's `hold_l` may be from the rifle's `grip_l`, in metres, at any moment of
 /// a shouldered rifle clip.
 pub const GRIP_TOLERANCE: f32 = 0.02;
@@ -457,14 +462,33 @@ pub(super) fn check_listed(
                 }
                 spots.push(Vec3::from(at.translation));
             }
-            let distance = Vec3::from(pose.world(hold_l).translation)
-                .distance(Vec3::from((placed * grip_l).translation));
-            if distance > max_grip {
-                return Err(BoreFault::HandOffGrip {
-                    clip,
-                    time,
-                    distance,
+            let hand_off = |pose: &FramePose| {
+                let placed = rifle_transform(body, pose, &held.rifle).unwrap_or_else(|error| {
+                    panic!("the models were checked for their points: {error}")
                 });
+                Vec3::from(pose.world(hold_l).translation)
+                    .distance(Vec3::from((placed * grip_l).translation))
+            };
+            let steep = if clip == STEEP_GRIP_CLIP {
+                STEEP_GRIP_PITCHES
+            } else {
+                &[]
+            };
+            let looking = steep.iter().map(|&degrees| {
+                let steep = Drawn {
+                    pitch: degrees.to_radians(),
+                    ..level
+                };
+                frame_pose(body, &animator, &steep, &run.held, &run.lean)
+            });
+            for distance in std::iter::once(hand_off(&pose)).chain(looking.map(|p| hand_off(&p))) {
+                if distance > max_grip {
+                    return Err(BoreFault::HandOffGrip {
+                        clip,
+                        time,
+                        distance,
+                    });
+                }
             }
             animator.advance(body, dt);
         }
