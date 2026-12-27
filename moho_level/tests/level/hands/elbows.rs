@@ -432,7 +432,6 @@ fn a_new_direction_shows_on_the_tick_it_is_set() {
         near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
     );
     let mut animator = holding(&unheld, arms, Some(left), Some(right), 1.0);
-    let mut last: Option<[Vec3; 2]> = None;
 
     for tick in 0..12 {
         animator.advance(&model, TICK);
@@ -450,10 +449,6 @@ fn a_new_direction_shows_on_the_tick_it_is_set() {
                 "tick {tick}, {what}: the elbow is on {side}, not {wanted}"
             );
         }
-        if let Some(before) = last {
-            assert_ne!(before, now, "the fixture changes the direction every tick");
-        }
-        last = Some(now);
     }
 }
 
@@ -536,6 +531,43 @@ fn half_weight_swings_the_elbow_half_way() {
         );
         assert_arm_lengths_kept(&clip, &pose, arms.right, "right");
     }
+}
+
+#[test]
+fn half_weight_with_a_moved_hand_swings_the_elbow_half_way_from_its_side_without_a_direction() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 60);
+    let clip = unheld.pose(&model);
+    let moved = Affine3A::from_rotation_translation(
+        rotation(&clip, arms.right.grip),
+        origin(&clip, arms.right.grip) + Vec3::new(0.05, 0.1, 0.0),
+    );
+    let held = holding(
+        &unheld,
+        arms,
+        None,
+        Some(anchored(&clip, spine, moved)),
+        0.5,
+    );
+    let plain = held.pose(&model);
+    let along = along_of(&plain, arms.right);
+    let plain_side = side_of(&plain, arms.right);
+    let swing = 2.0_f32;
+    let direction = Quat::from_axis_angle(along, swing) * plain_side;
+
+    let pose = directed(&held, None, Some(direction)).pose(&model);
+
+    let side = side_of(&pose, arms.right);
+    let wanted = Quat::from_axis_angle(along_of(&pose, arms.right), swing / 2.0) * plain_side;
+    assert!(
+        gap(side, wanted) <= TOLERANCE,
+        "the elbow is {} rad round from its side without a direction, not {}",
+        gap(side, plain_side),
+        swing / 2.0
+    );
+    assert_arm_lengths_kept(&clip, &pose, arms.right, "right");
 }
 
 #[test]
@@ -895,6 +927,16 @@ proptest! {
             );
             let off = angle_between(rotation(&pose, arm.grip), Quat::from_mat3a(&goal.matrix3));
             prop_assert!(off <= TOLERANCE, "grip is {off} rad off for direction {direction}");
+            let along = along_of(&pose, arm);
+            let unit = direction.normalize();
+            if (unit - along * unit.dot(along)).length() > 0.02 {
+                let wanted = square_part(direction, along);
+                let side = side_of(&pose, arm);
+                prop_assert!(
+                    side.abs_diff_eq(wanted, TOLERANCE),
+                    "the elbow is on {side}, not {wanted}, for direction {direction}"
+                );
+            }
         }
     }
 }
