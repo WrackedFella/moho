@@ -1,6 +1,6 @@
 # 0048 — Scatter is placed by the engine from rules the game supplies: cosmetic at run time, gameplay pieces baked into the level
 
-**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame. Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level.
+**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame. Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level. Amended 2026-12-26 (Justin): cosmetic scatter keeps full density through a zoomed view.
 
 ## Context
 
@@ -80,3 +80,6 @@ ADR-0025 rejects retained instances, which does not fit tens of thousands of sta
   keeps generated pieces out of its box. The bake reads both, so a re-bake keeps them and the level
   hash already pins them. Hand pieces follow the generated ones in the bake, in marker order
   ([ENG-F52-13, #1566](https://github.com/WrackedFella/moho/issues/1566)).
+- *Amended 2026-12-26:* cosmetic scatter keeps full density through a zoomed view, so its cost grows
+  with the zoom (about four times the pieces at 4x). Looks come first here; thinning or GPU culling is
+  a later optimisation ([ENG-F52-02, #1458](https://github.com/WrackedFella/moho/issues/1458)).
