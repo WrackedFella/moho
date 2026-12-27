@@ -22,8 +22,13 @@ fn role_fill(palette: &Palette, rect: Rect, role: PaintRole) -> Fill {
 impl<A> OpenLists<A> {
     /// What a framed screen paints behind its lists, in paint order: the frame, then each list's
     /// well; `None` without a frame.
+    #[cfg(test)]
     pub(crate) fn backing(&self, palette: &Palette, size: [f32; 2]) -> Option<Vec<Fill>> {
-        let columns = self.columns(size);
+        Self::backing_in(palette, &self.columns(size))
+    }
+
+    /// [`backing`](Self::backing) of already laid out `columns`.
+    fn backing_in(palette: &Palette, columns: &Columns) -> Option<Vec<Fill>> {
         let (frame, wells) = columns.framed.as_ref()?;
         Some(
             std::iter::once(role_fill(palette, *frame, PaintRole::Frame))
@@ -38,13 +43,26 @@ impl<A> OpenLists<A> {
 
     /// What a framed screen's grids paint over the wells, in paint order, grid by grid: gridlines,
     /// item fills, then the scrollbar; `None` without a frame.
+    #[cfg(test)]
     pub(crate) fn grid_looks(&self, palette: &Palette, size: [f32; 2]) -> Option<Vec<Fill>> {
+        self.grid_looks_in(palette, &self.columns(size))
+    }
+
+    /// The backing then the grids' look, laying the screen out once; `None` without a frame.
+    pub(crate) fn backing_and_looks(&self, palette: &Palette, size: [f32; 2]) -> Option<Vec<Fill>> {
         let columns = self.columns(size);
+        let mut fills = Self::backing_in(palette, &columns)?;
+        fills.extend(self.grid_looks_in(palette, &columns).unwrap_or_default());
+        Some(fills)
+    }
+
+    /// [`grid_looks`](Self::grid_looks) of already laid out `columns`.
+    fn grid_looks_in(&self, palette: &Palette, columns: &Columns) -> Option<Vec<Fill>> {
         columns.framed.as_ref()?;
         let mut fills = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
             if list.layout.is_grid() {
-                self.grid_look(palette, index, &columns, &mut fills);
+                self.grid_look(palette, index, columns, &mut fills);
             }
         }
         Some(fills)

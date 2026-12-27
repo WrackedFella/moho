@@ -153,6 +153,7 @@ impl<A> MenuStack<A> {
     /// What a framed lists screen paints in place of the panel, in paint order: the frame, then
     /// each list's well, in the palette's colours, on a window `size` points across. `None` on any
     /// other screen and on a lists screen with no frame.
+    #[cfg(test)]
     pub(crate) fn backing(&self, size: [f32; 2]) -> Option<Vec<Fill>> {
         match self.screens.last() {
             Some(Layer::Lists(open)) => open.backing(&self.palette, size),
@@ -162,6 +163,7 @@ impl<A> MenuStack<A> {
 
     /// What a framed lists screen's grids paint over the wells: gridlines, item fills and
     /// scrollbars, in paint order, on a window `size` points across. `None` where `backing` is.
+    #[cfg(test)]
     pub(crate) fn grid_look(&self, size: [f32; 2]) -> Option<Vec<Fill>> {
         match self.screens.last() {
             Some(Layer::Lists(open)) => open.grid_looks(&self.palette, size),
@@ -172,9 +174,10 @@ impl<A> MenuStack<A> {
     /// The backing then the grids' look, which is everything a framed screen paints under its
     /// selection fill, texts and boxes.
     pub(crate) fn backing_and_look(&self, size: [f32; 2]) -> Option<Vec<Fill>> {
-        let mut fills = self.backing(size)?;
-        fills.extend(self.grid_look(size).unwrap_or_default());
-        Some(fills)
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.backing_and_looks(&self.palette, size),
+            _ => None,
+        }
     }
 
     /// The tooltips of the focused row of the top lists screen on a window `size` points across,
