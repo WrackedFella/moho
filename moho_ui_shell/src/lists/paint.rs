@@ -11,19 +11,27 @@ use crate::tooltip::Fill;
 /// Font size of a list header's title and value, in points.
 const LIST_HEADER_SIZE: f32 = 14.0;
 
+/// A flat rectangle in the colour `palette` gives `role`.
+fn role_fill(palette: &Palette, rect: Rect, role: PaintRole) -> Fill {
+    Fill {
+        rect,
+        color: palette.color(role),
+    }
+}
+
 impl<A> OpenLists<A> {
     /// What a framed screen paints behind its lists, in paint order: the frame, then each list's
     /// well; `None` without a frame.
     pub(crate) fn backing(&self, palette: &Palette, size: [f32; 2]) -> Option<Vec<Fill>> {
         let columns = self.columns(size);
         let (frame, wells) = columns.framed.as_ref()?;
-        let fill = |rect, role| Fill {
-            rect,
-            color: palette.color(role),
-        };
         Some(
-            std::iter::once(fill(*frame, PaintRole::Frame))
-                .chain(wells.iter().map(|well| fill(*well, PaintRole::Well)))
+            std::iter::once(role_fill(palette, *frame, PaintRole::Frame))
+                .chain(
+                    wells
+                        .iter()
+                        .map(|well| role_fill(palette, *well, PaintRole::Well)),
+                )
                 .collect(),
         )
     }
@@ -54,12 +62,7 @@ impl<A> OpenLists<A> {
             whole(band.max[0] - band.min[0]),
             whole(band.max[1] - band.min[1]),
         );
-        let mut push = |rect, role| {
-            fills.push(Fill {
-                rect,
-                color: palette.color(role),
-            });
-        };
+        let mut push = |rect, role| fills.push(role_fill(palette, rect, role));
         if across > 0 && down > 0 {
             let (left, top) = (band.min[0], band.min[1]);
             let (width, height) = (across as f32 * pitch, down as f32 * pitch);
