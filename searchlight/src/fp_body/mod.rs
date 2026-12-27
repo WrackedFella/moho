@@ -30,6 +30,8 @@ mod reload_view_tests;
 mod seat_check_tests;
 #[cfg(test)]
 mod test_fixtures;
+#[cfg(test)]
+mod view_anchor_tests;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
