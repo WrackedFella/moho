@@ -743,3 +743,16 @@ fn a_frame_header_takes_62_points_in_place_of_the_frames_top_padding() {
         "centred on its 62-point line: {base:?}"
     );
 }
+
+#[test]
+fn a_strips_lone_title_is_never_cut_even_wider_than_its_column() {
+    let long = "A title far wider than the column it is centred over";
+    let stack = stack_of(vec![list(1, long, vec![row("Bandage", None, None, 1)])]);
+
+    let headers = stack.headers(SIZE, &ten);
+
+    assert_eq!(headers.len(), 1);
+    let title = text_named(&headers[0], long);
+    assert!(!title.cut, "the lone title draws as it always did");
+    assert_eq!(title.text.anchor, Anchor::Center);
+}
