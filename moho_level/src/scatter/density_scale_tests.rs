@@ -64,6 +64,19 @@ fn a_density_scale_of_one_places_the_rule_density_over_the_area() {
 }
 
 #[test]
+fn a_density_scale_of_two_places_twice_the_rule_density() {
+    assert_eq!(count(&placed_with(2.0)), 2 * 4 * 20 * 20);
+}
+
+#[test]
+fn a_density_scale_just_over_the_maximum_places_what_the_maximum_places() {
+    assert_eq!(
+        count(&placed_with(MAX_DENSITY_SCALE + 1.0)),
+        count(&placed_with(MAX_DENSITY_SCALE))
+    );
+}
+
+#[test]
 fn the_smallest_positive_density_scale_places_almost_nothing() {
     let placed = count(&placed_with(f32::MIN_POSITIVE));
 
