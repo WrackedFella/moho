@@ -1,5 +1,6 @@
 use super::query::encode_loose;
 use super::PhysicsWorld;
+use crate::movement::Push;
 use glam::{Quat, Vec3};
 use moho_core::sim_math;
 use rapier3d::prelude::{
@@ -600,6 +601,52 @@ impl PhysicsWorld {
         }
     }
 }
+
+/// Speed floor, m/s, of a shove aside: a standing walker still clears a loose object that is
+/// inside its hull (ADR-0022).
+pub(super) const SHOVE_SPEED: f32 = 0.5;
+
+/// The impulse, N·s, along `-normal` that a walker blocked by a loose body hands it this tick
+/// (ADR-0022, carrying ADR-0014 rule 5).
+///
+/// `speed` is the [`Impact::speed`](crate::movement::Impact) the walker lost into the body.
+/// `body_speed` is the body's velocity along `-normal`, m/s. The impulse is the least of the
+/// walker's momentum (`push.mass × speed`), the force cap (`push.max_force × dt`) and the
+/// inelastic share (`body_mass × max(0, speed − body_speed)`), so the push never makes the body
+/// faster along the walk than the walker was coming. It is never negative.
+pub(super) fn blocking_push(
+    push: &Push,
+    dt: f32,
+    body_mass: f32,
+    speed: f32,
+    body_speed: f32,
+) -> f32 {
+    let _ = (push, dt, body_mass, speed, body_speed);
+    0.0
+}
+
+/// The impulse, N·s, a walker hands a loose body that overlaps its hull and is at or below the
+/// shove mass (ADR-0022).
+///
+/// `to_body` is the vector from the walker's axis to the body's centre; its horizontal part
+/// gives the direction `n`, falling back to the horizontal part of `walker_velocity` when that
+/// is zero. The size is the least of `body_mass × max(0, s + SHOVE_SPEED − body_velocity·n)`
+/// (`s` is the walker's horizontal speed along `n`) and `push.max_force × dt`. The result is
+/// horizontal.
+pub(super) fn shove_aside(
+    push: &Push,
+    dt: f32,
+    body_mass: f32,
+    body_velocity: Vec3,
+    to_body: Vec3,
+    walker_velocity: Vec3,
+) -> Vec3 {
+    let _ = (push, dt, body_mass, body_velocity, to_body, walker_velocity);
+    Vec3::ZERO
+}
+
+#[cfg(test)]
+mod push_rules_tests;
 
 /// The shared arena of the sleep proof and the `loose_arena` benchmark (ADR-0038).
 #[cfg(any(test, feature = "test-support"))]
