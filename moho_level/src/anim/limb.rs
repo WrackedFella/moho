@@ -233,10 +233,11 @@ fn turned_side(pole: Vec3, along: Vec3, toward: Vec3, weight: f32) -> Vec3 {
         return pole;
     };
     let square = wanted - along * wanted.dot(along);
-    if square.length() <= MIN_SIDE {
+    let len = square.length();
+    if len <= MIN_SIDE {
         return pole;
     }
-    let side = square / square.length();
+    let side = square / len;
     let dot = pole.dot(side);
     let turn = if dot < NEAR_OPPOSITE {
         Quat::from_vec4(along.extend(0.0))

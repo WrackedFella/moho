@@ -478,9 +478,9 @@ impl ClipPlayer {
 /// targets) and a hand weight are held the same way; the targets ride a posed node, so a held
 /// item moves with the aimed and dropped torso (see [`HandTarget`]).
 /// Nothing interpolates between ticks: `pose` poses the held tick state only. Presentation
-/// interpolation, when it lands, blends the target points (lerp), the target ups and elbow directions (nlerp) and
-/// the weight beside clip time, never the posed bones, which would let a sole drift off the
-/// surface mid-blend.
+/// interpolation, when it lands, blends the target points (lerp), the target ups and elbow
+/// directions (nlerp) and the weight beside clip time, never the posed bones, which would let a
+/// sole drift off the surface mid-blend.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animator {
     base: ClipPlayer,
