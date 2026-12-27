@@ -30,6 +30,17 @@ pub enum ConsoleCommand {
     Observer,
     /// Set how much a held Aim magnifies the view.
     Zoom(Magnification),
+    /// Draw the level's scatter pieces or not.
+    Scatter(bool),
+}
+
+/// Parses `r_scatter <0|1>`.
+pub fn parse_r_scatter(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        ["1"] => Ok((ConsoleCommand::Scatter(true), "Scatter: on".to_owned())),
+        ["0"] => Ok((ConsoleCommand::Scatter(false), "Scatter: off".to_owned())),
+        _ => Err("Usage: r_scatter <0|1>".to_owned()),
+    }
 }
 
 /// Parses `hitvolumes`; it takes no arguments.
@@ -280,6 +291,14 @@ fn console_with_grade(
             parse: parse_zoom,
         })
         .expect("\"zoom\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "r_scatter".to_owned(),
+            usage: "r_scatter <0|1>".to_owned(),
+            help: "draw scatter pieces or not (test tool)".to_owned(),
+            parse: parse_r_scatter,
+        })
+        .expect("\"r_scatter\" is not an engine command and is registered once");
     (console, warnings)
 }
 

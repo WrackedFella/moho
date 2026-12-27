@@ -1,0 +1,8 @@
+# Scatter rules: pieces placed over every surface of a material, as presentation only.
+# Each rule names the surface material, the pieces per m2 and its one piece model, which is
+# resolved through the asset folders.
+
+[grass]
+material = "grass"
+density = 4.0
+pieces = [{ model = "scatter/grass_clump.glb" }]

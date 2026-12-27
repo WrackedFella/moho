@@ -104,6 +104,14 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::FAILURE);
         }
     };
+    let scatter_rules =
+        match launch::load_scatter_rules(&install.root().join("content"), prefs.content_mods()) {
+            Ok(rules) => rules,
+            Err(error) => {
+                tracing::error!(%error, "Content failed to load");
+                return Ok(ExitCode::FAILURE);
+            }
+        };
     let callout_sounds = match launch::resolve_callouts(&assets) {
         Ok(files) => files,
         Err(error) => {
@@ -138,7 +146,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         console.print(notice);
         tracing::warn!(notice, "Level loaded with a notice");
     }
-    let game = SearchlightGame::new(mode, actions)
+    let game = match SearchlightGame::new(mode, actions)
         .with_shell(UiShell::new(console))
         .with_debug_settings(debug_settings)
         .with_named_arena(
@@ -153,7 +161,15 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .with_shot_sound(&shot_sound)
         .with_held_body(held)
         .with_fist(fist)
-        .with_main_menu();
+        .with_main_menu()
+        .with_scatter(&scatter_rules, &arena, &assets)
+    {
+        Ok(game) => game,
+        Err(error) => {
+            tracing::error!(%error, "Scatter piece refused");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let game = callout_sounds.iter().fold(game, |game, (kind, path)| {
         game.with_callout_sound(*kind, path)
     });

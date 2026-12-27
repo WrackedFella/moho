@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
-use moho_core::content::{ContentError, ContentRoots};
+use moho_core::content::{ContentError, ContentRoots, Definitions, load_kind};
 use moho_core::install::{Install, InstallError};
+use moho_level::ScatterRule;
 use searchlight_rules::{CalloutKind, ItemId};
 
 use crate::fp_body::Fist;
@@ -126,6 +127,17 @@ pub fn load_start_kit_with_gives(
 /// The content failure naming the file: a missing or malformed `fist.toml`.
 pub fn load_fist(content: &Path, mods: &[String]) -> Result<Fist, Box<dyn StdError>> {
     Ok(Fist::load(&content_roots(content, mods)?)?)
+}
+
+/// The scatter rules of `scatter.toml` in the content folder `content` and the mods after it.
+///
+/// # Errors
+/// The content failure naming the file: a malformed `scatter.toml` or a rule it refuses.
+pub fn load_scatter_rules(
+    content: &Path,
+    mods: &[String],
+) -> Result<Definitions<ScatterRule>, ContentError> {
+    load_kind::<ScatterRule>(&content_roots(content, mods)?, "scatter")
 }
 
 /// The content folder `content` with the mods after it.

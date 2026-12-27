@@ -49,6 +49,7 @@ impl SearchlightGame {
                     self.zoom = zoom;
                     self.save_zoom();
                 }
+                ConsoleCommand::Scatter(on) => self.stage.scene.scatter_mut().set_enabled(on),
                 ConsoleCommand::Observer => {
                     self.observer = !self.observer;
                     let text = if self.observer {

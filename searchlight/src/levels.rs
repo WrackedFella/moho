@@ -28,6 +28,10 @@ pub const LEVELS: &[NamedLevel] = &[
         name: "parkour",
         file: "parkour.glb",
     },
+    NamedLevel {
+        name: "scatter_field",
+        file: "scatter_field.glb",
+    },
 ];
 
 /// The level a launch argument asks for.
