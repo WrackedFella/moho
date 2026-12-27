@@ -175,6 +175,28 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_radius_grows_the_far_side_toward_an_eye_below_the_cell() {
+        let behind = |distance: f32| {
+            (
+                Vec3::new(0.0, 1.0, distance),
+                Vec3::new(16.0, 1.0, distance + GROUND_CELL),
+            )
+        };
+
+        assert!(in_reach(EYE, behind(61.0), 2.0, 60.0), "61 m minus 2 m");
+        assert!(!in_reach(EYE, behind(63.0), 2.0, 60.0), "63 m minus 2 m");
+    }
+
+    #[test]
+    fn a_cell_is_freed_only_past_one_cell_beyond_the_end() {
+        assert!(
+            !should_free(EYE, cell_ahead(76.0), 0.0, 60.0),
+            "exactly 76 m"
+        );
+        assert!(should_free(EYE, cell_ahead(77.0), 0.0, 60.0), "77 m");
+    }
+
+    #[test]
     fn a_cell_in_reach_is_one_within_the_end_counting_the_radius() {
         assert!(in_reach(EYE, cell_ahead(59.5), 0.0, 60.0));
         assert!(!in_reach(EYE, cell_ahead(60.5), 0.0, 60.0));
