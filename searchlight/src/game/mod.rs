@@ -218,9 +218,8 @@ pub struct SearchlightGame {
     /// the next command forgets the latch levels it saw, and neither a toggled low-ready nor a
     /// toggled Walk flips when the console opens and closes within one tick.
     latch_cleared_by_host: bool,
-    /// The Walk and low-ready latch levels the last command saw. A toggle flips
-    /// when the level differs, so an odd number of taps inside one tick flips and an even number
-    /// does not.
+    /// The Walk and low-ready latch levels the last command saw. A toggle flips when the level
+    /// differs, so an odd number of taps inside one tick flips and an even number does not.
     seen_latches: LatchLevels,
     /// Walk is on: a toggled Walk flips when its latch level changes and outlasts screens, a held
     /// one follows the key.
