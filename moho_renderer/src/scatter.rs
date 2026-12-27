@@ -92,6 +92,9 @@ impl ScatterDetail {
     /// The density scale the game builds its field with: the densest level's.
     pub const PLACED_DENSITY_SCALE: f32 = 2.0;
 
+    /// Every level, lowest first: the order of [`BuiltPart`]'s counts.
+    pub(crate) const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::Ultra];
+
     /// The multiple of a rule's density this level draws.
     pub fn density_scale(self) -> f32 {
         match self {

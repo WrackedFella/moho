@@ -98,6 +98,9 @@ const MAX_MIRROR_QUALITY: u32 = 2;
 const MIN_BRIGHTNESS: f32 = 0.5;
 const MAX_BRIGHTNESS: f32 = 2.0;
 const DEFAULT_BRIGHTNESS: f32 = 1.0;
+/// Scatter detail has no Off: its levels are 1 (Low) to [`MAX_GRAPHICS_QUALITY`] (Ultra).
+const MIN_SCATTER_QUALITY: u32 = 1;
+const DEFAULT_SCATTER_QUALITY: u32 = 3;
 
 /// Why a name or value for a game-owned section was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -331,7 +334,7 @@ impl Prefs {
 
     /// Stores the scatter detail, clamped to `1..=4`: there is no Off level.
     pub fn set_scatter_quality(&mut self, quality: u32) {
-        self.graphics_scatter_quality = quality.clamp(1, MAX_GRAPHICS_QUALITY);
+        self.graphics_scatter_quality = quality.clamp(MIN_SCATTER_QUALITY, MAX_GRAPHICS_QUALITY);
     }
 
     /// Stores the bloom quality, clamped to `0..=2`.
@@ -439,7 +442,7 @@ impl Default for Prefs {
             graphics_brightness: DEFAULT_BRIGHTNESS,
             graphics_auto_exposure: true,
             graphics_mirror_quality: MAX_MIRROR_QUALITY,
-            graphics_scatter_quality: 3,
+            graphics_scatter_quality: DEFAULT_SCATTER_QUALITY,
             // Default video settings
             window_mode: WindowMode::Windowed,
             window_resolution: (1920, 1080),
