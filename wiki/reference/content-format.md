@@ -25,9 +25,9 @@ condition = 100
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
-remove_ticks = 45
+remove_ticks = 39
 seat_ticks = 75
-charge_ticks = 30
+charge_ticks = 60
 muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 
 [mag_rifle]
