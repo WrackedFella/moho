@@ -488,6 +488,168 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_side_exactly_at_the_opposite_cut_swings_about_the_line_not_the_cross() {
+        let cut = super::NEAR_OPPOSITE;
+        let sine = (1.0 - cut * cut).sqrt();
+        let (pole, along) = (Vec3::X, Vec3::Z);
+        let mut hits = 0;
+
+        for dx in -40_i32..40 {
+            for dy in -40_i32..40 {
+                let toward = Vec3::new(
+                    -f32::from_bits(cut.abs().to_bits().wrapping_add_signed(dx)),
+                    -f32::from_bits(sine.to_bits().wrapping_add_signed(dy)),
+                    0.0,
+                );
+                let wanted = direction(toward).expect("a finite non-zero direction");
+                let square = wanted - along * wanted.dot(along);
+                let side = square / square.length();
+                if pole.dot(side) != cut {
+                    continue;
+                }
+                hits += 1;
+
+                let got = super::turned_side(pole, along, toward, 0.5);
+
+                // At the cut itself the shortest arc still applies; only past it is the turn
+                // a half turn about the line.
+                let cross = pole.cross(side);
+                let half = 0.5 * cross.length().atan2(cut);
+                let expected = Quat::from_axis_angle(cross.normalize(), half) * pole;
+                assert_near(got, expected, "half way along the shortest arc");
+            }
+        }
+        assert!(hits > 0, "some direction lands exactly on the cut");
+    }
+
+    #[test]
+    fn a_bone_frame_is_orthonormal_whatever_the_hinge_it_is_given() {
+        let bone = Vec3::new(1.0, 0.3, 0.0).normalize();
+        let hinge = Vec3::new(0.2, 1.0, 0.1);
+
+        let frame = super::bone_frame(bone, hinge);
+
+        assert_near(frame.x_axis, bone, "the bone");
+        assert!(
+            frame.x_axis.dot(frame.y_axis).abs() <= 1e-6,
+            "the hinge is square to the bone"
+        );
+        assert!(
+            (frame.y_axis.length() - 1.0).abs() <= 1e-6,
+            "the hinge is a unit"
+        );
+        assert!(
+            (frame.determinant() - 1.0).abs() <= 1e-6,
+            "the frame is a rotation"
+        );
+    }
+
+    #[test]
+    fn a_quarter_swing_turns_every_bone_of_a_bent_arm_by_the_quarter() {
+        let rests = [
+            Affine3A::from_translation(Vec3::new(0.2, 1.5, 0.3)),
+            Affine3A::from_translation(Vec3::new(0.5, 1.5, 0.3)),
+            Affine3A::from_translation(Vec3::new(0.75, 1.5, 0.7)),
+        ];
+        let model = Model::for_tests(
+            rests
+                .iter()
+                .enumerate()
+                .map(|(index, &rest)| ModelNode {
+                    name: None,
+                    parent: index.checked_sub(1),
+                    local: index
+                        .checked_sub(1)
+                        .map_or(rest, |p| rests[p].inverse() * rest),
+                    rest,
+                })
+                .collect(),
+            Vec::new(),
+        );
+        let (root, mid, end) = (at(&rests, 0), at(&rests, 1), at(&rests, 2));
+        let along = (end - root).normalize();
+        let clip_side = bend_pole(root, mid, end, along, ARM);
+        let swing = Quat::from_axis_angle(along, std::f32::consts::FRAC_PI_2);
+        let mut nodes = rests.to_vec();
+        let mut mask = vec![false; 3];
+
+        let landed = super::reach_toward(
+            &model,
+            &mut nodes,
+            &mut mask,
+            [0, 1, 2],
+            end,
+            ARM,
+            (swing * clip_side, 1.0),
+        );
+
+        assert_near(landed, end, "the end stays on its goal");
+        for (index, node) in nodes.iter().enumerate() {
+            let turned = Quat::from_mat3a(&node.matrix3);
+            assert!(
+                (turned.dot(swing).abs() - 1.0).abs() <= 2e-7,
+                "node {index} turned {turned:?}, not {swing:?}"
+            );
+        }
+        assert_near(
+            at(&nodes, 1),
+            root + swing * (mid - root),
+            "the elbow swings",
+        );
+    }
+
+    #[test]
+    fn a_moved_end_goal_keeps_the_hinge_axis_in_both_bones_of_a_bent_arm() {
+        let rests = [
+            Affine3A::from_translation(Vec3::new(0.2, 1.5, 0.3)),
+            Affine3A::from_translation(Vec3::new(0.5, 1.5, 0.3)),
+            Affine3A::from_translation(Vec3::new(0.75, 1.5, 0.7)),
+        ];
+        let model = Model::for_tests(
+            rests
+                .iter()
+                .enumerate()
+                .map(|(index, &rest)| ModelNode {
+                    name: None,
+                    parent: index.checked_sub(1),
+                    local: index
+                        .checked_sub(1)
+                        .map_or(rest, |p| rests[p].inverse() * rest),
+                    rest,
+                })
+                .collect(),
+            Vec::new(),
+        );
+        let (root, mid, end) = (at(&rests, 0), at(&rests, 1), at(&rests, 2));
+        let clip_hinge = (mid - root).cross(end - mid).normalize();
+        let swing = Quat::from_axis_angle(Vec3::new(1.0, 2.0, -1.0).normalize(), 0.5);
+        let goal = root + swing * (end - root) * 0.85;
+
+        for toward in [Vec3::NEG_Y, Vec3::new(1.0, 1.0, 1.0), Vec3::Z] {
+            let mut nodes = rests.to_vec();
+            let mut mask = vec![false; 3];
+
+            super::reach_toward(
+                &model,
+                &mut nodes,
+                &mut mask,
+                [0, 1, 2],
+                goal,
+                ARM,
+                (toward, 1.0),
+            );
+
+            let hinge = (at(&nodes, 1) - root)
+                .cross(at(&nodes, 2) - at(&nodes, 1))
+                .normalize();
+            for bone in [0, 1] {
+                let own = Quat::from_mat3a(&nodes[bone].matrix3).inverse() * hinge;
+                assert_near(own, clip_hinge, &format!("bone {bone}, toward {toward}"));
+            }
+        }
+    }
+
     fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
         assert!(
             actual.abs_diff_eq(expected, 1e-5),
