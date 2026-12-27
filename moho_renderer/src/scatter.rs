@@ -75,7 +75,6 @@ impl Default for FadeBand {
     }
 }
 
-/// One part's retained set in a built cell.
 #[derive(Debug)]
 struct BuiltPart {
     mesh: WorldMeshId,
@@ -83,7 +82,6 @@ struct BuiltPart {
     count: u32,
 }
 
-/// A cell whose sets are on the GPU.
 #[derive(Debug)]
 struct BuiltCell {
     bounds: Bounds,

@@ -42,7 +42,7 @@ impl Scene {
         }
     }
 
-    /// Set the scatter field and its pieces; they draw on the next `render`.
+    /// The scatter layer; a field and pieces set on it draw on the next `render`.
     pub fn scatter_mut(&mut self) -> &mut crate::ScatterLayer {
         &mut self.scatter
     }
