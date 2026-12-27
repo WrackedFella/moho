@@ -381,7 +381,7 @@ impl PhysicsWorld {
         }
         self.place_body(handle, state.position, state.yaw);
         if let Some(push) = settings.push {
-            self.walker_pushes(handle, &push, dt, &impacts, &state);
+            self.walker_pushes(collider_handle, &push, dt, &impacts, &state);
         }
         Ok(impacts)
     }
@@ -393,7 +393,7 @@ impl PhysicsWorld {
     /// collider handle, so the same call sequence pushes the same way.
     fn walker_pushes(
         &mut self,
-        handle: CharacterHandle,
+        hull: ColliderHandle,
         push: &Push,
         dt: f32,
         impacts: &[Impact],
@@ -421,7 +421,6 @@ impl PhysicsWorld {
             self.impulse_loose(collider, toward * impulse);
         }
 
-        let hull = self.characters[&handle].collider;
         let hull = &self.collider_set[hull];
         let pose = Pose::from_parts(state.position, Quat::from_rotation_y(state.yaw));
         let light = |_: ColliderHandle, collider: &Collider| is_shoved_aside(collider, push);

@@ -706,9 +706,6 @@ impl PhysicsWorld {
     }
 }
 
-#[cfg(test)]
-mod push_rules_tests;
-
 /// The shared arena of the sleep proof and the `loose_arena` benchmark (ADR-0038).
 #[cfg(any(test, feature = "test-support"))]
 mod arena {
@@ -896,6 +893,9 @@ fn rests_on_flat_ground(
 fn shrink(v: Vec3, cut: f32) -> Vec3 {
     v.clamp_length_max((v.length() - cut).max(0.0))
 }
+
+#[cfg(test)]
+mod push_rules_tests;
 
 #[cfg(test)]
 mod tests {
