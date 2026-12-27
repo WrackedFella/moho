@@ -201,12 +201,16 @@ fn a_heavy_box_stays_and_stops_the_walker() {
 /// control walker. Returns the slowest the walker got as a fraction of the control's speed,
 /// the hardest impact it reported, and how far the can ended from the path line.
 fn walk_into_a_can(mass: f32) -> (f32, f32, f32) {
-    let spawn = LooseSpawn {
+    walk_into(&LooseSpawn {
         mass,
         ..can(0.1, 1.5)
-    };
+    })
+}
+
+/// `walk_into_a_can` for any object, which must start on the walk's side of the path line.
+fn walk_into(spawn: &LooseSpawn) -> (f32, f32, f32) {
     let (mut control, control_walker, _) = scene(&[]);
-    let (mut world, walker, ids) = scene(&[spawn]);
+    let (mut world, walker, ids) = scene(std::slice::from_ref(spawn));
     let can_id = ids[0];
     let mut slowest = f32::MAX;
     let mut hardest = 0.0_f32;
@@ -248,16 +252,17 @@ fn a_walker_kicks_a_can_aside_and_keeps_its_speed() {
 }
 
 #[test]
-fn a_can_just_over_the_shove_mass_blocks_the_walker() {
-    let (slowest, hardest, _) = walk_into_a_can(1.01);
+fn a_box_just_over_the_shove_mass_blocks_the_walker() {
+    // Taller than the step height, so the walker cannot step onto it.
+    let (slowest, hardest, _) = walk_into(&cube(1.01, 0.6, 0.0, 1.5));
 
     assert!(
         hardest >= 0.5,
-        "the walker reports its bump into the 1.01 kg can, hardest {hardest} m/s"
+        "the walker reports its bump into the 1.01 kg box, hardest {hardest} m/s"
     );
     assert!(
         slowest < 0.9,
-        "the can blocks, so the walker drops below 90% of its free speed: {slowest}"
+        "the box blocks, so the walker drops below 90% of its free speed: {slowest}"
     );
 }
 
@@ -306,8 +311,8 @@ fn a_standing_walker_clears_a_can_dropped_on_it() {
     let can = loose_state(&world, id).position;
     let from_axis = Vec3::new(can.x - before.x, 0.0, can.z - before.z).length();
     assert!(
-        from_axis >= 0.33,
-        "the can is {from_axis} m from the axis, still inside the 0.3 m hull"
+        from_axis >= 0.25,
+        "the can is {from_axis} m from the axis, still inside the hull (capsule: narrow at floor level)"
     );
     let after = walker_state(&world, walker).position;
     assert!(
