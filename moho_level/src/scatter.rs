@@ -284,7 +284,8 @@ pub struct PieceSet {
 /// ```
 pub struct ScatterField {
     seed: u64,
-    /// The density multiplier; zero when the caller's was not a positive finite number.
+    /// The density multiplier, in `0..=MAX_DENSITY_SCALE`; zero when the caller's was zero,
+    /// negative or NaN.
     scale: f64,
     /// Rules that place, ascending by id.
     rules: Vec<ActiveRule>,
@@ -481,10 +482,11 @@ impl ScatterField {
     }
 
     /// How many triangles of matching surfaces place less than their whole area: nothing, for
-    /// being not finite, without area, near vertical or wholly outside the placement range,
-    /// or only their part inside the range. A triangle too steep for every matching rule's
-    /// `max_slope` is not counted when part of it lies inside the range; one wholly beyond the
-    /// range is counted, since it is rejected before its slope is judged.
+    /// being not finite, without area, within a degree of vertical or wholly past the
+    /// placement range on X or on Z, or only their part inside the range. Those that place
+    /// nothing are judged before any rule's slope. A triangle that passes them but is steeper
+    /// than every matching rule's `max_slope` is not counted, even when part of it lies past
+    /// the range.
     pub fn skipped_triangles(&self) -> usize {
         self.skipped_triangles
     }
