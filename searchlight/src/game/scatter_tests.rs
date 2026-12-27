@@ -119,18 +119,60 @@ fn scatter_changes_no_sim_state_over_600_ticks() {
     assert!(impacts > 0, "the scripted run never landed a shot");
 }
 
+/// The field the fixture's grass rule lays over the arena's surfaces, as the game builds it.
+fn grass_field(arena: &Arena, grass: &ScatterRule) -> ScatterField {
+    let surfaces = arena
+        .meshes
+        .iter()
+        .zip(&arena.material_names)
+        .enumerate()
+        .map(|(index, (mesh, name))| ScatterSurface {
+            key: index as u32,
+            mesh,
+            material: name.as_deref().unwrap_or(""),
+        });
+    ScatterField::new(surfaces, [("grass", grass)], SCATTER_SEED, 1.0)
+}
+
+/// How far from the line of a shot a clump's centre can be and still be in its way.
+const CLUMP_REACH: f32 = 0.75;
+
+fn distance_to_segment(point: Vec3, from: Vec3, to: Vec3) -> f32 {
+    let along = to - from;
+    let t = ((point - from).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+    point.distance(from + along * t)
+}
+
+/// The height of the fixture's grass plane, read from the level's grass meshes.
+fn grass_plane_y(arena: &Arena) -> f32 {
+    let heights: Vec<f32> = triangles_of(arena, "grass")
+        .iter()
+        .flatten()
+        .map(|corner| corner.y)
+        .collect();
+    let (low, high) = heights
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+    assert!(!heights.is_empty(), "the fixture has no grass surface");
+    assert!(high - low < 0.01, "the grass is not flat: {low} to {high}");
+    low
+}
+
 #[test]
 fn a_shot_through_a_piece_hits_the_ground_it_hits_without_scatter() {
     let arena = fixture_arena();
+    let rules = shipped_rules();
+    let field = grass_field(&arena, rules.require("grass").expect("the `grass` rule"));
     let mut plain = fixture_game(&arena, false);
     let mut scattered = fixture_game(&arena, true);
     let (mut plain_clock, mut scattered_clock) = (GameClock::default(), GameClock::default());
     let (mut plain_hits, mut scattered_hits) = (Vec::new(), Vec::new());
+    let eye = arena.player_spawn + Vec3::Y * plain.sim().eye_height();
 
     for tick in 0..120 {
         let command = SearchlightCommand {
             movement: CharacterCommand {
-                pitch_delta: if tick == 0 { -0.6 } else { 0.0 },
+                pitch_delta: if tick == 0 { -0.3 } else { 0.0 },
                 ..CharacterCommand::default()
             },
             fire: tick == 1,
@@ -147,11 +189,22 @@ fn a_shot_through_a_piece_hits_the_ground_it_hits_without_scatter() {
         "the shot at the ground never landed"
     );
     assert_eq!(scattered_hits, plain_hits);
+    let ground = grass_plane_y(&arena);
+    let placed: Vec<_> = field
+        .place_all()
+        .into_iter()
+        .flat_map(|set| set.instances)
+        .collect();
     for hit in &scattered_hits {
         assert!(
-            (hit.y - arena.player_spawn.y).abs() < 0.05,
-            "the shot struck {hit}, not the ground at y = {}",
-            arena.player_spawn.y
+            (hit.y - ground).abs() < 0.05,
+            "the shot struck {hit}, not the ground at y = {ground}"
+        );
+        assert!(
+            placed
+                .iter()
+                .any(|piece| distance_to_segment(piece.position, eye, *hit) <= CLUMP_REACH),
+            "no placed piece lies on the shot from {eye} to {hit}, so it went through none"
         );
     }
 }
@@ -195,17 +248,7 @@ fn the_fixture_rule_places_pieces_on_the_grass_only() {
     let grass = rules
         .require("grass")
         .expect("the shipped rules name `grass`");
-    let surfaces = arena
-        .meshes
-        .iter()
-        .zip(&arena.material_names)
-        .enumerate()
-        .map(|(index, (mesh, name))| ScatterSurface {
-            key: index as u32,
-            mesh,
-            material: name.as_deref().unwrap_or(""),
-        });
-    let field = ScatterField::new(surfaces, [("grass", grass)], SCATTER_SEED, 1.0);
+    let field = grass_field(&arena, grass);
     let grass_triangles = triangles_of(&arena, grass.material());
     let stone_triangles = triangles_of(&arena, "stone");
     assert!(
@@ -238,4 +281,128 @@ fn the_fixture_rule_places_pieces_on_the_grass_only() {
             "a piece at {at} stands on the stone path"
         );
     }
+}
+
+#[test]
+fn a_rule_naming_a_missing_piece_model_is_a_setup_error_naming_the_model() {
+    let content = tempfile::tempdir().unwrap();
+    std::fs::write(
+        content.path().join("scatter.toml"),
+        "[grass]\nmaterial = \"grass\"\ndensity = 4.0\npieces = [{ model = \"scatter/no_such_piece.glb\" }]\n",
+    )
+    .unwrap();
+    let roots = ContentRoots::base(content.path()).expect("a content folder");
+    let rules = load_kind::<ScatterRule>(&roots, "scatter").expect("the rule parses");
+    let arena = crate::test_support::arena_with(&[], Vec3::ZERO, &[], &[]);
+    let game = test_fixtures::game();
+
+    let error = game
+        .with_scatter(&rules, &arena, &placeholder_assets())
+        .expect_err("a piece model that is in no asset folder cannot be set up");
+
+    assert!(
+        error.model.contains("no_such_piece.glb"),
+        "the error names `{}`, not the missing model",
+        error.model
+    );
+}
+
+/// Counts the retained sets and draws a game's frames submit; the rest is ignored.
+#[derive(Default)]
+struct RetainedRenderer {
+    next_handle: u32,
+    uploaded_sets: usize,
+    retained_draws: usize,
+}
+
+impl RendererBackend for RetainedRenderer {
+    fn resize(&mut self, _width: u32, _height: u32) {}
+    fn register_mesh(&mut self, _vertices: &[[f32; 3]]) -> u32 {
+        self.next_handle += 1;
+        self.next_handle
+    }
+    fn register_indexed_mesh(
+        &mut self,
+        _vertices: &[[f32; 3]],
+        _normals: &[[f32; 3]],
+        _ao: &[f32],
+        _geometry_type: &[u32],
+        _light_level: &[f32],
+        _block_light_rgb: &[[f32; 3]],
+        _sky_exposed: &[f32],
+        _material: &[u32],
+        _indices: &[u32],
+    ) -> u32 {
+        self.next_handle += 1;
+        self.next_handle
+    }
+    fn unregister_mesh(&mut self, _mesh: u32) {}
+    fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
+        Ok(())
+    }
+    fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
+    fn submit_frame(&mut self) {}
+    fn set_materials(&mut self, _materials: &[MaterialGpu]) {}
+    fn update_lighting(&mut self, _lighting: LightingGpu) {}
+    fn add_point_light(&mut self, _p: Vec3, _c: Vec3, _intensity: f32, _range: f32) -> u32 {
+        0
+    }
+    fn remove_light(&mut self, _id: u32) -> bool {
+        true
+    }
+    fn set_light_position(&mut self, _id: u32, _position: Vec3) {}
+    fn set_light_enabled(&mut self, _id: u32, _enabled: bool) {}
+    fn set_shadow_quality(&mut self, quality: u8) -> u8 {
+        quality
+    }
+    fn set_ssao_quality(&mut self, _quality: u8) {}
+    fn register_instances(&mut self, _instances: &[InstanceGpu]) -> u32 {
+        self.uploaded_sets += 1;
+        self.uploaded_sets as u32
+    }
+    fn enqueue_retained_draw(&mut self, _mesh: u32, _set: u32, _range: std::ops::Range<u32>) {
+        self.retained_draws += 1;
+    }
+}
+
+/// Turns `game` through a full circle in eighths, drawing a frame at each heading, and
+/// returns what the frames submitted.
+fn frames_all_round(game: &mut SearchlightGame) -> RetainedRenderer {
+    let mut renderer = RetainedRenderer::default();
+    let mut clock = GameClock::default();
+    let turn = SearchlightCommand {
+        movement: CharacterCommand {
+            yaw_delta: std::f32::consts::TAU / 8.0,
+            ..CharacterCommand::default()
+        },
+        ..SearchlightCommand::default()
+    };
+    for _ in 0..8 {
+        tick_with(game, &mut clock, &turn);
+        let backend: &mut dyn RendererBackend = &mut renderer;
+        let mut ctx = FrameContext::new(test_fixtures::TICK, &clock, Some(backend), None);
+        game.frame(&mut ctx, test_fixtures::ALPHA);
+    }
+    renderer
+}
+
+#[test]
+fn a_game_built_with_scatter_draws_retained_pieces_and_one_without_draws_none() {
+    let arena = fixture_arena();
+    let mut scattered = fixture_game(&arena, true);
+    let mut plain = fixture_game(&arena, false);
+
+    let with = frames_all_round(&mut scattered);
+    let without = frames_all_round(&mut plain);
+
+    assert!(with.uploaded_sets > 0, "no cell of pieces was uploaded");
+    assert!(
+        with.retained_draws > 0,
+        "no piece was submitted for drawing"
+    );
+    assert_eq!(
+        (without.uploaded_sets, without.retained_draws),
+        (0, 0),
+        "the level without its scatter rule draws no pieces"
+    );
 }

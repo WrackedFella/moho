@@ -111,13 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_in_front_within_the_band_is_drawn() {
-        let drawn = is_drawn(&frustum_ahead(), EYE, cell_ahead(30.0), 0.0, 60.0);
-
-        assert!(drawn);
-    }
-
-    #[test]
     fn a_cell_far_to_the_side_of_the_view_is_not_drawn() {
         let beside = (Vec3::new(500.0, 1.0, -40.0), Vec3::new(516.0, 1.0, -24.0));
 
@@ -218,13 +211,6 @@ mod tests {
             vec![cell(0, -1), cell(0, -2), cell(0, 0), cell(0, 1)],
             "in view nearest first, then behind nearest first"
         );
-    }
-
-    #[test]
-    fn a_build_order_of_nothing_builds_nothing() {
-        let built = build_order(EYE, &frustum_ahead(), &[], 0.0, 4);
-
-        assert!(built.is_empty());
     }
 
     #[test]

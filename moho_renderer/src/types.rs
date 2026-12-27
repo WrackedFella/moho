@@ -84,6 +84,22 @@ impl Passes {
     }
 }
 
+/// A pass the renderer records draws in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrawPass {
+    Main,
+    Shadow,
+    PlanarReflection,
+}
+
+impl DrawPass {
+    /// Whether retained instance sets (scatter) are drawn in this pass: the main pass only.
+    pub(crate) fn draws_retained_sets(self) -> bool {
+        let _ = self;
+        todo!("retained sets draw in the main pass only")
+    }
+}
+
 /// What a queued draw binds: its mesh (always the index buffer), the vertex source and the
 /// base-colour texture of the main pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +165,19 @@ mod tests {
                 shadow,
                 "{variant:?} in the shadow pass"
             );
+        }
+    }
+
+    #[test]
+    fn retained_sets_draw_in_the_main_pass_and_neither_shadow_nor_reflection() {
+        let passes = [
+            (DrawPass::Main, true),
+            (DrawPass::Shadow, false),
+            (DrawPass::PlanarReflection, false),
+        ];
+
+        for (pass, retained) in passes {
+            assert_eq!(pass.draws_retained_sets(), retained, "{pass:?}");
         }
     }
 
