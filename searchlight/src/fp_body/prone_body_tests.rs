@@ -460,6 +460,35 @@ fn the_body_is_drawn_on_every_tick_from_standing_to_prone_and_back() {
 }
 
 #[test]
+fn the_place_carries_the_drawn_stances_hand_floor_through_lying_down_and_getting_up() {
+    let model = Arc::new(load(PLAYER_BODY));
+    let mut sim = standing_sim(&model);
+    let mut partway_prone = 0;
+
+    for (tick, command) in down_and_up().iter().enumerate() {
+        sim.tick(command, DT);
+
+        let (Some(stance), Some(place)) = (sim.low_stance(), sim.low_place()) else {
+            continue;
+        };
+        assert_eq!(
+            place.hand_floor,
+            stance.hand_floor,
+            "tick {tick}, {:?}: the hand floor of the drawn stance",
+            sim.drawn_posture()
+        );
+        partway_prone += usize::from(
+            sim.drawn_posture() == Posture::Prone && place.rifle_back < stance.rifle_back,
+        );
+    }
+
+    assert!(
+        partway_prone > 0,
+        "the run drew prone while the stance was still changing"
+    );
+}
+
+#[test]
 fn the_rifle_does_not_jump_between_standing_and_prone() {
     let model = Arc::new(load(PLAYER_BODY));
     let rifle = rifle();

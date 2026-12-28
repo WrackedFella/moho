@@ -10,8 +10,7 @@ use super::checks::lowest_skin;
 use super::view_anchor::{self, LowHold};
 use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
-use crate::tuning::{LowStance, low_stance_for};
-use searchlight_rules::Stance as Posture;
+use crate::tuning::LowStance;
 
 /// The bone that takes back the spine's aim, so the head stays level.
 const NECK: &str = "neck_01";
@@ -24,6 +23,8 @@ pub struct LowPlace {
     pub head_under_eye: f32,
     /// How far further back than its standing place the rifle sits, in metres, in the view's frame.
     pub rifle_back: f32,
+    /// The lowest height the left hand may sit over the floor, in metres; `None` for no clamp.
+    pub hand_floor: Option<f32>,
 }
 
 impl LowPlace {
@@ -34,6 +35,7 @@ impl LowPlace {
         Self {
             head_under_eye: tuning.head_under_eye,
             rifle_back: tuning.rifle_back * blend.clamp(0.0, 1.0),
+            hand_floor: tuning.hand_floor,
         }
     }
 
@@ -45,6 +47,7 @@ impl LowPlace {
             head_under_eye: self.head_under_eye
                 + (other.head_under_eye - self.head_under_eye) * fraction,
             rifle_back: self.rifle_back + (other.rifle_back - self.rifle_back) * fraction,
+            hand_floor: self.hand_floor.or(other.hand_floor),
         }
     }
 }
@@ -59,19 +62,12 @@ pub struct LowBody<'a> {
 }
 
 impl LowBody<'_> {
-    /// The hold of this body on `model`. The hand floor is the one of the stance whose clip the
-    /// body is held in: the body carries its animator and place, not the stance itself.
-    fn hold(&self, model: &Model) -> LowHold {
-        let playing = Some(self.animator.base().clip());
-        let hand_floor = [Posture::Crouched, Posture::Prone]
-            .into_iter()
-            .filter_map(low_stance_for)
-            .find(|stance| model.clip(stance.clip) == playing)
-            .and_then(|stance| stance.hand_floor);
+    /// The hold of this body.
+    fn hold(&self) -> LowHold {
         LowHold {
             drop: self.place.head_under_eye,
             back: self.place.rifle_back,
-            hand_floor,
+            hand_floor: self.place.hand_floor,
         }
     }
 }
@@ -131,7 +127,7 @@ pub fn frame_pose_low(
     pose: &HeldPose,
 ) -> FramePose {
     let nodes = drawn_nodes_low(model, animator, low, drawn, tuning, fist, pose);
-    let root = view_anchor::low_root(model, &nodes, drawn, tuning.0, low.hold(model));
+    let root = view_anchor::low_root(model, &nodes, drawn, tuning.0, low.hold());
     FramePose { root, nodes }
 }
 
@@ -175,7 +171,7 @@ pub(crate) fn drawn_nodes_low(
         drawn,
         tuning,
         pose,
-        Some(low.hold(model)),
+        Some(low.hold()),
     );
     lay_fists_for(model, &mut nodes, fist, low.animator);
     nodes
