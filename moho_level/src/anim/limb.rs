@@ -143,8 +143,9 @@ pub(crate) fn bend_pole(
 /// bending as [`pole_against`] says, then swung about the root-to-end line toward `toward.0` by
 /// `toward.1` of the way when given. Each bone is turned by the one rotation that carries its
 /// direction and the joint's hinge axis (`along x side`) from the clip's to the new ones, so the
-/// joint stays a hinge about the same axis of each bone. Returns where `joints[2]` lands. `mask`
-/// is scratch.
+/// joint stays a hinge about the same axis of each bone. A straight clip limb has no hinge axis:
+/// its bones turn by the shortest arcs, whatever `toward` is. Returns where `joints[2]` lands.
+/// `mask` is scratch.
 ///
 /// The subtree at `joints[2]` is moved by the turn of the middle joint only: the caller
 /// places it.
@@ -182,23 +183,20 @@ pub(crate) fn reach(
     let new_mid = root + along * forward + side * bend;
     let new_end = root + along * reach;
 
-    // A clip limb with no plane has no side of its own: the new side turned back by the same arc
-    // stands for it, so the bones turn by the plain shortest arc rather than by a hinge that the
-    // fallbacks against two different lines make disagree.
-    let clip_hinge_side = match clip_side {
-        Some(_) => pole_against(clip_line, clip_side, clip_line, fallbacks),
-        None => rotation_arc(along, clip_line) * base_side,
+    let (upper_was, upper_is) = (unit(mid - root, clip_line), unit(new_mid - root, along));
+    let (lower_was, lower_is) = (unit(end - mid, clip_line), unit(new_end - new_mid, along));
+    let (upper, lower) = if clip_side.is_some() {
+        let clip_hinge = clip_line.cross(pole_against(clip_line, clip_side, clip_line, fallbacks));
+        let new_hinge = along.cross(side);
+        (
+            bone_turn((upper_was, clip_hinge), (upper_is, new_hinge)),
+            bone_turn((lower_was, clip_hinge), (lower_is, new_hinge)),
+        )
+    } else {
+        // A straight clip limb has no hinge axis to keep, so any roll would be made up here.
+        let upper = rotation_arc(upper_was, upper_is);
+        (upper, rotation_arc(upper * lower_was, lower_is) * upper)
     };
-    let clip_hinge = clip_line.cross(clip_hinge_side);
-    let new_hinge = along.cross(side);
-    let upper = bone_turn(
-        (unit(mid - root, clip_line), clip_hinge),
-        (unit(new_mid - root, along), new_hinge),
-    );
-    let lower = bone_turn(
-        (unit(end - mid, clip_line), clip_hinge),
-        (unit(new_end - new_mid, along), new_hinge),
-    );
 
     mark_subtree(model, root_node, mask);
     move_marked(nodes, mask, turn_about(root, upper));

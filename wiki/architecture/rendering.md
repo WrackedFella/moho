@@ -356,7 +356,8 @@ model, a clip and a time; it never changes the model.
   clip's own root-to-end line and turned by the shortest arc to the new line (a straight clip
   limb falls back to down then back for an elbow, forward then sideways for a knee), and each
   bone turns by the rotation that carries its direction and the joint's hinge axis from the
-  clip's to the new ones, so a nearly straight limb never flips its bend.
+  clip's to the new ones, so a nearly straight limb never flips its bend. A straight clip limb has no hinge axis, so its
+  bones turn by the shortest arcs, with or without a direction.
 - `Eye` (`moho_level/src/anim/eye.rs`) places a character's eye: a pivot node (the head bone
   origin) and an offset in the view's frame. `Eye::point(nodes, root, view)` is the pivot's
   posed origin placed by `root` plus the offset turned by `view`; only the pivot's translation

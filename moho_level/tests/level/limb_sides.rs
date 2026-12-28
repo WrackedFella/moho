@@ -1000,3 +1000,129 @@ fn a_foot_nudged_on_a_straight_leg_turns_each_bone_a_little_and_bends_the_knee_f
         }
     }
 }
+
+#[test]
+fn a_straight_clip_arm_turns_each_bone_by_the_least_that_places_it() {
+    for (name, (_dir, model), clip_name) in [
+        ("out to the side", load_bent(35.0), "walk"),
+        ("hanging", load_hanging(), "arms_down"),
+    ] {
+        let arms = arms_for(&model);
+        let arm = arms.left;
+        let spine = node_named(&model, "spine_01");
+        let unheld = playing(&model, clip_name, 0);
+        let clip = unheld.pose(&model);
+
+        for delta in [Vec3::new(0.15, -0.15, 0.2), Vec3::new(0.1, 0.2, 0.2)] {
+            let goal = Affine3A::from_rotation_translation(
+                rotation(&clip, arm.grip),
+                origin(&clip, arm.grip) + delta,
+            );
+            let target = Some(anchored(&clip, spine, goal));
+            for direction in [None, Some(Vec3::NEG_Y), Some(Vec3::Z)] {
+                let mut held = handing(&unheld, arms, target, None, 1.0);
+                if let Some(direction) = direction {
+                    set_elbow(&mut held, false, direction);
+                }
+
+                let pose = held.pose(&model);
+
+                let bone = |pose: &Pose, from: usize, to: usize| {
+                    (origin(pose, to) - origin(pose, from)).normalize()
+                };
+                let turn = |node: usize| rotation(&pose, node) * rotation(&clip, node).inverse();
+                let upper = Quat::from_rotation_arc(
+                    bone(&clip, arm.upper, arm.lower),
+                    bone(&pose, arm.upper, arm.lower),
+                );
+                let lower = Quat::from_rotation_arc(
+                    upper * bone(&clip, arm.lower, arm.hand),
+                    bone(&pose, arm.lower, arm.hand),
+                ) * upper;
+                for (node, least) in [(arm.upper, upper), (arm.lower, lower)] {
+                    let off = angle_between(turn(node), least).to_degrees();
+                    assert!(
+                        off <= 0.1,
+                        "arm {name}, moved {delta}, direction {direction:?}: node {node} is {off} degrees off"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Where a pointed elbow stood, and for a bent clip arm how both bones were turned, before the
+/// clip's side turned with the limb: `(tick, right arm, hand moved by, direction, elbow, turns)`.
+type Pointed = (u32, bool, Vec3, Vec3, Vec3, Option<(Quat, Quat)>);
+
+const POINTED: [Pointed; 3] = [
+    (
+        0,
+        false,
+        Vec3::new(0.15, -0.15, 0.2),
+        Vec3::NEG_Y,
+        Vec3::new(-0.384_721_64, 1.282_405_4, 0.092_360_854),
+        None,
+    ),
+    (
+        0,
+        false,
+        Vec3::new(0.15, -0.15, 0.2),
+        Vec3::Z,
+        Vec3::new(-0.368_890_73, 1.436_666_1, 0.239_717_96),
+        None,
+    ),
+    (
+        60,
+        true,
+        Vec3::new(-0.1, -0.1, 0.1),
+        Vec3::NEG_Y,
+        Vec3::new(0.343_183_76, 1.289_790_9, 0.159_092_9),
+        Some((
+            Quat::from_xyzw(-0.488_992_6, -0.021_777_904, -0.510_770_4, 0.706_771_4),
+            Quat::from_xyzw(-0.488_992_54, -0.021_777_883, -0.510_770_4, 0.706_771_4),
+        )),
+    ),
+];
+
+#[test]
+fn a_pointed_elbow_stays_where_it_was_and_a_bent_arm_keeps_its_turn() {
+    let (_dir, model) = load_bent(35.0);
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+
+    for (ticks, right, delta, direction, elbow, turns) in POINTED {
+        let unheld = playing(&model, "walk", ticks);
+        let clip = unheld.pose(&model);
+        let arm = if right { arms.right } else { arms.left };
+        let goal = Affine3A::from_rotation_translation(
+            rotation(&clip, arm.grip),
+            origin(&clip, arm.grip) + delta,
+        );
+        let target = Some(anchored(&clip, spine, goal));
+        let (left_target, right_target) = if right {
+            (None, target)
+        } else {
+            (target, None)
+        };
+        let mut held = handing(&unheld, arms, left_target, right_target, 1.0);
+        set_elbow(&mut held, right, direction);
+
+        let pose = held.pose(&model);
+
+        let what = format!("tick {ticks}, right {right}, direction {direction}");
+        let off = origin(&pose, arm.lower).distance(elbow);
+        assert!(
+            off <= 1e-4,
+            "{what}: the elbow is {off} m off, at {:?}",
+            origin(&pose, arm.lower)
+        );
+        let Some((upper, lower)) = turns else {
+            continue;
+        };
+        for (bone, before) in [(arm.upper, upper), (arm.lower, lower)] {
+            let turned = angle_between(rotation(&pose, bone), before).to_degrees();
+            assert!(turned <= 0.1, "{what}: node {bone} turned {turned} degrees");
+        }
+    }
+}
