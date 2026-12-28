@@ -303,7 +303,7 @@ fn no_prone_skin_comes_within_the_clearance_at_any_view_pitch() {
         lean_toward(LeanSide::Left, 10.0),
         lean_toward(LeanSide::Right, 10.0),
     ] {
-        for degrees in (-89..=89).step_by(2) {
+        for degrees in -89..=89 {
             let drawn = drawn_from(&sim, degrees as f32, lean);
             let pose = low_frame(&model, &sim, animator, &drawn, &HeldPose::SHOULDERED);
             let forward = view_forward(drawn.yaw, drawn.pitch);
