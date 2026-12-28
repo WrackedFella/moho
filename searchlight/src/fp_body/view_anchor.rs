@@ -97,13 +97,14 @@ pub(super) struct LowHold {
     pub(super) drop: f32,
     /// How far back from its standing place the rifle sits, in metres, in the view's frame.
     pub(super) back: f32,
-    /// How far above the feet's level the left hand's target is held while it is off the rifle, in
-    /// metres; `None` for no clamp.
+    /// How far above the feet's level the left hand's target is least held, in metres, measured
+    /// where the hold is carried with a level view; `None` for no clamp.
     pub(super) hand_floor: Option<f32>,
 }
 
 /// `hold`, a point in `view`'s frame, with its place raised to `floor` in the world when it is
-/// lower; `hold` itself when there is no floor.
+/// lower, so the target never goes below `floor`; `hold` itself when there is no floor or it is
+/// already above it.
 fn above_floor(hold: Affine3A, view: Affine3A, floor: Option<f32>) -> Affine3A {
     let Some(floor) = floor else {
         return hold;
@@ -193,8 +194,9 @@ pub(super) fn anchored_nodes(
     let view = view_frame(drawn, lean);
     let [left_hold, right_hold] =
         posed_holds(level_holds(model, source, drawn, held, lean), pose).map(|hold| back * hold);
-    // The floor is met where the hold is carried with a level view: it keeps a hand off the floor
-    // in a reload, and never pulls it off a rifle that a view looking down has taken to the floor.
+    // The floor is applied where the hold is carried with a level view, so it keeps a reload's path
+    // off the floor and a view looking down, which takes the rifle to the floor, never changes it.
+    // At prone low-ready the rifle clears the floor, so the grip is above it and is not moved.
     let level_view = view_frame(
         &Drawn {
             pitch: 0.0,

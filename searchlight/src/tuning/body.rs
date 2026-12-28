@@ -88,8 +88,8 @@ pub struct LowStance {
     /// Whether the observer lowers the body until its lowest skin is on the floor. When not, the
     /// body takes the drawn yaw and feet with nothing added.
     pub on_sole: bool,
-    /// The height above the feet, in metres, the left hand's target is held at while it is off the
-    /// rifle; `None` for no floor clamp.
+    /// The least height above the feet, in metres, the left hand's target is held at; `None` for no
+    /// floor clamp.
     pub hand_floor: Option<f32>,
 }
 
@@ -107,8 +107,8 @@ pub const SHIPPED_LOW_STANCE: LowStance = LowStance {
 };
 
 /// The body drawn lying prone: `prone_idle` with the back raised 6 degrees and the chest turned
-/// 25 degrees, the head bone 2.0 cm under the eye and the rifle 6 cm further back. The left hand
-/// is kept 5 cm above the feet's level while it is off the rifle.
+/// 25 degrees, the head bone 2.0 cm under the eye and the rifle 6 cm further back. The left hand's
+/// target is never lower than 5 cm above the feet's level.
 pub const SHIPPED_PRONE_STANCE: LowStance = LowStance {
     clip: "prone_idle",
     back_tilt: 6.0_f32.to_radians(),

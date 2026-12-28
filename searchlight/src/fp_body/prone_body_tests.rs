@@ -693,3 +693,68 @@ fn prone_low_ready_is_seen_as_lowered() {
         "the lowered muzzle is {drop} of the half screen under the shouldered one, not {LOWERED_SHARE}"
     );
 }
+
+#[test]
+fn a_prone_bodys_hands_stay_on_the_rifle_at_low_ready_at_every_pitch() {
+    let model = Arc::new(load(PLAYER_BODY));
+    let rifle = rifle();
+    let sim = prone_sim(&model, true);
+    let animator = sim.player_animator().expect("the sim has a player body");
+    assert_eq!(
+        sim.held_pose(),
+        crate::tuning::low_ready_for(Posture::Prone),
+        "the rifle is at prone's low-ready"
+    );
+    let grip_r = rifle
+        .node(RIFLE_HAND.grip)
+        .expect("the rifle has grip_r")
+        .rest;
+    let grip_l = rifle
+        .node(LEFT_HAND.grip)
+        .expect("the rifle has grip_l")
+        .rest;
+
+    for pitch in [0.0, -45.0, 75.0] {
+        let drawn = drawn_from(&sim, pitch, Lean::default());
+
+        let pose = low_frame(&model, &sim, animator, &drawn, &sim.held_pose());
+
+        let placed = rifle_transform(&model, &pose, &rifle).expect("the rifle has grip_r");
+        let right = Vec3::from(pose.world(node(&model, RIFLE_HAND.hold)).translation);
+        let left = Vec3::from(pose.world(node(&model, LEFT_HAND.hold)).translation);
+        let right_off = right.distance(Vec3::from((placed * grip_r).translation));
+        let left_off = left.distance(Vec3::from((placed * grip_l).translation));
+        assert!(
+            right_off <= GRIP_TOLERANCE,
+            "looking {pitch} degrees up: the right hand is {right_off} m off grip_r"
+        );
+        assert!(
+            left_off <= GRIP_TOLERANCE,
+            "looking {pitch} degrees up: the left hand is {left_off} m off grip_l"
+        );
+    }
+}
+
+#[test]
+fn a_prone_reload_keeps_the_left_hand_at_the_hand_floor_or_higher() {
+    let model = Arc::new(load(PLAYER_BODY));
+    let sim = prone_sim(&model, false);
+    let prone = drawn_from(&sim, 0.0, Lean::default());
+    let floor = prone.feet.y + prone_stance().hand_floor.expect("prone has a hand floor");
+
+    for stage in [Stage::Remove, Stage::Seat, Stage::Charge] {
+        let clip = reload_clip(stage);
+        for tick in SEEN_TICKS {
+            let reloading = reloading_at(&model, clip, tick);
+
+            let pose = low_frame(&model, &sim, &reloading, &prone, &HeldPose::SHOULDERED);
+
+            let hand = Vec3::from(pose.world(node(&model, LEFT_HAND.hold)).translation);
+            assert!(
+                hand.y >= floor - 1e-4,
+                "{clip} tick {tick}: the left hand is at {} m, under its floor at {floor} m",
+                hand.y
+            );
+        }
+    }
+}
