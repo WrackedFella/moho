@@ -11,8 +11,10 @@ use searchlight_rules::prelude::*;
 use crate::aim::Magnification;
 use crate::head_bob::HeadBobLevel;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ConsoleCommand {
+    /// Switch to the level chosen by name or by path.
+    Level(crate::levels::LevelChoice),
     GodMode(GodModeArg),
     Fullscreen,
     /// Force the grade of new enemies, or with `None` clear the force.
@@ -841,5 +843,69 @@ mod tests {
         let lines = printed(&console);
         let expected = "  observer - watch your own body from behind (test tool)".to_owned();
         assert!(lines.contains(&expected), "{lines:?}");
+    }
+
+    #[test]
+    fn level_with_a_name_queues_that_level() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        for level in crate::levels::LEVELS {
+            console.submit(&format!("level {}", level.name));
+
+            assert_eq!(
+                console.take_commands(),
+                vec![ConsoleCommand::Level(crate::levels::LevelChoice::Named(
+                    level
+                ))],
+                "{}",
+                level.name
+            );
+        }
+    }
+
+    #[test]
+    fn level_with_an_unknown_name_lists_the_levels() {
+        let (mut console, _) = console(&BTreeMap::new());
+        let refusal = crate::levels::choose(Some(std::ffi::OsStr::new("nowhere")))
+            .expect_err("`nowhere` is no level")
+            .to_string();
+
+        console.submit("level nowhere");
+
+        assert_eq!(console.take_commands(), vec![]);
+        assert_eq!(last_line(&console), refusal);
+        for level in crate::levels::LEVELS {
+            assert!(refusal.contains(level.name), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn level_accepts_a_gltf_path() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        for path in ["maps/local/de_x.glb", "borrowed.gltf", "MAP.GLB"] {
+            console.submit(&format!("level {path}"));
+
+            assert_eq!(
+                console.take_commands(),
+                vec![ConsoleCommand::Level(crate::levels::LevelChoice::Path(
+                    std::path::PathBuf::from(path)
+                ))],
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_lists_level() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("help");
+
+        let lines = printed(&console);
+        assert!(
+            lines.iter().any(|line| line.starts_with("  level ")),
+            "{lines:?}"
+        );
     }
 }

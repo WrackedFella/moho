@@ -14,6 +14,7 @@ impl SearchlightGame {
         let simple_before = self.simple;
         for command in queued {
             match command {
+                ConsoleCommand::Level(_) => {}
                 ConsoleCommand::GodMode(GodModeArg::Toggle) => {
                     self.god_mode = !self.god_mode;
                     let text = if self.god_mode {

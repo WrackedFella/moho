@@ -87,6 +87,8 @@ mod checkpoint_tests;
 #[cfg(test)]
 mod drag_load_tests;
 #[cfg(test)]
+mod level_switch_tests;
+#[cfg(test)]
 mod low_ready_key_tests;
 #[cfg(test)]
 mod read_checks;
@@ -630,6 +632,71 @@ impl SearchlightGame {
             }
         }
         routing
+    }
+}
+
+/// One tick's command: the sim's, and a level switch queued above it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GameCommand {
+    pub sim: SearchlightCommand,
+    pub switch: Option<crate::levels::LevelSwitch>,
+}
+
+impl From<SearchlightCommand> for GameCommand {
+    fn from(sim: SearchlightCommand) -> Self {
+        Self { sim, switch: None }
+    }
+}
+
+// Stub: lets the level-switch tests drive `tick` before `Game::Command` becomes `GameCommand`;
+// the switch is dropped. Remove when the command type changes.
+impl From<GameCommand> for SearchlightCommand {
+    fn from(command: GameCommand) -> Self {
+        command.sim
+    }
+}
+
+impl SearchlightGame {
+    /// Keeps what a level switch rebuilds the game from: where level names resolve, the sim's
+    /// config and the wave tuning.
+    #[must_use]
+    pub fn with_level_switching(
+        self,
+        _assets: moho_core::assets::AssetRoots,
+        _config: crate::sim::SimConfig,
+        _tuning: crate::wave::WaveTuning,
+    ) -> Self {
+        self
+    }
+
+    /// Stages `arena`, opened as `loaded`, as the level in play.
+    pub fn install_level(
+        &mut self,
+        loaded: moho_level::LoadedLevel,
+        arena: Arc<crate::arena::Arena>,
+    ) {
+        drop(loaded);
+        self.menu_feed = MenuFeed::new(arena.menu_cameras.clone());
+        self.stage.body = *self.mode.sim().character_body();
+        self.stage.add_named_arena(
+            arena.meshes.clone(),
+            &arena.material_names,
+            &arena.dummy_spawns,
+            &arena.mirrors,
+            &arena.water,
+        );
+        let material = self
+            .stage
+            .scene
+            .material_table
+            .find_or_push(&self::staging::Paint::Control);
+        for (index, control) in arena.controls.iter().enumerate() {
+            self.stage.scene.world_meshes_mut().upsert(
+                control_mesh_id(index),
+                control.mesh.clone(),
+                material,
+            );
+        }
     }
 }
 

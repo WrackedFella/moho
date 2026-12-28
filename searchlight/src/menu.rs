@@ -13,6 +13,7 @@ use crate::head_bob::HeadBobLevel;
 use crate::hud::AmmoReadout;
 use crate::input::SearchlightAction;
 use crate::inventory::ItemAction;
+use crate::levels::LEVELS;
 use crate::load_time::LoadTime;
 
 /// What choosing a menu item asks the game to do.
@@ -47,6 +48,8 @@ pub enum MenuAction {
     UseSelected,
     /// Opens a Settings page.
     Page(SettingsPage),
+    /// Switches to the level at this index of [`LEVELS`].
+    Level(usize),
 }
 
 /// The row at `index` of an item list: `label` and `count`, with no tooltip or actions.
@@ -141,7 +144,19 @@ impl MenuAction {
             MenuAction::ItemAction(_) => "Item action",
             MenuAction::UseSelected => "Use",
             MenuAction::Page(page) => page.label(),
+            MenuAction::Level(index) => LEVELS.get(index).map_or("Level", |level| level.display),
         }
+    }
+}
+
+/// The list of levels to switch to: one button per shipped level, then Back. Not implemented.
+pub fn level_screen() -> MenuScreen<MenuAction> {
+    MenuScreen {
+        title: None,
+        items: Vec::new(),
+        back: None,
+        settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -1151,5 +1166,52 @@ mod tests {
             slots(SearchlightAction::CheckMagazine),
             [Some(Binding::key(Key::R).held()), None]
         );
+    }
+
+    fn buttons(screen: &MenuScreen<MenuAction>) -> Vec<(String, MenuAction)> {
+        screen
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Button { label, action } => Some((label.clone(), *action)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_level_screen_lists_every_level_by_display_name_then_back() {
+        let screen = level_screen();
+
+        let mut expected: Vec<(String, MenuAction)> = LEVELS
+            .iter()
+            .enumerate()
+            .map(|(index, level)| (level.display.to_owned(), MenuAction::Level(index)))
+            .collect();
+        expected.push(("Back".to_owned(), MenuAction::Back));
+        assert_eq!(buttons(&screen), expected);
+        assert_eq!(screen.back, Some(MenuAction::Back));
+    }
+
+    #[test]
+    fn the_pause_screen_offers_a_level_button_beside_resume_settings_and_quit() {
+        let labels: Vec<String> = buttons(&pause_screen())
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+
+        for wanted in ["Resume", "Settings", "Quit", "Level"] {
+            assert!(labels.iter().any(|label| label == wanted), "{labels:?}");
+        }
+    }
+
+    #[test]
+    fn the_main_screen_has_no_level_button() {
+        let labels: Vec<String> = buttons(&main_screen())
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+
+        assert!(!labels.iter().any(|label| label == "Level"), "{labels:?}");
     }
 }

@@ -189,7 +189,10 @@ impl SearchlightGame {
                 | MenuEvent::PromptChosen { .. }
                 | MenuEvent::PressedEmpty { .. }
                 | MenuEvent::Chosen(
-                    MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
+                    MenuAction::Item(_)
+                    | MenuAction::ItemAction(_)
+                    | MenuAction::UseSelected
+                    | MenuAction::Level(_),
                 ) => {}
             }
         }
