@@ -801,3 +801,408 @@ fn after_a_switch_the_player_still_stands_in_its_body() {
         "the new level's player has no body"
     );
 }
+
+/// A game on `file` that scatters every level it installs with the shipped rules.
+fn game_with_scatter(file: &str) -> SearchlightGame {
+    let config = shipped_config();
+    let rules = crate::launch::load_scatter_rules(&content_root(), &[])
+        .expect("the shipped scatter rules load");
+    let (loaded, arena) = level_arena(file);
+    let tuning = WaveTuning::default();
+    let mode = ArenaMode::for_level(Arc::clone(&arena), config.clone(), tuning.clone());
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+        .with_level_switching(placeholder_assets(), config, tuning)
+        .with_scatter_rules(Arc::new(rules));
+    game.install_level(loaded, arena);
+    game
+}
+
+fn menu_is_empty(game: &SearchlightGame) -> bool {
+    game.stage.shell().menu_mut().top().is_none()
+}
+
+/// Everything the restart of a game and the switch to a fresh level should leave equal.
+fn view_and_carry_state(game: &SearchlightGame) -> String {
+    format!(
+        "{:?}",
+        (
+            (
+                game.sim().player_lean(),
+                game.sim().carry_pose(),
+                game.sim().held_pose(),
+                game.sim().player_stance(),
+                game.sim().player_kick(),
+            ),
+            (
+                game.previous_lean,
+                game.previous_kick,
+                game.bob,
+                game.previous_bob,
+            ),
+            (
+                game.aiming,
+                game.look_scale,
+                game.walking,
+                game.strip_ticks_left,
+                game.check_ticks_left,
+            ),
+        )
+    )
+}
+
+#[test]
+fn a_switch_mid_fight_leaves_no_trace_of_the_fight() {
+    let baseline = fresh_live_shapes("proving_ground.glb");
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = LiveMeshes::default();
+    for _ in 0..30 {
+        step(&mut game, &mut clock);
+    }
+    super::test_fixtures::check_the_magazine(&mut game, &mut clock);
+    for _ in 0..300 {
+        if game.check_reading.is_some() {
+            break;
+        }
+        step(&mut game, &mut clock);
+        draw(&mut game, &mut renderer);
+    }
+    assert!(game.check_reading.is_some(), "the check never showed");
+    tick_game(&mut game, &mut clock, pull_command().into());
+    draw(&mut game, &mut renderer);
+    game.stage.enemy_rig(0).gun_flash = 3;
+    let reload = SearchlightCommand {
+        reload: true,
+        ..SearchlightCommand::default()
+    };
+    tick_game(&mut game, &mut clock, reload.into());
+    draw(&mut game, &mut renderer);
+    assert!(game.mode.sim().enemies_alive() > 0, "no enemy is alive");
+    assert!(!game.stage.tracers.is_empty(), "no tracer is in flight");
+    assert!(!game.stage.enemies.is_empty());
+    assert!(game.sim().is_reloading(), "the player is not reloading");
+    assert!(game.check_reading.is_some(), "no check is showing");
+
+    switch_and_draw(&mut game, &mut clock, &mut renderer, "level proving_ground");
+    draw(&mut game, &mut renderer);
+
+    // The renderer keeps one shared mesh per effect kind once any effect of the kind has been
+    // drawn, whatever the level; the shot's streak left the kite behind, which is not the old
+    // level's geometry.
+    let kite: Vec<[u32; 3]> = [
+        [0.0f32, 0.0, 0.0],
+        [0.8, -0.5, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.8, 0.5, 0.0],
+    ]
+    .iter()
+    .map(|p| p.map(f32::to_bits))
+    .collect();
+    let mut live = renderer.shapes();
+    let kites = live.iter().filter(|shape| **shape == kite).count();
+    assert_eq!(kites, 1, "the streak's shared mesh is kept once");
+    live.retain(|shape| *shape != kite);
+    assert_eq!(live, baseline);
+    assert!(game.stage.tracers.is_empty(), "a tracer outlived the level");
+    assert!(
+        game.stage.enemies.is_empty(),
+        "an enemy rig outlived the level"
+    );
+    assert!(!game.sim().is_reloading());
+    assert_eq!(game.check_reading, None);
+    assert_eq!(game.check_ticks_left, 0);
+}
+
+#[test]
+fn switching_to_the_level_in_play_twice_changes_nothing_but_the_run() {
+    let mut game = game_with_scatter("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = LiveMeshes::default();
+    let mut fresh = game_with_scatter("arena.glb");
+    step(&mut fresh, &mut clock);
+    draw(&mut game, &mut renderer);
+    let (shapes, count) = (renderer.shapes(), renderer.live.len());
+    let pieces = game.scatter_meshes;
+    assert!(pieces > 0, "the arena scatters no piece");
+    for _ in 0..30 {
+        step(&mut game, &mut clock);
+    }
+    game.mode.sim_mut().kill_enemy(0);
+    step(&mut game, &mut clock);
+
+    for _ in 0..2 {
+        switch_and_draw(&mut game, &mut clock, &mut renderer, "level arena");
+
+        assert_eq!(renderer.live.len(), count, "meshes leaked or were lost");
+        assert_eq!(renderer.shapes(), shapes);
+        assert_eq!(game.scatter_meshes, pieces);
+        assert_eq!(
+            game.mode.arena().controls.len(),
+            fresh.mode.arena().controls.len()
+        );
+        assert_eq!(game.mode.tally(), fresh.mode.tally());
+        assert_eq!(game.sim().kills(), 0);
+        assert_eq!(
+            game.sim().player_body().health(),
+            fresh.sim().player_body().health()
+        );
+        assert_eq!(game.sim().player(), fresh.sim().player());
+    }
+}
+
+#[test]
+fn picking_a_level_from_the_death_screen_starts_a_living_player_with_input_free() {
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let ctx_clock = GameClock::default();
+    let mut ctx = EventContext::new(&ctx_clock, None, None);
+    let proving_start = start_of("proving_ground.glb");
+    step(&mut game, &mut clock);
+    game.mode.sim_mut().kill_player();
+    step(&mut game, &mut clock);
+    assert!(game.sim().player_body().is_dead());
+    press_keys(&mut game, &mut ctx, &[Key::Escape]);
+    press_item(&mut game, &mut ctx, "Level", is_button("Level"));
+    press_item(
+        &mut game,
+        &mut ctx,
+        "Proving ground",
+        is_button("Proving ground"),
+    );
+
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    headless.step(&mut game, 1);
+
+    assert_eq!(game.screen, Screen::Playing);
+    assert!(!game.sim().player_body().is_dead(), "the player is dead");
+    assert!(flat_distance(game.sim().player().position, proving_start) < 0.1);
+    assert!(!game.input_captured(), "the input is still captured");
+    assert!(menu_is_empty(&game));
+    game.route_input(&mut ctx, Input::Key(Key::W), true, false);
+    assert_eq!(
+        command_of(&mut game).sim.movement.forward,
+        1.0,
+        "forward does not move the new player"
+    );
+}
+
+#[test]
+fn a_level_entered_on_the_console_after_death_starts_a_living_player_with_input_free() {
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let ctx_clock = GameClock::default();
+    let mut ctx = EventContext::new(&ctx_clock, None, None);
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    step(&mut game, &mut clock);
+    game.mode.sim_mut().kill_player();
+    step(&mut game, &mut clock);
+    open_the_console(&mut game, &ctx_clock);
+    headless.advance(&mut game, Duration::ZERO);
+    type_into_console(&game, "level proving_ground");
+    headless.advance(&mut game, Duration::ZERO);
+    game.route_input(&mut ctx, super::test_fixtures::BACKTICK, true, false);
+    headless.advance(&mut game, Duration::ZERO);
+
+    assert!(!game.sim().player_body().is_dead(), "the player is dead");
+    assert_eq!(game.screen, Screen::Playing);
+    assert!(!game.input_captured(), "the input is still captured");
+    game.route_input(&mut ctx, Input::Key(Key::W), true, false);
+    assert_eq!(command_of(&mut game).sim.movement.forward, 1.0);
+}
+
+#[test]
+fn a_switch_with_the_gear_screen_open_leaves_no_stale_inventory_state() {
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut fresh = game_on("proving_ground.glb");
+    step(&mut fresh, &mut clock);
+    step(&mut game, &mut clock);
+    super::test_fixtures::open_gear_screen(&mut game);
+    game.queued_inventory = Some(InventoryCommand::Wear { from: 0 });
+    type_into_console(&game, "level proving_ground");
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+
+    headless.step(&mut game, 1);
+    let next = command_of(&mut game);
+
+    assert!(!game.mode.has_waves(), "the proving ground did not load");
+    assert_eq!(game.screen, Screen::Playing, "the gear screen is still up");
+    assert!(menu_is_empty(&game), "a list screen is still open");
+    assert_eq!(game.queued_inventory, None);
+    assert_eq!(next.sim.inventory, None, "a stale move reached the new sim");
+    assert!(game.selected.is_none());
+    assert!(
+        game.shown_inventory.is_empty(),
+        "the old rows are still shown"
+    );
+    assert_eq!(
+        game.sim().loadout().inventory(),
+        fresh.sim().loadout().inventory()
+    );
+}
+
+#[test]
+fn a_stale_inventory_move_does_not_ride_the_switch_tick_into_the_new_sim() {
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut fresh = game_on("proving_ground.glb");
+    step(&mut fresh, &mut clock);
+    step(&mut game, &mut clock);
+    game.queued_inventory = Some(InventoryCommand::Wear { from: 0 });
+    type_into_console(&game, "level proving_ground");
+    let command = command_of(&mut game);
+    assert!(command.switch.is_some() && command.sim.inventory.is_some());
+
+    tick_game(&mut game, &mut clock, command);
+
+    assert_eq!(
+        game.sim().loadout(),
+        fresh.sim().loadout(),
+        "the old level's inventory move changed the new player's kit"
+    );
+}
+
+#[test]
+fn a_valid_level_then_an_unknown_one_in_one_frame_applies_the_valid_one() {
+    let refusal = levels::choose(Some(OsStr::new("nowhere")))
+        .expect_err("`nowhere` is no level")
+        .to_string();
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    type_into_console(&game, "level proving_ground");
+    type_into_console(&game, "level nowhere");
+
+    step(&mut game, &mut clock);
+
+    assert!(!game.mode.has_waves(), "the valid request was lost");
+    assert!(console_lines(&game).contains(&refusal));
+}
+
+#[test]
+fn an_unknown_level_then_a_valid_one_in_one_frame_applies_the_valid_one() {
+    let refusal = levels::choose(Some(OsStr::new("nowhere")))
+        .expect_err("`nowhere` is no level")
+        .to_string();
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    type_into_console(&game, "level nowhere");
+    type_into_console(&game, "level proving_ground");
+
+    step(&mut game, &mut clock);
+
+    assert!(!game.mode.has_waves(), "the valid request was lost");
+    assert!(console_lines(&game).contains(&refusal));
+}
+
+#[test]
+fn two_valid_levels_in_one_frame_switch_once_to_the_last() {
+    let parkour = level_arena("parkour.glb").1.player_spawn;
+    let proving = level_arena("proving_ground.glb").1.player_spawn;
+    assert_ne!(parkour, proving, "the levels start in one place");
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    type_into_console(&game, "level proving_ground");
+    type_into_console(&game, "level parkour");
+
+    step(&mut game, &mut clock);
+
+    assert_eq!(game.mode.arena().player_spawn, parkour);
+    let switched: Vec<String> = console_lines(&game)
+        .into_iter()
+        .filter(|line| line.starts_with("Level:"))
+        .collect();
+    assert_eq!(switched, ["Level: parkour"]);
+}
+
+#[test]
+fn switching_through_the_level_list_back_and_forth_is_stable_and_leaves_no_menu() {
+    let mut game = game_on("arena.glb");
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    let mut renderer = LiveMeshes::default();
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    draw(&mut game, &mut renderer);
+    let arena_shapes = renderer.shapes();
+    let mut proving_shapes = None;
+
+    for round in 0..3 {
+        for (display, is_arena) in [("Proving ground", false), ("Arena", true)] {
+            press_keys(&mut game, &mut ctx, &[Key::Escape]);
+            press_item(&mut game, &mut ctx, "Level", is_button("Level"));
+            press_item(&mut game, &mut ctx, display, is_button(display));
+            headless.step(&mut game, 1);
+            draw(&mut game, &mut renderer);
+
+            assert_eq!(game.screen, Screen::Playing, "round {round} {display}");
+            assert!(menu_is_empty(&game), "round {round} {display}");
+            assert_eq!(game.mode.has_waves(), is_arena, "round {round} {display}");
+            if is_arena {
+                assert_eq!(renderer.shapes(), arena_shapes, "round {round}");
+            } else {
+                let first = proving_shapes.get_or_insert_with(|| renderer.shapes());
+                assert_eq!(&renderer.shapes(), first, "round {round}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_switch_drops_the_impact_marks_left_on_the_old_levels_walls() {
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    step(&mut game, &mut clock);
+    game.stage.react(
+        &Feedback::Impact {
+            point: Vec3::new(1.0, 1.0, 1.0),
+            normal: Vec3::Y,
+        },
+        None,
+    );
+    assert_eq!(game.stage.scene.effects_mut().live(), 1, "no mark was laid");
+
+    type_into_console(&game, "level proving_ground");
+    step(&mut game, &mut clock);
+
+    assert_eq!(game.stage.scene.effects_mut().live(), 0);
+}
+
+#[test]
+fn a_switch_resets_lean_aim_and_the_carry_as_a_restart_does() {
+    let drive = |game: &mut SearchlightGame, clock: &mut GameClock| {
+        super::test_fixtures::hold_aim(game);
+        crate::test_support::press(game.input_mut(), SearchlightAction::LeanLeft);
+        let low = SearchlightCommand {
+            low_ready: Some(CarryRequest::Lower),
+            ..SearchlightCommand::default()
+        };
+        step(game, clock);
+        tick_game(game, clock, low.into());
+        for _ in 0..20 {
+            step(game, clock);
+        }
+    };
+    let mut switched = game_on("arena.glb");
+    let mut restarted = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    drive(&mut switched, &mut clock);
+    drive(&mut restarted, &mut clock);
+    assert_ne!(switched.sim().player_lean(), Lean::default(), "no lean");
+    assert!(switched.aiming && switched.lean_side.is_some());
+
+    type_into_console(&switched, "level arena");
+    step(&mut switched, &mut clock);
+    restarted.mode.sim_mut().kill_player();
+    tick_game(&mut restarted, &mut clock, GameCommand::default());
+    let restart = SearchlightCommand {
+        restart: true,
+        ..SearchlightCommand::default()
+    };
+    tick_game(&mut restarted, &mut clock, restart.into());
+    step(&mut restarted, &mut clock);
+
+    assert_eq!(
+        view_and_carry_state(&switched),
+        view_and_carry_state(&restarted)
+    );
+}

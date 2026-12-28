@@ -241,6 +241,8 @@ impl SearchlightGame {
         self.stage.segments.clear();
         self.stage.enemies.clear();
         self.stage.end_tracers();
+        // Impact marks and flashes belong to the old level's walls.
+        self.stage.scene.effects_mut().clear();
         self.stage.scene.reflective_planes_mut().clear();
     }
 }
