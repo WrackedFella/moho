@@ -406,16 +406,18 @@ refactor-candidates-test:
     commit empty
     fails 'no Rust files'
     mkdir -p src/tests tests
+    # On Windows the fixtures check out with CRLF.
     cp "$f/lib.rs.txt" src/lib.rs
     cp "$f/quiet.rs.txt" src/quiet.rs
     echo 'fn module_test() {} // cog=99' > src/helpers.rs
     echo 'fn integration_test() {} // cog=99' > tests/it.rs
     commit first
     for n in 1 2; do echo "// $n" >> src/lib.rs; commit "$n"; done
-    diff "$f/expected.md" <("$script" report)
+    diff <(tr -d '\r' < "$f/expected.md") <("$script" report)
     ANALYZER_SILENT=1 fails 'measured nothing'
-    git clone -q --depth 1 "file://$d/repo" "$d/shallow"
-    cd "$d/shallow"
+    # A relative path, which Git on Windows resolves where a `file://` URL of a temp dir fails.
+    cd "$d" && git clone -q --no-local --depth 1 repo shallow
+    cd shallow
     fails 'shallow clone'
     echo "refactor-candidates: OK"
 

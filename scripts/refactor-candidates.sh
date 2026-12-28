@@ -34,6 +34,7 @@ install() {
 strip_tests() {
     awk -v mods="$2" '
         function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
+        { sub(/\r$/, "") }
         !skip && /^[ \t]*#\[cfg\((test\)|(any|all)\(test[,)])/ { skip = 1; open = 0; at = indent($0); print ""; next }
         skip {
             print ""
