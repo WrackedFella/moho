@@ -2,6 +2,7 @@
 
 mod animator;
 mod collide;
+mod detail_levels;
 mod eye;
 mod feet;
 mod hands;

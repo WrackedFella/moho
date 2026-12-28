@@ -1,6 +1,6 @@
 # 0024 — Models are glTF data the game places node by node
 
-**Status:** Accepted on merge of #651; amended by #654; extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (detail levels and impostors). Amended 2026-12-21 (Justin): detail-level node names, impostor files and the collision node of a piece model
+**Status:** Accepted on merge of #651; amended by #654; extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (detail levels and impostors). Amended 2026-12-21 (Justin): detail-level node names, impostor files and the collision node of a piece model. Amended 2026-12-27 (Justin): default switch sizes and which detail-level nodes are refused
 
 ## Context
 
@@ -38,6 +38,13 @@ places world meshes per frame at final transforms the game composes.
   error. `placements` yields level 0, and `placements_at` yields a chosen level
   ([ENG-F53-01, #1467](https://github.com/WrackedFella/moho/issues/1467); selection per
   [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) decision 6).
+- *Amended 2026-12-27:* switch sizes strictly decrease from level 1 on. A level without
+  `moho_switch` takes the engine's default for that level, or 0.4 times the finer level's switch
+  when that default would not be below it. A size the file sets is never adjusted: one not below
+  the finer level's switch is a load error. Level 0 has no switch, so any `moho_switch` on it is a
+  load error. So is a sibling of the levels whose name starts with `<base>_lod` in any letter case
+  but is not `<base>_lod0` to `<base>_lod7`, unless the name ends in `_collider`
+  ([ENG-F53-01, #1467](https://github.com/WrackedFella/moho/issues/1467)).
 - *Amended 2026-12-21:* a model's octahedral impostor is three files beside `<stem>.glb`:
   `<stem>.impostor.toml` (version, layout, views, cell, bounds), `<stem>.impostor.png` (albedo,
   coverage) and `<stem>.impostor_nd.png` (normal, depth, coverage). It is baked on the CPU by

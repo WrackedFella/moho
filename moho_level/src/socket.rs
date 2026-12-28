@@ -406,7 +406,7 @@ impl<K: Copy> Assembly<K> {
         let node = |index: usize| pose.map_or(model.nodes()[index].rest, |p| p.nodes()[index]);
         out.extend(
             model
-                .placed(root, &node)
+                .placed(root, 0, &node)
                 .map(|(mesh, transform)| (self.model, mesh, transform)),
         );
         for part in &self.parts {
