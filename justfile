@@ -110,6 +110,8 @@ gh-job-log-test:
     cat > "$d/gh" <<'GH'
     #!/usr/bin/env bash
     [[ $* == 'api --help' ]] && exit 0
+    # `gh --jq` prints LF on every OS; Windows `jq` ends its lines in CRLF.
+    jq() { command jq "$@" | tr -d '\r'; }
     path=$2 jq=.
     while (($#)); do
         case $1 in
@@ -138,7 +140,7 @@ gh-job-log-test:
     export GITHUB_REPOSITORY=o/r GH_RETRY_SECONDS=0 RUN_RECORD_CACHE="$d/rr" EVAL_SCORE_CACHE="$d/es"
     got="$(PATH="$d:$PATH" scripts/run-record.sh collect)" || { echo "gh-job-log: run-record collect failed" >&2; exit 1; }
     [[ $got == '{"job":"ran"}' ]] || { echo "gh-job-log: run-record collected '$got'" >&2; exit 1; }
-    got="$(PATH="$d:$PATH" scripts/eval-score.sh collect x | jq -r .id)" || { echo "gh-job-log: eval-score collect failed" >&2; exit 1; }
+    got="$(PATH="$d:$PATH" scripts/eval-score.sh collect x | jq -r .id | tr -d '\r')" || { echo "gh-job-log: eval-score collect failed" >&2; exit 1; }
     [[ $got == C ]] || { echo "gh-job-log: eval-score collected '$got'" >&2; exit 1; }
     ! got="$(PATH="$d:$PATH" scripts/gh-job-log.sh o/r 5 2>/dev/null)" && [[ -z $got ]] \
         || { echo "gh-job-log: a 502 must fail and print nothing, got '$got'" >&2; exit 1; }
@@ -237,6 +239,7 @@ review-gate-test:
     trap 'rm -f "$facts"' EXIT
     while IFS=$'\t' read -r edit want; do
         [[ -z $edit || $edit == \#* ]] && continue
+        want=${want%$'\r'}
         jq "$edit" "$f/base.json" > "$facts"
         got="$(scripts/review-gate.sh decide "$facts" | tr '\t' '|')"
         if [[ $got != "$want" ]]; then
@@ -298,8 +301,10 @@ chain-test:
     done < "$f/cases.txt"
     diff <(scripts/chain.sh footprint < "$f/footprint.md" | tr -d '\r') <(tr -d '\r' < "$f/footprint.txt") >&2
     # A run that wakes the chain from its own last job no longer holds a slot.
+    # Git Bash can inherit `$PWD` in Windows form, whose drive colon splits `PATH`.
+    bin="$(cd "$f/bin" && pwd -P)"
     for ended in "" 2; do
-        got="$(PATH="$PWD/$f/bin:$PATH" GH_REPO=o/r CHAIN_ENDED=$ended scripts/chain.sh gather | jq .active | tr -d '\r')"
+        got="$(PATH="$bin:$PATH" GH_REPO=o/r CHAIN_ENDED=$ended scripts/chain.sh gather | jq .active | tr -d '\r')"
         [[ $got == $((${ended:+-1} + 2)) ]] || { echo "chain gather [ended=$ended]: got $got active" >&2; exit 1; }
     done
     echo "chain: OK"

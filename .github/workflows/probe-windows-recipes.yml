@@ -24,6 +24,7 @@ jobs:
       - shell: bash
         run: |
           failed=0
+          echo "PROBE pwd=$PWD physical=$(pwd -P)"
           for r in run-record-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test \
               merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test \
               post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test; do
