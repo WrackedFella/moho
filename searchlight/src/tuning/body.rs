@@ -2,6 +2,7 @@
 //! player's attribute sheet.
 
 use moho_physics::{CharacterBody, Hull, HullShape, Stature};
+use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
 
 use crate::held_pose::HeldPose;
@@ -96,6 +97,16 @@ pub const SHIPPED_LOW_STANCE: LowStance = LowStance {
     head_under_eye: 0.032,
     rifle_back: 0.05,
 };
+
+/// The low stance a body drawn in `posture` is posed in; `None` for the standing body. The prone
+/// body is posed as the crouched one until it has a stance of its own.
+#[must_use]
+pub const fn low_stance_for(posture: Posture) -> Option<&'static LowStance> {
+    match posture {
+        Posture::Standing => None,
+        Posture::Crouched | Posture::Prone => Some(&SHIPPED_LOW_STANCE),
+    }
+}
 
 /// Where the standing player's rifle sits at low-ready: 7 cm lower and 4 cm back, turned 19 degrees
 /// muzzle down and 10 degrees muzzle left, and canted 15 degrees with its top toward the left arm.

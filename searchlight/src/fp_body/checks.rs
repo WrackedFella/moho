@@ -9,9 +9,9 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use super::{
-    Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, LowBody, SKIN_CLEARANCE, WIDEST_VIEW,
-    aim_chain, bone, drawn_nodes_low, frame_pose, frame_pose_low, hand_and_well, idle_animator,
-    low_animator, node_index, play_for_speed, rifle_transform, view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, LowBody, LowPlace, SKIN_CLEARANCE,
+    WIDEST_VIEW, aim_chain, bone, drawn_nodes_low, frame_pose, frame_pose_low, hand_and_well,
+    idle_animator, low_animator, node_index, play_for_speed, rifle_transform, view_forward,
 };
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
@@ -737,8 +737,7 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
         let low = low_animator(body, &SHIPPED_LOW_STANCE);
         let low_body = LowBody {
             animator: &low,
-            tuning: &SHIPPED_LOW_STANCE,
-            blend: 1.0,
+            place: LowPlace::at(&SHIPPED_LOW_STANCE, 1.0),
         };
         let pose_at = |drawn: &Drawn| {
             if pinned {

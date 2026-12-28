@@ -6,8 +6,8 @@ use moho_level::anim::{Animator, Pose};
 use moho_physics::CharacterBody;
 use searchlight_rules::prelude::*;
 
-use super::{Posture, SearchlightSim};
-use crate::tuning::SHIPPED_LOW_STANCE;
+use super::SearchlightSim;
+use crate::tuning::LowStance;
 
 /// The body the player holds the rifle with: its model and the clip playback the sim advances.
 /// Simulation state (ADR-0039); a frame poses a clone of the animator and never writes back.
@@ -17,7 +17,7 @@ pub(super) struct PlayerBody {
     pub(super) animator: Animator,
     /// The body of a low stance, held still at time 0 of its clip: present while the tick's
     /// [`SearchlightSim::drawn_posture`] is not standing. Nothing reads it back into the sim.
-    low: Option<Animator>,
+    low: Option<(Animator, &'static LowStance)>,
     /// The stride speeds of the model's gait clips, measured once.
     gaits: Gaits,
 }
@@ -77,13 +77,15 @@ impl SearchlightSim {
     pub fn player_low_pose(&self) -> Option<Pose> {
         self.held_body
             .as_ref()
-            .and_then(|body| body.low.as_ref().map(|low| low.pose(&body.model)))
+            .and_then(|body| body.low.as_ref().map(|(low, _)| low.pose(&body.model)))
     }
 
     /// The player's low-stance playback state, which a frame clones to pose the low body; `None`
     /// while a standing body is drawn and for a sim with no player body.
     pub fn player_low_animator(&self) -> Option<&Animator> {
-        self.held_body.as_ref().and_then(|body| body.low.as_ref())
+        self.held_body
+            .as_ref()
+            .and_then(|body| body.low.as_ref().map(|(low, _)| low))
     }
 
     /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
@@ -105,19 +107,16 @@ impl SearchlightSim {
     pub(super) fn pose_player_body(&mut self) {
         let state = self.player();
         let tuning = self.held_body_tuning;
-        let low_drawn = self.drawn_posture() != Posture::Standing;
+        let low_stance = self.low_stance();
         let Some(body) = &mut self.held_body else {
             return;
         };
-        match (&body.low, low_drawn) {
-            (None, true) => {
-                body.low = Some(crate::fp_body::low_animator(
-                    &body.model,
-                    &SHIPPED_LOW_STANCE,
-                ));
+        match (&body.low, low_stance) {
+            (Some((_, built)), Some(want)) if *built == want => {}
+            (_, Some(want)) => {
+                body.low = Some((crate::fp_body::low_animator(&body.model, want), want));
             }
-            (Some(_), false) => body.low = None,
-            _ => {}
+            (_, None) => body.low = None,
         }
         crate::fp_body::pose_from_state(
             &body.model,

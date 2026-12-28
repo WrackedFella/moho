@@ -14,23 +14,53 @@ use crate::tuning::LowStance;
 /// The bone that takes back the spine's aim, so the head stays level.
 const NECK: &str = "neck_01";
 
+/// Where a low body sits this frame: how far under the eye its head is and how far back its rifle
+/// is held, each blended across a stance change between the two ends' values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LowPlace {
+    /// How far under the eye the head bone sits, in metres.
+    pub head_under_eye: f32,
+    /// How far further back than its standing place the rifle sits, in metres, in the view's frame.
+    pub rifle_back: f32,
+}
+
+impl LowPlace {
+    /// The place of `tuning`'s stance `blend` of the way from the standing rifle place, `blend` in
+    /// `[0, 1]`: 0 puts the rifle where it sits standing, 1 puts it `tuning.rifle_back` further back.
+    #[must_use]
+    pub fn at(tuning: &LowStance, blend: f32) -> Self {
+        Self {
+            head_under_eye: tuning.head_under_eye,
+            rifle_back: tuning.rifle_back * blend.clamp(0.0, 1.0),
+        }
+    }
+
+    /// This place `fraction` of the way to `other`, `fraction` in `[0, 1]`.
+    #[must_use]
+    pub fn lerp(self, other: Self, fraction: f32) -> Self {
+        let fraction = fraction.clamp(0.0, 1.0);
+        Self {
+            head_under_eye: self.head_under_eye
+                + (other.head_under_eye - self.head_under_eye) * fraction,
+            rifle_back: self.rifle_back + (other.rifle_back - self.rifle_back) * fraction,
+        }
+    }
+}
+
 /// The low body as a frame poses it.
 #[derive(Clone, Copy, Debug)]
 pub struct LowBody<'a> {
     /// The sim's low-stance animator.
     pub animator: &'a Animator,
-    /// How the body is posed.
-    pub tuning: &'a LowStance,
-    /// How far the stance change has got, in `[0, 1]`: 0 where the rifle sits standing, 1 where it
-    /// sits at its crouched place, `tuning.rifle_back` further back.
-    pub blend: f32,
+    /// Where the body sits.
+    pub place: LowPlace,
 }
 
 impl LowBody<'_> {
     fn hold(&self) -> LowHold {
         LowHold {
-            drop: self.tuning.head_under_eye,
-            back: self.tuning.rifle_back * self.blend.clamp(0.0, 1.0),
+            drop: self.place.head_under_eye,
+            back: self.place.rifle_back,
         }
     }
 }
@@ -73,7 +103,7 @@ pub fn low_animator(model: &Model, tuning: &LowStance) -> Animator {
 }
 
 /// The pose a frame draws for a body in a low stance: `low`'s pose, not bent by the view's pitch,
-/// the upper body leaned, and the whole body moved so its head bone sits `low.tuning.head_under_eye`
+/// the upper body leaned, and the whole body moved so its head bone sits `low.place.head_under_eye`
 /// under `drawn.eye`. The arms are solved to the rifle `animator` holds, placed from the view as
 /// for a standing body, its lift measured from its standing place and slid back by the blend.
 ///

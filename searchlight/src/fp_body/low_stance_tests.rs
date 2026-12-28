@@ -103,8 +103,7 @@ fn view_in_world(drawn: &Drawn, tuning: &LeanTuning) -> Affine3A {
 fn low_pose(body: &Model, held: &Animator, low: &Animator, drawn: &Drawn, blend: f32) -> FramePose {
     let low_body = LowBody {
         animator: low,
-        tuning: &SHIPPED_LOW_STANCE,
-        blend,
+        place: LowPlace::at(&SHIPPED_LOW_STANCE, blend),
     };
     frame_pose_low(
         body,
@@ -121,8 +120,7 @@ fn low_pose(body: &Model, held: &Animator, low: &Animator, drawn: &Drawn, blend:
 fn observer_pose(full: &Model, held: &Animator, low: &Animator, drawn: &Drawn) -> FramePose {
     let low_body = LowBody {
         animator: low,
-        tuning: &SHIPPED_LOW_STANCE,
-        blend: 1.0,
+        place: LowPlace::at(&SHIPPED_LOW_STANCE, 1.0),
     };
     let nodes = drawn_nodes_low(
         full,
@@ -577,5 +575,28 @@ fn a_sim_with_a_crouched_body_drawn_fires_the_same_rounds() {
     assert!(
         without.player_low_pose().is_none(),
         "the sim without a body has no low pose"
+    );
+}
+
+#[test]
+fn a_place_blends_both_its_head_drop_and_its_rifle_back_across_a_stance_change() {
+    let standing = LowPlace {
+        head_under_eye: 0.1,
+        rifle_back: 0.0,
+    };
+    let low = LowPlace {
+        head_under_eye: 0.02,
+        rifle_back: 0.06,
+    };
+
+    let half = standing.lerp(low, 0.5);
+
+    assert!((half.head_under_eye - 0.06).abs() < 1e-6, "{half:?}");
+    assert!((half.rifle_back - 0.03).abs() < 1e-6, "{half:?}");
+    let past = standing.lerp(low, 2.0);
+    assert!(
+        (past.head_under_eye - low.head_under_eye).abs() < 1e-6
+            && (past.rifle_back - low.rifle_back).abs() < 1e-6,
+        "the fraction is clamped: {past:?}"
     );
 }

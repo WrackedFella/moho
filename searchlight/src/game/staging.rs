@@ -4,7 +4,6 @@ use crate::fp_body::{
     Fist, LowBody, check_magazine_place, drawn_nodes_held, drawn_nodes_low, frame_pose_held_with,
     frame_pose_low, posed_nodes,
 };
-use crate::tuning::SHIPPED_LOW_STANCE;
 use searchlight_rules::Stance as Posture;
 
 use super::{
@@ -373,8 +372,7 @@ impl HeldStage {
 fn low_body(sim: &SearchlightSim) -> Option<LowBody<'_>> {
     Some(LowBody {
         animator: sim.player_low_animator()?,
-        tuning: &SHIPPED_LOW_STANCE,
-        blend: sim.low_blend(),
+        place: sim.low_place()?,
     })
 }
 

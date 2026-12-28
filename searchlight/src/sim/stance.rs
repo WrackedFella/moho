@@ -9,10 +9,11 @@ use searchlight_rules::prelude::*;
 
 use super::SearchlightSim;
 use super::hit_volumes::lean_pivot;
+use crate::fp_body::LowPlace;
 use crate::input::SearchlightCommand;
 use crate::lean::lean_offset;
 use crate::shot::{ShotRay, resolve_shot};
-use crate::tuning::SHIPPED_BODY;
+use crate::tuning::{LowStance, SHIPPED_BODY, low_stance_for};
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
 /// off a wall.
@@ -174,14 +175,22 @@ impl SearchlightSim {
         if low(from) >= low(to) { from } else { to }
     }
 
-    /// How far the player has got toward the crouch, in `[0, 1]`: 0 settled standing or prone, 1
-    /// settled crouched, blended by the leg fraction through a change between them. The crouched
-    /// rifle sits further back than the standing and prone ones.
-    pub fn low_blend(&self) -> f32 {
+    /// The stance the drawn low body is posed in, `None` while a standing body is drawn.
+    pub fn low_stance(&self) -> Option<&'static LowStance> {
+        low_stance_for(self.drawn_posture())
+    }
+
+    /// Where the low body sits: the place of each end of the stance leg, a standing end having the
+    /// rifle at its standing place under the drawn stance's head, blended by the leg fraction.
+    /// `None` while a standing body is drawn.
+    pub fn low_place(&self) -> Option<LowPlace> {
+        let stance = self.low_stance()?;
         let (from, to, fraction) = self.stance_leg();
-        let weight = |stance| f32::from(u8::from(stance == Posture::Crouched));
-        let (start, end) = (weight(from), weight(to));
-        start + (end - start) * fraction.clamp(0.0, 1.0)
+        let end = |posture| {
+            low_stance_for(posture)
+                .map_or_else(|| LowPlace::at(stance, 0.0), |own| LowPlace::at(own, 1.0))
+        };
+        Some(end(from).lerp(end(to), fraction))
     }
 
     /// The stature of `stance`. Mirrors the engine: a body without a prone stature crouches in
