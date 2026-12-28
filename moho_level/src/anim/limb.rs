@@ -87,21 +87,6 @@ fn turn_about(pivot: Vec3, turn: Quat) -> Affine3A {
         * Affine3A::from_translation(-pivot)
 }
 
-/// Turn the subtree at `root` about `pivot` by the shortest arc from the first direction of
-/// `arc` to the second.
-fn turn_subtree(
-    model: &Model,
-    nodes: &mut [Affine3A],
-    mask: &mut [bool],
-    root: usize,
-    pivot: Vec3,
-    arc: (Vec3, Vec3),
-) {
-    mark_subtree(model, root, mask);
-    let turn = rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
-    move_marked(nodes, mask, turn_about(pivot, turn));
-}
-
 /// The root-to-end distance a limb of segments `upper_len` and `lower_len` can take nearest to
 /// `wanted`: never beyond straight, never inside the folded limb, and never 0.
 fn clamped_reach(wanted: f32, upper_len: f32, lower_len: f32) -> f32 {
@@ -111,8 +96,17 @@ fn clamped_reach(wanted: f32, upper_len: f32, lower_len: f32) -> f32 {
         .max(1e-6)
 }
 
+/// The unit side of the clip limb's bend, square to its root-to-end line `clip_line`, or `None`
+/// when the clip limb is straight and has no plane.
+fn clip_side(root: Vec3, mid: Vec3, clip_line: Vec3) -> Option<Vec3> {
+    let offset = mid - root;
+    let side = offset - clip_line * offset.dot(clip_line);
+    (side.length() > 1e-4 * mid.distance(root)).then(|| side / side.length())
+}
+
 /// The unit direction the middle joint bends away from the root-to-end direction `along`: the
-/// clip joint's own side, or `fallbacks.0` when the clip limb is straight and has no plane,
+/// clip's side, measured against the clip's own root-to-end line and turned by the shortest arc
+/// from that line to `along`; or `fallbacks.0` when the clip limb is straight and has no plane,
 /// then `fallbacks.1` when that is parallel to `along`.
 pub(crate) fn bend_pole(
     root: Vec3,
@@ -121,15 +115,11 @@ pub(crate) fn bend_pole(
     along: Vec3,
     fallbacks: (Vec3, Vec3),
 ) -> Vec3 {
-    let clip_dir = unit(end - root, Vec3::NEG_Y);
-    let mid_offset = mid - root;
-    let clip_side = mid_offset - clip_dir * mid_offset.dot(clip_dir);
-    let side = if clip_side.length() > 1e-4 * mid.distance(root) {
-        mid_offset
-    } else {
-        fallbacks.0
-    };
-    let mut pole = side - along * side.dot(along);
+    let clip_line = unit(end - root, Vec3::NEG_Y);
+    if let Some(side) = clip_side(root, mid, clip_line) {
+        return unit(rotation_arc(clip_line, along) * side, fallbacks.0);
+    }
+    let mut pole = fallbacks.0 - along * fallbacks.0.dot(along);
     if pole.length_squared() <= 1e-12 {
         pole = fallbacks.1 - along * fallbacks.1.dot(along);
     }
@@ -138,7 +128,11 @@ pub(crate) fn bend_pole(
 
 /// Turn the subtrees at `joints[0]` and `joints[1]` of `nodes` so that `joints[2]` lands on
 /// `end_goal` as near as the limb's segments reach without stretching, the middle joint
-/// bending as [`bend_pole`] says. Returns where `joints[2]` lands. `mask` is scratch.
+/// bending as [`bend_pole`] says, then swung about the root-to-end line toward `toward.0` by
+/// `toward.1` of the way when given. Each bone is turned by the one rotation that carries its
+/// direction and the joint's hinge axis (`along x side`) from the clip's to the new ones, so the
+/// joint stays a hinge about the same axis of each bone. Returns where `joints[2]` lands. `mask`
+/// is scratch.
 ///
 /// The subtree at `joints[2]` is moved by the turn of the middle joint only: the caller
 /// places it.
@@ -152,51 +146,8 @@ pub(crate) fn reach(
     joints: [usize; 3],
     end_goal: Vec3,
     fallbacks: (Vec3, Vec3),
+    toward: Option<(Vec3, f32)>,
 ) -> Vec3 {
-    let [root_node, mid_node, end_node] = joints;
-    let solved = solve(nodes, joints, end_goal, fallbacks, |pole, _| pole);
-    let (root, mid, new_mid, new_end) = (solved.root, solved.mid, solved.new_mid, solved.new_end);
-
-    turn_subtree(
-        model,
-        nodes,
-        mask,
-        root_node,
-        root,
-        (mid - root, new_mid - root),
-    );
-    let swung_end = at(nodes, end_node);
-    turn_subtree(
-        model,
-        nodes,
-        mask,
-        mid_node,
-        new_mid,
-        (swung_end - new_mid, new_end - new_mid),
-    );
-    new_end
-}
-
-/// Where a limb's joints are and where the solve puts them.
-struct Solved {
-    root: Vec3,
-    mid: Vec3,
-    end: Vec3,
-    along: Vec3,
-    pole: Vec3,
-    new_mid: Vec3,
-    new_end: Vec3,
-}
-
-/// The shared length and line solve of [`reach`] and [`reach_toward`]. `choose` maps the clip's
-/// bend side and the line `along` to the side the middle joint takes.
-fn solve(
-    nodes: &[Affine3A],
-    joints: [usize; 3],
-    end_goal: Vec3,
-    fallbacks: (Vec3, Vec3),
-    choose: impl FnOnce(Vec3, Vec3) -> Vec3,
-) -> Solved {
     let [root_node, mid_node, end_node] = joints;
     let (root, mid, end) = (
         at(nodes, root_node),
@@ -205,21 +156,41 @@ fn solve(
     );
     let (upper_len, lower_len) = (mid.distance(root), end.distance(mid));
     let wanted = end_goal - root;
+    let clip_line = unit(end - root, Vec3::NEG_Y);
     let reach = clamped_reach(wanted.length(), upper_len, lower_len);
-    let along = unit(wanted, unit(end - root, Vec3::NEG_Y));
-    let pole = choose(bend_pole(root, mid, end, along, fallbacks), along);
-
+    let along = unit(wanted, clip_line);
+    let mut side = bend_pole(root, mid, end, along, fallbacks);
+    if let Some((direction, weight)) = toward {
+        side = turned_side(side, along, direction, weight);
+    }
     let forward = (reach * reach + upper_len * upper_len - lower_len * lower_len) / (2.0 * reach);
     let bend = (upper_len * upper_len - forward * forward).max(0.0).sqrt();
-    Solved {
-        root,
-        mid,
-        end,
-        along,
-        pole,
-        new_mid: root + along * forward + pole * bend,
-        new_end: root + along * reach,
-    }
+    let new_mid = root + along * forward + side * bend;
+    let new_end = root + along * reach;
+
+    let clip_hinge = clip_line.cross(bend_pole(root, mid, end, clip_line, fallbacks));
+    let new_hinge = along.cross(side);
+    let upper = bone_turn(
+        (unit(mid - root, clip_line), clip_hinge),
+        (unit(new_mid - root, along), new_hinge),
+    );
+    let lower = bone_turn(
+        (unit(end - mid, clip_line), clip_hinge),
+        (unit(new_end - new_mid, along), new_hinge),
+    );
+
+    mark_subtree(model, root_node, mask);
+    move_marked(nodes, mask, turn_about(root, upper));
+    mark_subtree(model, mid_node, mask);
+    move_marked(nodes, mask, turn_about(new_mid, lower * upper.inverse()));
+    new_end
+}
+
+/// The rotation carrying a bone's unit direction and hinge axis `from.0`, `from.1` onto `to.0`,
+/// `to.1`.
+fn bone_turn(from: (Vec3, Vec3), to: (Vec3, Vec3)) -> Quat {
+    let (from, to) = (bone_frame(from.0, from.1), bone_frame(to.0, to.1));
+    Quat::from_mat3(&(to * from.transpose()))
 }
 
 /// The part of the unit direction of `toward` square to `along` shorter than this counts as
@@ -253,58 +224,6 @@ fn bone_frame(bone: Vec3, hinge: Vec3) -> Mat3 {
     let square = hinge - bone * hinge.dot(bone);
     let hinge = unit(square, bone.any_orthonormal_vector());
     Mat3::from_cols(bone, hinge, bone.cross(hinge))
-}
-
-/// [`reach`], with the middle joint swung about the root-to-end line toward `toward.0`, by
-/// `toward.1` of the way from the side it has without one. Each bone is turned by the one
-/// rotation that carries its direction and the joint's hinge axis (`along x side`) from the
-/// clip's to the new ones, so the joint stays a hinge about the same axis of each bone.
-///
-/// # Panics
-/// When a joint is not a node of `model` and `nodes`.
-pub(crate) fn reach_toward(
-    model: &Model,
-    nodes: &mut [Affine3A],
-    mask: &mut [bool],
-    joints: [usize; 3],
-    end_goal: Vec3,
-    fallbacks: (Vec3, Vec3),
-    toward: (Vec3, f32),
-) -> Vec3 {
-    let [root_node, mid_node, _] = joints;
-    let solved = solve(nodes, joints, end_goal, fallbacks, |pole, along| {
-        turned_side(pole, along, toward.0, toward.1)
-    });
-    let Solved {
-        root,
-        mid,
-        end,
-        along,
-        pole: new_side,
-        new_mid,
-        new_end,
-    } = solved;
-
-    let clip_line = unit(end - root, Vec3::NEG_Y);
-    let clip_side = bend_pole(root, mid, end, clip_line, fallbacks);
-    let clip_hinge = clip_line.cross(clip_side);
-    let new_hinge = along.cross(new_side);
-    let (upper_from, upper_to) = (
-        bone_frame(unit(mid - root, clip_line), clip_hinge),
-        bone_frame(unit(new_mid - root, along), new_hinge),
-    );
-    let (lower_from, lower_to) = (
-        bone_frame(unit(end - mid, clip_line), clip_hinge),
-        bone_frame(unit(new_end - new_mid, along), new_hinge),
-    );
-    let upper = Quat::from_mat3(&(upper_to * upper_from.transpose()));
-    let lower = Quat::from_mat3(&(lower_to * lower_from.transpose()));
-
-    mark_subtree(model, root_node, mask);
-    move_marked(nodes, mask, turn_about(root, upper));
-    mark_subtree(model, mid_node, mask);
-    move_marked(nodes, mask, turn_about(new_mid, lower * upper.inverse()));
-    new_end
 }
 
 #[cfg(test)]
@@ -394,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn reach_toward_a_goal_swung_by_4e_4_rad_lands_the_end_there_without_stretching() {
+    fn reach_to_a_goal_swung_by_4e_4_rad_lands_the_end_there_without_stretching() {
         let (root, mid, end) = (
             Vec3::ZERO,
             Vec3::new(0.0, -0.4, 0.3),
@@ -424,7 +343,7 @@ mod tests {
         let mut mask = vec![false; 3];
         let goal = Quat::from_rotation_x(4e-4) * end;
 
-        reach(&model, &mut nodes, &mut mask, [0, 1, 2], goal, LEG);
+        reach(&model, &mut nodes, &mut mask, [0, 1, 2], goal, LEG, None);
 
         let landed = at(&nodes, 2);
         assert!(landed.abs_diff_eq(goal, 2e-6), "{landed} != {goal}");
@@ -574,14 +493,14 @@ mod tests {
         let mut nodes = rests.to_vec();
         let mut mask = vec![false; 3];
 
-        let landed = super::reach_toward(
+        let landed = reach(
             &model,
             &mut nodes,
             &mut mask,
             [0, 1, 2],
             end,
             ARM,
-            (swing * clip_side, 1.0),
+            Some((swing * clip_side, 1.0)),
         );
 
         assert_near(landed, end, "the end stays on its goal");
@@ -630,14 +549,14 @@ mod tests {
             let mut nodes = rests.to_vec();
             let mut mask = vec![false; 3];
 
-            super::reach_toward(
+            reach(
                 &model,
                 &mut nodes,
                 &mut mask,
                 [0, 1, 2],
                 goal,
                 ARM,
-                (toward, 1.0),
+                Some((toward, 1.0)),
             );
 
             let hinge = (at(&nodes, 1) - root)
@@ -704,8 +623,8 @@ mod tests {
 
         assert_near(
             pole,
-            perpendicular(elbow - shoulder, turned),
-            "the clip's side, projected off the new direction",
+            Vec3::Y,
+            "the clip's side, turned with the line; the turn is about Y so Y stays",
         );
     }
 }

@@ -814,10 +814,12 @@ impl Animator {
     /// An arm with an elbow direction (see [`Animator::set_elbow_directions`]) turns about its
     /// shoulder-to-hand line, the hand staying on its target, until the elbow lies on the side
     /// of that line the direction points to; at hand weight `w` it goes `w` of the angle from
-    /// the side it has without a direction. A direction within about 0.6 degrees of the line
+    /// the side it has without a direction (see below). A direction within about 0.6 degrees of the line
     /// (a square part of its unit vector of 0.01 or less) gives no side, and the elbow keeps the
     /// clip's. Each bone turns so that the elbow stays a hinge about the same axis of the bone
-    /// as in the clip. An arm without a direction is posed as above, bit for bit.
+    /// as in the clip. Without a direction the side is the clip's, measured against the clip's
+    /// own shoulder-to-hand line and turned by the shortest arc to the new line, so a limb that
+    /// is nearly straight does not flip its bend, and the same holds for a knee on its hip-to-ankle line.
     ///
     /// # Panics
     /// When `model` has fewer clips than a player was made on, or when a link's node is not a

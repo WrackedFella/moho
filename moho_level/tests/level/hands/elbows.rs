@@ -278,59 +278,6 @@ fn a_direction_for_the_left_elbow_leaves_the_right_arm_bit_equal() {
     );
 }
 
-/// FNV-1a over the bits of every node of every tick of the pose with no elbow direction, as
-/// `without_a_direction_the_pose_is_bit_equal_to_the_recorded_one` hashes it.
-const RECORDED_HASH: u64 = 0x512b_a339_45d2_ffee;
-
-#[test]
-fn without_a_direction_the_pose_is_bit_equal_to_the_recorded_one() {
-    let (_dir, model) = load();
-    let arms = arms_for(&model);
-    let spine = node_named(&model, "spine_01");
-    let mut animator = walking(&model, 0);
-    animator.set_arms(Some(arms));
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-
-    for tick in 0..120_u32 {
-        animator.advance(&model, TICK);
-        let phase = (tick % 40) as f32 / 40.0;
-        let swing = (phase - 0.5).abs();
-        let turn = Quat::from_xyzw(0.0, 0.2 * phase, 0.1 * swing, 1.0).normalize();
-        let target = |x: f32, y: f32, z: f32| HandTarget {
-            anchor: spine,
-            offset: Affine3A::from_rotation_translation(turn, Vec3::new(x, y, z)),
-        };
-        let left = (tick % 7 != 0).then(|| target(-0.05 + 0.1 * swing, 0.15 - 0.1 * phase, 0.2));
-        let right = (tick % 11 != 0).then(|| {
-            target(
-                0.05 - 0.2 * swing,
-                0.1 + 0.5 * phase * swing,
-                0.15 + 0.9 * swing,
-            )
-        });
-        animator.set_hand_targets(left, right);
-        animator.set_hand_weight(match tick {
-            0..10 => 0.0,
-            10..30 => (tick - 10) as f32 / 20.0,
-            100.. => 0.0,
-            _ => 1.0,
-        });
-
-        for node in pose_bits(&animator.pose(&model)) {
-            for word in node {
-                for byte in word.to_le_bytes() {
-                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-                }
-            }
-        }
-    }
-
-    assert_eq!(
-        hash, RECORDED_HASH,
-        "recorded {RECORDED_HASH:#x}, got {hash:#x}"
-    );
-}
-
 #[test]
 fn a_direction_along_the_arm_keeps_the_clips_side() {
     let (_dir, model) = load();
