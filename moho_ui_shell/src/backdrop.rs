@@ -263,6 +263,9 @@ fn paint_overlay(
     let laid = overlay::layout(cell.rect, name, overlay, &measure);
     let color = color_of(palette, PaintRole::CellOverlayText);
     let line = |line: &overlay::Line, size: f32| {
+        if line.text.is_empty() {
+            return;
+        }
         let font = egui::FontId::proportional(size);
         let galley = painter.layout_no_wrap(line.text.clone(), font, color);
         let rect = egui::Rect::from_min_max(line.rect.min.into(), line.rect.max.into());

@@ -397,3 +397,103 @@ fn a_slots_item_shows_its_overlay() {
     assert_eq!(cell_of(&stack, "Vest").overlay, None);
     assert_eq!(cell_of(&stack, "Pouch (empty)").overlay, None);
 }
+
+fn finite(rect: Rect) -> bool {
+    rect.min
+        .iter()
+        .chain(&rect.max)
+        .all(|side| side.is_finite())
+}
+
+#[test]
+fn a_box_too_small_for_any_text_lays_out_nothing_outside_it() {
+    let boxes = [
+        boxed(0.0, 0.0),
+        boxed(1.0, 1.0),
+        boxed(5.0, 5.0),
+        boxed(200.0, 0.0),
+        boxed(0.0, 200.0),
+        boxed(200.0, 10.0),
+        boxed(4.0, 200.0),
+        Rect {
+            min: [100.0, 100.0],
+            max: [90.0, 80.0],
+        },
+    ];
+
+    for cell in boxes {
+        let laid = layout(cell, "Bandage", &overlay("Stops a bleed", true), &measure);
+
+        assert_eq!(laid.icon, None, "{cell:?}");
+        for rect in parts(&laid) {
+            assert!(finite(rect), "{cell:?}: {rect:?}");
+            assert!(
+                width_of(rect) <= 0.0 && height_of(rect) <= 0.0 || within(cell, rect),
+                "{cell:?}: {rect:?} is outside the box"
+            );
+        }
+        assert!(laid.words.is_empty(), "{cell:?}: {:?}", laid.words);
+        assert_eq!(laid.name.text, "", "{cell:?}");
+    }
+}
+
+#[test]
+fn an_overlay_with_nothing_to_show_lays_out_no_words() {
+    let cell = boxed(96.0, 96.0);
+
+    let laid = layout(cell, "", &overlay("", false), &measure);
+
+    assert_eq!(laid.words, []);
+    assert_eq!(laid.icon, None);
+    assert_eq!(laid.name.text, "");
+    for rect in parts(&laid) {
+        assert!(finite(rect) && within(cell, rect), "{rect:?}");
+    }
+}
+
+#[test]
+fn a_word_longer_than_the_cell_is_cut_and_the_icon_goes_first() {
+    let cell = boxed(60.0, 30.0);
+
+    let laid = layout(
+        cell,
+        "Bandage",
+        &overlay("Extraordinarilylongword", true),
+        &measure,
+    );
+
+    assert_eq!(laid.icon, None, "{laid:?}");
+    assert_eq!(laid.words.len(), 1, "{laid:?}");
+    assert!(laid.words[0].text.ends_with('…'), "{:?}", laid.words[0]);
+    assert!(within(cell, laid.words[0].rect), "{:?}", laid.words[0]);
+}
+
+#[test]
+fn spaces_around_and_between_words_never_make_an_empty_or_padded_line() {
+    let cell = boxed(100.0, 100.0);
+    let cases = [
+        "  a  b  ",
+        "   ",
+        "  Stops   a   bleed   and   closes   wounds   fast   and   keeps   going  ",
+        "Stops a bleed and  ",
+    ];
+
+    for words in cases {
+        let laid = layout(cell, "Bandage", &overlay(words, false), &measure);
+
+        for line in &laid.words {
+            assert!(!line.text.is_empty(), "{words:?}: {:?}", laid.words);
+            assert!(
+                !line.text.starts_with(' ') && !line.text.ends_with(' '),
+                "{words:?}: {line:?}"
+            );
+            assert!(!line.text.contains("  "), "{words:?}: {line:?}");
+        }
+    }
+    let laid = layout(cell, "Bandage", &overlay("  a  b  ", false), &measure);
+    assert_eq!(joined(&laid.words), "a b");
+    assert_eq!(
+        layout(cell, "Bandage", &overlay("   ", false), &measure).words,
+        []
+    );
+}

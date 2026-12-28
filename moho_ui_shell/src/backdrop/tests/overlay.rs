@@ -511,3 +511,55 @@ fn an_overlay_is_clipped_to_the_grids_band() {
         );
     }
 }
+
+#[test]
+fn an_overlay_with_no_name_words_or_icon_draws_the_fill_and_stroke_only() {
+    let rect = bandage_rect();
+    let nothing = CellPaint {
+        label: Some(String::new()),
+        overlay: Some(Overlay::default()),
+        ..cell(rect, band(), PaintRole::Cell.default_color(), 1.0, None)
+    };
+
+    let shapes = drawn(&[nothing], &Palette::default());
+
+    assert!(
+        fill_at(&shapes, rect, PaintRole::CellOverlay.default_color()).is_some(),
+        "the fill is drawn"
+    );
+    let others: Vec<_> = shapes
+        .iter()
+        .filter(|shape| filled(shape).is_none_or(|(fill, _)| fill != egui_rect(rect)))
+        .filter(|shape| stroked(shape).is_none())
+        .filter(|shape| filled(shape).is_none_or(|(fill, _)| fill != screen(1280.0, 720.0)))
+        .collect();
+    assert_eq!(others.len(), 0, "only the dim, fill and stroke: {others:?}");
+}
+
+#[test]
+fn an_icon_added_later_stops_the_warning_and_a_removed_one_is_fine_to_ask_for() {
+    let warnings = Warnings::default();
+    let ctx = egui::Context::default();
+    let mut images = ScreenImages::default();
+
+    let (before, added, after_added, removed, warned) =
+        tracing::subscriber::with_default(warnings.clone(), || {
+            let before = images.texture(ICON);
+            images.add(&ctx, ICON, &icon_image());
+            let added = images.texture(ICON);
+            let after_added = warnings.0.lock().expect("no panic holds the lock").len();
+            images.remove(ICON);
+            let removed = images.texture(ICON);
+            let warned = warnings.0.lock().expect("no panic holds the lock").len();
+            (before, added, after_added, removed, warned)
+        });
+
+    assert_eq!(before, None);
+    assert!(added.is_some());
+    assert_eq!(after_added, 1, "asking for an added image does not warn");
+    assert_eq!(removed, None);
+    assert!(
+        warned >= after_added,
+        "asking after a remove does not panic"
+    );
+}

@@ -74,6 +74,21 @@ fn wrap(text: &str, room: f32, measure: &dyn Fn(&str, f32) -> f32) -> Vec<String
     lines
 }
 
+/// What a cell too small for its name and words shows: nothing, as an empty line at its corner.
+fn nothing(rect: Rect) -> OverlayLayout {
+    OverlayLayout {
+        name: Line {
+            text: String::new(),
+            rect: Rect {
+                min: rect.min,
+                max: rect.min,
+            },
+        },
+        words: Vec::new(),
+        icon: None,
+    }
+}
+
 /// Lays out `overlay` and the item's `name` in the cell `rect`; `measure` is the width of a line
 /// of text at a font size.
 pub(crate) fn layout(
@@ -82,7 +97,11 @@ pub(crate) fn layout(
     overlay: &Overlay,
     measure: &dyn Fn(&str, f32) -> f32,
 ) -> OverlayLayout {
-    let room = (rect.max[0] - rect.min[0] - 2.0 * PAD).max(0.0);
+    let room = rect.max[0] - rect.min[0] - 2.0 * PAD;
+    let height = rect.max[1] - rect.min[1];
+    if room <= 0.0 || height < 2.0 * PAD + NAME_SIZE {
+        return nothing(rect);
+    }
     let middle = f32::midpoint(rect.min[0], rect.max[0]);
     let line = |text: String, top: f32, size: f32| {
         let half = measure(&text, size) / 2.0;
@@ -101,6 +120,9 @@ pub(crate) fn layout(
     );
     let texts = wrap(&overlay.text, room, measure);
     let block = WORDS_SIZE * texts.len() as f32;
+    if height < 2.0 * PAD + NAME_SIZE + block {
+        return nothing(rect);
+    }
     let foot = rect.max[1] - PAD;
     let icon = overlay.icon.and_then(|_| {
         let top = name.rect.max[1] + GAP;
