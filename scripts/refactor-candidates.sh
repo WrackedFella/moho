@@ -55,6 +55,7 @@ report() {
     local rca=${RCA:-rust-code-analysis-cli} tmp file dir base name measured=0
     [[ $(git rev-parse --is-shallow-repository) == false ]] || die "shallow clone: change counts need full history"
     tmp=$(mktemp -d)
+    # shellcheck disable=SC2064  # expand now: `tmp` is out of scope at exit
     trap "rm -rf '$tmp'" EXIT
 
     git ls-files '*.rs' | grep -vE '(^|/)(tests|benches)/' > "$tmp/files" || die "no Rust files"
