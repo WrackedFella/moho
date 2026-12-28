@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs, lint exemptions and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs lint-exemptions lint-exemptions-test layering sim-math run-record-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs lint-exemptions lint-exemptions-test layering sim-math run-record-test refactor-candidates-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -395,6 +395,38 @@ eval-sweep-test:
     f=scripts/fixtures/eval-sweep
     diff "$f/expected.txt" <(scripts/sweep-eval-branches.sh select 7 "$(date -u -d 2026-11-29 +%s)" < "$f/input.json")
     echo "eval-sweep: OK"
+
+# Self-test of the refactoring report against a throwaway repository and a stub analyzer:
+# test code is left out, ranking follows churn, and measuring nothing fails.
+refactor-candidates-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f="$PWD/scripts/fixtures/refactor-candidates"
+    script="$PWD/scripts/refactor-candidates.sh"
+    d=$(mktemp -d)
+    trap 'rm -rf "$d"' EXIT
+    export RCA="$f/analyzer" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+    git init -q "$d/repo"
+    cd "$d/repo"
+    commit() { git add -A && git -c commit.gpgsign=false commit -q --allow-empty -m "$1"; }
+    fails() { ! "$script" report > /dev/null 2> "$d/err" && grep -q "$1" "$d/err" || { echo "refactor-candidates: expected a failure naming '$1'"; exit 1; }; }
+    commit empty
+    fails 'no Rust files'
+    mkdir -p src/tests tests
+    # On Windows the fixtures check out with CRLF.
+    cp "$f/lib.rs.txt" src/lib.rs
+    cp "$f/quiet.rs.txt" src/quiet.rs
+    echo 'fn module_test() {} // cog=99' > src/helpers.rs
+    echo 'fn integration_test() {} // cog=99' > tests/it.rs
+    commit first
+    for n in 1 2; do echo "// $n" >> src/lib.rs; commit "$n"; done
+    diff <(tr -d '\r' < "$f/expected.md") <("$script" report)
+    ANALYZER_SILENT=1 fails 'measured nothing'
+    # A relative path, which Git on Windows resolves where a `file://` URL of a temp dir fails.
+    cd "$d" && git clone -q --no-local --depth 1 repo shallow
+    cd shallow
+    fails 'shallow clone'
+    echo "refactor-candidates: OK"
 
 # Self-test of the production run record against fixtures: per-step tokens and yield,
 # mutation counts, the job-summary table and the digest.
