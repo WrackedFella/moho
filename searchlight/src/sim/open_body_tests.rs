@@ -2,7 +2,7 @@
 
 use super::test_fixtures::*;
 use super::*;
-use crate::test_support::{DT, ammo_box, mag, with_round_defs};
+use crate::test_support::{DT, ammo_box, arena_with, mag, with_round_defs};
 
 /// [`sim_with_a_body_and_a_shooter`] with the view tilted onto the body.
 fn sim_looking_at_a_body_with_a_shooter(damage: u32) -> SearchlightSim {
@@ -141,4 +141,90 @@ fn opening_a_body_ends_a_running_load() {
         rounds,
         "no round lands after the body opens"
     );
+}
+
+/// A sim with two bodies, 1.5 m ahead of the player and 1.5 m behind, the view tilted onto the
+/// one ahead (body 0) and body 0 open.
+fn sim_with_body_zero_open_and_another_behind() -> SearchlightSim {
+    let behind = Vec3::new(0.0, 0.0, -1.5);
+    let arena = arena_with(
+        &[],
+        Vec3::ZERO,
+        &[BODY_AT, behind],
+        &[Vec3::new(0.0, 0.0, 10.0)],
+    );
+    let mut sim = SearchlightSim::start(arena, loot_config(two_magazines()));
+    sim.tick(&idle(), DT);
+    sim.kill_enemy(0);
+    sim.kill_enemy(1);
+    sim.tick(&idle(), DT);
+    look_down_at_the_body(&mut sim);
+    sim.tick(&using(), DT);
+    sim.drain_feedback();
+    assert_eq!(sim.looting(), Some(0), "body 0 is open to begin with");
+    sim
+}
+
+/// Turns the view half way round, onto the body behind, at the pitch it already has.
+fn turn_to_the_body_behind(sim: &mut SearchlightSim) {
+    sim.tick(&turning(std::f32::consts::PI, 0.0), DT);
+    sim.drain_feedback();
+}
+
+#[test]
+fn using_a_second_body_with_the_first_open_opens_the_second() {
+    let mut sim = sim_with_body_zero_open_and_another_behind();
+    turn_to_the_body_behind(&mut sim);
+    assert_eq!(sim.body_in_view(), Some(1), "the second body is in view");
+
+    sim.tick(&using(), DT);
+
+    assert_eq!(sim.looting(), Some(1));
+    assert!(
+        sim.drain_feedback()
+            .contains(&Feedback::SearchOpened { body: 1 })
+    );
+    assert!(sim.bodies()[&1].searched);
+}
+
+#[test]
+fn a_press_at_nothing_with_a_body_open_leaves_it_open() {
+    let mut sim = sim_with_body_zero_open_and_another_behind();
+    sim.tick(&turning(std::f32::consts::FRAC_PI_2, 0.0), DT);
+    sim.drain_feedback();
+    assert_eq!(sim.use_target(), None, "nothing is in reach to use");
+
+    sim.tick(&using(), DT);
+
+    assert_eq!(sim.looting(), Some(0));
+    assert!(!opened(&sim.drain_feedback()));
+}
+
+#[test]
+fn using_the_open_body_again_reports_it_opened_and_keeps_it_open() {
+    let mut sim = sim_with_body_zero_open_and_another_behind();
+    assert_eq!(
+        sim.body_in_view(),
+        Some(0),
+        "the open body is still in view"
+    );
+
+    sim.tick(&using(), DT);
+
+    assert_eq!(sim.drain_feedback(), [Feedback::SearchOpened { body: 0 }]);
+    assert_eq!(sim.looting(), Some(0));
+}
+
+#[test]
+fn a_press_on_a_body_beyond_reach_keeps_the_open_one_open() {
+    let mut sim = sim_with_body_zero_open_and_another_behind();
+    sim.origin.1.search_reach = 1.0;
+    turn_to_the_body_behind(&mut sim);
+    assert_eq!(sim.body_in_view(), None, "the second body is out of reach");
+
+    sim.tick(&using(), DT);
+
+    assert_eq!(sim.looting(), Some(0), "neither closed nor switched");
+    assert!(!opened(&sim.drain_feedback()));
+    assert!(!sim.bodies()[&1].searched);
 }
