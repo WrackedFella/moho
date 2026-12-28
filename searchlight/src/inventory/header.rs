@@ -1,6 +1,9 @@
 //! The load line above the inventory.
 
+use moho_ui_shell::{Fraction, ItemLists};
 use searchlight_rules::prelude::*;
+
+use crate::menu::MenuAction;
 
 /// The load line above the inventory: carried kilograms against capacity, and where each
 /// threshold falls on that scale.
@@ -8,32 +11,49 @@ use searchlight_rules::prelude::*;
 pub struct LoadHeader {
     /// "20.0 of 30.0 kg".
     pub text: String,
-    /// The load in kilograms at which the player is slowed, cannot sprint and cannot move.
-    pub marks: [f32; 3],
-    /// The marks as a line, "slowed 18.0 · no sprint 24.0 · cannot move 30.0".
+    /// The load as a share of capacity; over capacity reads full.
+    pub fill: Fraction,
+    /// Where the player is slowed and where they cannot sprint, as shares of capacity.
+    pub marks: [Fraction; 2],
+    /// The marks as a line; the implementation removes it with its last caller.
     pub marks_text: String,
 }
 
 /// The header for `load_kg` carried against `capacity_kg`, with the marks of `thresholds`.
 pub fn load_header(load_kg: f32, capacity_kg: f32, thresholds: &LoadThresholds) -> LoadHeader {
-    let marks = [
-        thresholds.slowed * capacity_kg,
-        thresholds.no_sprint * capacity_kg,
-        thresholds.cannot_move * capacity_kg,
-    ];
-    let [slowed, no_sprint, cannot_move] = marks;
+    let slowed = thresholds.slowed * capacity_kg;
+    let no_sprint = thresholds.no_sprint * capacity_kg;
+    let cannot_move = thresholds.cannot_move * capacity_kg;
     LoadHeader {
         text: format!("{load_kg:.1} of {capacity_kg:.1} kg"),
-        marks,
+        fill: Fraction::ZERO,
+        marks: [
+            Fraction::saturating(thresholds.slowed),
+            Fraction::saturating(thresholds.no_sprint),
+        ],
         marks_text: format!(
             "slowed {slowed:.1} · no sprint {no_sprint:.1} · cannot move {cannot_move:.1}"
         ),
     }
 }
 
+/// `lists` with the load on the inventory's header and `body_kg` on the body's.
+pub fn with_weights(
+    lists: ItemLists<MenuAction>,
+    _load: &LoadHeader,
+    _body_kg: Option<f32>,
+) -> ItemLists<MenuAction> {
+    lists
+}
+
 #[cfg(test)]
 mod tests {
+    use moho_ui_shell::{
+        BarMark, Header, HeaderValue, ItemList, ListId, ListLayout, PaintRole, StatBar,
+    };
+
     use super::*;
+    use crate::inventory::{BODY, EQUIPMENT, INVENTORY};
 
     const THRESHOLDS: LoadThresholds = LoadThresholds {
         slowed: 0.6,
@@ -41,12 +61,54 @@ mod tests {
         cannot_move: 1.0,
     };
 
+    fn fraction(value: f32) -> Fraction {
+        Fraction::new(value).expect("a test fraction is in 0 to 1")
+    }
+
+    fn list(id: ListId, title: &str) -> ItemList<MenuAction> {
+        ItemList {
+            id,
+            header: Header::from(title),
+            layout: ListLayout::Rows,
+            rows: Vec::new(),
+        }
+    }
+
+    fn screen() -> ItemLists<MenuAction> {
+        ItemLists {
+            lists: vec![
+                list(EQUIPMENT, "Equipment"),
+                list(BODY, "Body"),
+                list(INVENTORY, "Inventory"),
+            ],
+            ..ItemLists::default()
+        }
+    }
+
+    fn value_of(lists: &ItemLists<MenuAction>, id: ListId) -> Option<HeaderValue> {
+        lists
+            .lists
+            .iter()
+            .find(|list| list.id == id)
+            .expect("the list is on the screen")
+            .header
+            .value
+            .clone()
+    }
+
+    fn bar_of(lists: &ItemLists<MenuAction>) -> StatBar {
+        match value_of(lists, INVENTORY) {
+            Some(HeaderValue::Bar(bar)) => bar,
+            other => panic!("the inventory header should hold a bar, not {other:?}"),
+        }
+    }
+
     #[test]
     fn the_header_reads_20_of_30_kg_with_three_marks() {
         let header = load_header(20.0, 30.0, &THRESHOLDS);
 
         assert_eq!(header.text, "20.0 of 30.0 kg");
-        assert_eq!(header.marks, [18.0, 24.0, 30.0]);
+        assert_eq!(header.marks, [fraction(0.6), fraction(0.8)]);
     }
 
     #[test]
@@ -54,6 +116,83 @@ mod tests {
         let header = load_header(19.96, 40.0, &THRESHOLDS);
 
         assert_eq!(header.text, "20.0 of 40.0 kg");
-        assert_eq!(header.marks, [24.0, 32.0, 40.0]);
+        assert_eq!(header.marks, [fraction(0.6), fraction(0.8)]);
+    }
+
+    #[test]
+    fn the_inventory_header_shows_the_load_with_two_marks() {
+        let load = load_header(20.0, 30.0, &THRESHOLDS);
+
+        let lists = with_weights(screen(), &load, None);
+
+        let bar = bar_of(&lists);
+        assert_eq!(bar.text.as_deref(), Some("20.0 of 30.0 kg"));
+        assert!(
+            (bar.value.get() - 2.0 / 3.0).abs() < 1e-6,
+            "filled to two thirds, not {}",
+            bar.value.get()
+        );
+        assert_eq!(
+            bar.marks,
+            [
+                BarMark {
+                    at: fraction(0.6),
+                    role: PaintRole::TextWarning
+                },
+                BarMark {
+                    at: fraction(0.8),
+                    role: PaintRole::StatWorse
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_load_over_capacity_fills_the_bar_and_keeps_its_number() {
+        let load = load_header(33.0, 30.0, &THRESHOLDS);
+
+        let lists = with_weights(screen(), &load, None);
+
+        let bar = bar_of(&lists);
+        assert_eq!(bar.text.as_deref(), Some("33.0 of 30.0 kg"));
+        assert_eq!(bar.value, Fraction::ONE);
+    }
+
+    #[test]
+    fn the_body_header_shows_its_weight() {
+        let load = load_header(20.0, 30.0, &THRESHOLDS);
+
+        let lists = with_weights(screen(), &load, Some(4.2));
+
+        assert_eq!(
+            value_of(&lists, BODY),
+            Some(HeaderValue::Text("4.2 kg".to_owned()))
+        );
+    }
+
+    #[test]
+    fn no_body_weight_leaves_the_other_headers_alone() {
+        let load = load_header(20.0, 30.0, &THRESHOLDS);
+
+        let lists = with_weights(screen(), &load, None);
+
+        assert_eq!(value_of(&lists, BODY), None);
+        assert_eq!(value_of(&lists, EQUIPMENT), None);
+        assert!(matches!(
+            value_of(&lists, INVENTORY),
+            Some(HeaderValue::Bar(_))
+        ));
+        assert_eq!(lists.lists.len(), 3);
+    }
+
+    #[test]
+    fn a_capacity_of_zero_draws_an_empty_bar() {
+        let load = load_header(0.0, 0.0, &THRESHOLDS);
+
+        let lists = with_weights(screen(), &load, None);
+
+        let bar = bar_of(&lists);
+        assert_eq!(bar.text.as_deref(), Some("0.0 of 0.0 kg"));
+        assert_eq!(bar.value, Fraction::ZERO);
     }
 }

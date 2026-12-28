@@ -23,7 +23,7 @@ pub use commands::{
     put_in_slot_command, source_of,
 };
 pub use gear::{gear_lists, gear_lists_in_hand, gear_lists_loading, remove_load_actions};
-pub use header::{LoadHeader, load_header};
+pub use header::{LoadHeader, load_header, with_weights};
 pub use loot::loot_lists;
 pub(crate) use names::label_of;
 pub use rows::occupant_at;
