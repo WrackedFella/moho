@@ -20,6 +20,7 @@ const SPAWN_RADIUS: i32 = 2;
 /// - Physics colliders are reset and repopulated
 /// - Game state transitions to `Playing` and the menu is hidden
 #[allow(dead_code)]
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 pub fn load_scene(
     app: &mut crate::App,
     clock: &mut moho_app::GameClock,

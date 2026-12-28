@@ -282,6 +282,7 @@ impl HybridMeshGenerator {
     /// 16³ chunk. Face culling works against adjacent coarse cells (including cells in
     /// neighbouring chunks). Skirt quads are appended along the four vertical chunk
     /// edges to prevent seam cracks at LOD boundaries.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub fn generate_coarse_mesh(grid: &VoxelGrid, chunk_pos: IVec3, chunk_size: i32) -> VoxelMesh {
         const STRIDE: i32 = COARSE_STRIDE;
         let coarse_size = chunk_size / STRIDE; // 8 for chunk_size == 16

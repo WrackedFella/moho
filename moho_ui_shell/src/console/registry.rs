@@ -716,6 +716,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn engine_parse_table_matches_strategy() {
         let quality = |name: &str, label: &str, make: fn(u8) -> EngineCommand, usage: &str| {
             let mut rows: Vec<(String, Option<EngineCommand>, Vec<String>)> = Vec::new();

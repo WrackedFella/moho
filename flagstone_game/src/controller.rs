@@ -315,6 +315,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn movement_rules() {
         const TOLERANCE: f32 = 1e-3;
         struct Case {

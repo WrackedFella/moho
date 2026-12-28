@@ -327,6 +327,7 @@ impl Blob {
 
 const TRIANGLE: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]];
 
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
     let defs = defs(spec);
     let count = defs.len();

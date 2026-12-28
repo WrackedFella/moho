@@ -708,6 +708,7 @@ fn a_recorded_run_replays_bit_for_bit_on_every_tick() {
 }
 
 /// Guards the comparison against passing because nothing happened.
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn assert_run_exercises_the_world(script: &[TickInput], recorded: &[Snapshot]) {
     assert_eq!(recorded.len(), TICKS);
     let kinds = |pick: fn(&CharacterEffect) -> bool, kind: &str| {

@@ -3813,6 +3813,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn the_cone_tightens_only_once_the_stance_has_settled() {
         let mut config = stance_config();
         // Nothing falls over the leg, so the cone only changes with the stance.

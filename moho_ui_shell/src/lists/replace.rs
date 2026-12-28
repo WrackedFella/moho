@@ -56,6 +56,7 @@ impl<A> OpenLists<A> {
     /// stays on its list while the id is present, and the hold stays while its list and a row
     /// with the held item remain. The selection follows its item within its own list; when the
     /// item is gone from it, the selection clears and the event says so.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(crate) fn replace(&mut self, data: ItemLists<A>) -> Option<MenuEvent<A>>
     where
         A: PartialEq,

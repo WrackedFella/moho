@@ -821,6 +821,7 @@ impl Game for SearchlightGame {
         ctx.set_paused(self.loop_paused());
     }
 
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn frame(&mut self, ctx: &mut FrameContext<'_>, alpha: f32) {
         let captured = self.input_captured();
         ctx.set_paused(self.loop_paused());

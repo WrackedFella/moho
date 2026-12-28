@@ -284,6 +284,7 @@ impl<A> OpenLists<A> {
         self.texts_with(palette, size, false)
     }
 
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn texts_with(&self, palette: &Palette, size: [f32; 2], headers: bool) -> Vec<ScreenText> {
         self.settle_all(size);
         let columns = self.columns(size);
