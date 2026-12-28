@@ -4109,4 +4109,207 @@ mod tests {
             );
         }
     }
+
+    const LOWER: u32 = 5;
+    const RAISE: u32 = 3;
+
+    fn carrying_config(spares: Vec<Magazine>) -> SimConfig {
+        let mut config = test_config(
+            crate::test_support::rifle_from(crate::test_support::mag(30, 5)),
+            spares,
+        );
+        config.move_settings.crouch_ticks = u16::try_from(CROUCH_TICKS).expect("a short leg");
+        config.move_settings.prone_ticks = u16::try_from(PRONE_TICKS).expect("a short leg");
+        config.rifle_carry = CarryTuning {
+            lower_ticks: LOWER,
+            raise_ticks: RAISE,
+        };
+        config
+    }
+
+    /// A settled player whose carry lowers in `LOWER` ticks and raises in `RAISE`, which are not
+    /// the prone leg's ticks; lying down first when `prone`.
+    fn carrying_sim(prone: bool, spares: Vec<Magazine>) -> SearchlightSim {
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], carrying_config(spares));
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        if prone {
+            sim.tick(&prone_press(), DT);
+            hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        }
+        sim
+    }
+
+    fn lowered(mut sim: SearchlightSim) -> SearchlightSim {
+        sim.tick(&carry_request(CarryRequest::Lower), DT);
+        hold(&mut sim, &idle(), 2 * PRONE_TICKS);
+        assert_eq!(sim.carry_pose(), CarryPose::LowReady);
+        sim
+    }
+
+    /// Ticks idle until the drawn posture is `posture`, returning the sim on that tick.
+    fn until_drawn(sim: &mut SearchlightSim, posture: Posture) {
+        for _ in 0..4 * PRONE_TICKS {
+            if sim.drawn_posture() == posture {
+                return;
+            }
+            sim.tick(&idle(), DT);
+        }
+        panic!("the drawn posture never became {posture:?}");
+    }
+
+    /// The ticks, counted from the one just run as 0, the rifle takes to reach `goal`.
+    fn ticks_to_reach(sim: &mut SearchlightSim, goal: HeldPose) -> usize {
+        for ticks in 1..=4 * PRONE_TICKS {
+            sim.tick(&idle(), DT);
+            if sim.held_pose() == goal {
+                return ticks;
+            }
+        }
+        panic!("the rifle never reached {goal:?}");
+    }
+
+    fn within(pose: &HeldPose, a: &HeldPose, b: &HeldPose) -> bool {
+        let fields = |p: &HeldPose| [p.down, p.back, p.side, p.pitch, p.yaw, p.roll];
+        fields(pose)
+            .iter()
+            .zip(fields(a).iter().zip(fields(b)))
+            .all(|(value, (a, b))| (a.min(b) - 1e-6..=a.max(b) + 1e-6).contains(value))
+    }
+
+    #[test]
+    fn going_prone_with_the_rifle_lowered_eases_to_proness_low_ready_over_the_prone_ticks() {
+        let mut sim = lowered(carrying_sim(false, vec![]));
+        assert_eq!(sim.held_pose(), crate::tuning::SHIPPED_LOW_READY);
+        sim.tick(&prone_press(), DT);
+        until_drawn(&mut sim, Posture::Prone);
+        let prone_ready = crate::tuning::low_ready_for(Posture::Prone);
+
+        assert_eq!(sim.held_ease.goal(), prone_ready);
+        assert_ne!(sim.held_pose(), prone_ready);
+        let took = ticks_to_reach(&mut sim, prone_ready);
+        assert_eq!(took, PRONE_TICKS, "the ease takes the prone leg's ticks");
+    }
+
+    #[test]
+    fn rising_from_prone_with_the_rifle_lowered_eases_back_over_the_prone_ticks_within_both_poses()
+    {
+        let mut sim = lowered(carrying_sim(true, vec![]));
+        let prone_ready = crate::tuning::low_ready_for(Posture::Prone);
+        let standing_ready = crate::tuning::SHIPPED_LOW_READY;
+        assert_eq!(sim.held_pose(), prone_ready);
+        sim.tick(&crouch_press(), DT);
+        while sim.drawn_posture() == Posture::Prone {
+            assert_eq!(
+                sim.held_pose(),
+                prone_ready,
+                "the pose holds through the leg"
+            );
+            sim.tick(&idle(), DT);
+        }
+
+        assert_eq!(sim.held_ease.goal(), standing_ready);
+        let mut took = None;
+        for ticks in 1..=2 * PRONE_TICKS {
+            sim.tick(&idle(), DT);
+            let pose = sim.held_pose();
+            assert!(
+                within(&pose, &prone_ready, &standing_ready),
+                "tick {ticks}: the rifle overshoots to {pose:?}"
+            );
+            if pose == standing_ready && took.is_none() {
+                took = Some(ticks);
+            }
+        }
+        assert_eq!(
+            took,
+            Some(PRONE_TICKS),
+            "the ease takes the prone leg's ticks"
+        );
+    }
+
+    #[test]
+    fn lowering_from_shouldered_while_prone_takes_the_lower_ticks() {
+        let mut sim = carrying_sim(true, vec![]);
+        let prone_ready = crate::tuning::low_ready_for(Posture::Prone);
+        assert_eq!(sim.held_pose(), HeldPose::SHOULDERED);
+
+        sim.tick(&carry_request(CarryRequest::Lower), DT);
+
+        let mut took = 0;
+        while sim.held_pose() != prone_ready {
+            sim.tick(&idle(), DT);
+            took += 1;
+            assert!(took <= 4 * LOWER, "the rifle never reached low-ready");
+        }
+        assert_eq!(took, LOWER);
+    }
+
+    #[test]
+    fn crouched_low_ready_is_the_standing_one_and_the_stances_say_how_they_differ() {
+        use crate::tuning::{low_ready_for, low_stance_for};
+
+        assert_eq!(
+            low_ready_for(Posture::Crouched),
+            low_ready_for(Posture::Standing)
+        );
+        assert_ne!(
+            low_ready_for(Posture::Prone),
+            low_ready_for(Posture::Standing)
+        );
+        let crouch = low_stance_for(Posture::Crouched).expect("a crouched body is drawn low");
+        let prone = low_stance_for(Posture::Prone).expect("a prone body is drawn low");
+        assert!(crouch.on_sole);
+        assert_eq!(crouch.hand_floor, None);
+        assert!(!prone.on_sole);
+        assert_eq!(prone.hand_floor, Some(0.05));
+    }
+
+    #[test]
+    fn a_raise_at_prone_low_ready_allows_fire_on_the_tick_it_does_standing() {
+        let up_after = |prone: bool| {
+            let mut sim = lowered(carrying_sim(prone, vec![]));
+            let mut script = vec![carry_request(CarryRequest::Raise)];
+            script.extend([idle(); 6]);
+            script
+                .iter()
+                .position(|command| {
+                    sim.tick(command, DT);
+                    sim.carry_pose() == CarryPose::Shouldered
+                })
+                .expect("the carry comes up")
+        };
+
+        assert_eq!(up_after(true), up_after(false));
+        assert_eq!(up_after(true), RAISE as usize);
+    }
+
+    #[test]
+    fn a_reload_while_lowered_prone_keeps_the_rifle_shouldered_until_it_ends() {
+        let mut sim = lowered(carrying_sim(true, vec![crate::test_support::mag(30, 30)]));
+        let prone_ready = crate::tuning::low_ready_for(Posture::Prone);
+        let reload = SearchlightCommand {
+            reload: true,
+            ..idle()
+        };
+        sim.tick(&reload, DT);
+        let mut reloading_ticks = 0;
+
+        while sim.is_reloading() {
+            sim.tick(&idle(), DT);
+            reloading_ticks += 1;
+            assert!(reloading_ticks < 1000, "the reload never ends");
+            if sim.is_reloading() && reloading_ticks >= RAISE as usize {
+                assert_eq!(
+                    sim.held_pose(),
+                    HeldPose::SHOULDERED,
+                    "tick {reloading_ticks}"
+                );
+                assert_eq!(sim.held_ease.goal(), HeldPose::SHOULDERED);
+            }
+        }
+
+        assert!(reloading_ticks > RAISE as usize, "the reload ran");
+        hold(&mut sim, &idle(), 2 * PRONE_TICKS);
+        assert_eq!(sim.held_pose(), prone_ready);
+    }
 }
