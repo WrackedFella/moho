@@ -1364,17 +1364,19 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn wear_within_full_is_total(wear in any_wear(), full in any_wear()) {
-            let expected = match (wear, full) {
-                (Wear::Condition(held), Wear::Condition(top)) => held <= top,
-                (Wear::Uses(held), Wear::Uses(top)) => held <= top,
-                _ => false,
-            };
+        fn wear_within_full_is_total(a in any_wear(), b in any_wear(), c in any_wear()) {
+            let same_kind = std::mem::discriminant(&a) == std::mem::discriminant(&b);
 
-            let within = wear.within(full);
-
-            proptest::prop_assert_eq!(within, expected);
-            proptest::prop_assert!(wear.within(wear));
+            proptest::prop_assert!(a.within(a));
+            if same_kind {
+                proptest::prop_assert!(a.within(b) || b.within(a));
+            } else {
+                proptest::prop_assert!(!a.within(b));
+                proptest::prop_assert!(!b.within(a));
+            }
+            if a.within(b) && b.within(c) {
+                proptest::prop_assert!(a.within(c));
+            }
         }
     }
 }

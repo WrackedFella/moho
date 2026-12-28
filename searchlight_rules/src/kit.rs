@@ -2354,6 +2354,10 @@ mod tests {
             remains.rig.as_ref().map(|rig| rig.piece().wear),
             Some(condition_of(100))
         );
+        assert_eq!(
+            remains.backpack.as_ref().map(|piece| piece.wear),
+            Some(condition_of(100))
+        );
     }
 
     #[test]
@@ -2380,6 +2384,14 @@ mod tests {
             (
                 "a rig with no lifecycle given a condition",
                 json!({"item": "rig_chest", "condition": 10}),
+            ),
+            (
+                "a magazine with a condition",
+                json!({"item": "mag_rifle", "round": "round_ball", "condition": 50}),
+            ),
+            (
+                "an ammo box with uses",
+                json!({"item": "round_ball", "count": 5, "uses": 1}),
             ),
         ];
         for (label, entry) in cases {
@@ -2451,6 +2463,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             [uses_of(3), condition_of(100)]
         );
+        let worn_out = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "crowbar", "condition": 0}]),
+        );
+        let kit = wear_resolve(&worn_out).expect("a worn-out condition is allowed");
+        assert_eq!(kit.loadout.inventory()[0].wear(), condition_of(0));
     }
 
     #[test]
@@ -2480,6 +2499,25 @@ mod tests {
         let error = wear_resolve(&def).expect_err("the count does not fit a bandage");
 
         assert_eq!(error, KitError::EntryFields { id: id("bandage") });
+    }
+
+    #[test]
+    fn a_wear_error_is_reported_at_its_entrys_turn_before_a_later_entrys_error() {
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([
+                {"item": "bandage", "condition": 5},
+                {"item": "nope"}
+            ]),
+        );
+
+        let resolved = wear_resolve(&def).expect_err("the bandage has no condition");
+        let remains = wear_remains(&def).expect_err("the bandage has no condition");
+
+        for error in [resolved, remains] {
+            assert_eq!(error, KitError::WearOnWrongItem { id: id("bandage") });
+        }
     }
 
     #[test]

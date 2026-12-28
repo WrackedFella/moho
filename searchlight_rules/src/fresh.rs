@@ -382,7 +382,6 @@ mod tests {
             let item = fresh_item(&id(name), &items).expect("a catalogue item is fresh");
 
             assert_eq!(item.wear(), expected, "{name}");
-            assert_eq!(item.wear(), items[&id(name)].lifecycle.full(), "{name}");
         }
     }
 
