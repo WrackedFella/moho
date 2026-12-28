@@ -390,8 +390,6 @@ pub struct SearchlightGame {
     scatter_meshes: u32,
     /// The switch asked for since the last command, sent with the next one.
     queued_switch: Option<levels::LevelSwitch>,
-    /// The path `queued_switch` names, when it is a borrowed one.
-    queued_switch_path: Option<PathBuf>,
 }
 
 impl SearchlightGame {
@@ -450,7 +448,6 @@ impl SearchlightGame {
             scatter_rules: None,
             scatter_meshes: 0,
             queued_switch: None,
-            queued_switch_path: None,
         }
     }
 
@@ -685,18 +682,11 @@ impl SearchlightGame {
 pub struct GameCommand {
     pub sim: SearchlightCommand,
     pub switch: Option<crate::levels::LevelSwitch>,
-    /// The file `switch` asks for when it is a borrowed path: kept as the path it is, which its
-    /// name's text may not spell back (a path that is not UTF-8).
-    pub switch_path: Option<PathBuf>,
 }
 
 impl From<SearchlightCommand> for GameCommand {
     fn from(sim: SearchlightCommand) -> Self {
-        Self {
-            sim,
-            switch: None,
-            switch_path: None,
-        }
+        Self { sim, switch: None }
     }
 }
 
@@ -809,20 +799,19 @@ impl Game for SearchlightGame {
             // A host action like `god_mode`: once commands are per player slot, only slot 0's
             // switch is read.
             switch: self.queued_switch.take(),
-            switch_path: self.queued_switch_path.take(),
         }
     }
 
     fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
         if let Some(switch) = &command.switch {
-            self.apply_switch(switch, command.switch_path.as_deref());
+            self.apply_switch(switch);
         }
     }
 
     fn tick(&mut self, ctx: &mut TickContext<'_>, command: &GameCommand) {
         let mut sim = command.sim;
         if let Some(switch) = &command.switch
-            && self.apply_switch(switch, command.switch_path.as_deref())
+            && self.apply_switch(switch)
         {
             // The input was sampled for the level just left: the new sim starts on none,
             // keeping only the host's levels.

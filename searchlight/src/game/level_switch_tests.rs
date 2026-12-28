@@ -1,7 +1,6 @@
 //! Switching level while the game runs: by console and by menu, what a switch leaves behind, and
 //! the refusals that keep the current level.
 
-use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
@@ -37,13 +36,10 @@ fn level_arena(file: &str) -> (LoadedLevel, Arc<Arena>) {
     (loaded, arena)
 }
 
-/// The shipped content as the binary loads it for the arena and the proving ground together.
+/// The shipped content as the binary loads it when launched on the arena.
 fn shipped_config() -> SimConfig {
-    let gives: BTreeSet<ItemId> = ["arena.glb", "proving_ground.glb"]
-        .into_iter()
-        .flat_map(|file| level_arena(file).1.give_items())
-        .collect();
-    let gives: Vec<ItemId> = gives.into_iter().collect();
+    let gives = crate::launch::switchable_gives(&level_arena("arena.glb").1, &placeholder_assets())
+        .expect("the shipped levels load");
     crate::launch::load_start_kit_with_gives(&content_root(), &[], &gives)
         .expect("the shipped content loads with the levels' gives")
 }
@@ -59,7 +55,8 @@ fn game_with_config(file: &str, config: SimConfig) -> SearchlightGame {
         config,
         tuning,
     );
-    game.install_level(loaded, arena);
+    game.install_level(loaded, arena)
+        .expect("the level installs");
     game
 }
 
@@ -254,26 +251,58 @@ fn level_command_loads_the_proving_ground_at_its_spawn() {
 }
 
 #[test]
-fn after_a_switch_only_the_new_level_meshes_are_live() {
-    let baseline = fresh_live_shapes("proving_ground.glb");
-    let mut game = game_on("arena.glb");
+fn after_a_switch_to_the_smaller_arena_only_its_meshes_are_live() {
+    let baseline = fresh_live_shapes("arena.glb");
+    let mut game = game_on("proving_ground.glb");
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     let mut renderer = LiveMeshes::default();
     draw(&mut game, &mut renderer);
-    let before = renderer.shapes();
-    assert!(!baseline.is_empty(), "the proving ground draws nothing");
+    assert!(!baseline.is_empty(), "the arena draws nothing");
     assert_ne!(
-        before, baseline,
+        renderer.shapes(),
+        baseline,
         "the two levels draw the same set of meshes"
     );
 
-    switch_and_draw(&mut game, &mut clock, &mut renderer, "level proving_ground");
+    switch_and_draw(&mut game, &mut clock, &mut renderer, "level arena");
 
     assert_eq!(
         renderer.shapes(),
         baseline,
-        "the live meshes are not those of a game that started on the proving ground"
+        "the live meshes are not those of a game that started on the arena"
     );
+}
+
+#[test]
+fn after_a_switch_to_a_level_with_one_spawn_nothing_of_the_arena_is_live() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    let json = r#"{"asset":{"version":"2.0"},"nodes":[{"name":"player_spawn"}],"scenes":[{"nodes":[0]}],"scene":0}"#;
+    let path = temp_level(&dir, "spawn_only.gltf", json);
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = LiveMeshes::default();
+    draw(&mut game, &mut renderer);
+    assert!(!renderer.live.is_empty(), "the arena draws nothing");
+    let mut fresh = LiveMeshes::default();
+    let mut other = game_on("proving_ground.glb");
+    type_into_console(&other, &format!("level {}", path.display()));
+    step(&mut other, &mut clock);
+    assert!(
+        printed_anywhere(&other, "Level: "),
+        "the spawn-only level did not load: {:?}",
+        console_lines(&other)
+    );
+    draw(&mut other, &mut fresh);
+
+    switch_and_draw(
+        &mut game,
+        &mut clock,
+        &mut renderer,
+        &format!("level {}", path.display()),
+    );
+
+    assert_eq!(renderer.shapes(), fresh.shapes());
+    assert!(game.stage.segments.is_empty(), "arena dummies remain");
 }
 
 #[test]
@@ -583,18 +612,35 @@ fn a_switch_starts_kills_waves_and_health_fresh() {
 #[test]
 fn a_switch_does_not_blend_the_view_from_the_old_levels_player() {
     let mut game = game_on("arena.glb");
-    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let clock = GameClock::default();
     let proving_start = start_of("proving_ground.glb");
-    step(&mut game, &mut clock);
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    headless.step(&mut game, 3);
+    let worn = Bob {
+        phase: 1.0,
+        amplitude: 1.0,
+    };
+    game.bob = worn;
+    game.previous_bob = worn;
+    game.previous_lean = Lean::full(LeanSide::Left);
+    open_the_console(&mut game, &clock);
+    headless.advance(&mut game, Duration::ZERO);
+    assert!(headless.paused(), "the open console did not pause the loop");
+    let next_tick = headless.next_tick();
     type_into_console(&game, "level proving_ground");
 
-    step(&mut game, &mut clock);
+    headless.advance(&mut game, Duration::ZERO);
 
+    assert_eq!(headless.next_tick(), next_tick, "a tick ran");
+    assert!(!game.mode.has_waves(), "the switch did not apply");
     assert!(
         flat_distance(game.previous.position, proving_start) < 0.1,
         "the view blends from {} to the new spawn {proving_start}",
         game.previous.position
     );
+    assert_eq!(game.previous_lean, game.sim().player_lean());
+    assert_eq!(game.bob, Bob::REST);
+    assert_eq!(game.previous_bob, Bob::REST);
 }
 
 #[test]
@@ -807,7 +853,8 @@ fn after_a_switch_the_player_still_stands_in_its_body() {
     let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
         .with_held_body(models)
         .with_level_switching(placeholder_assets(), config, tuning);
-    game.install_level(loaded, arena);
+    game.install_level(loaded, arena)
+        .expect("the level installs");
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     assert!(
         game.sim().player_animator().is_some(),
@@ -836,7 +883,8 @@ fn game_with_scatter(file: &str) -> SearchlightGame {
     let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
         .with_level_switching(placeholder_assets(), config, tuning)
         .with_scatter_rules(Arc::new(rules));
-    game.install_level(loaded, arena);
+    game.install_level(loaded, arena)
+        .expect("the level installs");
     game
 }
 
@@ -1041,7 +1089,7 @@ fn a_switch_with_the_gear_screen_open_leaves_no_stale_inventory_state() {
     step(&mut fresh, &mut clock);
     step(&mut game, &mut clock);
     super::test_fixtures::open_gear_screen(&mut game);
-    game.queued_inventory = Some(InventoryCommand::Wear { from: 0 });
+    game.queued_inventory = Some(stale_move());
     type_into_console(&game, "level proving_ground");
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
 
@@ -1058,10 +1106,15 @@ fn a_switch_with_the_gear_screen_open_leaves_no_stale_inventory_state() {
         game.shown_inventory.is_empty(),
         "the old rows are still shown"
     );
-    assert_eq!(
-        game.sim().loadout().inventory(),
-        fresh.sim().loadout().inventory()
-    );
+    assert_eq!(game.sim().loadout(), fresh.sim().loadout());
+}
+
+/// A move that changes the shipped kit: the magazine in rig slot 2 goes to the inventory.
+fn stale_move() -> InventoryCommand {
+    InventoryCommand::Move {
+        from: Source::MagazineSlot(2),
+        to: Place::Inventory,
+    }
 }
 
 #[test]
@@ -1071,7 +1124,16 @@ fn a_stale_inventory_move_does_not_ride_the_switch_tick_into_the_new_sim() {
     let mut fresh = game_on("proving_ground.glb");
     step(&mut fresh, &mut clock);
     step(&mut game, &mut clock);
-    game.queued_inventory = Some(InventoryCommand::Wear { from: 0 });
+    assert!(
+        game.sim()
+            .loadout()
+            .rig()
+            .slots()
+            .get(2)
+            .is_some_and(Option::is_some),
+        "the shipped kit has no magazine in rig slot 2"
+    );
+    game.queued_inventory = Some(stale_move());
     type_into_console(&game, "level proving_ground");
     let command = command_of(&mut game);
     assert!(command.switch.is_some() && command.sim.inventory.is_some());
@@ -1314,14 +1376,12 @@ fn a_scatter_piece_that_fails_after_one_staged_is_removed_by_the_next_switch() {
     let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
         .with_level_switching(placeholder_assets(), config, tuning)
         .with_scatter_rules(rules_whose_second_piece_fails());
-    game.install_level(loaded, arena);
+    let error = game
+        .install_level(loaded, arena)
+        .expect_err("the second piece fails");
+    assert_eq!(error.model, "scatter/not_there.glb");
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     let mut renderer = LiveMeshes::default();
-    assert!(
-        printed_anywhere(&game, "Scatter piece refused"),
-        "the second piece did not fail: {:?}",
-        console_lines(&game)
-    );
     assert!(game.scatter_meshes > 0, "the staged piece is not tracked");
     let baseline = fresh_live_shapes("proving_ground.glb");
     game.scatter_rules = None;
@@ -1342,13 +1402,112 @@ fn a_level_path_that_is_not_utf8_switches_like_any_other() {
     let path = dir.path().join(OsStr::from_bytes(b"borrowed\xff.glb"));
     std::fs::copy(assets_root().join("proving_ground.glb"), &path).expect("the copy is made");
     assert!(path.to_str().is_none(), "the path is utf-8");
-    let proving_start = start_of("proving_ground.glb");
     let mut game = game_on("arena.glb");
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
 
     game.request_level(&crate::levels::LevelChoice::Path(path));
+    let command = command_of(&mut game);
+    tick_game(&mut game, &mut clock, command.clone());
+
+    assert_eq!(command.switch, None, "a path the step cannot record queued");
+    assert!(game.mode.has_waves(), "the arena was left");
+    assert!(
+        printed_anywhere(&game, "not UTF-8"),
+        "no refusal printed: {:?}",
+        console_lines(&game)
+    );
+}
+
+#[test]
+fn launched_on_the_arena_every_listed_level_can_be_switched_to() {
+    for level in LEVELS {
+        let mut game = game_on("arena.glb");
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+
+        type_into_console(&game, &format!("level {}", level.name));
+        step(&mut game, &mut clock);
+
+        let (_, expected) = level_arena(level.file);
+        assert_eq!(
+            game.mode.arena().meshes.len(),
+            expected.meshes.len(),
+            "{}: the level did not load: {:?}",
+            level.name,
+            console_lines(&game)
+        );
+        assert!(
+            !printed_anywhere(&game, "lacks"),
+            "{}: {:?}",
+            level.name,
+            console_lines(&game)
+        );
+    }
+}
+
+#[test]
+fn a_scatter_piece_that_fails_on_a_switch_prints_and_keeps_the_new_level() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    std::fs::copy(
+        assets_root().join("arena.glb"),
+        dir.path().join("arena.glb"),
+    )
+    .expect("the copy is made");
+    let mut game = game_with_scatter("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    game.keeper
+        .as_mut()
+        .expect("the game keeps what a switch needs")
+        .assets =
+        moho_core::assets::AssetRoots::placeholders(dir.path()).expect("the temp folder exists");
+    game.mode.sim_mut().kill_enemy(0);
+    step(&mut game, &mut clock);
+    assert!(game.mode.score() > 0, "the kill scored nothing");
+
+    type_into_console(&game, "level arena");
     step(&mut game, &mut clock);
 
-    assert!(!game.mode.has_waves(), "the borrowed map did not load");
-    assert!(flat_distance(game.sim().player().position, proving_start) < 0.1);
+    assert_eq!(game.mode.score(), 0, "the switch did not carry on");
+    assert!(
+        printed_anywhere(&game, "Scatter piece refused"),
+        "{:?}",
+        console_lines(&game)
+    );
+}
+
+#[test]
+fn install_level_returns_the_scatter_error_for_the_launch_to_exit_on() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    let mut game = game_with_scatter("arena.glb");
+    game.keeper
+        .as_mut()
+        .expect("the game keeps what a switch needs")
+        .assets =
+        moho_core::assets::AssetRoots::placeholders(dir.path()).expect("the temp folder exists");
+    let (loaded, arena) = level_arena("arena.glb");
+
+    let result = game.install_level(loaded, arena);
+
+    assert!(result.is_err(), "a refused piece was swallowed");
+}
+
+#[test]
+fn rules_without_asset_roots_skip_scatter_and_say_so() {
+    let (loaded, arena) = level_arena("arena.glb");
+    let config = shipped_config();
+    let rules = crate::launch::load_scatter_rules(&content_root(), &[])
+        .expect("the shipped scatter rules load");
+    let mode = ArenaMode::for_level(Arc::clone(&arena), config, WaveTuning::default());
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+        .with_scatter_rules(Arc::new(rules));
+
+    game.install_level(loaded, arena)
+        .expect("a skipped scatter is not an error");
+
+    assert_eq!(game.scatter_meshes, 0);
+    assert!(
+        printed_anywhere(&game, "Scatter skipped"),
+        "{:?}",
+        console_lines(&game)
+    );
 }

@@ -1,15 +1,14 @@
 //! Changing level while the game runs: asking for one, building it, and swapping it in whole.
 
 use std::ffi::OsStr;
-use std::path::Path;
 
 use moho_core::assets::AssetRoots;
 use moho_level::LoadedLevel;
 use moho_render_api::WorldMeshRange;
 
 use super::{
-    Arc, Bob, ItemId, MenuFeed, PlanLatch, SCATTER_MESH_BASE, SearchlightGame, WorldMeshId,
-    control_mesh_id,
+    Arc, Bob, ItemId, MenuFeed, PlanLatch, SCATTER_MESH_BASE, ScatterSetupError, SearchlightGame,
+    WorldMeshId, control_mesh_id,
 };
 use crate::arena::{Arena, ArenaMarkers, arena_mesh_id};
 use crate::levels::{self, LevelChoice, LevelSwitch};
@@ -21,7 +20,7 @@ use crate::wave::WaveTuning;
 /// config and the wave tuning.
 #[derive(Debug)]
 pub(super) struct LevelKeeper {
-    assets: AssetRoots,
+    pub(super) assets: AssetRoots,
     config: SimConfig,
     tuning: WaveTuning,
 }
@@ -43,7 +42,9 @@ impl SearchlightGame {
         self
     }
 
-    /// Scatters every level installed from now on with `rules`.
+    /// Scatters every level installed from now on with `rules`. Pieces resolve against the asset
+    /// roots [`Self::with_level_switching`] keeps; without them a level is installed unscattered,
+    /// with a warning.
     #[must_use]
     pub fn with_scatter_rules(
         mut self,
@@ -56,7 +57,15 @@ impl SearchlightGame {
     /// Stages `arena`, opened as `loaded`, as the level in play: its meshes, control posts,
     /// mirrors and water, menu cameras and scatter, and the notices it earns. The mode is the
     /// caller's; a switch builds it first.
-    pub fn install_level(&mut self, loaded: LoadedLevel, arena: Arc<Arena>) {
+    ///
+    /// # Errors
+    /// [`ScatterSetupError`] when a scatter piece's model cannot be loaded; the level is still
+    /// installed, without that scatter.
+    pub fn install_level(
+        &mut self,
+        loaded: LoadedLevel,
+        arena: Arc<Arena>,
+    ) -> Result<(), ScatterSetupError> {
         self.menu_feed = MenuFeed::new(arena.menu_cameras.clone());
         self.stage.body = *self.mode.sim().character_body();
         self.stage.add_named_arena(
@@ -78,18 +87,24 @@ impl SearchlightGame {
                 material,
             );
         }
-        if let (Some(rules), Some(keeper)) = (self.scatter_rules.clone(), &self.keeper) {
-            let assets = keeper.assets.clone();
-            if let Err(error) = self.stage_scatter(&rules, &arena, &assets) {
-                tracing::error!(%error, "Scatter piece refused");
-                self.print(&format!("Scatter piece refused: {error}"));
+        let scattered = match (self.scatter_rules.clone(), &self.keeper) {
+            (Some(rules), Some(keeper)) => {
+                let assets = keeper.assets.clone();
+                self.stage_scatter(&rules, &arena, &assets)
             }
-        }
+            (Some(_), None) => {
+                tracing::warn!("Scatter skipped: no asset roots to resolve pieces from");
+                self.print("Scatter skipped: no asset roots to resolve pieces from");
+                Ok(())
+            }
+            (None, _) => Ok(()),
+        };
         for notice in levels::load_notices(&arena) {
             tracing::warn!(notice, "Level loaded with a notice");
             self.print(notice);
         }
         self.loaded = Some(loaded);
+        scattered
     }
 
     fn print(&self, text: &str) {
@@ -110,17 +125,19 @@ impl SearchlightGame {
                 return;
             }
         };
+        let name = match choice {
+            LevelChoice::Named(level) => Some(level.name),
+            LevelChoice::Path(path) => path.to_str(),
+        };
+        let Some(name) = name.map(str::to_owned) else {
+            self.print(&format!(
+                "{}: the path is not UTF-8, so a switch cannot record it",
+                path.display()
+            ));
+            return;
+        };
         match moho_level::level_hash(&path) {
-            Ok(hash) => {
-                let (name, borrowed) = match choice {
-                    LevelChoice::Named(level) => (level.name.to_owned(), None),
-                    LevelChoice::Path(path) => {
-                        (path.to_string_lossy().into_owned(), Some(path.clone()))
-                    }
-                };
-                self.queued_switch = Some(LevelSwitch { name, hash });
-                self.queued_switch_path = borrowed;
-            }
+            Ok(hash) => self.queued_switch = Some(LevelSwitch { name, hash }),
             Err(error) => self.print(&error.to_string()),
         }
     }
@@ -128,10 +145,9 @@ impl SearchlightGame {
     /// Switches to the level `switch` names, or prints why it cannot and keeps the level in play.
     /// Nothing is torn down until the new level has built.
     ///
-    /// `path` is the borrowed file the switch names, when it does. Returns whether the level
-    /// changed.
-    pub(super) fn apply_switch(&mut self, switch: &LevelSwitch, path: Option<&Path>) -> bool {
-        match self.build_level(switch, path) {
+    /// Returns whether the level changed.
+    pub(super) fn apply_switch(&mut self, switch: &LevelSwitch) -> bool {
+        match self.build_level(switch) {
             Ok((loaded, arena, mode)) => {
                 self.enter_level(loaded, arena, mode);
                 self.print(&format!("Level: {}", switch.name));
@@ -148,16 +164,12 @@ impl SearchlightGame {
     fn build_level(
         &self,
         switch: &LevelSwitch,
-        path: Option<&Path>,
     ) -> Result<(LoadedLevel, Arc<Arena>, ArenaMode), String> {
         let keeper = self
             .keeper
             .as_ref()
             .ok_or_else(|| "This game cannot switch level".to_owned())?;
-        let choice = match path {
-            Some(path) => LevelChoice::Path(path.to_owned()),
-            None => levels::choose(Some(OsStr::new(&switch.name))).map_err(|e| e.to_string())?,
-        };
+        let choice = levels::choose(Some(OsStr::new(&switch.name))).map_err(|e| e.to_string())?;
         let path = choice.path(&keeper.assets).map_err(|e| e.to_string())?;
         let loaded = LoadedLevel::open(&path, Some(&switch.hash), arena_mesh_id(0))
             .map_err(|error| error.to_string())?;
@@ -219,7 +231,10 @@ impl SearchlightGame {
         self.shown_inventory.clear();
         self.selected = None;
         self.stage.status.clear();
-        self.install_level(loaded, arena);
+        if let Err(error) = self.install_level(loaded, arena) {
+            tracing::error!(%error, "Scatter piece refused");
+            self.print(&format!("Scatter piece refused: {error}"));
+        }
     }
 
     /// Queues the removal of everything the level in play put in the scene.

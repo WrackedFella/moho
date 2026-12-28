@@ -89,10 +89,17 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let arena = Arc::new(Arena::from_level(loaded.level(), &markers)?);
     // The level loads first: what its controls give must be defined, and its rounds checked,
     // with the content.
+    let gives = match launch::switchable_gives(&arena, &assets) {
+        Ok(gives) => gives,
+        Err(error) => {
+            tracing::error!(%error, "Level failed to load");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let config = match launch::load_start_kit_with_gives(
         &install.root().join("content"),
         prefs.content_mods(),
-        &arena.give_items(),
+        &gives,
     ) {
         Ok(config) => config,
         Err(error) => {
@@ -152,7 +159,10 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .with_held_body(held)
         .with_fist(fist)
         .with_main_menu();
-    game.install_level(loaded, arena);
+    if let Err(error) = game.install_level(loaded, arena) {
+        tracing::error!(%error, "Scatter piece refused");
+        return Ok(ExitCode::FAILURE);
+    }
     let game = callout_sounds.iter().fold(game, |game, (kind, path)| {
         game.with_callout_sound(*kind, path)
     });

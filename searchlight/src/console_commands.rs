@@ -304,10 +304,13 @@ pub fn console(
 
 /// Parses `level <name|path.glb>`: a shipped level's name, or the path of a glTF file.
 pub fn parse_level(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    let [arg] = args else {
+    if args.is_empty() {
         return Err("Usage: level <name|path.glb>".to_owned());
-    };
-    crate::levels::choose(Some(std::ffi::OsStr::new(arg)))
+    }
+    // The console splits on whitespace without quoting, so a path with spaces comes as several
+    // arguments; they rejoin with single spaces.
+    let arg = args.join(" ");
+    crate::levels::choose(Some(std::ffi::OsStr::new(&arg)))
         .map(|choice| (ConsoleCommand::Level(choice), String::new()))
         .map_err(|error| error.to_string())
 }
@@ -856,6 +859,30 @@ mod tests {
         for level in crate::levels::LEVELS {
             assert!(refusal.contains(level.name), "{refusal}");
         }
+    }
+
+    #[test]
+    fn level_joins_a_path_with_spaces() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("level my maps/de_x.glb");
+
+        assert_eq!(
+            console.take_commands(),
+            vec![ConsoleCommand::Level(crate::levels::LevelChoice::Path(
+                std::path::PathBuf::from("my maps/de_x.glb")
+            ))]
+        );
+    }
+
+    #[test]
+    fn level_without_an_argument_prints_its_usage() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("level");
+
+        assert!(console.take_commands().is_empty());
+        assert_eq!(last_line(&console), "Usage: level <name|path.glb>");
     }
 
     #[test]
