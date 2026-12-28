@@ -111,6 +111,7 @@ struct BloomLevels {
 
 impl BloomChain {
     /// Builds the chain for a `width` x `height` HDR target viewed by `hdr`.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(crate) fn new(
         device: &wgpu::Device,
         hdr: &wgpu::TextureView,

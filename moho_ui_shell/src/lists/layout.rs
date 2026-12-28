@@ -93,6 +93,7 @@ fn strip_columns<A>(lists: &[ItemList<A>], size: [f32; 2]) -> Columns {
 
 impl<A> OpenLists<A> {
     /// The columns of the screen on a window `size` points across.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(super) fn columns(&self, size: [f32; 2]) -> Columns {
         let lists = &self.data.lists;
         let Some(frame) = &self.data.frame else {

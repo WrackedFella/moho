@@ -59,6 +59,7 @@ impl SearchlightGame {
     }
 
     /// Answers what the player chose on the menu screens since the last call.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(super) fn answer_menu(&mut self, ctx: &mut EventContext<'_>) {
         let events = self.stage.shell().menu_mut().take_events();
         for event in events {

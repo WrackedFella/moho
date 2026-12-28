@@ -127,6 +127,7 @@ fn add_view(blob: &mut Vec<u8>, views: &mut Vec<Value>, bytes: &[u8]) -> usize {
 }
 
 /// The glTF JSON without a buffer uri, and the binary blob.
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn build(model: &Textured) -> (Value, Vec<u8>) {
     let positions = [
         [-1.0, 0.0, -1.0],

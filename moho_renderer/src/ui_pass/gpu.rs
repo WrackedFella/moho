@@ -79,6 +79,7 @@ pub(crate) struct UiPass {
 }
 
 impl UiPass {
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(crate) fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ui-shader"),
