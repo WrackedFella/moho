@@ -339,6 +339,7 @@ impl SearchlightSim {
 mod tests {
     use moho_physics::Stance;
 
+    use super::super::test_fixtures::prone_on;
     use super::super::test_fixtures::{
         CROUCH_TICKS, PRONE_TICKS, SETTLE_TICKS, crouch_press, hold, idle, prone_config, rifle_with,
     };
@@ -415,6 +416,36 @@ mod tests {
             speed < 0.1,
             "the returned player still moves at {speed} m/s"
         );
+    }
+
+    #[test]
+    fn a_place_saved_standing_returns_a_crouched_or_prone_player_with_feet_on_the_floor() {
+        let mut crouched = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], prone_config());
+        hold(&mut crouched, &idle(), SETTLE_TICKS);
+        crouched.tick(&crouch_press(), DT);
+        hold(
+            &mut crouched,
+            &idle(),
+            CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS,
+        );
+        let prone = prone_on(flat_floor());
+
+        for (wanted, mut sim) in [(Stance::Crouch, crouched), (Stance::Prone, prone)] {
+            assert_eq!(sim.player().stance, wanted, "the player never came to rest");
+            sim.return_player_to(Vec3::new(4.0, 0.0, -2.0), 0.0, 0.0);
+            sim.tick(&idle(), DT);
+
+            let height = feet_height(&sim);
+            assert!(
+                height.abs() < TOLERANCE,
+                "{wanted:?}: the feet are {height} m off the floor on the first tick after"
+            );
+            assert_eq!(
+                sim.player().stance,
+                wanted,
+                "return leaves the stance alone"
+            );
+        }
     }
 
     #[test]
