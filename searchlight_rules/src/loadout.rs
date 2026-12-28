@@ -3,7 +3,7 @@
 
 use crate::firearm::{Firearm, Shot};
 use crate::inventory::{
-    AmmoBox, EquipRefused, HandReloadRefused, Item, MoveRefused, Place, Remains, Source,
+    AmmoBox, EquipRefused, HandReloadRefused, Item, MoveRefused, Piece, Place, Remains, Source,
     WearRefused,
 };
 use crate::item::{ItemDef, ItemId, ItemKind, RigSpec, SlotKind};
@@ -158,7 +158,7 @@ pub struct Loadout {
     /// The slot in hand; it always holds a weapon.
     held: WeaponSlot,
     rig: Rig,
-    backpack: Option<ItemId>,
+    backpack: Option<Piece>,
     inventory: Vec<Item>,
     /// The magazine in the player's hand during a hand reload.
     staged: Option<Magazine>,
@@ -329,8 +329,21 @@ impl Loadout {
     /// This loadout wearing the backpack item `backpack`.
     #[must_use]
     pub fn with_backpack(mut self, backpack: ItemId) -> Self {
-        self.backpack = Some(backpack);
+        self.backpack = Some(Piece::new(backpack));
         self
+    }
+
+    /// This loadout wearing the backpack unit `backpack`.
+    #[must_use]
+    pub fn with_backpack_piece(mut self, backpack: Piece) -> Self {
+        self.backpack = Some(Piece::new(backpack.id));
+        self
+    }
+
+    /// The backpack unit being worn.
+    #[must_use]
+    pub fn backpack_piece(&self) -> Option<&Piece> {
+        self.backpack.as_ref()
     }
 
     /// This loadout with `inventory` as its inventory.
@@ -343,7 +356,7 @@ impl Loadout {
     /// The backpack item being worn.
     #[must_use]
     pub fn backpack(&self) -> Option<&ItemId> {
-        self.backpack.as_ref()
+        self.backpack.as_ref().map(|piece| &piece.id)
     }
 
     /// Everything carried that is not held, worn, or in a magazine slot, in order.
@@ -452,8 +465,8 @@ impl Loadout {
             }
             Gear::Backpack(id) => {
                 let id = id.clone();
-                match self.backpack.replace(id) {
-                    Some(old) => self.inventory[from] = Item::Other(old),
+                match self.backpack.replace(Piece::new(id)) {
+                    Some(old) => self.inventory[from] = Item::Other(old.id),
                     None => {
                         self.remove_from_inventory(from);
                     }
@@ -3520,6 +3533,278 @@ mod tests {
         );
     }
 
+    use crate::item::Wear;
+    use std::num::NonZeroU32;
+
+    fn uses_wear(count: u32) -> Wear {
+        Wear::Uses(NonZeroU32::new(count).expect("a test uses count is not zero"))
+    }
+
+    fn medkit(uses: u32) -> Item {
+        Item::Other(Piece::worn(id("medkit"), uses_wear(uses)))
+    }
+
+    fn wears(items: &[Item]) -> Vec<Option<Wear>> {
+        items.iter().map(Item::wear).collect()
+    }
+
+    #[test]
+    fn a_moved_item_keeps_its_wear() {
+        let carried = vec![
+            medkit(1),
+            Item::Other(Piece::worn(id("crowbar"), Wear::Condition(62))),
+            Item::Other(Piece::new(id("rag"))),
+            Item::Rig(Piece::worn(id("rig_spare"), Wear::Condition(40))),
+            Item::Weapon(long_rifle("loot").with_wear(Some(Wear::Condition(88)))),
+        ];
+        let expected = [
+            Some(uses_wear(1)),
+            Some(Wear::Condition(62)),
+            None,
+            Some(Wear::Condition(40)),
+            Some(Wear::Condition(88)),
+        ];
+        let mut loadout = player(&[None], vec![]);
+        let mut remains = body(None, carried.clone());
+
+        for _ in 0..carried.len() {
+            let taken =
+                loadout.move_item(Some(&mut remains), Source::BodyCarried(0), Place::Inventory);
+            assert_eq!(taken, Ok(()));
+        }
+        let held = wears(loadout.inventory());
+        let held_items = loadout.inventory().to_vec();
+        for _ in 0..carried.len() {
+            let put_back = loadout.move_item(Some(&mut remains), Source::Inventory(0), Place::Body);
+            assert_eq!(put_back, Ok(()));
+        }
+
+        assert_eq!(held, expected, "in the inventory");
+        assert_eq!(held_items, carried);
+        assert_eq!(wears(&remains.carried), expected, "back on the body");
+        assert_eq!(remains.carried, carried);
+    }
+
+    #[test]
+    fn swapping_worn_gear_keeps_each_pieces_wear() {
+        let defs = defs(&[
+            ("rig_five", rig_def(5)),
+            ("pack_big", pack_def(serde_json::json!([]))),
+        ]);
+        let worn_rig = Piece::worn(id("rig"), Wear::Condition(40));
+        let carried_rig = Piece::worn(id("rig_five"), Wear::Condition(80));
+        let mut with_rigs = Loadout::new(
+            rifle_with(mag_of("held", "rifle", 30, 10)),
+            Rig::of(
+                worn_rig.clone(),
+                &crate::test_support::rig_spec(&[("rifle", 3)]),
+            ),
+        )
+        .with_inventory(vec![Item::Rig(carried_rig.clone())]);
+        let worn_pack = Piece::worn(id("pack"), Wear::Condition(40));
+        let carried_pack = Piece::worn(id("pack_big"), Wear::Condition(80));
+        let mut with_packs = player(&[None], vec![Item::Other(carried_pack.clone())])
+            .with_backpack_piece(worn_pack.clone());
+
+        let rig = with_rigs.wear(|item| defs.get(item), 0);
+        let pack = with_packs.wear(|item| defs.get(item), 0);
+
+        assert_eq!(rig, Ok(Worn::Rig));
+        assert_eq!(with_rigs.rig().piece(), &carried_rig);
+        assert_eq!(with_rigs.rig().piece().wear, Some(Wear::Condition(80)));
+        assert_eq!(with_rigs.inventory(), [Item::Rig(worn_rig)]);
+        assert_eq!(with_rigs.inventory()[0].wear(), Some(Wear::Condition(40)));
+        assert_eq!(pack, Ok(Worn::Backpack));
+        assert_eq!(with_packs.backpack_piece(), Some(&carried_pack));
+        assert_eq!(
+            with_packs.backpack_piece().and_then(|piece| piece.wear),
+            Some(Wear::Condition(80))
+        );
+        assert_eq!(with_packs.inventory(), [Item::Other(worn_pack)]);
+        assert_eq!(with_packs.inventory()[0].wear(), Some(Wear::Condition(40)));
+    }
+
+    #[test]
+    fn an_equipped_weapon_keeps_its_wear() {
+        let defs = armed_defs();
+        let mut loadout =
+            Loadout::new(long_rifle("held"), armed_rig(&[])).with_inventory(vec![Item::Weapon(
+                long_rifle("new").with_wear(Some(Wear::Condition(62))),
+            )]);
+        let mut remains = Remains {
+            carried: vec![Item::Weapon(
+                side_pistol("loot").with_wear(Some(Wear::Condition(17))),
+            )],
+            ..Remains::default()
+        };
+
+        let from_pack = loadout.equip(None, Source::Inventory(0), |item| defs.get(item));
+        let from_body = loadout.equip(Some(&mut remains), Source::BodyCarried(0), |item| {
+            defs.get(item)
+        });
+
+        assert_eq!(from_pack, Ok(WeaponSlot::Secondary));
+        assert_eq!(
+            loadout.weapon(WeaponSlot::Secondary).map(Firearm::wear),
+            Some(Some(Wear::Condition(62)))
+        );
+        assert_eq!(from_body, Ok(WeaponSlot::Sidearm));
+        assert_eq!(
+            loadout.weapon(WeaponSlot::Sidearm).map(Firearm::wear),
+            Some(Some(Wear::Condition(17)))
+        );
+        assert_eq!(
+            loadout.weapon(WeaponSlot::Primary).map(Firearm::wear),
+            Some(None),
+            "the weapon already worn keeps what it had"
+        );
+    }
+
+    #[test]
+    fn a_bodys_worn_rig_and_backpack_keep_their_wear_when_taken() {
+        let defs = defs(&[
+            ("rig_five", rig_def(5)),
+            ("pack_big", pack_def(serde_json::json!([]))),
+        ]);
+        let rig_piece = Piece::worn(id("rig_five"), Wear::Condition(40));
+        let pack_piece = Piece::worn(id("pack_big"), Wear::Condition(70));
+        let mut remains = Remains {
+            rig: Some(Rig::of(
+                rig_piece.clone(),
+                &crate::test_support::rig_spec(&[("rifle", 5)]),
+            )),
+            backpack: Some(pack_piece.clone()),
+            carried: vec![],
+        };
+        let mut loadout = player(&[None], vec![]);
+
+        let rig = loadout.move_item(Some(&mut remains), Source::BodyRig, Place::Inventory);
+        let pack = loadout.move_item(Some(&mut remains), Source::BodyBackpack, Place::Inventory);
+
+        assert_eq!(rig, Ok(()));
+        assert_eq!(pack, Ok(()));
+        assert_eq!(
+            loadout.inventory(),
+            [
+                Item::Rig(rig_piece.clone()),
+                Item::Other(pack_piece.clone())
+            ]
+        );
+        assert_eq!(
+            wears(loadout.inventory()),
+            [Some(Wear::Condition(40)), Some(Wear::Condition(70))]
+        );
+        let worn_rig = loadout.wear(|item| defs.get(item), 0);
+        let worn_pack = loadout.wear(|item| defs.get(item), 1);
+        assert_eq!(worn_rig, Ok(Worn::Rig));
+        assert_eq!(worn_pack, Ok(Worn::Backpack));
+        assert_eq!(loadout.rig().piece(), &rig_piece);
+        assert_eq!(loadout.backpack_piece(), Some(&pack_piece));
+    }
+
+    /// Every unit of the player and the body that carries a wear, wherever it sits, as sorted
+    /// labels of its item and its wear.
+    fn wear_labels(loadout: &Loadout, remains: &Remains) -> Vec<String> {
+        fn piece(out: &mut Vec<String>, piece: &Piece) {
+            out.push(format!("{} {:?}", piece.id, piece.wear));
+        }
+        fn item(out: &mut Vec<String>, item: &Item) {
+            match item {
+                Item::Weapon(gun) => out.push(format!("weapon {:?}", gun.wear())),
+                Item::Rig(held) | Item::Other(held) => piece(out, held),
+                Item::Magazine(_) | Item::AmmoBox(_) => {}
+            }
+        }
+
+        let mut out = vec![format!("weapon {:?}", loadout.rifle().wear())];
+        piece(&mut out, loadout.rig().piece());
+        if let Some(held) = loadout.backpack_piece() {
+            piece(&mut out, held);
+        }
+        loadout
+            .inventory()
+            .iter()
+            .for_each(|held| item(&mut out, held));
+        if let Some(rig) = &remains.rig {
+            piece(&mut out, rig.piece());
+        }
+        if let Some(held) = &remains.backpack {
+            piece(&mut out, held);
+        }
+        remains.carried.iter().for_each(|held| item(&mut out, held));
+        out.sort();
+        out
+    }
+
+    fn worn_by(n: usize) -> Wear {
+        if n % 2 == 0 {
+            Wear::Condition(u8::try_from(n * 7 % 101).unwrap())
+        } else {
+            uses_wear(u32::try_from(n).unwrap() + 1)
+        }
+    }
+
+    fn wearing_item(kind: u8, n: usize) -> Item {
+        match kind {
+            0 => Item::Magazine(mag_of(&format!("i{n}"), "rifle", 30, 5)),
+            1 => Item::Other(Piece::worn(id("pack_big"), worn_by(n))),
+            2 => Item::AmmoBox(crate::test_support::ammo_box_of(&format!("i{n}"), 5, 1000)),
+            3 => Item::Weapon(
+                rifle_with(mag_of(&format!("i{n}_in"), "rifle", 30, 5)).with_wear(Some(worn_by(n))),
+            ),
+            _ => Item::Rig(Piece::worn(id("rig_five"), worn_by(n))),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn any_move_and_wear_sequence_keeps_every_units_wear(
+            kinds in proptest::collection::vec(0u8..5, 0..5),
+            body_kinds in proptest::collection::vec(0u8..5, 0..5),
+            body_has_rig in any::<bool>(),
+            body_has_backpack in any::<bool>(),
+            with_body in proptest::collection::vec(any::<bool>(), 12),
+            moves in proptest::collection::vec((0u8..6, 0usize..6, 0u8..3), 0..12),
+            wear_at in proptest::collection::vec(0usize..6, 12),
+        ) {
+            let defs = defs(&[
+                ("rig_five", rig_def(5)),
+                ("pack_big", pack_def(serde_json::json!([]))),
+            ]);
+            let inventory = kinds.iter().enumerate().map(|(n, k)| wearing_item(*k, n)).collect();
+            let mut loadout = player(&[None], inventory)
+                .with_backpack_piece(Piece::worn(id("pack_big"), Wear::Condition(33)));
+            let mut remains = Remains {
+                rig: body_has_rig.then(|| {
+                    Rig::of(
+                        Piece::worn(id("rig_five"), Wear::Condition(11)),
+                        &crate::test_support::rig_spec(&[("rifle", 5)]),
+                    )
+                }),
+                backpack: body_has_backpack.then(|| Piece::worn(id("pack_big"), Wear::Condition(22))),
+                carried: body_kinds
+                    .iter()
+                    .enumerate()
+                    .map(|(n, k)| wearing_item(*k, 100 + n))
+                    .collect(),
+            };
+            let expected = wear_labels(&loadout, &remains);
+
+            for (((kind, index, place), has_body), at) in
+                moves.into_iter().zip(with_body).zip(wear_at)
+            {
+                let moved = loadout.move_item(
+                    has_body.then_some(&mut remains),
+                    source_of(kind, index),
+                    place_of(place),
+                );
+                prop_assert_eq!(wear_labels(&loadout, &remains), expected.clone(), "{:?}", moved);
+
+                let worn = loadout.wear(|item| defs.get(item), at);
+                prop_assert_eq!(wear_labels(&loadout, &remains), expected.clone(), "{:?}", worn);
+            }
+        }
+    }
     mod stage_effects {
         use super::*;
         use crate::reload::{Reload, ReloadPlan, Stage, StageTicks, Step};

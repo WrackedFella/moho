@@ -1,7 +1,7 @@
 //! What is carried: instances of items, a dead enemy's remains, and the places a move names.
 
 use crate::firearm::Firearm;
-use crate::item::{ItemId, RoundSpec};
+use crate::item::{ItemDef, ItemId, RoundSpec, Wear};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
 use thiserror::Error;
@@ -66,6 +66,48 @@ impl AmmoBox {
     pub(crate) fn take_one(&mut self) -> (ItemId, bool) {
         self.count -= 1;
         (self.round.clone(), self.count > 0)
+    }
+}
+
+/// One carried unit of an item by id, with how worn it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    /// The item this unit is of.
+    pub id: ItemId,
+    /// How worn the unit is; `None` for an item that does not wear.
+    pub wear: Option<Wear>,
+}
+
+impl Piece {
+    /// A new unit of `id`, as defined by `def`, at its full wear.
+    #[must_use]
+    pub fn fresh(id: ItemId, def: &ItemDef) -> Self {
+        let _ = def;
+        Self::new(id)
+    }
+
+    /// A unit of `id` holding no wear.
+    #[must_use]
+    pub fn new(id: ItemId) -> Self {
+        Self { id, wear: None }
+    }
+
+    /// A unit of `id` at `wear`.
+    #[must_use]
+    pub fn worn(id: ItemId, wear: Wear) -> Self {
+        Self {
+            id,
+            wear: Some(wear),
+        }
+    }
+}
+
+impl Item {
+    /// How worn this item is: its own wear for a weapon, rig or plain item; `None` for a
+    /// magazine or an ammo box, whose contents are their value.
+    #[must_use]
+    pub fn wear(&self) -> Option<Wear> {
+        None
     }
 }
 

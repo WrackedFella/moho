@@ -344,6 +344,48 @@ mod tests {
         assert_eq!(tool, Item::Other(id("crowbar")));
     }
 
+    #[test]
+    fn a_fresh_item_has_its_full_wear() {
+        use crate::item::{Lifecycle, Wear};
+        use std::num::NonZeroU32;
+
+        let mut items = catalogue();
+        let with = |mut def: ItemDef, lifecycle: Lifecycle| {
+            def.lifecycle = lifecycle;
+            def
+        };
+        let three = Lifecycle::Uses(NonZeroU32::new(3).unwrap());
+        items.insert(
+            id("rifle_new"),
+            with(weapon("long_gun", "rifle"), Lifecycle::Condition(100)),
+        );
+        items.insert(id("rig_new"), with(rig(3), Lifecycle::Condition(100)));
+        items.insert(
+            id("backpack_new"),
+            with(backpack(), Lifecycle::Condition(100)),
+        );
+        items.insert(id("medkit"), with(tool(), three));
+        items.insert(id("rag"), with(tool(), Lifecycle::Unchanging));
+        let rows = [
+            ("rifle_new", Some(Wear::Condition(100))),
+            ("rig_new", Some(Wear::Condition(100))),
+            ("backpack_new", Some(Wear::Condition(100))),
+            ("crowbar", Some(Wear::Condition(100))),
+            ("medkit", Some(Wear::Uses(NonZeroU32::new(3).unwrap()))),
+            ("rag", None),
+            ("rig_chest", None),
+            ("mag_rifle", None),
+            ("round_rifle_ball", None),
+        ];
+
+        for (name, expected) in rows {
+            let item = fresh_item(&id(name), &items).expect("a catalogue item is fresh");
+
+            assert_eq!(item.wear(), expected, "{name}");
+            assert_eq!(item.wear(), items[&id(name)].lifecycle.full(), "{name}");
+        }
+    }
+
     /// A loadout holding a rifle of `well` and a chest rig, with `fresh` in its inventory.
     fn loadout_with(
         well: &MagazineWell,

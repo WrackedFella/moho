@@ -41,6 +41,12 @@ pub struct KitItem {
     /// For a round, how many.
     #[serde(default)]
     pub count: Option<u32>,
+    /// Uses left, for an item that has uses; its full uses when absent.
+    #[serde(default)]
+    pub uses: Option<u32>,
+    /// Condition, for an item that has a condition; its full condition when absent.
+    #[serde(default)]
+    pub condition: Option<u8>,
 }
 
 /// A weapon in a kit's weapon slot, with the magazine loaded in it.
@@ -199,6 +205,18 @@ pub enum KitError {
     /// A carried entry names fields its item does not take, or lacks one it needs.
     #[error("the entry for item \"{id}\" has fields that do not fit its item")]
     EntryFields {
+        /// The entry's item.
+        id: ItemId,
+    },
+    /// A carried entry lists uses or a condition its item does not have, or both.
+    #[error("the entry for item \"{id}\" lists a value its item does not have")]
+    WearOnWrongItem {
+        /// The entry's item.
+        id: ItemId,
+    },
+    /// A carried entry lists more uses or condition than a new item has.
+    #[error("the entry for item \"{id}\" lists more than a new one has")]
+    OverFull {
         /// The entry's item.
         id: ItemId,
     },
@@ -2219,5 +2237,279 @@ mod tests {
             matches!(error, KitError::TooSlowFromWeapon { .. }),
             "{error:?}"
         );
+    }
+
+    fn wear_items() -> HashMap<ItemId, ItemDef> {
+        let mut items = loot_items();
+        for (name, def) in [
+            (
+                "medkit",
+                json!({"class": "tool", "size": [1, 2], "weight": 0.5, "uses": 3}),
+            ),
+            (
+                "rig_plate",
+                json!({
+                    "class": "gear", "size": [3, 2], "weight": 1.0, "condition": 100,
+                    "rig": {"magazine_slots": {"rifle": 2}}
+                }),
+            ),
+            (
+                "pack_rugged",
+                json!({
+                    "class": "gear", "size": [3, 3], "weight": 1.5, "condition": 100,
+                    "backpack": {}
+                }),
+            ),
+            (
+                "rag",
+                json!({"class": "tool", "size": [1, 1], "weight": 0.1}),
+            ),
+        ] {
+            let mut def = def;
+            def["name"] = json!(name);
+            let def = serde_json::from_value(def)
+                .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
+            items.insert(ItemId::new(name), def);
+        }
+        items
+    }
+
+    fn wear_kit(rig: &str, backpack: Value, carried: Value) -> KitDef {
+        kit_def(json!({
+            "rig": rig,
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
+            "magazines": [],
+            "backpack": backpack,
+            "carried": carried
+        }))
+    }
+
+    fn wear_resolve(def: &KitDef) -> Result<Kit, KitError> {
+        let items = wear_items();
+        def.resolve(|item| items.get(item))
+    }
+
+    fn wear_remains(def: &KitDef) -> Result<(Remains, BTreeMap<ItemId, RoundStats>), KitError> {
+        let items = wear_items();
+        def.resolve_remains(|item| items.get(item))
+    }
+
+    fn uses_of(count: u32) -> Option<crate::item::Wear> {
+        Some(crate::item::Wear::Uses(
+            std::num::NonZeroU32::new(count).expect("a test uses count is not zero"),
+        ))
+    }
+
+    fn condition_of(value: u8) -> Option<crate::item::Wear> {
+        Some(crate::item::Wear::Condition(value))
+    }
+
+    #[test]
+    fn a_listed_value_sets_the_unit_and_none_means_full() {
+        let def = wear_kit(
+            "rig_plate",
+            json!("pack_rugged"),
+            json!([
+                {"item": "medkit", "uses": 1},
+                {"item": "rig_plate", "condition": 40},
+                {"item": "medkit"},
+                {"item": "crowbar"},
+                {"item": "pack_rugged", "condition": 70},
+                {"item": "bandage"},
+                {"item": "rag"}
+            ]),
+        );
+        let expected = [
+            uses_of(1),
+            condition_of(40),
+            uses_of(3),
+            condition_of(100),
+            condition_of(70),
+            uses_of(1),
+            None,
+        ];
+
+        let kit = wear_resolve(&def).expect("the kit resolves");
+        let (remains, _) = wear_remains(&def).expect("the enemy kit resolves");
+
+        let inventory = kit.loadout.inventory();
+        assert_eq!(
+            inventory.iter().map(Item::wear).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(matches!(inventory[1], Item::Rig(_)), "{:?}", inventory[1]);
+        assert!(matches!(inventory[0], Item::Other(_)), "{:?}", inventory[0]);
+        assert_eq!(kit.loadout.rig().piece().wear, condition_of(100));
+        assert_eq!(kit.loadout.rifle().wear(), condition_of(100));
+        assert_eq!(
+            kit.loadout.backpack_piece().map(|piece| piece.wear),
+            Some(condition_of(100))
+        );
+        let [Item::Weapon(rifle), loot @ ..] = remains.carried.as_slice() else {
+            panic!("the rifle comes first, got {:?}", remains.carried);
+        };
+        assert_eq!(rifle.wear(), condition_of(100));
+        assert_eq!(loot.iter().map(Item::wear).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            remains.rig.as_ref().map(|rig| rig.piece().wear),
+            Some(condition_of(100))
+        );
+    }
+
+    #[test]
+    fn a_value_the_item_cannot_have_is_refused() {
+        let cases = [
+            (
+                "a bandage with a condition",
+                json!({"item": "bandage", "condition": 50}),
+            ),
+            ("a crowbar with uses", json!({"item": "crowbar", "uses": 2})),
+            (
+                "a medkit with both",
+                json!({"item": "medkit", "uses": 1, "condition": 50}),
+            ),
+            (
+                "a crowbar with both",
+                json!({"item": "crowbar", "uses": 1, "condition": 50}),
+            ),
+            ("a rag with uses", json!({"item": "rag", "uses": 1})),
+            (
+                "a rag with a condition",
+                json!({"item": "rag", "condition": 0}),
+            ),
+            (
+                "a rig with no lifecycle given a condition",
+                json!({"item": "rig_chest", "condition": 10}),
+            ),
+        ];
+        for (label, entry) in cases {
+            let offender = entry["item"].as_str().expect("an item id").to_owned();
+            let def = wear_kit("rig_plate", json!(null), json!([entry]));
+
+            let resolved = wear_resolve(&def).expect_err(label);
+            let remains = wear_remains(&def).expect_err(label);
+
+            for error in [resolved, remains] {
+                assert!(
+                    matches!(&error, KitError::WearOnWrongItem { id: named } if *named == id(&offender)),
+                    "{label}: {error:?}"
+                );
+                assert!(error.to_string().contains(&offender), "{label}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_above_full_is_refused() {
+        let cases = [
+            (
+                "a medkit with a use more than new",
+                json!({"item": "medkit", "uses": 4}),
+            ),
+            (
+                "a crowbar one above full",
+                json!({"item": "crowbar", "condition": 101}),
+            ),
+            (
+                "a crowbar at the largest condition",
+                json!({"item": "crowbar", "condition": 255}),
+            ),
+            (
+                "a rig one above full",
+                json!({"item": "rig_plate", "condition": 101}),
+            ),
+        ];
+        for (label, entry) in cases {
+            let offender = entry["item"].as_str().expect("an item id").to_owned();
+            let def = wear_kit("rig_plate", json!(null), json!([entry]));
+
+            let resolved = wear_resolve(&def).expect_err(label);
+            let remains = wear_remains(&def).expect_err(label);
+
+            for error in [resolved, remains] {
+                assert!(
+                    matches!(&error, KitError::OverFull { id: named } if *named == id(&offender)),
+                    "{label}: {error:?}"
+                );
+                assert!(error.to_string().contains(&offender), "{label}: {error}");
+            }
+        }
+        let at_full = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([
+                {"item": "medkit", "uses": 3},
+                {"item": "crowbar", "condition": 100}
+            ]),
+        );
+        let kit = wear_resolve(&at_full).expect("a full value is allowed");
+        assert_eq!(
+            kit.loadout
+                .inventory()
+                .iter()
+                .map(Item::wear)
+                .collect::<Vec<_>>(),
+            [uses_of(3), condition_of(100)]
+        );
+    }
+
+    #[test]
+    fn zero_uses_is_refused_as_entry_fields_like_an_empty_box() {
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "medkit", "uses": 0}]),
+        );
+
+        let resolved = wear_resolve(&def).expect_err("no uses left is not a unit");
+        let remains = wear_remains(&def).expect_err("no uses left is not a unit");
+
+        for error in [resolved, remains] {
+            assert_eq!(error, KitError::EntryFields { id: id("medkit") });
+        }
+    }
+
+    #[test]
+    fn a_wear_error_comes_after_the_entrys_existing_checks() {
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "bandage", "count": 2, "condition": 5}]),
+        );
+
+        let error = wear_resolve(&def).expect_err("the count does not fit a bandage");
+
+        assert_eq!(error, KitError::EntryFields { id: id("bandage") });
+    }
+
+    #[test]
+    fn a_carried_rig_can_be_worn() {
+        use crate::loadout::Worn;
+
+        let items = wear_items();
+        let def = wear_kit(
+            "rig_plate",
+            json!("pack_rugged"),
+            json!([
+                {"item": "rig_plate", "condition": 40},
+                {"item": "pack_rugged", "condition": 70}
+            ]),
+        );
+        let mut loadout = wear_resolve(&def).expect("the kit resolves").loadout;
+
+        let rig = loadout.wear(|item| items.get(item), 0);
+        let pack = loadout.wear(|item| items.get(item), 1);
+
+        assert_eq!(rig, Ok(Worn::Rig));
+        assert_eq!(loadout.rig().piece().wear, condition_of(40));
+        assert_eq!(loadout.rig().item(), &id("rig_plate"));
+        assert_eq!(loadout.inventory()[0].wear(), condition_of(100));
+        assert!(matches!(loadout.inventory()[0], Item::Rig(_)));
+        assert_eq!(pack, Ok(Worn::Backpack));
+        assert_eq!(
+            loadout.backpack_piece().map(|piece| piece.wear),
+            Some(condition_of(70))
+        );
+        assert_eq!(loadout.inventory()[1].wear(), condition_of(100));
     }
 }

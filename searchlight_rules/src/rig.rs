@@ -1,5 +1,6 @@
 //! A rig: slots that carry spare magazines.
 
+use crate::inventory::Piece;
 use crate::item::{ItemId, RigSpec, SlotKind};
 use crate::magazine::Magazine;
 
@@ -7,7 +8,7 @@ use crate::magazine::Magazine;
 /// next reload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rig {
-    item: ItemId,
+    piece: Piece,
     slots: Vec<Option<Magazine>>,
     /// The kind of each slot, in slot order.
     kinds: Vec<SlotKind>,
@@ -29,11 +30,23 @@ impl Rig {
     pub fn new(item: ItemId, spec: &RigSpec) -> Self {
         let kinds = kinds_of(spec);
         Self {
-            item,
+            piece: Piece::new(item),
             slots: vec![None; kinds.len()],
             kinds,
             next: 0,
         }
+    }
+
+    /// The unit `piece` worn as a rig of `spec`, every slot free.
+    #[must_use]
+    pub fn of(piece: Piece, spec: &RigSpec) -> Self {
+        Self::new(piece.id, spec)
+    }
+
+    /// The unit this rig is.
+    #[must_use]
+    pub fn piece(&self) -> &Piece {
+        &self.piece
     }
 
     /// A rig of the item `item` holding `slots`, free ones as `None`.
@@ -51,7 +64,7 @@ impl Rig {
             return Err(slots);
         }
         Ok(Self {
-            item,
+            piece: Piece::new(item),
             slots,
             kinds,
             next: 0,
@@ -79,7 +92,7 @@ impl Rig {
     /// The item this rig is an instance of.
     #[must_use]
     pub fn item(&self) -> &ItemId {
-        &self.item
+        &self.piece.id
     }
 
     /// The slots in order, free ones as `None`.

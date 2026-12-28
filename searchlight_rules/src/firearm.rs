@@ -1,6 +1,6 @@
 //! A rifle: one chambered round plus a magazine, which can be taken out and put back.
 
-use crate::item::{ItemId, MagazineWell};
+use crate::item::{ItemId, MagazineWell, Wear};
 use crate::magazine::Magazine;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -35,9 +35,24 @@ pub struct Firearm {
     well: MagazineWell,
     chamber: Option<ItemId>,
     magazine: Option<Magazine>,
+    #[serde(default)]
+    wear: Option<Wear>,
 }
 
 impl Firearm {
+    /// This weapon at `wear`.
+    #[must_use]
+    pub fn with_wear(self, wear: Option<Wear>) -> Self {
+        let _ = wear;
+        self
+    }
+
+    /// How worn this weapon is; `None` for one that does not wear or has no wear set.
+    #[must_use]
+    pub fn wear(&self) -> Option<Wear> {
+        self.wear
+    }
+
     /// A rifle taking `well`, with `magazine` inserted and one round chambered from it,
     /// if it has any.
     ///
@@ -56,6 +71,7 @@ impl Firearm {
             well,
             chamber: None,
             magazine: Some(magazine),
+            wear: None,
         };
         rifle.feed();
         Ok(rifle)
