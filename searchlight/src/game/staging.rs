@@ -2,7 +2,7 @@
 
 use crate::fp_body::{
     Fist, LowBody, check_magazine_place, drawn_nodes_held, drawn_nodes_low, frame_pose_held_with,
-    frame_pose_low, posed_nodes,
+    frame_pose_low, observer_root, posed_nodes,
 };
 use searchlight_rules::Stance as Posture;
 
@@ -620,17 +620,18 @@ impl Stage {
         };
         let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
         let model = &held.enemy_body.model;
-        let nodes = match low_body(sim) {
-            Some(low) if sim.drawn_posture() == Posture::Crouched => drawn_nodes_low(
+        let low = low_body(sim).filter(|_| sim.drawn_posture() == Posture::Crouched);
+        let nodes = match &low {
+            Some(low) => drawn_nodes_low(
                 model,
                 animator,
-                &low,
+                low,
                 drawn,
                 tuning,
                 held.fist.as_ref(),
                 &sim.held_pose(),
             ),
-            _ => drawn_nodes_held(
+            None => drawn_nodes_held(
                 model,
                 animator,
                 drawn,
@@ -639,8 +640,12 @@ impl Stage {
                 &sim.held_pose(),
             ),
         };
-        let root =
-            Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
+        let root = match &low {
+            Some(low) => observer_root(model, &nodes, drawn, &low.place),
+            None => {
+                Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet)
+            }
+        };
         let pose = FramePose::from_nodes(root, nodes);
         let world = self.scene.world_meshes_mut();
         place_skinned_body(&held.enemy_body, &pose, &mut held.palette, world);

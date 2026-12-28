@@ -92,7 +92,7 @@ UPPER_ARM, LOWER_ARM = 0.30, 0.27
 BOXES = {
     "pelvis": ((0.0, 0.02, 0.0), (0.32, 0.18, 0.20), "cloth"),
     # The chest ends at the shoulders and is shallow, so its top edge stays 5.5 cm from the eye of a
-    # crouched body that looks straight down, leaning, with its back tilted forward. The neck
+    # crouched body that looks straight down, leaning, with its back raised. The neck
     # reaches down to meet it.
     "spine_01": ((0.0, 0.15, 0.0), (0.38, 0.38, 0.14), "cloth"),
     "neck_01": ((0.0, 0.02, 0.0), (0.10, 0.16, 0.10), "skin"),
@@ -351,9 +351,10 @@ CLIPS = (
     ("walk", 1.0, 9, lambda t: merge(legs_walk(t, 25.0, 40.0), arms_swing(t, 15.0))),
     ("run", 0.7, 9, lambda t: merge(legs_walk(t, 45.0, 80.0, lean=10.0), arms_swing(t, 35.0),
                                     {"lowerarm_l": euler_x(-80.0), "lowerarm_r": euler_x(-80.0)})),
-    # Deeper than the walk's crouch: the game tilts this clip's back until its head bone is 3.2 cm
+    # Deeper than the walk's crouch: the game raises this clip's back until its head bone is 3.2 cm
     # under the crouched eye (SHIPPED_LOW_STANCE), which puts the lower foot on the floor.
-    ("crouch_idle", 2.0, 3, lambda t: crouch(1.09)),
+    ("crouch_idle", 2.0, 3, lambda t: merge(crouch(1.09), {
+        "spine_01": euler_x(18.0 * 1.09 + 70.0), "neck_01": euler_x(-70.0)})),
     ("crouch_walk", 1.2, 9, lambda t: merge(
         crouch(),
         {"thigh_l": euler_x(-80.0 - 15.0 * math.sin(2 * math.pi * t)),

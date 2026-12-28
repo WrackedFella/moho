@@ -694,7 +694,7 @@ pub enum LowStanceFault {
 }
 
 /// Poses both bodies of `held` crouched, as the sim and the observer draw them (the low stance's
-/// clip held still, the back tilted and the head pinned under the crouched eye), and checks that
+/// clip held still, the back raised and the head pinned under the crouched eye), and checks that
 /// the lower foot is within 1 cm of the floor, that the left hand is within [`GRIP_TOLERANCE`] of
 /// the rifle's `grip_l` at every 5 degrees from 75 down to 75 up, and that on the first-person body
 /// no skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`] at any whole degree of
@@ -760,7 +760,8 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
                     None,
                     &HeldPose::SHOULDERED,
                 );
-                FramePose::from_nodes(Affine3A::from_translation(drawn.feet), nodes)
+                let root = super::observer_root(body, &nodes, drawn, &low_body.place);
+                FramePose::from_nodes(root, nodes)
             }
         };
         let level = pose_at(&at(0));

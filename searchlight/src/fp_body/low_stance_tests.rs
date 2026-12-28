@@ -131,7 +131,7 @@ fn observer_pose(full: &Model, held: &Animator, low: &Animator, drawn: &Drawn) -
         None,
         &HeldPose::SHOULDERED,
     );
-    let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
+    let root = super::observer_root(full, &nodes, drawn, &low_body.place);
     FramePose::from_nodes(root, nodes)
 }
 

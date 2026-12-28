@@ -71,13 +71,13 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     prone_lift: 0.02,
 };
 
-/// How the drawn body is posed for a low stance: a stock clip held still, its back tilted until
+/// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
 /// the head bone reaches the eye.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LowStance {
     /// The clip the body is held in, at time 0.
     pub clip: &'static str,
-    /// How far the back is tilted forward, in radians, shared over the spine bones the body has.
+    /// How far the back is raised, in radians, shared over the spine bones the body has.
     pub back_tilt: f32,
     /// The chest turn in radians as `Animator::set_aim_yaw` takes it, past the clip's own.
     pub chest_turn: f32,
@@ -87,7 +87,7 @@ pub struct LowStance {
     pub rifle_back: f32,
 }
 
-/// The body drawn crouched: `crouch_idle` with the back tilted 35 degrees and the chest turned
+/// The body drawn crouched: `crouch_idle` with the back raised 35 degrees and the chest turned
 /// 31 degrees to put the left shoulder forward, the head bone 3.2 cm under the eye and the rifle
 /// 5 cm further back.
 pub const SHIPPED_LOW_STANCE: LowStance = LowStance {

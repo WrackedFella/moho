@@ -1,7 +1,7 @@
-//! The body drawn for a low stance: a stock clip held still, its back tilted until the head reaches
+//! The body drawn for a low stance: a stock clip held still, its back raised until the head reaches
 //! the eye, with the rifle and arms still placed from the view.
 
-use glam::Affine3A;
+use glam::{Affine3A, Quat, Vec3};
 use moho_level::Model;
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use searchlight_rules::prelude::*;
@@ -65,8 +65,8 @@ impl LowBody<'_> {
     }
 }
 
-/// `model` in the clip of `tuning`, held at time 0, its back tilted forward and its chest turned.
-/// The spine bones it has share the tilt and the turn equally and the neck takes the opposite of
+/// `model` in the clip of `tuning`, held at time 0, its back raised and its chest turned.
+/// The spine bones it has share the raise and the turn equally and the neck takes the opposite of
 /// both, so the head stays level.
 ///
 /// # Panics
@@ -97,7 +97,7 @@ pub fn low_animator(model: &Model, tuning: &LowStance) -> Animator {
         }]);
     let mut animator = Animator::new(base);
     animator.set_aim_chain(links);
-    animator.set_aim_pitch(-tuning.back_tilt);
+    animator.set_aim_pitch(tuning.back_tilt);
     animator.set_aim_yaw(tuning.chest_turn);
     animator
 }
@@ -124,7 +124,28 @@ pub fn frame_pose_low(
     FramePose { root, nodes }
 }
 
-/// [`frame_pose_low`] before the pin: for the observer, whose body stands on the drawn feet.
+/// The root of the observer's low body: the drawn yaw and the horizontal place of the drawn feet,
+/// at the height that puts the head bone `place.head_under_eye` under `drawn.eye`.
+///
+/// # Panics
+/// When `model` lacks `head`.
+#[must_use]
+pub fn observer_root(
+    model: &Model,
+    nodes: &[Affine3A],
+    drawn: &Drawn,
+    place: &LowPlace,
+) -> Affine3A {
+    let head = node_index(model, "head").expect("the body was checked for its humanoid bones");
+    let height = drawn.eye.y - place.head_under_eye - nodes[head].translation.y;
+    Affine3A::from_rotation_translation(
+        Quat::from_rotation_y(drawn.yaw),
+        Vec3::new(drawn.feet.x, height, drawn.feet.z),
+    )
+}
+
+/// [`frame_pose_low`] before the pin: for the observer, which places its root with
+/// [`observer_root`].
 ///
 /// # Panics
 /// As [`frame_pose_low`].

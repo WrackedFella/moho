@@ -52,7 +52,7 @@ pub use checks::{
 };
 
 pub(crate) use low_stance::drawn_nodes_low;
-pub use low_stance::{LowBody, LowPlace, frame_pose_low, low_animator};
+pub use low_stance::{LowBody, LowPlace, frame_pose_low, low_animator, observer_root};
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
 
 #[cfg(test)]

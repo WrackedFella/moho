@@ -8120,7 +8120,14 @@ fn body_sets(game: &SearchlightGame, renderer: &HeldRenderer) -> (usize, usize) 
     let full = renderer
         .skinned
         .iter()
-        .filter(|draw| placement(&draw.instance).abs_diff_eq(root, 1e-3))
+        .filter(|draw| {
+            // A low observer body is pinned in height to the eye, so only the yaw and the
+            // horizontal place of the feet say which body it is.
+            let placed = placement(&draw.instance);
+            placed.matrix3.abs_diff_eq(root.matrix3, 1e-3)
+                && (placed.translation.x - root.translation.x).abs() < 1e-3
+                && (placed.translation.z - root.translation.z).abs() < 1e-3
+        })
         .count();
     (full, renderer.skinned.len() - full)
 }
