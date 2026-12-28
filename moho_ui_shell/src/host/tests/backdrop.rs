@@ -53,6 +53,7 @@ fn a_selected_row_is_filled_in_the_selection_colour_over_the_panel() {
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
         frame: None,
+        prompts: Vec::new(),
     });
     let unselected = shell.ui_frame([1280, 720]).expect("an open menu draws");
 
@@ -189,6 +190,7 @@ fn tooltip_panels_hold_their_painted_text() {
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
         frame: None,
+        prompts: Vec::new(),
     });
     shell
         .menu_mut()
@@ -280,6 +282,7 @@ fn a_framed_grid_is_painted_with_its_gridlines_and_fills_over_the_wells() {
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
         frame: Some(Frame::default()),
+        prompts: Vec::new(),
     });
 
     let frame = shell.ui_frame([1280, 720]).expect("an open menu draws");

@@ -13,6 +13,13 @@ const WELL_GAP: f32 = 24.0;
 pub(crate) const WELL_PADDING: f32 = 18.0;
 /// The height of a well's title line, in points.
 pub(crate) const TITLE_LINE: f32 = 28.0;
+/// The title line of a well or card header: the foot of its `band`, as high as `TITLE_LINE`.
+pub(crate) fn title_line(band: Rect) -> Rect {
+    super::rect_of(
+        [band.min[0], band.max[1] - TITLE_LINE],
+        [band.max[0], band.max[1]],
+    )
+}
 /// The height of the frame's header line, in points.
 pub(crate) const FRAME_LINE: f32 = 62.0;
 /// Space between a frame's edge and its wells, in points; the header's width inset too.

@@ -73,6 +73,7 @@ pub(super) fn chosen(stack: &mut MenuStack<Act>) -> Vec<Act> {
             | MenuEvent::Picked { .. }
             | MenuEvent::ModeChosen { .. }
             | MenuEvent::BarChosen { .. }
+            | MenuEvent::PromptChosen { .. }
             | MenuEvent::SelectionChanged { .. }
             | MenuEvent::PressedEmpty { .. }
             | MenuEvent::Cleared { .. } => None,
@@ -241,6 +242,7 @@ pub(super) fn lists_of_acts(rows: [usize; 2]) -> crate::lists::ItemLists<Act> {
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
         frame: None,
+        prompts: Vec::new(),
     }
 }
 

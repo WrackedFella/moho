@@ -15,6 +15,7 @@ impl<A> OpenLists<A> {
 
     /// Shows the tooltips the game hid again once the focus is on another row.
     pub(super) fn note_focus(&mut self) {
+        self.header_focus = false;
         if self.tips_hidden.is_some() && self.tips_hidden != self.focus_key() {
             self.tips_hidden = None;
         }
@@ -63,7 +64,7 @@ impl<A> OpenLists<A> {
             return None;
         }
         let height = tooltip::card_height(&own_shown(list.rows[row].tooltip.as_ref()?));
-        (height > 0.0).then_some(height)
+        (height > 0.0).then_some(height + self.card_prompt_room())
     }
 
     /// What is drawn beside the lists; paint and `popup` both read it, so they cannot disagree.
@@ -176,18 +177,13 @@ impl<A> OpenLists<A> {
             .and_then(|(list, row)| list.rows[row].tooltip.as_ref());
         let own = tooltip.map(own_shown);
         let Some(pinned) = self.pin_in_card() else {
-            return vec![tooltip::fill(
-                card.body,
-                own.as_ref(),
-                size,
-                measure,
-                palette,
-            )];
+            return vec![self.card_fill(card.body, own.as_ref(), columns, palette, size, measure)];
         };
         let pin = pinned.shown();
-        let mut paints = vec![tooltip::fill(card.body, Some(&pin), size, measure, palette)];
+        let mut paints =
+            vec![self.card_fill(card.body, Some(&pin), columns, palette, size, measure)];
         if let Some(short) = card.short {
-            paints.push(tooltip::fill(short, own.as_ref(), size, measure, palette));
+            paints.push(self.card_fill(short, own.as_ref(), columns, palette, size, measure));
         }
         paints
     }
@@ -323,7 +319,7 @@ impl<A> OpenLists<A> {
 }
 
 /// A row's own tooltip as laid out nearest its item, or on the card.
-fn own_shown(tooltip: &Tooltip) -> Shown<'_> {
+pub(super) fn own_shown(tooltip: &Tooltip) -> Shown<'_> {
     Shown {
         role: Role::Inner,
         caption: None,

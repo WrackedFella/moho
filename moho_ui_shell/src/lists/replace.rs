@@ -71,6 +71,10 @@ impl<A> OpenLists<A> {
             let (row, _) = follow(&old, &self.data, pinned.list, pinned.row)?;
             Some(Pinned { row, ..pinned })
         });
+        let header_list = self
+            .header_focus
+            .then(|| old.lists.get(self.focus).map(|list| list.id))
+            .flatten();
         let old_views = std::mem::take(&mut self.views);
         self.views = self
             .data
@@ -171,6 +175,14 @@ impl<A> OpenLists<A> {
         });
         self.skip_hidden_rows();
         self.note_focus();
+        // The game answers a prompt with new data, so the header keeps the focus while its list
+        // is still there with a prompt to choose.
+        self.header_focus = header_list.is_some_and(|id| {
+            self.data
+                .lists
+                .get(self.focus)
+                .is_some_and(|list| list.id == id)
+        }) && self.header_can_focus(self.focus);
         if let Some((width, height)) = self.focused_grid_extent() {
             self.marker = GridPos {
                 column: self.marker.column.min(last_index(width)),

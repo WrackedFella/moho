@@ -118,12 +118,22 @@ impl<A: Clone> MenuStack<A> {
 
     /// Whether the top screen takes `input` rather than passing it on to the game: always, unless
     /// it is a lists screen marked [`InputPassing::PassUnused`], which keeps only its own keys,
-    /// every mouse button and what its bar's bindings use.
+    /// every mouse button and what its bar's bindings and its prompts' bindings use.
+    ///
+    /// A prompt's keys are key bar entries' (ADR-0047) and are fixed by the screen's data, not by
+    /// the focus: every prompt on the screen counts, live or not, so a key never reaches the game
+    /// only because the focus moved.
     pub(crate) fn takes(&self, input: Input) -> bool {
         !self.passes_unused()
             || self.reserved_by_screen(input)
             || matches!(input, Input::Mouse(_))
             || bar_uses(self.bar(), input)
+            || self.prompts_use(input)
+    }
+
+    /// Whether some prompt of the top lists screen uses `input`.
+    fn prompts_use(&self, input: Input) -> bool {
+        matches!(self.screens.last(), Some(Layer::Lists(open)) if open.prompts_use(input))
     }
 
     /// Whether the top screen is a lists screen that passes the inputs it does not use to the
