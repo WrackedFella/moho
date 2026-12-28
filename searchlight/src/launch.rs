@@ -102,11 +102,13 @@ pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<
 }
 
 /// [`load_start_kit`] with the items `gives` (what the level's controls hand out) defined too,
-/// and the stats of the rounds among them checked and joined.
+/// and the stats of the rounds among them joined. Every round the player can hold is checked
+/// against every gun the player can hold (the start kit's, looted or given) whose magazines take
+/// it.
 ///
 /// # Errors
-/// As [`load_start_kit`]; a give the content does not define, or a given round the player's
-/// barrel launches unfit.
+/// As [`load_start_kit`]; a give the content does not define, or a round such a gun launches too
+/// slowly or at a speed that is not finite, the error naming the gun.
 pub fn load_start_kit_with_gives(
     content: &Path,
     mods: &[String],
@@ -626,5 +628,21 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("rifle_idle"), "{text}");
         assert!(text.contains("off the view"), "{text}");
+    }
+
+    #[test]
+    fn every_shipped_level_launches_with_the_shipped_content() {
+        let assets = asset_roots(&Launch::default(), &assets_root()).unwrap();
+
+        for shipped in levels::LEVELS {
+            let choice = levels::choose(Some(OsString::from(shipped.name).as_os_str())).unwrap();
+            let (file, _) = resolve_shipped(&choice, &assets).unwrap();
+            let (level, markers) = arena::load(&file).unwrap();
+            let arena = crate::arena::Arena::from_level(&level, &markers).unwrap();
+
+            let config = load_start_kit_with_gives(&content_root(), &[], &arena.give_items());
+
+            assert!(config.is_ok(), "{}: {:?}", shipped.name, config.err());
+        }
     }
 }

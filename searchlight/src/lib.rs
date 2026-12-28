@@ -14,6 +14,7 @@ pub mod debug_settings;
 pub mod fp_body;
 pub mod game;
 pub mod head_bob;
+pub mod held_pose;
 pub mod hud;
 pub mod input;
 pub mod inventory;
@@ -88,6 +89,9 @@ pub fn split_console_binding(
 
 #[cfg(test)]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+mod held_pose_tests;
 
 #[cfg(test)]
 mod weapon_panel_cut_tests;

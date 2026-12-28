@@ -1,0 +1,34 @@
+name: Comment hint
+
+# Replies when a `Resume` or `Decision` comment starts nothing by itself, with what to do
+# instead (scripts/comment-hint.sh). Only people whose `Resume` restarts a paused run get a
+# reply. A comment posted with the default token starts no workflow, so a reply never loops.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  hint:
+    name: Hint
+    # The commenter and body tests of claude.yml's Resume; `@claude` is claude-comment.yml's.
+    if: >-
+      github.event.comment.user.type != 'Bot'
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      && !contains(github.event.comment.body, '@claude')
+      && (startsWith(github.event.comment.body, 'Resume') || startsWith(github.event.comment.body, '**Resume')
+          || startsWith(github.event.comment.body, 'Decision') || startsWith(github.event.comment.body, '**Decision'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/comment-hint.sh
+      - name: Reply if the comment started nothing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/comment-hint.sh reply

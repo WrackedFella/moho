@@ -4,6 +4,8 @@
 use moho_physics::{CharacterBody, Hull, HullShape, Stature};
 use searchlight_rules::prelude::*;
 
+use crate::held_pose::HeldPose;
+
 /// The player's and every target's body: Source's 0.81 m wide, 1.83 m tall capsule, eye at
 /// 1.63 m.
 pub const SHIPPED_BODY: CharacterBody = CharacterBody {
@@ -66,6 +68,17 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     eye_ahead: 0.10,
     crouch_lift: 0.0,
     prone_lift: 0.02,
+};
+
+/// Where the standing player's rifle sits at low-ready: 7 cm lower and 4 cm back, turned 19 degrees
+/// muzzle down and 10 degrees muzzle left, and canted 15 degrees with its top toward the left arm.
+pub const SHIPPED_LOW_READY: HeldPose = HeldPose {
+    down: 0.07,
+    back: 0.04,
+    side: 0.0,
+    pitch: 19.0_f32.to_radians(),
+    yaw: 10.0_f32.to_radians(),
+    roll: 15.0_f32.to_radians(),
 };
 
 /// The player's attribute sheet as `content/player.toml` ships it, for a config built with no

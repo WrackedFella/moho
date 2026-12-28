@@ -110,18 +110,19 @@ jobs:
         id: app
         if: vars.REVIEWER_APP_ID != ''
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
       # The scripts come from the default branch, never from the PR head they judge.
       - name: Fetch the review scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
             scripts/carry-verdict.sh
             scripts/review-decision.sh
+            scripts/review-gate.sh
           sparse-checkout-cone-mode: false
           path: trusted
       # Skips a PR that is closed, has lost its head branch, links no work item (no
@@ -217,7 +218,7 @@ jobs:
               awk '{ n += $1 } END { print n + 0 }')
             if [ "$EVENT" != "workflow_run" ] && [[ "$status" =~ ^(queued|in_progress|waiting|pending|requested)$ ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "note=CI is $status; the review starts when it completes green." >> "$GITHUB_OUTPUT"
+              echo "note=waiting for CI; the review starts when it completes green." >> "$GITHUB_OUTPUT"
               echo "Skipped: CI is $status on $HEAD_SHA. The review starts when CI completes green." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
@@ -245,7 +246,7 @@ jobs:
         id: rtoken
         if: vars.REVIEWER_APP_ID != '' && steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
@@ -263,9 +264,18 @@ jobs:
           if grep -q '^carried=true' "$GITHUB_OUTPUT"; then
             echo "Carried the approving review to $HEAD_SHA; no model review ran." >> "$GITHUB_STEP_SUMMARY"
           fi
+      # The status still carries the reason an earlier start skipped, for as long as the
+      # review runs.
+      - name: Report the review as running
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
+        env:
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
+          PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
+          GATE_NOTE: the review is running.
+        run: trusted/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
       - name: Check out the PR head
         if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Switch to the PR branch
@@ -360,7 +370,7 @@ jobs:
         id: ptoken
         if: vars.REVIEWER_APP_ID != '' && (steps.review.outcome == 'success' || steps.carry.outputs.carried == 'true')
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
@@ -379,7 +389,7 @@ jobs:
       # A forge outage that outlasts pr-post's retries would otherwise lose a finished review.
       - name: Keep the unposted review
         if: always() && steps.post.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pr-review-unposted-${{ github.run_id }}
           path: /tmp/pr-review.json
@@ -445,7 +455,7 @@ jobs:
       # job that never starts).
       - name: Fetch the gate script
         if: always() && steps.pr.outcome != 'skipped'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/review-gate.sh
@@ -618,7 +628,7 @@ jobs:
       DEVFLOW_SHARDED_REVIEW: ${{ inputs.dry_run_sharded == 'default' && '' || inputs.dry_run_sharded }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Check inputs
@@ -718,8 +728,9 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the review and usage record
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: 14
           name: pr-review-dry-run-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/pr-review-dry-run.md
