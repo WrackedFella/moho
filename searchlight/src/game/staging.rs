@@ -369,8 +369,6 @@ impl HeldStage {
     }
 }
 
-/// Places every mesh of `body` as `frame` poses it: skinned meshes with their joint palette
-/// (written to `palette` once per run of meshes on one skin), the rest at their node.
 /// The sim's low-stance body, or `None` while it has none.
 fn low_body(sim: &SearchlightSim) -> Option<LowBody<'_>> {
     Some(LowBody {
@@ -380,6 +378,8 @@ fn low_body(sim: &SearchlightSim) -> Option<LowBody<'_>> {
     })
 }
 
+/// Places every mesh of `body` as `frame` poses it: skinned meshes with their joint palette
+/// (written to `palette` once per run of meshes on one skin), the rest at their node.
 fn place_skinned_body(
     body: &StagedModel,
     frame: &FramePose,
