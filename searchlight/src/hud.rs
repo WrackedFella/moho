@@ -249,6 +249,8 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave",
+        ControlAction::SaveCheckpoint => "Save checkpoint",
+        ControlAction::ReturnToCheckpoint => "Return to checkpoint",
         ControlAction::Give { item, count } => {
             return give_prompt(key, &item, count, GiveKind::Other);
         }
@@ -894,6 +896,19 @@ mod feedback_tests {
         assert_eq!(bound, "[F] Next wave");
         assert_eq!(rebound, "[Mouse Right] Next wave");
         assert_eq!(unbound, "[unbound] Next wave");
+    }
+
+    #[test]
+    fn use_prompt_names_the_checkpoint_actions() {
+        let save = use_prompt("F", ControlAction::SaveCheckpoint);
+        let back = use_prompt("F", ControlAction::ReturnToCheckpoint);
+        let rebound = use_prompt("Mouse Right", ControlAction::SaveCheckpoint);
+        let unbound = use_prompt("unbound", ControlAction::ReturnToCheckpoint);
+
+        assert_eq!(save, "[F] Save checkpoint");
+        assert_eq!(back, "[F] Return to checkpoint");
+        assert_eq!(rebound, "[Mouse Right] Save checkpoint");
+        assert_eq!(unbound, "[unbound] Return to checkpoint");
     }
 
     #[test]

@@ -32,6 +32,10 @@ pub const LEVELS: &[NamedLevel] = &[
         name: "scatter_field",
         file: "scatter_field.glb",
     },
+    NamedLevel {
+        name: "testing_cell",
+        file: "testing_cell.glb",
+    },
 ];
 
 /// The level a launch argument asks for.
@@ -177,7 +181,7 @@ mod tests {
         assert_eq!(error.name, "nowhere");
         assert_eq!(
             error.to_string(),
-            "no level named `nowhere`; levels: arena, proving_ground, parkour, scatter_field"
+            "no level named `nowhere`; levels: arena, proving_ground, parkour, scatter_field, testing_cell"
         );
     }
 
@@ -354,7 +358,9 @@ mod tests {
             .iter()
             .filter_map(|control| match &control.action {
                 ControlAction::Give { item, count } => Some((item.clone(), *count)),
-                ControlAction::NextWave => None,
+                ControlAction::NextWave
+                | ControlAction::SaveCheckpoint
+                | ControlAction::ReturnToCheckpoint => None,
             })
             .collect();
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
@@ -598,6 +604,56 @@ mod tests {
         assert!(markers.dummies.is_empty(), "{:?}", markers.dummies);
         assert_eq!(mode.tally(), None);
         assert_eq!(mode.sim().enemy_count(), 0);
+    }
+
+    #[test]
+    fn testing_cell_loads_by_name_with_its_checkpoint_controls() {
+        let choice = chosen("testing_cell").expect("`testing_cell` is a level");
+        let file = named(choice).file;
+
+        let (_, markers) = shipped(file);
+        let arena = shipped_arena(file);
+        let mode = shipped_mode(file);
+
+        assert_eq!(file, "testing_cell.glb");
+        assert!(
+            markers.enemy_spawns.is_empty(),
+            "{:?}",
+            markers.enemy_spawns
+        );
+        assert!(markers.dummies.is_empty(), "{:?}", markers.dummies);
+        assert_eq!(mode.tally(), None);
+        assert_eq!(mode.sim().enemy_count(), 0);
+        let actions: Vec<ControlAction> = arena
+            .controls
+            .iter()
+            .map(|control| control.action.clone())
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                ControlAction::SaveCheckpoint,
+                ControlAction::ReturnToCheckpoint,
+                ControlAction::SaveCheckpoint,
+            ]
+        );
+        let posts: Vec<Vec3> = markers
+            .controls
+            .iter()
+            .map(|control| control.position)
+            .collect();
+        for (a, post) in posts.iter().enumerate() {
+            for other in &posts[a + 1..] {
+                assert!(
+                    post.distance(*other) >= 1.0,
+                    "posts {post:?} and {other:?} are under a metre apart"
+                );
+            }
+        }
+        assert!(
+            posts[2].y >= posts[0].y + 1.0,
+            "the third save post stands on the platform: {posts:?}"
+        );
     }
 
     #[test]

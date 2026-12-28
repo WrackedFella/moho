@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates the FPS prototype's greybox levels (arena.glb, proving_ground.glb, parkour.glb,
-scatter_field.glb), the scatter piece scatter/grass_clump.glb, rifle shot (rifle_shot.wav) and leader-down callout (callout_leader_down.wav).
+scatter_field.glb, testing_cell.glb), the scatter piece scatter/grass_clump.glb, rifle shot (rifle_shot.wav) and leader-down callout (callout_leader_down.wav).
 
 Standard library only. Output is deterministic, so rerunning the script leaves the
 committed files unchanged unless the layout below changes.
@@ -20,7 +20,8 @@ Markers are empty, named glTF nodes that the game reads by name (see searchlight
     cover_NN          a floor point an enemy can hide at; its extras say which way the
                       hiding geometry lies
     control_NN        a floor point a usable post stands on; its extras name the `action`
-                      (`next_wave`, or `give` with an `item` and a `count` of items)
+                      (`next_wave`, `save_checkpoint`, `return_to_checkpoint`, or `give` with an
+                      `item` and a `count` of items)
     menu_camera_NN    a view the main menu shows behind itself, optional: the node's translation
                       is the eye and its rotation turns +Z to the view direction (roll is
                       ignored); the views show in number order
@@ -696,6 +697,48 @@ def grass_clump():
     return positions, normals, indices
 
 
+# The testing cell: a 20 m square room open above, the player at the south wall, a 2 m platform
+# at the north wall with a ramp up to it. Two posts by the spawn save and return a checkpoint;
+# a third save post stands on the platform beside the ramp's top, since a post is used from
+# within 2 m.
+CELL_HALF_SIZE = 10.0
+CELL_SPAWN = (0.0, 0.0, -8.0)
+CELL_PLATFORM_HEIGHT = 2.0
+CELL_PLATFORM_Z = (6.0, 10.0)
+CELL_RAMP_X = (-2.0, 2.0)
+CELL_RAMP_RUN = 4.0
+CELL_POSTS = [
+    ((-1.5, 0.0, -6.0), "save_checkpoint"),
+    ((1.5, 0.0, -6.0), "return_to_checkpoint"),
+    ((3.0, CELL_PLATFORM_HEIGHT, 7.0), "save_checkpoint"),
+]
+
+
+def testing_cell_solids():
+    """The testing cell's solids as (name, material, geometry): floor, four walls, the
+    platform and its ramp."""
+    half = CELL_HALF_SIZE
+    outer = half + WALL_THICKNESS
+    return [
+        block("floor", "floor", (-half, half), (-FLOOR_THICKNESS, 0.0), (-half, half)),
+        block("wall_west", "wall", (-outer, -half), (0.0, WALL_HEIGHT), (-outer, outer)),
+        block("wall_east", "wall", (half, outer), (0.0, WALL_HEIGHT), (-outer, outer)),
+        block("wall_south", "wall", (-half, half), (0.0, WALL_HEIGHT), (-outer, -half)),
+        block("wall_north", "wall", (-half, half), (0.0, WALL_HEIGHT), (half, outer)),
+        block("platform", "cover", (-half, half), (0.0, CELL_PLATFORM_HEIGHT), CELL_PLATFORM_Z),
+        ramp("ramp", "cover", CELL_RAMP_X, CELL_PLATFORM_HEIGHT, CELL_RAMP_RUN,
+             CELL_PLATFORM_Z[0] - CELL_RAMP_RUN),
+    ]
+
+
+def testing_cell_markers():
+    """The testing cell's markers: a spawn and its `control_NN` posts; no enemy spawns."""
+    out = [("player_spawn", CELL_SPAWN, None)]
+    for index, (position, action) in enumerate(CELL_POSTS, start=1):
+        out.append((f"control_{index:02d}", position, {"action": action}))
+    return out
+
+
 def build_glb(solid_list, marker_list, materials):
     """A glb of `solid_list` ((name, material, geometry)) and `marker_list`."""
     document = {
@@ -830,6 +873,8 @@ def main():
         build_glb(parkour_solids(), parkour_markers(), PARKOUR_MATERIALS))
     (target / "scatter_field.glb").write_bytes(
         build_glb(scatter_field_solids(), scatter_field_markers(), SCATTER_MATERIALS))
+    (target / "testing_cell.glb").write_bytes(
+        build_glb(testing_cell_solids(), testing_cell_markers(), MATERIALS))
     (target / "scatter").mkdir(exist_ok=True)
     (target / "scatter" / "grass_clump.glb").write_bytes(
         build_glb([("grass_clump", "blade", grass_clump())], [], CLUMP_MATERIALS))

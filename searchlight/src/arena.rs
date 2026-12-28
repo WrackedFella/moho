@@ -419,7 +419,9 @@ impl Arena {
             .iter()
             .filter_map(|control| match &control.action {
                 ControlAction::Give { item, .. } => Some(item.clone()),
-                ControlAction::NextWave => None,
+                ControlAction::NextWave
+                | ControlAction::SaveCheckpoint
+                | ControlAction::ReturnToCheckpoint => None,
             })
             .collect();
         items.into_iter().collect()
@@ -1475,7 +1477,9 @@ mod tests {
             .iter()
             .filter_map(|control| match &control.action {
                 ControlAction::Give { item, count } => Some((item.to_string(), count.get())),
-                ControlAction::NextWave => None,
+                ControlAction::NextWave
+                | ControlAction::SaveCheckpoint
+                | ControlAction::ReturnToCheckpoint => None,
             })
             .collect();
         gives.sort();
@@ -1530,7 +1534,9 @@ mod tests {
             .filter_map(
                 |marker| match ControlAction::from_properties(&marker.properties)? {
                     ControlAction::Give { item, .. } => Some((marker.position, item.to_string())),
-                    ControlAction::NextWave => None,
+                    ControlAction::NextWave
+                    | ControlAction::SaveCheckpoint
+                    | ControlAction::ReturnToCheckpoint => None,
                 },
             )
             .collect();
