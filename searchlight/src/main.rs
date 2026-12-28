@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use moho_app::{AppConfig, LoopConfig, split_fullscreen_binding};
 use moho_core::prefs::Prefs;
+use moho_level::LoadedLevel;
 use moho_ui_shell::UiShell;
-use searchlight::arena::{self, Arena};
+use searchlight::arena::{Arena, ArenaMarkers, arena_mesh_id};
 use searchlight::console_commands;
 use searchlight::debug_settings::DebugSettings;
 use searchlight::game::{SearchlightGame, WINDOW_TITLE, start_window_mode};
@@ -83,14 +84,17 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    let (level, markers) = arena::load(&level_file)?;
-    let arena = Arc::new(Arena::from_level(&level, &markers)?);
+    let named = |error: &dyn Error| format!("{}: {error}", level_file.display());
+    let loaded = LoadedLevel::open(&level_file, None, arena_mesh_id(0)).map_err(|e| named(&e))?;
+    let markers = ArenaMarkers::from_level(loaded.level()).map_err(|e| named(&e))?;
+    let arena = Arc::new(Arena::from_level(loaded.level(), &markers).map_err(|e| named(&e))?);
     // The level loads first: what its controls give must be defined, and its rounds checked,
     // with the content.
+    let gives = launch::switchable_gives(&arena, &assets);
     let config = match launch::load_start_kit_with_gives(
         &install.root().join("content"),
         prefs.content_mods(),
-        &arena.give_items(),
+        &gives,
     ) {
         Ok(config) => config,
         Err(error) => {
@@ -128,8 +132,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
                 return Ok(ExitCode::FAILURE);
             }
         };
-    let notices = levels::load_notices(&arena);
-    let mode = ArenaMode::for_level(arena.clone(), config, WaveTuning::default())
+    let mode = ArenaMode::for_level(arena.clone(), config.clone(), WaveTuning::default())
         .with_player_body(Arc::clone(&held.body), gaits.player)
         .with_enemy_body(Arc::clone(&held.full_body), gaits.full);
     let (toggle_keys, bindings_section) = split_fullscreen_binding(prefs.bindings());
@@ -138,39 +141,23 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let actions = build_action_map(bindings, &prefs);
     let window_mode = start_window_mode(prefs.window_mode());
     let debug_settings = DebugSettings::new(prefs, prefs_path());
-    let (mut console, console_warnings) =
-        console_commands::console_for(&console_section, mode.has_waves());
+    let (console, console_warnings) = console_commands::console(&console_section);
     for warning in console_warnings {
         tracing::warn!(?warning, "console binding");
     }
-    for notice in notices {
-        console.print(notice);
-        tracing::warn!(notice, "Level loaded with a notice");
-    }
-    let game = match SearchlightGame::new(mode, actions)
+    let mut game = SearchlightGame::new(mode, actions)
         .with_shell(UiShell::new(console))
         .with_debug_settings(debug_settings)
-        .with_named_arena(
-            arena.meshes.clone(),
-            &arena.material_names,
-            &arena.dummy_spawns,
-            &arena.mirrors,
-            &arena.water,
-        )
-        .with_controls(arena.controls.iter().map(|control| control.mesh.clone()))
-        .with_menu_cameras(arena.menu_cameras.clone())
+        .with_level_switching(assets, config, WaveTuning::default())
+        .with_scatter_rules(Arc::new(scatter_rules))
         .with_shot_sound(&shot_sound)
         .with_held_body(held)
         .with_fist(fist)
-        .with_main_menu()
-        .with_scatter(&scatter_rules, &arena, &assets)
-    {
-        Ok(game) => game,
-        Err(error) => {
-            tracing::error!(%error, "Scatter piece refused");
-            return Ok(ExitCode::FAILURE);
-        }
-    };
+        .with_main_menu();
+    if let Err(error) = game.install_level(loaded, arena) {
+        tracing::error!(%error, "Scatter piece refused");
+        return Ok(ExitCode::FAILURE);
+    }
     let game = callout_sounds.iter().fold(game, |game, (kind, path)| {
         game.with_callout_sound(*kind, path)
     });

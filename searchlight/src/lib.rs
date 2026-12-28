@@ -91,6 +91,9 @@ pub fn split_console_binding(
 pub(crate) mod test_support;
 
 #[cfg(test)]
+mod console_commands_level_tests;
+
+#[cfg(test)]
 mod held_pose_tests;
 
 #[cfg(test)]

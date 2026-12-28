@@ -2246,7 +2246,7 @@ fn god_mode_survives_a_restart() {
 
     let restart = SearchlightCommand {
         restart: true,
-        ..game.command()
+        ..game.command().sim
     };
     tick_with(&mut game, &mut clock, &restart);
     let mut hits = 0;
@@ -2415,7 +2415,7 @@ fn the_gravity_scale_starts_at_1_and_both_levels_survive_a_restart() {
 
     let restart = SearchlightCommand {
         restart: true,
-        ..game.command()
+        ..game.command().sim
     };
     tick_with(&mut game, &mut clock, &restart);
     let after = game.command();
@@ -6227,7 +6227,7 @@ fn range_session(aiming: bool) -> (Vec<SearchlightCommand>, Vec<(usize, Vec3)>, 
                 other => panic!("Fire defaults to {other:?}"),
             }
         }
-        let command = game.command();
+        let command = game.command().sim;
         commands.push(command);
         tick_with(&mut game, &mut clock, &command);
         hits.extend(

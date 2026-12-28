@@ -1296,7 +1296,7 @@ mod enemy_and_hud_tests {
             tick_length: Duration::from_secs_f32(1.0 / 60.0),
             clock: &mut clock,
         };
-        game.tick(&mut ctx, &SearchlightCommand::default());
+        game.tick(&mut ctx, &GameCommand::default());
     }
 
     fn play_frame(game: &mut SearchlightGame, renderer: &mut RecordingRenderer) {
@@ -1540,7 +1540,7 @@ mod crosshair_spread_tests {
                     tick_length: std::time::Duration::from_secs_f32(1.0 / 60.0),
                     clock: &mut clock,
                 };
-                game.tick(&mut ctx, command);
+                game.tick(&mut ctx, &(*command).into());
             }
             let frame_clock = moho_app::GameClock::default();
             let mut ctx = FrameContext::new(
@@ -1596,7 +1596,7 @@ mod crosshair_spread_tests {
                     tick_length: std::time::Duration::from_secs_f32(1.0 / 60.0),
                     clock: &mut clock,
                 };
-                game.tick(&mut ctx, command);
+                game.tick(&mut ctx, &(*command).into());
             }
             let frame_clock = moho_app::GameClock::default();
             let mut ctx = FrameContext::new(

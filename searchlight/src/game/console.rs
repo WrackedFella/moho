@@ -14,6 +14,7 @@ impl SearchlightGame {
         let simple_before = self.simple;
         for command in queued {
             match command {
+                ConsoleCommand::Level(choice) => self.request_level(&choice),
                 ConsoleCommand::GodMode(GodModeArg::Toggle) => {
                     self.god_mode = !self.god_mode;
                     let text = if self.god_mode {
@@ -25,7 +26,19 @@ impl SearchlightGame {
                 }
                 ConsoleCommand::GodMode(GodModeArg::Set(on)) => self.god_mode = on,
                 ConsoleCommand::Fullscreen => self.flip_window_pending = true,
-                ConsoleCommand::ForceGrade(grade) => self.forced_grade = grade,
+                ConsoleCommand::ForceGrade(Some(_)) if !self.mode.has_waves() => {
+                    self.stage
+                        .shell()
+                        .console_mut()
+                        .print("No waves on this level");
+                }
+                ConsoleCommand::ForceGrade(grade) => {
+                    self.forced_grade = grade;
+                    if let Some(grade) = grade {
+                        let text = format!("Grade forced: {}", grade.name());
+                        self.stage.shell().console_mut().print(&text);
+                    }
+                }
                 ConsoleCommand::Simple(SimpleArg::Toggle) => {
                     self.simple = !self.simple;
                     let text = if self.simple {

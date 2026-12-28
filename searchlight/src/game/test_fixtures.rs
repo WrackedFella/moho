@@ -59,7 +59,7 @@ pub(super) fn tick_with(
         tick_length: Duration::from_secs_f32(1.0 / 60.0),
         clock,
     };
-    game.tick(&mut ctx, command);
+    game.tick(&mut ctx, &(*command).into());
 }
 
 pub(super) const BACKTICK: Input = Input::Key(Key::Backtick);
@@ -752,7 +752,7 @@ pub(super) fn tap(
     let pressed = game.command();
     game.route_input(ctx, input, false, false);
     let released = game.command();
-    [pressed, released]
+    [pressed.sim, released.sim]
 }
 
 pub(super) fn reloads(commands: [SearchlightCommand; 2]) -> bool {

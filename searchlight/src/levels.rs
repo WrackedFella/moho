@@ -12,6 +12,8 @@ use crate::arena::Arena;
 pub struct NamedLevel {
     pub name: &'static str,
     pub file: &'static str,
+    /// How a menu lists the level.
+    pub display: &'static str,
 }
 
 /// Every shipped level. The first is the default.
@@ -19,27 +21,40 @@ pub const LEVELS: &[NamedLevel] = &[
     NamedLevel {
         name: "arena",
         file: "arena.glb",
+        display: "Arena",
     },
     NamedLevel {
         name: "proving_ground",
         file: "proving_ground.glb",
+        display: "Proving ground",
     },
     NamedLevel {
         name: "parkour",
         file: "parkour.glb",
+        display: "Parkour",
     },
     NamedLevel {
         name: "scatter_field",
         file: "scatter_field.glb",
+        display: "Scatter field",
     },
     NamedLevel {
         name: "testing_cell",
         file: "testing_cell.glb",
+        display: "Testing cell",
     },
 ];
 
+/// A queued change of level: the level's name, or the path text of a borrowed map, and the hash
+/// of the file at the time of the request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LevelSwitch {
+    pub name: String,
+    pub hash: moho_level::LevelHash,
+}
+
 /// The level a launch argument asks for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LevelChoice {
     Named(&'static NamedLevel),
     Path(PathBuf),

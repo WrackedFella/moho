@@ -12,9 +12,10 @@ use moho_core::install::{Install, InstallError};
 use moho_level::ScatterRule;
 use searchlight_rules::{CalloutKind, ItemId};
 
+use crate::arena::{Arena, ArenaMarkers, arena_mesh_id};
 use crate::fp_body::Fist;
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
-use crate::levels::LevelChoice;
+use crate::levels::{LEVELS, LevelChoice};
 use crate::sim::SimConfig;
 use crate::tuning::shipped_with_gives;
 use crate::{SHIPPED_FOLDERS, checkout_root, mods_dir};
@@ -79,6 +80,31 @@ pub fn resolve_shipped(
         choice.path(assets)?,
         assets.resolve(Path::new("rifle_shot.wav"))?,
     ))
+}
+
+/// What the level in play and every shipped level give, together: the items the kept config must
+/// define for a switch to any of them to build.
+///
+/// A shipped level that is in no asset folder or does not load is skipped with a warning naming
+/// its file: switching to it is refused when asked for, and the rest still launch.
+pub fn switchable_gives(first: &Arena, assets: &AssetRoots) -> Vec<ItemId> {
+    let mut gives: std::collections::BTreeSet<ItemId> = first.give_items().into_iter().collect();
+    for level in LEVELS {
+        match shipped_gives(level.file, assets) {
+            Ok(items) => gives.extend(items),
+            Err(error) => {
+                tracing::warn!(file = level.file, %error, "Shipped level skipped: its switch will be refused");
+            }
+        }
+    }
+    gives.into_iter().collect()
+}
+
+fn shipped_gives(file: &str, assets: &AssetRoots) -> Result<Vec<ItemId>, Box<dyn StdError>> {
+    let path = assets.resolve(Path::new(file))?;
+    let loaded = moho_level::LoadedLevel::open(&path, None, arena_mesh_id(0))?;
+    let markers = ArenaMarkers::from_level(loaded.level())?;
+    Ok(Arena::from_level(loaded.level(), &markers)?.give_items())
 }
 
 /// The sound file of each kind of callout, each from the highest asset folder holding it.

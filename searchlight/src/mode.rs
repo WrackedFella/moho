@@ -57,6 +57,17 @@ impl ArenaMode {
     /// A mode over `arena` whose first wave is already standing, as far as the enemy markers
     /// allow, before the first tick.
     pub fn new(arena: Arc<Arena>, config: SimConfig, waves: WaveTuning) -> Self {
+        Self::new_forcing(arena, config, waves, None)
+    }
+
+    /// [`ArenaMode::new`] whose first wave is all of the `forced` grade, as a restart's is under
+    /// the `grade` console command.
+    pub fn new_forcing(
+        arena: Arc<Arena>,
+        config: SimConfig,
+        waves: WaveTuning,
+        forced: Option<Grade>,
+    ) -> Self {
         let mut mode = Self {
             sim: SearchlightSim::with_start(Arc::clone(&arena), config, Start::Empty),
             arena,
@@ -68,7 +79,7 @@ impl ArenaMode {
             checkpoint: None,
             return_pending: false,
         };
-        mode.step_waves(None);
+        mode.step_waves(forced);
         mode
     }
 
@@ -200,6 +211,11 @@ impl ArenaMode {
         &self.sim
     }
 
+    /// The level this mode plays.
+    pub fn arena(&self) -> &Arc<Arena> {
+        &self.arena
+    }
+
     /// Takes the sim's pending feedback, oldest first.
     pub fn drain_feedback(&mut self) -> Vec<Feedback> {
         self.sim.drain_feedback()
@@ -246,10 +262,21 @@ impl ArenaMode {
     /// The waves `arena` earns: [`ArenaMode::new`] when the level places an enemy spawn,
     /// [`ArenaMode::without_waves`] otherwise.
     pub fn for_level(arena: Arc<Arena>, config: SimConfig, waves: WaveTuning) -> Self {
+        Self::for_level_forcing(arena, config, waves, None)
+    }
+
+    /// [`ArenaMode::for_level`] whose first wave, if the level has waves, is all of the `forced`
+    /// grade.
+    pub fn for_level_forcing(
+        arena: Arc<Arena>,
+        config: SimConfig,
+        waves: WaveTuning,
+        forced: Option<Grade>,
+    ) -> Self {
         if arena.enemy_spawns.is_empty() {
             Self::without_waves(arena, config)
         } else {
-            Self::new(arena, config, waves)
+            Self::new_forcing(arena, config, waves, forced)
         }
     }
 

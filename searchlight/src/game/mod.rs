@@ -56,6 +56,7 @@ use crate::input::{
 };
 use crate::inventory;
 use crate::lean::{lean_offset, rolled_view_matrix};
+use crate::levels;
 use crate::load_time::LoadTime;
 use crate::menu::{
     MenuAction, conflict_screen, controls_rows_with, controls_screen, main_screen, pause_screen,
@@ -77,6 +78,7 @@ mod audio;
 mod console;
 mod hud_draw;
 mod inventory_screens;
+mod level_switch;
 mod settings;
 mod staging;
 mod tracers;
@@ -86,6 +88,8 @@ mod window;
 mod checkpoint_tests;
 #[cfg(test)]
 mod drag_load_tests;
+#[cfg(test)]
+mod level_switch_tests;
 #[cfg(test)]
 mod low_ready_key_tests;
 #[cfg(test)]
@@ -376,6 +380,16 @@ pub struct SearchlightGame {
     check_reading: Option<MagazineReading>,
     /// Ticks the last check's reading stays up.
     check_ticks_left: u32,
+    /// What a level switch builds the next level from; `None` for a game that cannot switch.
+    keeper: Option<level_switch::LevelKeeper>,
+    /// The level in play, when it was opened from a file.
+    loaded: Option<moho_level::LoadedLevel>,
+    /// The scatter rules every level is scattered with.
+    scatter_rules: Option<Arc<moho_core::content::Definitions<moho_level::ScatterRule>>>,
+    /// How many scatter piece meshes the level in play uploaded, from [`SCATTER_MESH_BASE`].
+    scatter_meshes: u32,
+    /// The switch asked for since the last command, sent with the next one.
+    queued_switch: Option<levels::LevelSwitch>,
 }
 
 impl SearchlightGame {
@@ -429,6 +443,11 @@ impl SearchlightGame {
             colour_coding: true,
             check_reading: None,
             check_ticks_left: 0,
+            keeper: None,
+            loaded: None,
+            scatter_rules: None,
+            scatter_meshes: 0,
+            queued_switch: None,
         }
     }
 
@@ -476,6 +495,17 @@ impl SearchlightGame {
         arena: &crate::arena::Arena,
         assets: &moho_core::assets::AssetRoots,
     ) -> Result<Self, ScatterSetupError> {
+        self.stage_scatter(rules, arena, assets)?;
+        Ok(self)
+    }
+
+    /// [`Self::with_scatter`] on a game already built.
+    pub(super) fn stage_scatter(
+        &mut self,
+        rules: &moho_core::content::Definitions<moho_level::ScatterRule>,
+        arena: &crate::arena::Arena,
+        assets: &moho_core::assets::AssetRoots,
+    ) -> Result<(), ScatterSetupError> {
         let rules: Vec<_> = rules.iter().collect();
         let surfaces = arena
             .meshes
@@ -499,24 +529,38 @@ impl SearchlightGame {
 
         let mut next_mesh = SCATTER_MESH_BASE;
         let mut pieces = Vec::new();
-        for (id, rule) in rules
+        let mut refused = None;
+        'rules: for (id, rule) in rules
             .iter()
             .filter(|(_, rule)| rule.interaction() == moho_level::Interaction::None)
         {
             for (piece, scatter_piece) in rule.pieces().iter().enumerate() {
-                let draw = stage_scatter_piece(
+                match stage_scatter_piece(
                     &mut self.stage.scene,
                     (id, piece, &scatter_piece.model),
                     assets,
                     &mut next_mesh,
-                )?;
-                pieces.push(draw);
+                ) {
+                    Ok(draw) => pieces.push(draw),
+                    Err(error) => {
+                        refused = Some(error);
+                        break 'rules;
+                    }
+                }
             }
         }
+        // The meshes of the pieces staged before a refusal are in the scene all the same, so a
+        // later unstage must know them.
+        self.scatter_meshes = u32::try_from(next_mesh - SCATTER_MESH_BASE)
+            .expect("a level's scatter pieces fit a u32 count");
         let scatter = self.stage.scene.scatter_mut();
+        if let Some(error) = refused {
+            scatter.clear();
+            return Err(error);
+        }
         scatter.set_reference_fov(self.stage.fov_degrees.to_radians());
         scatter.set_field(Arc::new(field), pieces);
-        Ok(self)
+        Ok(())
     }
 
     pub fn sim(&self) -> &SearchlightSim {
@@ -633,6 +677,28 @@ impl SearchlightGame {
     }
 }
 
+/// One tick's command: the sim's, and a level switch queued above it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GameCommand {
+    pub sim: SearchlightCommand,
+    pub switch: Option<crate::levels::LevelSwitch>,
+}
+
+impl From<SearchlightCommand> for GameCommand {
+    fn from(sim: SearchlightCommand) -> Self {
+        Self { sim, switch: None }
+    }
+}
+
+/// The command reads as the sim's command it carries, so a reader of a field needs no `.sim`.
+impl std::ops::Deref for GameCommand {
+    type Target = SearchlightCommand;
+
+    fn deref(&self) -> &SearchlightCommand {
+        &self.sim
+    }
+}
+
 /// The toggle latch levels of the Walk and low-ready keys at the end of a tick.
 #[derive(Clone, Copy, Debug, Default)]
 struct LatchLevels {
@@ -663,10 +729,9 @@ fn low_ready_request(
     }
 }
 
-impl Game for SearchlightGame {
-    type Command = SearchlightCommand;
-
-    fn command(&mut self) -> SearchlightCommand {
+impl SearchlightGame {
+    /// The sim's part of the next command, sampled from the input and the host levels.
+    fn sim_command(&mut self) -> SearchlightCommand {
         self.apply_console_commands();
         // The host or a screen released every input, clearing the latches.
         if std::mem::take(&mut self.latch_cleared_by_host) || self.input_captured() {
@@ -722,8 +787,44 @@ impl Game for SearchlightGame {
             ..command
         })
     }
+}
 
-    fn tick(&mut self, ctx: &mut TickContext<'_>, command: &SearchlightCommand) {
+impl Game for SearchlightGame {
+    type Command = GameCommand;
+
+    fn command(&mut self) -> GameCommand {
+        let sim = self.sim_command();
+        GameCommand {
+            sim,
+            // A host action like `god_mode`: once commands are per player slot, only slot 0's
+            // switch is read.
+            switch: self.queued_switch.take(),
+        }
+    }
+
+    fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
+        if let Some(switch) = &command.switch {
+            self.apply_switch(switch, command.sim.forced_grade);
+        }
+    }
+
+    fn tick(&mut self, ctx: &mut TickContext<'_>, command: &GameCommand) {
+        let mut sim = command.sim;
+        if let Some(switch) = &command.switch
+            && self.apply_switch(switch, sim.forced_grade)
+        {
+            // The input was sampled for the level just left: the new sim starts on none,
+            // keeping only the host's levels.
+            sim = SearchlightCommand {
+                god_mode: sim.god_mode,
+                forced_grade: sim.forced_grade,
+                simple: sim.simple,
+                round_gravity: sim.round_gravity,
+                load_ticks: sim.load_ticks,
+                ..SearchlightCommand::default()
+            };
+        }
+        let command = &sim;
         self.previous = self.mode.sim().player();
         self.previous_lean = self.mode.sim().player_lean();
         self.previous_lean_view = self.mode.sim().lean_view_tuning();
