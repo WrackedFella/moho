@@ -385,6 +385,7 @@ fn bitcast_component(
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn skin_shader_validates_and_rewrites_only_position_and_normal() {
     let source = moho_renderer::pipeline::skin_shader_source();
 
@@ -1093,6 +1094,7 @@ fn vertex_stage_passes_the_uv_input_to_the_location_10_output() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn fragment_multiplies_the_material_colour_by_the_base_colour_texel() {
     let source = moho_renderer::pipeline::main_shader_source();
     let module = validate("main shader", &source, Capabilities::empty());

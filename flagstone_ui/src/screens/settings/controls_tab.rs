@@ -14,6 +14,7 @@ fn keybind_row_width(label_width: f32, item_spacing: f32) -> f32 {
     label_width + KEYBIND_BUTTON_WIDTH + item_spacing
 }
 
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 pub fn render(menu: &mut SettingsMenu, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         // Controls Section Header

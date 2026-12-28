@@ -1308,6 +1308,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn ear_clip_picks_the_first_ear_no_other_vertex_touches() {
         let cases: [(&[Vec2], &[[Vec2; 3]]); 4] = [
             (

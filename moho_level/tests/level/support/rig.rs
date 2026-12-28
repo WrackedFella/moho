@@ -243,6 +243,7 @@ impl Blob {
 
 const TRIANGLE: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn build(spec: &RigSpec) -> (Value, Vec<u8>) {
     let mut blob = Blob {
         bytes: Vec::new(),

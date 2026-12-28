@@ -99,10 +99,13 @@ pub(crate) fn modifiers_after(held: Modifiers, input: Input, pressed: bool) -> M
 
 /// Whether some binding of any entry, greyed or not and whatever its trigger, is on `input`, or
 /// needs `input` as a held modifier.
-pub(crate) fn bar_uses<A>(entries: &[KeyBarEntry<A>], input: Input) -> bool {
+pub(crate) fn bar_uses<'a, A: 'a>(
+    entries: impl IntoIterator<Item = &'a KeyBarEntry<A>>,
+    input: Input,
+) -> bool {
     let modifier = modifier_of(input);
     entries
-        .iter()
+        .into_iter()
         .flat_map(|entry| &entry.bindings)
         .any(|binding| {
             binding.input == input
@@ -113,13 +116,13 @@ pub(crate) fn bar_uses<A>(entries: &[KeyBarEntry<A>], input: Input) -> bool {
 /// The index of the entry `input` chooses while `held` modifiers are down, if any: among the
 /// enabled entries with a press binding on `input` whose modifiers are all held, the binding with
 /// the most modifiers, then the first in bar order.
-pub(crate) fn chosen<A>(
-    entries: &[KeyBarEntry<A>],
+pub(crate) fn chosen<'a, A: 'a>(
+    entries: impl IntoIterator<Item = &'a KeyBarEntry<A>>,
     input: Input,
     held: Modifiers,
 ) -> Option<usize> {
     let mut best: Option<(usize, usize)> = None;
-    for (at, entry) in entries.iter().enumerate().filter(|(_, e)| !e.greyed) {
+    for (at, entry) in entries.into_iter().enumerate().filter(|(_, e)| !e.greyed) {
         let most = entry
             .bindings
             .iter()

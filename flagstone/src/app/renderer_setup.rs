@@ -21,6 +21,7 @@ fn ui_is_capturing_input(ui_adapter: &Arc<Mutex<flagstone_ui::EguiAdapter>>) -> 
 /// handles, builds the egui adapter, connects it to the renderer frame callback, and
 /// registers all input-dispatcher subscribers. Populates `app.window`, `app.mesh_handle`,
 /// `app.cube_mesh_handle` and `app.ui_adapter`.
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 pub fn init_renderer_and_ui(
     app: &mut crate::App,
     window: &Arc<Window>,

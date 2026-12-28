@@ -31,6 +31,7 @@ impl UiComponent for NewWorldMenu {
         "new_world"
     }
 
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn render(&mut self, ui: &mut egui::Ui) -> Vec<MenuItem> {
         let mut items: Vec<MenuItem> = Vec::new();
 

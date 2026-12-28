@@ -140,6 +140,7 @@ pub(crate) struct WaterSystem {
 }
 
 impl WaterSystem {
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(crate) fn new(
         device: &wgpu::Device,
         camera_layout: &wgpu::BindGroupLayout,

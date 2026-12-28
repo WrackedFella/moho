@@ -1,6 +1,6 @@
 # 0047 — A screen over a running game passes on the inputs it does not use
 
-**Status:** Accepted (Justin, 2026-12-21); built by ENG-F18-37 [#1291](https://github.com/WrackedFella/moho/issues/1291); amends [0026](0026-menus-and-settings-controls-are-ui-shell-seams.md): a screen takes every key and button unless its game marks it to pass on what it does not use
+**Status:** Accepted (Justin, 2026-12-21); built by ENG-F18-37 [#1291](https://github.com/WrackedFella/moho/issues/1291); amends [0026](0026-menus-and-settings-controls-are-ui-shell-seams.md): a screen takes every key and button unless its game marks it to pass on what it does not use. Amended 2026-12-27 (Justin): the keys of a screen's prompts and header tabs count with its key bar's
 
 ## Context
 
@@ -50,6 +50,13 @@ passed.
 - A key a passing screen uses never reaches play while that screen is open, even when its
   entry is greyed: a greyed "Loot all" on R does not reload. A game that wants R to reload
   there binds no bar entry to R.
+- *Amended 2026-12-27:* "every input its key bar binds" covers every binding in the screen's data,
+  wherever the screen shows it: its key bar's, its prompts' ([#1545](https://github.com/WrackedFella/moho/issues/1545))
+  and its headers' tab keys ([#1547](https://github.com/WrackedFella/moho/issues/1547)). The rules
+  above hold for each: shown, hidden or greyed, in focus or not, whatever the trigger, and a
+  modifier only when a chord needs it. A binding for a part the screen does not have is not
+  counted. A game gives a key back to play by taking its binding out of the data. Bindings that
+  later cards add to a screen follow this rule without another amendment.
 - A key that closes the screen arrives as `Game` unless the bar binds it. A game binds it to a
   hidden bar entry ([#1275](https://github.com/WrackedFella/moho/issues/1275)) or handles it
   where it handles passed input.
