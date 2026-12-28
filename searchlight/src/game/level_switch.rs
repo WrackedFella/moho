@@ -244,17 +244,19 @@ impl SearchlightGame {
 
     /// Queues the removal of everything the level in play put in the scene.
     fn unstage_level(&mut self) {
-        let arena_ids = match self.loaded.take() {
-            Some(loaded) => Some(loaded.unload()),
-            None => u32::try_from(self.mode.arena().meshes.len())
-                .ok()
-                .and_then(|len| WorldMeshRange::new(arena_mesh_id(0), len)),
+        let arena_ids = if let Some(loaded) = self.loaded.take() {
+            loaded.unload()
+        } else {
+            let len = u32::try_from(self.mode.arena().meshes.len())
+                .expect("an arena's mesh count fits a u32");
+            WorldMeshRange::new(arena_mesh_id(0), len)
+                .expect("a u32 count of ids from id 0 cannot pass u64::MAX")
         };
         let scatter_ids = WorldMeshRange::new(WorldMeshId(SCATTER_MESH_BASE), self.scatter_meshes);
         let controls = self.mode.arena().controls.len();
         let segments: Vec<WorldMeshId> = self.stage.segments.iter().map(|s| s.id).collect();
         let world = self.stage.scene.world_meshes_mut();
-        for range in arena_ids.into_iter().chain(scatter_ids) {
+        for range in std::iter::once(arena_ids).chain(scatter_ids) {
             world.remove_range(range);
         }
         for id in segments {
