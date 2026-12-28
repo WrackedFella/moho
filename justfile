@@ -12,8 +12,8 @@ default: check
 fmt:
     cargo fmt --all
 
-# Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test refactor-candidates-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
+# Gate: formatting, lints, tests, doctests, comment refs, lint exemptions and layering. Must pass before any commit.
+check: fmt-check lint test test-doc comment-refs lint-exemptions lint-exemptions-test layering sim-math run-record-test refactor-candidates-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -32,6 +32,13 @@ test-doc:
 # Added Rust comments must not reference work items, phases or PRs.
 comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
+
+# The `too_many_lines` exemptions never outnumber the base branch's.
+lint-exemptions base=base:
+    scripts/check-lint-exemptions.sh {{base}}
+
+lint-exemptions-test:
+    scripts/check-lint-exemptions-test.sh
 
 # Licenses, advisories, banned and duplicate crates, crate sources.
 deny:
