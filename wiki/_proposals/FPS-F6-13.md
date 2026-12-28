@@ -1,0 +1,15 @@
+## wiki/searchlight/architecture.md
+Section: 10 Looting, items 1 and 2 (replace both; item 3 onward is unchanged)
+
+1. `SearchlightSim::body_in_view` returns the nearest body within `search_reach` of the eye whose point passes within `body_radius` of the view ray, unless a wall or control is nearer. `SearchlightGame` shows `hud::search_prompt` for it, which always reads `[key] Search`; the prompt has no progress readout.
+2. A use press on a body opens it on that tick: `step_looting` marks the body searched (`DeadBody::searched` means the player has opened it), sets `LootState::Open` and reports `Feedback::SearchOpened`, whether or not the body was opened before. There is no search time and no cancel rule, so turning away after the press leaves the body open, and the world keeps running while the screen is open. Opening a body ends a running magazine load. The game answers by switching to `Screen::Inventory` showing the loot screen.
+
+## wiki/searchlight/architecture.md
+Section: 1 Layers, the `tuning` row (only the sentence naming the search and load numbers changes)
+
+The load and reach numbers (`LOAD_TICKS`, `SEARCH_REACH`, `BODY_RADIUS`) are set here ([looting](#10-looting)); `LOAD_TICKS` is the fallback for the player's load time setting. There is no search time.
+
+## wiki/searchlight/architecture.md
+Section: 1 Layers, the `hud` row (only the body prompt entry changes)
+
+the body prompt (`search_prompt`: always `[key] Search`)

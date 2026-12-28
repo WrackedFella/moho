@@ -2,48 +2,17 @@
 
 use super::test_fixtures::*;
 use super::*;
-use crate::test_support::{DT, ammo_box, arena_with, mag, test_config, with_round_defs};
+use crate::test_support::{DT, ammo_box, mag, with_round_defs};
 
-/// Where a second enemy stands, facing the player and out of the body's way.
-const KILLER_AT: Vec3 = Vec3::new(-6.0, 0.0, 6.0);
-
-/// A sim looking at a body at [`BODY_AT`], with a living enemy that shoots the player on sight
-/// after a long reaction, for `damage` a shot.
+/// [`sim_with_a_body_and_a_shooter`] with the view tilted onto the body.
 fn sim_looking_at_a_body_with_a_shooter(damage: u32) -> SearchlightSim {
-    let mut config = test_config(rifle_with(30), vec![]);
-    config.enemy.patrol_speed = 0.0;
-    config.enemy.reaction_ticks = 60;
-    config.enemy.damage = damage;
-    config.enemy_remains = two_magazines();
-    let arena = arena_with(
-        &[],
-        Vec3::ZERO,
-        &[BODY_AT, KILLER_AT],
-        &[Vec3::new(-3.0, 0.0, 3.0)],
-    );
-    let mut sim = SearchlightSim::start(arena, config);
-    sim.tick(&idle(), DT);
-    sim.kill_enemy(0);
-    sim.tick(&idle(), DT);
+    let mut sim = sim_with_a_body_and_a_shooter(damage);
     look_down_at_the_body(&mut sim);
-    sim.drain_feedback();
     sim
 }
 
-/// How many idle ticks the lethal shooter takes to kill a player who does nothing: the index of
-/// the tick that reports the death.
-fn death_tick() -> usize {
-    let mut sim = sim_looking_at_a_body_with_a_shooter(100);
-    (0..300)
-        .find(|_| {
-            sim.tick(&idle(), DT);
-            sim.drain_feedback().contains(&Feedback::PlayerDied)
-        })
-        .expect("the shooter never killed the player")
-}
-
-/// The feedback of tick `press`, on which the player presses use after `press` idle ticks, and
-/// the body then open, against a shooter doing `damage` a shot.
+/// The feedback of the tick on which the player presses use after `press` idle ticks of looking
+/// at the body, and whether the body is then open, against a shooter doing `damage` a shot.
 fn press_on_tick(press: usize, damage: u32) -> (Vec<Feedback>, Option<u16>) {
     let mut sim = sim_looking_at_a_body_with_a_shooter(damage);
     for _ in 0..press {
@@ -114,7 +83,8 @@ fn a_shooter_kills_a_player_whose_loot_screen_is_open() {
 
 #[test]
 fn a_press_on_the_tick_the_player_dies_opens_nothing() {
-    let death = death_tick();
+    // `death_tick` counts from before the tick that tilts the view onto the body.
+    let death = death_tick() - 1;
 
     let (control, control_open) = press_on_tick(death, 1);
     let (lethal, lethal_open) = press_on_tick(death, 100);

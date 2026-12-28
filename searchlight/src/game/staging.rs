@@ -1249,7 +1249,7 @@ mod tests {
         let events_clock = GameClock::default();
         let mut ctx = EventContext::new(&events_clock, None, None);
         game.event(&mut ctx, Event::Window(WindowEvent::Focused(true)));
-        search_the_body(&mut game, &mut clock);
+        use_the_body(&mut game, &mut clock);
         let without_look = game.frame_view(ALPHA).0;
         mouse(&mut game, 200.0, 0.0);
         let mut renderer = SettingsRenderer::default();

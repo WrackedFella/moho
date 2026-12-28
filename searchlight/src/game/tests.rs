@@ -5236,123 +5236,6 @@ fn the_prompt_reads_search_with_the_use_key_over_a_body_in_view() {
 }
 
 #[test]
-fn the_prompt_reads_searching_while_the_search_is_under_way() {
-    let (mut game, mut clock) = game_beside_a_body();
-    let using = SearchlightCommand {
-        use_pressed: true,
-        ..SearchlightCommand::default()
-    };
-    tick_with(&mut game, &mut clock, &using);
-    assert_eq!(game.sim().searching(), Some(0), "no search under way");
-
-    let paint = painted(&mut game);
-
-    assert_eq!(paint, painted_prompt_reading("[F] Searching [-----]"));
-    assert_ne!(paint, painted_prompt_reading("[F] Search"));
-}
-
-#[test]
-fn the_prompt_shows_three_steps_at_sixty_percent_of_the_search() {
-    let (mut game, mut clock) = game_beside_a_body();
-    let press = SearchlightCommand {
-        use_pressed: true,
-        ..SearchlightCommand::default()
-    };
-    tick_with(&mut game, &mut clock, &press);
-    for _ in 0..4 {
-        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
-    }
-    assert_eq!(
-        game.sim().search_progress(),
-        Some(crate::sim::SearchProgress {
-            elapsed: 4,
-            total: 6
-        })
-    );
-
-    let paint = painted(&mut game);
-
-    assert_eq!(paint, painted_prompt_reading("[F] Searching [###--]"));
-}
-
-#[test]
-fn the_prompt_readout_advances_between_the_press_and_two_ticks_later() {
-    let press = SearchlightCommand {
-        use_pressed: true,
-        ..SearchlightCommand::default()
-    };
-    let (mut pressed, mut clock) = game_beside_a_body();
-    tick_with(&mut pressed, &mut clock, &press);
-    let (mut game, mut clock) = game_beside_a_body();
-    tick_with(&mut game, &mut clock, &press);
-    tick_with(&mut game, &mut clock, &SearchlightCommand::default());
-    tick_with(&mut game, &mut clock, &SearchlightCommand::default());
-    assert_eq!(
-        game.sim().search_progress(),
-        Some(crate::sim::SearchProgress {
-            elapsed: 2,
-            total: 6
-        })
-    );
-
-    let at_press = painted(&mut pressed);
-    let later = painted(&mut game);
-
-    assert_eq!(at_press, painted_prompt_reading("[F] Searching [-----]"));
-    assert_eq!(later, painted_prompt_reading("[F] Searching [#----]"));
-    assert_ne!(at_press, later);
-}
-
-#[test]
-fn looking_away_mid_search_paints_no_readout() {
-    let (mut game, mut clock) = game_beside_a_body();
-    let press = SearchlightCommand {
-        use_pressed: true,
-        ..SearchlightCommand::default()
-    };
-    tick_with(&mut game, &mut clock, &press);
-    tick_with(&mut game, &mut clock, &turn_around());
-    assert_eq!(game.sim().search_progress(), None, "the search went on");
-
-    let paint = painted(&mut game);
-
-    assert_eq!(paint, painted(&mut game_beside_a_body_looking_away()));
-}
-
-/// A fresh game beside a body with the view turned off it, to compare against.
-fn game_beside_a_body_looking_away() -> SearchlightGame {
-    let (mut game, mut clock) = game_beside_a_body();
-    tick_with(&mut game, &mut clock, &turn_around());
-    game
-}
-
-#[test]
-fn reopening_a_searched_body_paints_no_readout() {
-    let (mut game, mut clock) = game_beside_a_body();
-    let press = SearchlightCommand {
-        use_pressed: true,
-        ..SearchlightCommand::default()
-    };
-    tick_with(&mut game, &mut clock, &press);
-    for _ in 0..8 {
-        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
-    }
-    assert!(game.sim().looting().is_some(), "the search never finished");
-    let closing = SearchlightCommand {
-        inventory: Some(InventoryCommand::Close),
-        ..SearchlightCommand::default()
-    };
-    tick_with(&mut game, &mut clock, &closing);
-    assert_eq!(game.sim().looting(), None, "the screen did not close");
-    tick_with(&mut game, &mut clock, &press);
-
-    assert_eq!(game.sim().looting(), Some(0), "the body did not re-open");
-    assert_eq!(game.sim().search_progress(), None);
-    let paint = painted(&mut game);
-    assert_ne!(paint, painted_prompt_reading("[F] Searching [-----]"));
-}
-
-#[test]
 fn no_search_prompt_shows_once_the_inventory_is_open() {
     let opened_over_the_body = {
         let (mut game, _clock) = game_beside_a_body();
@@ -5520,7 +5403,7 @@ fn move_row(
 
 fn open_body_screen() -> SearchlightGame {
     let (mut game, mut clock) = game_beside_a_body();
-    search_the_body(&mut game, &mut clock);
+    use_the_body(&mut game, &mut clock);
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
     headless.advance(&mut game, Duration::ZERO);
     assert_eq!(game.screen, Screen::Inventory);
@@ -6169,7 +6052,7 @@ fn body_screen_carrying_a_magazine_then_a_rag() -> (SearchlightGame, GameClock) 
         ..SearchlightCommand::default()
     };
     tick_with(&mut game, &mut clock, &look);
-    search_the_body(&mut game, &mut clock);
+    use_the_body(&mut game, &mut clock);
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
     headless.advance(&mut game, Duration::ZERO);
     assert_eq!(game.screen, Screen::Inventory);
