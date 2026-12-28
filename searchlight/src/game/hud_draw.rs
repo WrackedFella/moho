@@ -1,10 +1,9 @@
 //! hud_draw
 
 use super::{
-    Anchor, CarrySheet, ControlAction, Edge, FOV_DEGREES, GameRows, ItemKind, PoisonError, Screen,
-    ScreenText, SearchlightAction, SearchlightGame, Stage, Stance, TICK_HZ, UiFrame, UiFrameSource,
-    UiImage, UiMesh, UiRect, UiSampler, UiTextureId, UiTextureSet, UseTarget, hud, inventory,
-    push_quad, weapon_panel,
+    Anchor, ControlAction, Edge, FOV_DEGREES, GameRows, ItemKind, PoisonError, Screen, ScreenText,
+    SearchlightAction, SearchlightGame, Stage, Stance, TICK_HZ, UiFrame, UiFrameSource, UiImage,
+    UiMesh, UiRect, UiSampler, UiTextureId, UiTextureSet, UseTarget, hud, push_quad, weapon_panel,
 };
 
 /// Ticks a damage edge bar takes to fade out.
@@ -56,15 +55,6 @@ const PANEL_PITCH: f32 = 22.0;
 /// clear of the prompt at 1280x720.
 const PANEL_SIZE: f32 = 16.0;
 
-/// The size of a weight line under a list, in logical points.
-const WEIGHT_SIZE: f32 = 18.0;
-
-/// The distance from the bottom edge to the bottom of the lowest weight line, and between
-/// weight lines, in logical points: two lines fit the free band under the lists.
-const WEIGHT_BOTTOM: f32 = 6.0;
-
-const WEIGHT_PITCH: f32 = 22.0;
-
 /// The colour the load icon is drawn in.
 pub(super) fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
     match icon {
@@ -91,49 +81,6 @@ pub(super) fn stance_marker(stance: Stance) -> ScreenText {
         offset: STANCE_MARKER_OFFSET,
         size: STRIP_SIZE,
         color: STRIP_COLOR,
-        clip: None,
-    }
-}
-
-/// The load line the inventory screen shows for `sheet`.
-fn header_of(sheet: &CarrySheet) -> inventory::LoadHeader {
-    inventory::load_header(sheet.load_kg, sheet.capacity, sheet.thresholds())
-}
-
-/// The horizontal centre of list `index` of the inventory screen's `count` lists, in points from
-/// the window's centre, mirroring the layout of `moho_ui_shell::lists`. The loot screen's two
-/// lists are both grids; the gear screen's last is the only grid of its four. A grid is
-/// `GRID_WIDTH` cells of the shell's largest cell size across, which the shell shrinks on a
-/// window too narrow for it. The centre of the gear screen's last list does not move with the
-/// cell size, so the weight lines under it hold at any window size.
-pub(super) fn list_centre_x(index: usize, count: usize) -> f32 {
-    const LIST_WIDTH: f32 = 320.0;
-    const LIST_GAP: f32 = 64.0;
-    const CELL_PITCH: f32 = 48.0;
-    let width = |list: usize| {
-        if count == 2 || list + 1 == count {
-            f32::from(inventory::GRID_WIDTH) * CELL_PITCH
-        } else {
-            LIST_WIDTH
-        }
-    };
-    let total: f32 = (0..count).map(width).sum::<f32>() + LIST_GAP * count.saturating_sub(1) as f32;
-    let left: f32 = (0..index).map(|list| width(list) + LIST_GAP).sum::<f32>() - total / 2.0;
-    left + width(index) / 2.0
-}
-
-/// `text` centred under list `index` of `count`, in the band under the lists, with
-/// `lines_below` more lines under it.
-fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> ScreenText {
-    ScreenText {
-        text,
-        anchor: Anchor::Bottom,
-        offset: [
-            list_centre_x(index, count),
-            -(WEIGHT_BOTTOM + WEIGHT_PITCH * lines_below as f32),
-        ],
-        size: WEIGHT_SIZE,
-        color: PROMPT_COLOR,
         clip: None,
     }
 }
@@ -341,11 +288,8 @@ impl SearchlightGame {
 
     /// Shows the game's screen text: the prompt of the control in reach below the crosshair, and
     /// the rig strip while it is up, and the stance marker beside the load icon. Only while
-    /// playing and alive; otherwise shows none. `lists`
-    /// is how many lists the inventory screen was just built with, which the weight lines sit
-    /// under.
-    #[expect(clippy::too_many_lines, reason = "existing debt")]
-    pub(super) fn refresh_screen_texts(&mut self, dead: bool, lists: usize) {
+    /// playing and alive; otherwise shows none.
+    pub(super) fn refresh_screen_texts(&mut self, dead: bool) {
         /// The use prompt that shows below the crosshair.
         enum Prompt {
             Use(ControlAction),
@@ -429,21 +373,6 @@ impl SearchlightGame {
                 color: row.colour,
                 clip: None,
             }));
-        }
-        if let Some(sheet) = sheet
-            .as_ref()
-            .filter(|_| self.screen == Screen::Inventory && !dead && lists > 0)
-        {
-            let header = header_of(sheet);
-            // The thresholds line is left out on the loot screen: it runs under the key bar's Close.
-            let looted = sim.looted_weight();
-            if let Some(kg) = looted {
-                texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 1));
-            }
-            texts.push(weight_line(header.text, lists - 1, lists, 1));
-            if looted.is_none() {
-                texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
-            }
         }
         if let Some(marks) = self.strip_marks().filter(|_| !dead) {
             texts.push(ScreenText {
@@ -888,7 +817,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_inventory_paints_the_load_header_with_the_threshold_marks() {
+    fn the_open_inventory_paints_the_load_header_without_a_thresholds_line() {
         let mut game = game_carrying(20.0);
         let playing = texts_painted_at(&mut game, [1280.0, 720.0]);
 
@@ -901,22 +830,11 @@ mod tests {
                 .any(|painted| painted.text.ends_with(" of 30.0 kg")),
             "no load line while playing"
         );
-        let load = text_named(&texts, "20.0 of 30.0 kg");
-        let marks = text_named(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0");
-        for line in [load, marks] {
-            let centre = line.rect.center().x - 640.0;
-            assert!(
-                (centre - list_centre_x(3, 4)).abs() <= 1.0,
-                "{:?} is centred {centre} from the middle, not under the Inventory list",
-                line.text
-            );
-            assert!(
-                line.rect.min.y >= 720.0 - 56.0 - 1.0 && line.rect.max.y <= 720.0 + 1.0,
-                "{:?} is not in the bottom band: {:?}",
-                line.text,
-                line.rect
-            );
-        }
+        assert!(is_painted(&texts, "20.0 of 30.0 kg"));
+        assert!(
+            !is_painted(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0"),
+            "the thresholds are marks on the bar, not a line"
+        );
     }
 
     #[test]
@@ -925,22 +843,8 @@ mod tests {
 
         let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
 
-        let body = text_named(&texts, "4.2 kg");
-        let load = text_named(&texts, "20.0 of 30.0 kg");
-        for (line, list) in [(body, 0), (load, 1)] {
-            let centre = line.rect.center().x - 640.0;
-            assert!(
-                (centre - list_centre_x(list, 2)).abs() <= 1.0,
-                "{:?} is centred {centre} from the middle, not under list {list}",
-                line.text
-            );
-            assert!(
-                line.rect.min.y >= 720.0 - 56.0 - 1.0 && line.rect.max.y <= 720.0 + 1.0,
-                "{:?} is not in the bottom band: {:?}",
-                line.text,
-                line.rect
-            );
-        }
+        assert!(is_painted(&texts, "4.2 kg"));
+        assert!(is_painted(&texts, "20.0 of 30.0 kg"));
     }
 
     #[test]
@@ -966,24 +870,6 @@ mod tests {
     }
 
     #[test]
-    fn the_loot_screen_paints_no_thresholds_line() {
-        let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
-
-        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
-
-        assert!(
-            is_painted(&texts, "20.0 of 30.0 kg"),
-            "the setup: the load line is painted"
-        );
-        assert!(
-            !texts
-                .iter()
-                .any(|painted| painted.text.starts_with("slowed ")),
-            "the thresholds line is left out on the loot screen"
-        );
-    }
-
-    #[test]
     fn a_body_that_carried_nothing_still_paints_its_weight_line() {
         let mut config = weighed_loot_config(1.0, 10.0);
         config.enemy_remains = Remains::default();
@@ -991,42 +877,8 @@ mod tests {
 
         let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
 
-        let body = text_named(&texts, "0.0 kg");
-        let centre = body.rect.center().x - 640.0;
-        assert!(
-            (centre - list_centre_x(0, 2)).abs() <= 1.0,
-            "the line is centred {centre} from the middle, not under the body list"
-        );
+        assert!(is_painted(&texts, "0.0 kg"));
         assert!(is_painted(&texts, "10.0 of 30.0 kg"));
-    }
-
-    #[test]
-    fn list_centre_x_matches_the_painted_titles() {
-        let (mut loot, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
-        let mut gear = game_carrying(20.0);
-        open_gear_screen(&mut gear);
-
-        for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
-            for (screen, game) in [("loot", &mut loot), ("gear", &mut gear)] {
-                let titles = titles_on_top(game);
-                let texts = texts_painted_at(game, size);
-
-                for (index, title) in titles.iter().enumerate() {
-                    // The shell shrinks a grid's cells with the window, so a list before a grid
-                    // is where `list_centre_x` says only at the full cell size; the last list,
-                    // which the weight lines sit under, is where it says at any size.
-                    if screen == "gear" && index + 1 < titles.len() && size[0] < 1920.0 {
-                        continue;
-                    }
-                    let centre = text_named(&texts, title).rect.center().x - size[0] / 2.0;
-                    let expected = list_centre_x(index, titles.len());
-                    assert!(
-                        (centre - expected).abs() <= 1.0,
-                        "{screen} at {size:?}: {title:?} is centred {centre}, list_centre_x says {expected}"
-                    );
-                }
-            }
-        }
     }
 
     #[test]

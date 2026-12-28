@@ -1,8 +1,9 @@
 //! The load line above the inventory.
 
-use moho_ui_shell::{Fraction, ItemLists};
+use moho_ui_shell::{BarMark, Fraction, HeaderValue, ItemLists, PaintRole, StatBar};
 use searchlight_rules::prelude::*;
 
+use super::{BODY, INVENTORY};
 use crate::menu::MenuAction;
 
 /// The load line above the inventory: carried kilograms against capacity, and where each
@@ -15,34 +16,50 @@ pub struct LoadHeader {
     pub fill: Fraction,
     /// Where the player is slowed and where they cannot sprint, as shares of capacity.
     pub marks: [Fraction; 2],
-    /// The marks as a line; the implementation removes it with its last caller.
-    pub marks_text: String,
 }
 
 /// The header for `load_kg` carried against `capacity_kg`, with the marks of `thresholds`.
+///
+/// Nothing carried against a capacity of 0 reads empty: 0 / 0 is not a number, which
+/// `Fraction::saturating` reads as 0.
 pub fn load_header(load_kg: f32, capacity_kg: f32, thresholds: &LoadThresholds) -> LoadHeader {
-    let slowed = thresholds.slowed * capacity_kg;
-    let no_sprint = thresholds.no_sprint * capacity_kg;
-    let cannot_move = thresholds.cannot_move * capacity_kg;
     LoadHeader {
         text: format!("{load_kg:.1} of {capacity_kg:.1} kg"),
-        fill: Fraction::ZERO,
+        fill: Fraction::saturating(load_kg / capacity_kg),
         marks: [
             Fraction::saturating(thresholds.slowed),
             Fraction::saturating(thresholds.no_sprint),
         ],
-        marks_text: format!(
-            "slowed {slowed:.1} · no sprint {no_sprint:.1} · cannot move {cannot_move:.1}"
-        ),
     }
 }
 
 /// `lists` with the load on the inventory's header and `body_kg` on the body's.
 pub fn with_weights(
-    lists: ItemLists<MenuAction>,
-    _load: &LoadHeader,
-    _body_kg: Option<f32>,
+    mut lists: ItemLists<MenuAction>,
+    load: &LoadHeader,
+    body_kg: Option<f32>,
 ) -> ItemLists<MenuAction> {
+    for list in &mut lists.lists {
+        if list.id == INVENTORY {
+            list.header.value = Some(HeaderValue::Bar(StatBar {
+                value: load.fill,
+                text: Some(load.text.clone()),
+                marks: vec![
+                    BarMark {
+                        at: load.marks[0],
+                        role: PaintRole::TextWarning,
+                    },
+                    BarMark {
+                        at: load.marks[1],
+                        role: PaintRole::StatWorse,
+                    },
+                ],
+                ..StatBar::default()
+            }));
+        } else if list.id == BODY {
+            list.header.value = body_kg.map(|kg| HeaderValue::Text(format!("{kg:.1} kg")));
+        }
+    }
     lists
 }
 

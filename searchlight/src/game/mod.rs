@@ -65,8 +65,7 @@ use crate::menu::{
 use crate::menu_feed::{MenuCamera, MenuFeed};
 use crate::mode::ArenaMode;
 use crate::sim::{
-    CarrySheet, Feedback, RoundTrace, SearchlightSim, UseTarget, dummy_at, dummy_hit_volumes_of,
-    feet_of,
+    Feedback, RoundTrace, SearchlightSim, UseTarget, dummy_at, dummy_hit_volumes_of, feet_of,
 };
 use crate::tag::SurfaceTag;
 use crate::tracer::{Join, streak_head};
@@ -999,7 +998,6 @@ impl Game for SearchlightGame {
             return;
         }
         let dead = self.mode.sim().player_body().is_dead();
-        let mut inventory_list_count = 0;
         if self.screen == Screen::Inventory {
             let mut lists = self.inventory_lists();
             let live = self.mode.sim().loadout().inventory().to_vec();
@@ -1008,7 +1006,6 @@ impl Game for SearchlightGame {
                 inventory::remove_load_actions(&mut lists);
             }
             self.shown_inventory = live;
-            inventory_list_count = lists.lists.len();
             self.stage.shell().menu_mut().set_lists(lists);
         }
         if self.screen == Screen::Character {
@@ -1022,7 +1019,7 @@ impl Game for SearchlightGame {
         if self.screen == Screen::Paused {
             self.stage.hide_hud();
         }
-        self.refresh_screen_texts(dead, inventory_list_count);
+        self.refresh_screen_texts(dead);
         self.stage.sync_enemies(self.mode.sim());
         self.stage.sync_bodies(self.mode.sim());
         self.stage
