@@ -11,4 +11,5 @@ case $path in
     */orchestrate-eval.yml/runs*) body='{"total_count":0}' ;;
     *) body='[]' ;;
 esac
-jq -r "$filter" <<<"$body"
+# `gh --jq` prints LF on every OS; Windows `jq` ends its lines in CRLF.
+jq -r "$filter" <<<"$body" | tr -d '\r'
