@@ -212,4 +212,67 @@ mod tests {
         assert_eq!(bar.text.as_deref(), Some("0.0 of 0.0 kg"));
         assert_eq!(bar.value, Fraction::ZERO);
     }
+
+    #[test]
+    fn a_load_against_a_capacity_of_zero_reads_full() {
+        let header = load_header(5.0, 0.0, &THRESHOLDS);
+
+        assert_eq!(header.text, "5.0 of 0.0 kg");
+        assert_eq!(header.fill, Fraction::ONE);
+    }
+
+    #[test]
+    fn the_fill_is_the_load_over_the_capacity_and_full_only_at_capacity() {
+        let two_thirds = load_header(20.0, 30.0, &THRESHOLDS);
+        let at_capacity = load_header(30.0, 30.0, &THRESHOLDS);
+        let just_under = load_header(29.99, 30.0, &THRESHOLDS);
+
+        assert_eq!(two_thirds.fill, Fraction::saturating(20.0 / 30.0));
+        assert_eq!(at_capacity.fill, Fraction::ONE);
+        assert!(just_under.fill < Fraction::ONE, "{:?}", just_under.fill);
+        assert!(just_under.fill.get() > 0.99);
+    }
+
+    #[test]
+    fn a_screen_with_no_body_list_gets_only_the_inventory_bar() {
+        let load = load_header(20.0, 30.0, &THRESHOLDS);
+        let before = ItemLists {
+            lists: vec![list(EQUIPMENT, "Equipment"), list(INVENTORY, "Inventory")],
+            ..ItemLists::default()
+        };
+
+        let after = with_weights(before.clone(), &load, Some(4.2));
+
+        assert_eq!(after.lists[0], before.lists[0]);
+        assert!(matches!(
+            after.lists[1].header.value,
+            Some(HeaderValue::Bar(_))
+        ));
+        assert_eq!(after.lists[1].header.title, "Inventory");
+        assert_eq!(after.lists.len(), 2);
+    }
+
+    #[test]
+    fn lists_other_than_the_inventory_and_body_keep_their_header_value() {
+        let load = load_header(20.0, 30.0, &THRESHOLDS);
+        let mut other = list(EQUIPMENT, "Equipment");
+        other.header.value = Some(HeaderValue::Text("x".to_owned()));
+        let before = ItemLists {
+            lists: vec![other, list(BODY, "Body"), list(INVENTORY, "Inventory")],
+            ..ItemLists::default()
+        };
+
+        let after = with_weights(before.clone(), &load, Some(4.2));
+
+        assert_eq!(after.lists[0], before.lists[0]);
+    }
+
+    #[test]
+    fn a_load_that_is_not_a_number_reads_an_empty_bar() {
+        let load = load_header(f32::NAN, 30.0, &THRESHOLDS);
+
+        let lists = with_weights(screen(), &load, None);
+
+        assert_eq!(bar_of(&lists).value, Fraction::ZERO);
+    }
 }
