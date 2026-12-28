@@ -7,8 +7,8 @@ use moho_level::LoadedLevel;
 use moho_render_api::WorldMeshRange;
 
 use super::{
-    Arc, Bob, ConsoleCommand, ItemId, MenuFeed, PlanLatch, SCATTER_MESH_BASE, SearchlightGame,
-    WorldMeshId, control_mesh_id,
+    Arc, Bob, ItemId, MenuFeed, PlanLatch, SCATTER_MESH_BASE, SearchlightGame, WorldMeshId,
+    control_mesh_id,
 };
 use crate::arena::{Arena, ArenaMarkers, arena_mesh_id};
 use crate::levels::{self, LevelChoice, LevelSwitch};
@@ -118,13 +118,6 @@ impl SearchlightGame {
                 self.queued_switch = Some(LevelSwitch { name, hash });
             }
             Err(error) => self.print(&error.to_string()),
-        }
-    }
-
-    /// Runs the console's `level` command.
-    pub(super) fn run_level_command(&mut self, command: &ConsoleCommand) {
-        if let ConsoleCommand::Level(choice) = command {
-            self.request_level(choice);
         }
     }
 
