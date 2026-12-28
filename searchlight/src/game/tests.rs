@@ -9840,6 +9840,62 @@ fn crouch_command() -> SearchlightCommand {
     }
 }
 
+#[test]
+fn the_observers_prone_body_stays_at_the_drawn_feet_on_every_tick_of_a_stance_change() {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = HeldRenderer::default();
+    settle(&mut game, &mut clock);
+    run_observer(&mut game);
+    let full_body_draws = skinned_meshes_of(&models.full_body);
+    let script = std::iter::once(crouch_command())
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 40))
+        .chain(std::iter::once(prone_command()))
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 100))
+        .chain(std::iter::once(crouch_command()))
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 60))
+        .chain(std::iter::once(crouch_command()))
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 60));
+    let mut prone_ticks = 0;
+
+    for (tick, command) in script.enumerate() {
+        tick_with(&mut game, &mut clock, &command);
+        if game.sim().drawn_posture() != searchlight_rules::Stance::Prone {
+            continue;
+        }
+        prone_ticks += 1;
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        assert_eq!(
+            renderer.skinned.len(),
+            full_body_draws,
+            "tick {tick}: the observer draws the full body"
+        );
+        let draw = &renderer.skinned[0];
+        let root = placement(&draw.instance);
+        let feet = feet_of(game.sim().character_body(), &game.sim().player());
+        assert!(
+            Vec3::from(root.translation).distance(feet) < 1e-3,
+            "tick {tick}: the body stands at {:?}, the drawn feet are at {feet:?}",
+            root.translation
+        );
+        let head = joint_in_world(&models.full_body, draw, "head")
+            .translation
+            .y;
+        assert!(
+            head - feet.y < 0.6,
+            "tick {tick}: the head is {} m above the feet, the body stands",
+            head - feet.y
+        );
+    }
+
+    assert!(
+        prone_ticks > 100,
+        "the body was drawn prone for {prone_ticks} ticks"
+    );
+}
+
 fn prone_command() -> SearchlightCommand {
     SearchlightCommand {
         prone: true,
@@ -9848,8 +9904,8 @@ fn prone_command() -> SearchlightCommand {
 }
 
 /// Ticks `game` once with `command`, then draws the frames at alpha 0 and 1, checking after each
-/// that the body is drawn exactly when `drawn_body` says and that the rifle moved less than a
-/// centimetre in the view since `previous`. Returns the rifle as the last frame placed it.
+/// that the body is drawn and that the rifle moved less than a centimetre in the view since
+/// `previous`. Returns the rifle as the last frame placed it.
 fn tick_and_check_the_held_frame(
     game: &mut SearchlightGame,
     clock: &mut GameClock,
@@ -9861,14 +9917,13 @@ fn tick_and_check_the_held_frame(
 ) -> Vec<Vec3> {
     let mut previous = previous;
     tick_with(game, clock, command);
-    let drawn_body = game.sim().drawn_posture() != searchlight_rules::Stance::Prone;
     for alpha in [0.0, 1.0] {
         held_frame(game, renderer, alpha);
 
         assert_eq!(
             renderer.skinned.len(),
-            if drawn_body { body_draws } else { 0 },
-            "{label}, alpha {alpha}: the body is drawn exactly when the drawn posture is not prone"
+            body_draws,
+            "{label}, alpha {alpha}: the body is drawn in every posture"
         );
         let now = held_in_the_view(renderer);
         assert_eq!(now.len(), previous.len(), "{label}: the rifle is drawn");
@@ -9892,7 +9947,7 @@ fn tick_and_check_the_held_frame(
 }
 
 #[test]
-fn a_crouched_player_going_prone_draws_the_body_only_until_the_drawn_posture_is_prone() {
+fn a_crouched_player_going_prone_draws_the_body_on_every_tick() {
     let (mut game, models) = held_game_on_shipped_legs();
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     settle(&mut game, &mut clock);
@@ -9924,7 +9979,7 @@ fn a_crouched_player_going_prone_draws_the_body_only_until_the_drawn_posture_is_
 }
 
 #[test]
-fn rising_from_prone_through_crouched_draws_the_body_from_the_first_crouched_tick() {
+fn rising_from_prone_through_crouched_draws_the_body_on_every_tick() {
     let (mut game, models) = held_game_on_shipped_legs();
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     settle(&mut game, &mut clock);
@@ -9951,15 +10006,10 @@ fn rising_from_prone_through_crouched_draws_the_body_from_the_first_crouched_tic
         for alpha in [0.0, 1.0] {
             held_frame(&mut game, &mut renderer, alpha);
 
-            let expected = if crouched_since.is_some() {
-                body_draws
-            } else {
-                0
-            };
             assert_eq!(
                 renderer.skinned.len(),
-                expected,
-                "tick {tick}, alpha {alpha}, {posture:?}: drawn from the first crouched tick on"
+                body_draws,
+                "tick {tick}, alpha {alpha}, {posture:?}: the body is drawn on every tick"
             );
         }
     }

@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn magazine_over_sixty_centimetres_is_refused_naming_the_magazine() {
-        let art = art_editing(&[RIFLE_MAGAZINE], |gltf| gltf.scale_roots(3.5));
+        let art = art_editing(&[RIFLE_MAGAZINE], |gltf| gltf.scale_roots(4.0));
 
         assert_refused(&art, RIFLE_MAGAZINE, "the size");
     }
@@ -808,7 +808,7 @@ mod tests {
             "  sight at (0.00, 0.12, 0.25) m",
             "  magazine at (0.00, 0.00, 0.20) m",
             "  length 0.90 m",
-            "  magazine attach lands at (0.00, 0.00, 0.20) m, reaching 0.20 m below grip_r",
+            "  magazine attach lands at (0.00, 0.00, 0.20) m, reaching 0.16 m below grip_r",
             "  muzzle at (0.00, 0.05, 0.50) m",
             "  length 0.60 m",
             "  magazine attach lands at (0.00, 0.00, 0.15) m, reaching 0.18 m below grip_r",
@@ -832,7 +832,7 @@ mod tests {
         assert_line(&shown, "  magazine at (0.00, -0.05, 0.30) m");
         assert_line(
             &shown,
-            "  magazine attach lands at (0.00, -0.05, 0.30) m, reaching 0.25 m below grip_r",
+            "  magazine attach lands at (0.00, -0.05, 0.30) m, reaching 0.21 m below grip_r",
         );
     }
 

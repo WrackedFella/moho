@@ -4042,4 +4042,71 @@ mod tests {
             "the run ends standing"
         );
     }
+
+    fn carry_request(request: CarryRequest) -> SearchlightCommand {
+        SearchlightCommand {
+            low_ready: Some(request),
+            ..idle()
+        }
+    }
+
+    #[test]
+    fn a_raise_that_crosses_a_stance_change_ends_on_the_tick_fire_is_allowed() {
+        const RAISE_TICKS: u32 = 3;
+        let mut config = prone_config();
+        config.rifle_carry = CarryTuning {
+            lower_ticks: 2,
+            raise_ticks: RAISE_TICKS,
+        };
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        sim.tick(&carry_request(CarryRequest::Lower), DT);
+        hold(&mut sim, &idle(), 60);
+        assert_eq!(sim.carry_pose(), CarryPose::LowReady);
+        let prone_low_ready = sim.held_pose();
+        assert_ne!(
+            prone_low_ready,
+            crate::tuning::SHIPPED_LOW_READY,
+            "lying down, the rifle rests at prone's own low-ready"
+        );
+        sim.tick(&crouch_press(), DT);
+        while sim.drawn_posture() == Posture::Prone {
+            sim.tick(&idle(), DT);
+        }
+        sim.tick(&idle(), DT);
+        let on_the_way = sim.held_pose();
+        assert!(
+            on_the_way != prone_low_ready && on_the_way != crate::tuning::SHIPPED_LOW_READY,
+            "the drawn posture changed the low-ready goal and the rifle is on its way, at \
+             {on_the_way:?}"
+        );
+
+        let mut script = vec![carry_request(CarryRequest::Raise)];
+        script.extend([idle(); 6]);
+        let ticks: Vec<(CarryPose, HeldPose)> = script
+            .iter()
+            .map(|command| {
+                sim.tick(command, DT);
+                (sim.carry_pose(), sim.held_pose())
+            })
+            .collect();
+
+        let up = ticks
+            .iter()
+            .position(|(carry, _)| *carry == CarryPose::Shouldered)
+            .expect("the carry comes up");
+        assert_eq!(
+            up, RAISE_TICKS as usize,
+            "the raise takes its ticks, whatever the stance change under it"
+        );
+        for (index, (_, pose)) in ticks.iter().enumerate() {
+            assert_eq!(
+                *pose == HeldPose::SHOULDERED,
+                index >= up,
+                "tick {index}: the rifle is at {pose:?}, the carry comes up on tick {up}"
+            );
+        }
+    }
 }
