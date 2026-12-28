@@ -2509,6 +2509,10 @@ mod tests {
                 assert!(error.to_string().contains(&offender), "{label}: {error}");
             }
         }
+    }
+
+    #[test]
+    fn a_full_value_is_allowed() {
         let at_full = wear_kit(
             "rig_plate",
             json!(null),
@@ -2517,7 +2521,9 @@ mod tests {
                 {"item": "crowbar", "condition": 100}
             ]),
         );
+
         let kit = wear_resolve(&at_full).expect("a full value is allowed");
+
         assert_eq!(
             kit.loadout
                 .inventory()
@@ -2526,12 +2532,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             [uses_of(3), condition_of(100)]
         );
+    }
+
+    #[test]
+    fn a_worn_out_condition_is_allowed() {
         let worn_out = wear_kit(
             "rig_plate",
             json!(null),
             json!([{"item": "crowbar", "condition": 0}]),
         );
+
         let kit = wear_resolve(&worn_out).expect("a worn-out condition is allowed");
+
         assert_eq!(kit.loadout.inventory()[0].wear(), condition_of(0));
     }
 
