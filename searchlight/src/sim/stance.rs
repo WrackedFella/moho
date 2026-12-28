@@ -162,6 +162,14 @@ impl SearchlightSim {
         state.stance == moho_physics::Stance::Stand && state.from == moho_physics::Stance::Stand
     }
 
+    /// The stance whose body a frame draws: the lower of the two stances of a change, from its
+    /// first tick to its last.
+    ///
+    /// Not yet written: this is always standing.
+    pub fn drawn_posture(&self) -> Posture {
+        Posture::Standing
+    }
+
     /// The stature of `stance`. Mirrors the engine: a body without a prone stature crouches in
     /// it, and one without a crouched stature stands in both.
     pub(super) fn stature(&self, stance: moho_physics::Stance) -> &moho_physics::Stature {
@@ -3926,5 +3934,89 @@ mod tests {
                 "{stance}: the muzzle rolled {rolled} degrees, expected {degrees}"
             );
         }
+    }
+
+    #[test]
+    fn the_rifles_lift_grows_toward_prones_through_the_leg_from_crouched() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let prone_lift = sim.held_body_tuning().prone_lift;
+        let mut on_the_leg = 0;
+
+        for tick in 0..90 {
+            let press = if tick == 0 { prone_press() } else { idle() };
+            sim.tick(&press, DT);
+            let (from, to, fraction) = sim.stance_leg();
+            if (from, to) == (Posture::Crouched, Posture::Prone) {
+                on_the_leg += 1;
+                let VerticalHold::Eye { lift } = sim.vertical_hold() else {
+                    panic!("tick {tick}: pinned to the floor");
+                };
+                assert!(
+                    (lift - prone_lift * fraction).abs() < 1e-6,
+                    "tick {tick}: the lift is {lift} at {fraction} of the way down"
+                );
+            }
+        }
+
+        assert!(on_the_leg > 1, "the leg takes more than a tick");
+    }
+
+    /// How low a stance is: 2 standing, 1 crouched, 0 prone.
+    fn height_of(stance: Posture) -> u8 {
+        match stance {
+            Posture::Standing => 2,
+            Posture::Crouched => 1,
+            Posture::Prone => 0,
+        }
+    }
+
+    #[test]
+    fn the_drawn_posture_is_the_lower_stance_of_a_change_from_its_first_tick_to_its_last() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        assert_eq!(sim.drawn_posture(), Posture::Standing, "a settled player");
+        // The press that starts each run of ticks: a crouch, a rise, a lie down, a rise.
+        let script = [
+            (crouch_press(), 30),
+            (crouch_press(), 30),
+            (prone_press(), 70),
+            (prone_press(), 90),
+        ];
+        let mut legs = std::collections::BTreeSet::new();
+
+        for (press, ticks) in script {
+            for tick in 0..ticks {
+                let command = if tick == 0 { press } else { idle() };
+                sim.tick(&command, DT);
+
+                let (from, to, _) = sim.stance_leg();
+                let lower = if height_of(from) <= height_of(to) {
+                    from
+                } else {
+                    to
+                };
+                assert_eq!(
+                    sim.drawn_posture(),
+                    lower,
+                    "tick {tick} of the run: the leg runs from {from:?} to {to:?}"
+                );
+                legs.insert(format!("{from:?} to {to:?}"));
+            }
+        }
+
+        for leg in [
+            "Standing to Crouched",
+            "Crouched to Standing",
+            "Crouched to Prone",
+        ] {
+            assert!(
+                legs.contains(leg),
+                "the run never made the leg {leg}: {legs:?}"
+            );
+        }
+        assert_eq!(
+            sim.drawn_posture(),
+            Posture::Standing,
+            "the run ends standing"
+        );
     }
 }

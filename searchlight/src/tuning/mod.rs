@@ -13,8 +13,8 @@ mod screens;
 #[cfg(test)]
 mod config_tests;
 pub use body::{
-    SHIPPED_BODY, SHIPPED_CARRY, SHIPPED_CONVERGENCE, SHIPPED_HELD_BODY, SHIPPED_LOW_READY,
-    SHIPPED_PLAYER,
+    LowStance, SHIPPED_BODY, SHIPPED_CARRY, SHIPPED_CONVERGENCE, SHIPPED_HELD_BODY,
+    SHIPPED_LOW_READY, SHIPPED_LOW_STANCE, SHIPPED_PLAYER,
 };
 pub use config::{shipped, shipped_with_enemy, shipped_with_gives};
 #[cfg(test)]

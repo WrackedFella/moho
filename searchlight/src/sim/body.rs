@@ -66,6 +66,15 @@ impl SearchlightSim {
             .map(|body| body.animator.pose(&body.model))
     }
 
+    /// The player's low-stance body posed as of the last tick: `Some` from the first tick of a
+    /// change to a low stance to the last tick of the change back, `None` otherwise and for a sim
+    /// with no player body.
+    ///
+    /// Not yet written: this is always `None`.
+    pub fn player_low_pose(&self) -> Option<Pose> {
+        None
+    }
+
     /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
     /// no player body.
     pub fn player_animator(&self) -> Option<&Animator> {
@@ -522,6 +531,64 @@ mod tests {
         assert_ne!(
             poses[0], poses[239],
             "walking, leaning and looking moves the body"
+        );
+    }
+
+    #[test]
+    fn two_runs_of_the_same_inputs_give_equal_low_poses_every_tick() {
+        let model = held_model();
+        let crouching_sim = || {
+            SearchlightSim::new(long_floor(), Vec3::ZERO, &[], crouching_config()).with_player_body(
+                Arc::clone(&model),
+                crate::test_support::measured_gaits(&model),
+            )
+        };
+        let (mut first, mut second) = (crouching_sim(), crouching_sim());
+        // Stand, crouch, hold, move, rise, stand.
+        let script: Vec<SearchlightCommand> = (0..260)
+            .map(|tick| match tick {
+                0..30 => idle(),
+                30 => crouch_press(),
+                31..90 => idle(),
+                90..150 => walk_forward(),
+                150 => crouch_press(),
+                _ => idle(),
+            })
+            .collect();
+        let mut seen = Vec::new();
+
+        for (tick, command) in script.iter().enumerate() {
+            first.tick(command, DT);
+            second.tick(command, DT);
+
+            let low = first.player_low_pose();
+            assert_eq!(low, second.player_low_pose(), "tick {tick}");
+            assert_eq!(
+                low.is_some(),
+                first.drawn_posture() != Posture::Standing,
+                "tick {tick}: the low pose is there while a low stance is drawn"
+            );
+            seen.push(low);
+        }
+
+        assert!(seen[0].is_none(), "standing has no low pose");
+        assert!(
+            seen[30].is_some(),
+            "the first tick of the crouch has a low pose"
+        );
+        assert!(seen[149].is_some(), "moving crouched keeps the low pose");
+        assert!(
+            seen[150].is_some(),
+            "the first tick of the rise still has the low pose"
+        );
+        assert!(
+            seen.last().is_some_and(Option::is_none),
+            "standing again has none"
+        );
+        let held: Vec<_> = seen.iter().flatten().collect();
+        assert!(
+            held.windows(2).all(|pair| pair[0] == pair[1]),
+            "the low pose is held still: no tick, walking included, moves it"
         );
     }
 

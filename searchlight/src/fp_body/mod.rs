@@ -21,6 +21,9 @@ mod fist_tests;
 mod gait_tests;
 #[cfg(test)]
 mod grip_tests;
+mod low_stance;
+#[cfg(test)]
+mod low_stance_tests;
 mod magazine_check;
 #[cfg(test)]
 mod reload_view_tests;
@@ -48,6 +51,7 @@ pub use checks::{
     SEAT_TOLERANCE, SeatFault, bob_check, bore_check, seat_check,
 };
 
+pub use low_stance::{LowBody, frame_pose_low, low_animator};
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
 
 #[cfg(test)]
