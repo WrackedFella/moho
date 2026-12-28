@@ -85,20 +85,26 @@ pub fn resolve_shipped(
 /// What the level in play and every shipped level give, together: the items the kept config must
 /// define for a switch to any of them to build.
 ///
-/// # Errors
-/// A shipped level that is in no asset folder or does not load.
-pub fn switchable_gives(
-    first: &Arena,
-    assets: &AssetRoots,
-) -> Result<Vec<ItemId>, Box<dyn StdError>> {
+/// A shipped level that is in no asset folder or does not load is skipped with a warning naming
+/// its file: switching to it is refused when asked for, and the rest still launch.
+pub fn switchable_gives(first: &Arena, assets: &AssetRoots) -> Vec<ItemId> {
     let mut gives: std::collections::BTreeSet<ItemId> = first.give_items().into_iter().collect();
     for level in LEVELS {
-        let path = assets.resolve(Path::new(level.file))?;
-        let loaded = moho_level::LoadedLevel::open(&path, None, arena_mesh_id(0))?;
-        let markers = ArenaMarkers::from_level(loaded.level())?;
-        gives.extend(Arena::from_level(loaded.level(), &markers)?.give_items());
+        match shipped_gives(level.file, assets) {
+            Ok(items) => gives.extend(items),
+            Err(error) => {
+                tracing::warn!(file = level.file, %error, "Shipped level skipped: its switch will be refused");
+            }
+        }
     }
-    Ok(gives.into_iter().collect())
+    gives.into_iter().collect()
+}
+
+fn shipped_gives(file: &str, assets: &AssetRoots) -> Result<Vec<ItemId>, Box<dyn StdError>> {
+    let path = assets.resolve(Path::new(file))?;
+    let loaded = moho_level::LoadedLevel::open(&path, None, arena_mesh_id(0))?;
+    let markers = ArenaMarkers::from_level(loaded.level())?;
+    Ok(Arena::from_level(loaded.level(), &markers)?.give_items())
 }
 
 /// The sound file of each kind of callout, each from the highest asset folder holding it.

@@ -71,9 +71,10 @@ impl SearchlightGame {
                     self.stage.shell().menu_mut().push(level_screen());
                 }
                 MenuEvent::Chosen(MenuAction::Level(index)) => {
-                    if let Some(level) = LEVELS.get(index) {
-                        self.request_level(&LevelChoice::Named(level));
-                    }
+                    let level = LEVELS
+                        .get(index)
+                        .expect("level_screen only offers indexes of LEVELS");
+                    self.request_level(&LevelChoice::Named(level));
                     self.enter_play();
                 }
                 MenuEvent::Chosen(MenuAction::Settings) => {

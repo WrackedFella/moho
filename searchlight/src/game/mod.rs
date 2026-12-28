@@ -804,14 +804,14 @@ impl Game for SearchlightGame {
 
     fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
         if let Some(switch) = &command.switch {
-            self.apply_switch(switch);
+            self.apply_switch(switch, command.sim.forced_grade);
         }
     }
 
     fn tick(&mut self, ctx: &mut TickContext<'_>, command: &GameCommand) {
         let mut sim = command.sim;
         if let Some(switch) = &command.switch
-            && self.apply_switch(switch)
+            && self.apply_switch(switch, sim.forced_grade)
         {
             // The input was sampled for the level just left: the new sim starts on none,
             // keeping only the host's levels.

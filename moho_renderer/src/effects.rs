@@ -393,11 +393,6 @@ impl Effects {
         }
     }
 
-    /// Drop every live effect, streaks and fading ones included; the quality cap stays.
-    pub fn clear(&mut self) {
-        self.store.clear();
-    }
-
     /// How many effects are live, fading ones included.
     pub fn live(&self) -> usize {
         self.store.len()
@@ -947,25 +942,6 @@ mod tests {
 
         assert_eq!(rig.effects.live(), 0);
         assert!(rig.frame(EYE).is_empty());
-    }
-
-    #[test]
-    fn clearing_drops_every_effect_and_keeps_the_cap() {
-        let mut rig = Rig::new();
-        let handle = rig.effects.begin_streak(style(2.0, 0.1));
-        rig.effects.place_streak(handle, Vec3::X, Vec3::X);
-        rig.effects
-            .mark(Vec3::X, Vec3::Y, 0.0, mark_style(0.2, ms(500), ms(100)));
-        rig.effects.flash(Vec3::X, 0.0, flash_style(0.2, ms(500)));
-        assert_eq!(rig.effects.live(), 3);
-
-        rig.effects.clear();
-
-        assert_eq!(rig.effects.live(), 0);
-        assert!(rig.frame(EYE).is_empty());
-        rig.effects
-            .mark(Vec3::X, Vec3::Y, 0.0, mark_style(0.2, ms(500), ms(100)));
-        assert_eq!(rig.effects.live(), 1, "a new effect still starts");
     }
 
     #[test]

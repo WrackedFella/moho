@@ -5,10 +5,11 @@ use std::ffi::OsStr;
 use moho_core::assets::AssetRoots;
 use moho_level::LoadedLevel;
 use moho_render_api::WorldMeshRange;
+use searchlight_rules::prelude::Grade;
 
 use super::{
-    Arc, Bob, ItemId, MenuFeed, PlanLatch, SCATTER_MESH_BASE, ScatterSetupError, SearchlightGame,
-    WorldMeshId, control_mesh_id,
+    Arc, Bob, ItemId, MenuFeed, PlanLatch, Prefs, SCATTER_MESH_BASE, ScatterSetupError,
+    SearchlightGame, WorldMeshId, control_mesh_id,
 };
 use crate::arena::{Arena, ArenaMarkers, arena_mesh_id};
 use crate::levels::{self, LevelChoice, LevelSwitch};
@@ -145,9 +146,11 @@ impl SearchlightGame {
     /// Switches to the level `switch` names, or prints why it cannot and keeps the level in play.
     /// Nothing is torn down until the new level has built.
     ///
+    /// The new level's first wave is all of the `forced` grade, as a restart's is.
+    ///
     /// Returns whether the level changed.
-    pub(super) fn apply_switch(&mut self, switch: &LevelSwitch) -> bool {
-        match self.build_level(switch) {
+    pub(super) fn apply_switch(&mut self, switch: &LevelSwitch, forced: Option<Grade>) -> bool {
+        match self.build_level(switch, forced) {
             Ok((loaded, arena, mode)) => {
                 self.enter_level(loaded, arena, mode);
                 self.print(&format!("Level: {}", switch.name));
@@ -164,6 +167,7 @@ impl SearchlightGame {
     fn build_level(
         &self,
         switch: &LevelSwitch,
+        forced: Option<Grade>,
     ) -> Result<(LoadedLevel, Arc<Arena>, ArenaMode), String> {
         let keeper = self
             .keeper
@@ -192,10 +196,11 @@ impl SearchlightGame {
                 lacking.join(", ")
             ));
         }
-        let mut mode = ArenaMode::for_level(
+        let mut mode = ArenaMode::for_level_forcing(
             Arc::clone(&arena),
             keeper.config.clone(),
             keeper.tuning.clone(),
+            forced,
         );
         if let Some(models) = self.stage.held_models() {
             let gaits = |model: &moho_level::Model| {
@@ -265,8 +270,14 @@ impl SearchlightGame {
         self.stage.segments.clear();
         self.stage.enemies.clear();
         self.stage.end_tracers();
-        // Impact marks and flashes belong to the old level's walls.
-        self.stage.scene.effects_mut().clear();
+        // Impact marks and flashes belong to the old level's walls; quality off drops every
+        // effect, and the saved quality caps the new level's again.
+        let saved = self.debug_settings.as_ref().map_or_else(
+            || Prefs::default().effects_quality(),
+            |saved| saved.prefs().effects_quality(),
+        );
+        self.stage.set_effects_quality(0);
+        self.stage.set_effects_quality(saved);
         self.stage.scene.reflective_planes_mut().clear();
     }
 }

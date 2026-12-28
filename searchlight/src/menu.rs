@@ -146,7 +146,12 @@ impl MenuAction {
             MenuAction::ItemAction(_) => "Item action",
             MenuAction::UseSelected => "Use",
             MenuAction::Page(page) => page.label(),
-            MenuAction::Level(index) => LEVELS.get(index).map_or("Level", |level| level.display),
+            MenuAction::Level(index) => {
+                LEVELS
+                    .get(index)
+                    .expect("level_screen only offers indexes of LEVELS")
+                    .display
+            }
             MenuAction::Levels => "Level",
         }
     }

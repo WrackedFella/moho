@@ -38,8 +38,7 @@ fn level_arena(file: &str) -> (LoadedLevel, Arc<Arena>) {
 
 /// The shipped content as the binary loads it when launched on the arena.
 fn shipped_config() -> SimConfig {
-    let gives = crate::launch::switchable_gives(&level_arena("arena.glb").1, &placeholder_assets())
-        .expect("the shipped levels load");
+    let gives = crate::launch::switchable_gives(&level_arena("arena.glb").1, &placeholder_assets());
     crate::launch::load_start_kit_with_gives(&content_root(), &[], &gives)
         .expect("the shipped content loads with the levels' gives")
 }
@@ -614,8 +613,45 @@ fn a_switch_does_not_blend_the_view_from_the_old_levels_player() {
     let mut game = game_on("arena.glb");
     let clock = GameClock::default();
     let proving_start = start_of("proving_ground.glb");
+    let fresh = game_on("proving_ground.glb");
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
     headless.step(&mut game, 3);
+    let mut play = GameClock::new(0.0, 1.0, 1.0);
+    for (press, ticks) in [
+        (
+            SearchlightCommand {
+                crouch: true,
+                ..SearchlightCommand::default()
+            },
+            60,
+        ),
+        (
+            SearchlightCommand {
+                prone: true,
+                ..SearchlightCommand::default()
+            },
+            120,
+        ),
+        (
+            SearchlightCommand {
+                fire: true,
+                fire_held: true,
+                ..SearchlightCommand::default()
+            },
+            1,
+        ),
+        (SearchlightCommand::default(), 1),
+    ] {
+        tick_game(&mut game, &mut play, press.into());
+        for _ in 1..ticks {
+            tick_game(&mut game, &mut play, SearchlightCommand::default().into());
+        }
+    }
+    assert_ne!(game.previous_kick, fresh.previous_kick, "no shot kicked");
+    assert_ne!(
+        game.previous_lean_view, fresh.previous_lean_view,
+        "the player never lay down"
+    );
     let worn = Bob {
         phase: 1.0,
         amplitude: 1.0,
@@ -639,6 +675,8 @@ fn a_switch_does_not_blend_the_view_from_the_old_levels_player() {
         game.previous.position
     );
     assert_eq!(game.previous_lean, game.sim().player_lean());
+    assert_eq!(game.previous_kick, game.sim().player_kick());
+    assert_eq!(game.previous_lean_view, game.sim().lean_view_tuning());
     assert_eq!(game.bob, Bob::REST);
     assert_eq!(game.previous_bob, Bob::REST);
 }
@@ -711,12 +749,11 @@ fn a_broken_other_shipped_level_still_launches_and_its_switch_is_refused_naming_
         .expect("the override folder exists");
     let (loaded, arena) = level_arena("arena.glb");
 
-    // Only whether the launch survives matters here, not the shape of what it returns.
-    let gives = format!("{:?}", crate::launch::switchable_gives(&arena, &assets));
+    let gives = crate::launch::switchable_gives(&arena, &assets);
 
     assert!(
-        !gives.starts_with("Err"),
-        "the launch stops on another level's broken file: {gives}"
+        !gives.is_empty(),
+        "the broken level took the other levels' gives with it"
     );
     let tuning = WaveTuning::default();
     let config = shipped_config();
@@ -1160,13 +1197,22 @@ fn a_switch_with_the_gear_screen_open_leaves_no_stale_inventory_state() {
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     let mut fresh = game_on("proving_ground.glb");
     step(&mut fresh, &mut clock);
+    game.queued_inventory = Some(stale_move());
     step(&mut game, &mut clock);
     super::test_fixtures::open_gear_screen(&mut game);
-    game.queued_inventory = Some(stale_move());
+    let events_clock = GameClock::default();
+    let mut ctx = EventContext::new(&events_clock, None, None);
+    super::test_fixtures::tap_keys(&mut game, &mut ctx, &[Key::ArrowRight]);
+    assert!(game.selected.is_some(), "no inventory row is selected");
+    assert!(
+        !game.shown_inventory.is_empty(),
+        "the inventory list shows no rows"
+    );
     type_into_console(&game, "level proving_ground");
-    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    let command = command_of(&mut game);
+    game.queued_inventory = Some(stale_move());
 
-    headless.step(&mut game, 1);
+    tick_game(&mut game, &mut clock, command);
     let next = command_of(&mut game);
 
     assert!(!game.mode.has_waves(), "the proving ground did not load");
@@ -1468,7 +1514,7 @@ fn a_scatter_piece_that_fails_after_one_staged_is_removed_by_the_next_switch() {
 
 #[cfg(unix)]
 #[test]
-fn a_level_path_that_is_not_utf8_switches_like_any_other() {
+fn a_level_path_that_is_not_utf8_is_refused_and_keeps_the_level() {
     use std::os::unix::ffi::OsStrExt;
 
     let dir = tempfile::tempdir().expect("temp folder");
