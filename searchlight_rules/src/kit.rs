@@ -2577,6 +2577,44 @@ mod tests {
     }
 
     #[test]
+    fn a_wear_error_on_a_magazine_comes_after_its_field_check() {
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "mag_rifle", "condition": 5}]),
+        );
+
+        let error = wear_resolve(&def).expect_err("a magazine entry takes no condition");
+
+        assert_eq!(
+            error,
+            KitError::EntryFields {
+                id: id("mag_rifle")
+            }
+        );
+    }
+
+    #[test]
+    fn a_wear_error_on_an_ammo_box_comes_after_its_box_size_check() {
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "round_ball", "count": 99, "uses": 1}]),
+        );
+
+        let error = wear_resolve(&def).expect_err("99 rounds overfill the box");
+
+        assert_eq!(
+            error,
+            KitError::OverBox {
+                id: id("round_ball"),
+                count: 99,
+                box_size: 20,
+            }
+        );
+    }
+
+    #[test]
     fn a_wear_error_is_reported_at_its_entrys_turn_before_a_later_entrys_error() {
         let def = wear_kit(
             "rig_plate",
