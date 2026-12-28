@@ -223,7 +223,7 @@ pub(super) fn two_magazines() -> Remains {
 }
 
 pub(super) fn rag() -> Item {
-    Item::Other(ItemId::new("rag"))
+    Item::Other(Piece::new(ItemId::new("rag")))
 }
 
 /// Tuning where enemies stay put and see nothing, and each leaves `remains`.
@@ -435,7 +435,7 @@ pub(super) fn sim_wearing(spares: Vec<Magazine>, inventory: Vec<Item>) -> Search
 }
 
 pub(super) fn rig_item(id: &str) -> Item {
-    Item::Rig(ItemId::new(id))
+    Item::Rig(Piece::new(ItemId::new(id)))
 }
 
 pub(super) fn held_model() -> Arc<moho_level::Model> {
@@ -520,7 +520,7 @@ pub(super) fn boxed_in(sim: &SearchlightSim, index: usize) -> Option<u32> {
 }
 
 pub(super) fn bandage() -> Item {
-    Item::Other(ItemId::new("bandage"))
+    Item::Other(Piece::new(ItemId::new("bandage")))
 }
 
 /// Ticks of a stand-or-crouch leg: 0.3 s at 60 Hz, as shipped.

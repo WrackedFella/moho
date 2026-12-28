@@ -182,7 +182,9 @@ fn dragging_a_box_onto_a_full_magazine_says_so() {
 
 #[test]
 fn dragging_a_bandage_onto_a_magazine_still_just_moves() {
-    let bandage = Item::Other(searchlight_rules::ItemId::new("bandage"));
+    let bandage = Item::Other(searchlight_rules::Piece::new(
+        searchlight_rules::ItemId::new("bandage"),
+    ));
     let (mut game, mut clock) = gear_over(vec![Item::Magazine(mag(30, 0)), bandage]);
     let bandage_at = game
         .sim()

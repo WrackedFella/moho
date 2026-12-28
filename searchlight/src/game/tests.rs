@@ -5801,8 +5801,8 @@ fn taking_every_item_leaves_the_body_at_zero_and_raises_the_load_by_the_remains_
     let mut config = weighed_loot_config(1.5, 10.0);
     config.enemy_remains = Remains {
         carried: vec![
-            Item::Other(ItemId::new("loot")),
-            Item::Other(ItemId::new("more_loot")),
+            Item::Other(Piece::new(ItemId::new("loot"))),
+            Item::Other(Piece::new(ItemId::new("more_loot"))),
         ],
         ..Remains::default()
     };
@@ -6074,7 +6074,9 @@ fn body_screen_carrying_a_magazine_then_a_rag() -> (SearchlightGame, GameClock) 
     config.enemy_remains = Remains {
         carried: vec![
             Item::Magazine(mag(30, 30)),
-            Item::Other(searchlight_rules::ItemId::new("rag")),
+            Item::Other(searchlight_rules::Piece::new(
+                searchlight_rules::ItemId::new("rag"),
+            )),
         ],
         ..Remains::default()
     };
@@ -6705,7 +6707,7 @@ fn after_a_move_the_rows_shift_and_the_next_move_takes_the_next_item() {
     assert_eq!(between.0, ["rag"], "the rag is now the first row");
     assert!(matches!(
         game.sim().loadout().inventory(),
-        [Item::Magazine(_), Item::Other(rag)] if rag.as_str() == "rag"
+        [Item::Magazine(_), Item::Other(rag)] if rag.id.as_str() == "rag"
     ));
     assert!(row_labels(&game, BODY).is_empty());
 }
@@ -6757,8 +6759,8 @@ fn picking_wear_on_a_gear_screen_rig_row_queues_a_wear() {
         },
     );
     config.loadout = config.loadout.with_inventory(vec![
-        Item::Other(ItemId::new("bandage")),
-        Item::Rig(ItemId::new("rig_five")),
+        Item::Other(Piece::new(ItemId::new("bandage"))),
+        Item::Rig(Piece::new(ItemId::new("rig_five"))),
     ]);
     let arena = arena_with(
         &[],
@@ -6897,7 +6899,9 @@ fn dropping_a_magazine_on_the_hands_queues_a_hand_reload() {
 fn dropping_a_bandage_on_the_hands_says_so_and_queues_nothing() {
     use crate::inventory::{HANDS, INVENTORY};
 
-    let bandage = Item::Other(searchlight_rules::ItemId::new("bandage"));
+    let bandage = Item::Other(searchlight_rules::Piece::new(
+        searchlight_rules::ItemId::new("bandage"),
+    ));
     let (mut game, _clock) = gear_screen_over(config_with_free_slots(0, vec![bandage]));
     let events_clock = GameClock::default();
     let mut ctx = EventContext::new(&events_clock, None, None);
@@ -9170,7 +9174,7 @@ fn config_with_a_spare_backpack(more: Vec<Item>) -> crate::sim::SimConfig {
             ..crate::test_support::weighing(0.0)
         },
     );
-    let mut inventory = vec![Item::Other(ItemId::new("backpack_large"))];
+    let mut inventory = vec![Item::Other(Piece::new(ItemId::new("backpack_large")))];
     inventory.extend(more);
     config.loadout = config.loadout.with_inventory(inventory);
     config
@@ -9599,7 +9603,7 @@ fn the_use_key_on_a_loot_screen_inventory_magazine_puts_it_in_a_slot_not_take() 
         crate::test_support::named("loot", crate::test_support::weighing(1.0)),
     );
     let (mut game, _clock) =
-        loot_selecting_the_first_item(config, vec![Item::Other(ItemId::new("loot"))]);
+        loot_selecting_the_first_item(config, vec![Item::Other(Piece::new(ItemId::new("loot")))]);
     gear_keys(&mut game, &[Key::ArrowRight]);
     let entry = first_entry(&mut game);
 

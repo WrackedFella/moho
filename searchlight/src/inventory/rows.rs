@@ -45,7 +45,7 @@ impl<'a> Entry<'a> {
             },
             Item::Magazine(magazine) => Self::of_magazine(magazine, source),
             Item::AmmoBox(held) => shown(Shown::Box(held.round()), Some(held.count())),
-            Item::Rig(id) | Item::Other(id) => shown(Shown::Item(id), None),
+            Item::Rig(piece) | Item::Other(piece) => shown(Shown::Item(&piece.id), None),
         }
     }
 
@@ -160,7 +160,7 @@ fn body_entries(body: &Remains) -> Vec<Entry<'_>> {
     }
     if let Some(backpack) = &body.backpack {
         rows.push(Entry::new(
-            Shown::Item(backpack),
+            Shown::Item(&backpack.id),
             None,
             Some(Source::BodyBackpack),
         ));
@@ -384,7 +384,7 @@ mod tests {
         );
         let mut loadout = player(3, 0);
         let mut remains = Remains {
-            backpack: Some(ItemId::new("backpack_small")),
+            backpack: Some(Piece::new(ItemId::new("backpack_small"))),
             ..Remains::default()
         };
         let before = gear_with(&loadout, &defs);
@@ -475,7 +475,7 @@ mod tests {
         let loadout = player(3, 0).with_inventory(vec![
             bandage(),
             Item::Magazine(mag(30, 30)),
-            Item::Other(ItemId::new("rag")),
+            Item::Other(Piece::new(ItemId::new("rag"))),
         ]);
         let remains = full_body();
 
@@ -539,9 +539,9 @@ mod tests {
         shape(&mut defs, "backpack_large", "Wide", (4, 1), ItemClass::Gear);
         shape(&mut defs, "bandage", "Small", (1, 1), ItemClass::Tool);
         let loadout = player(3, 0).with_inventory(vec![
-            Item::Other(ItemId::new("backpack_large")),
+            Item::Other(Piece::new(ItemId::new("backpack_large"))),
             bandage(),
-            Item::Other(ItemId::new("backpack_small")),
+            Item::Other(Piece::new(ItemId::new("backpack_small"))),
         ]);
 
         let shown = gear_with(&loadout, &defs);

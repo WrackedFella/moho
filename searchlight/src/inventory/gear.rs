@@ -444,10 +444,10 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     fn a_rig_or_backpack_with_no_definition_offers_no_wear() {
         let defs = gear_defs();
         let loadout = player(3, 0).with_inventory(vec![
-            Item::Rig(ItemId::new("rig_unknown")),
-            Item::Other(ItemId::new("backpack_unknown")),
-            Item::Other(ItemId::new("rig_assault")),
-            Item::Other(ItemId::new("backpack_large")),
+            Item::Rig(Piece::new(ItemId::new("rig_unknown"))),
+            Item::Other(Piece::new(ItemId::new("backpack_unknown"))),
+            Item::Other(Piece::new(ItemId::new("rig_assault"))),
+            Item::Other(Piece::new(ItemId::new("backpack_large"))),
         ]);
 
         let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));

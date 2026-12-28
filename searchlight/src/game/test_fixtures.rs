@@ -932,7 +932,7 @@ pub(super) fn weighed_loot_config(body_kg: f32, carried_kg: f32) -> crate::sim::
     let mut config =
         crate::test_support::carrying(test_config(rifle_from(mag(30, 30)), vec![]), carried_kg);
     config.enemy_remains = Remains {
-        carried: vec![Item::Other(ItemId::new("loot"))],
+        carried: vec![Item::Other(Piece::new(ItemId::new("loot")))],
         ..Remains::default()
     };
     config

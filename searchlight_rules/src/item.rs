@@ -104,7 +104,11 @@ impl Lifecycle {
     /// The wear a new item of this lifecycle starts with; `None` for an unchanging item.
     #[must_use]
     pub fn full(self) -> Option<Wear> {
-        None
+        match self {
+            Self::Unchanging => None,
+            Self::Condition(condition) => Some(Wear::Condition(condition)),
+            Self::Uses(uses) => Some(Wear::Uses(uses)),
+        }
     }
 }
 
@@ -121,8 +125,11 @@ impl Wear {
     /// Whether this wear is of the same kind as `full` and not above it.
     #[must_use]
     pub fn within(self, full: Wear) -> bool {
-        let _ = full;
-        false
+        match (self, full) {
+            (Self::Condition(held), Self::Condition(top)) => held <= top,
+            (Self::Uses(held), Self::Uses(top)) => held <= top,
+            _ => false,
+        }
     }
 }
 

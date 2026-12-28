@@ -164,7 +164,7 @@ pub fn load_contributions(state: LoadState, slowed_scale: f32) -> Vec<Contributi
 mod tests {
     use super::*;
     use crate::firearm::Firearm;
-    use crate::inventory::Item;
+    use crate::inventory::{Item, Piece};
     use crate::item::ItemDef;
     use crate::rig::Rig;
     use crate::stats::{PlayerDef, SourceLabel, Stat, Verb, equipment_contributions, resolve};
@@ -228,7 +228,7 @@ mod tests {
     }
 
     fn ballast(name: &str) -> Item {
-        Item::Other(id(name))
+        Item::Other(Piece::new(id(name)))
     }
 
     /// The carry capacity of `player` wearing what `loadout` wears.
@@ -426,7 +426,7 @@ mod tests {
                 ballast("bandage"),
                 Item::AmmoBox(crate::test_support::ammo_box("ball", 10)),
                 Item::Magazine(mag_of("mag2", "rifle", 30, 4)),
-                Item::Rig(id("rig2")),
+                Item::Rig(Piece::new(id("rig2"))),
             ]);
 
         let total = carried(&items, &loadout);

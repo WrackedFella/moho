@@ -420,8 +420,9 @@ mod tests {
     fn a_wear_on_a_row_out_of_range_or_on_a_list_that_is_not_the_inventory_queues_nothing() {
         use crate::inventory::{EQUIPMENT, INVENTORY, MAGAZINE_SLOTS};
 
-        let (mut game, _clock) =
-            gear_screen_carrying(vec![Item::Other(searchlight_rules::ItemId::new("rag"))]);
+        let (mut game, _clock) = gear_screen_carrying(vec![Item::Other(
+            searchlight_rules::Piece::new(searchlight_rules::ItemId::new("rag")),
+        )]);
 
         game.queue_wear(1, INVENTORY);
         game.queue_wear(u32::MAX, INVENTORY);

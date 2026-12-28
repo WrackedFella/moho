@@ -82,8 +82,10 @@ impl Piece {
     /// A new unit of `id`, as defined by `def`, at its full wear.
     #[must_use]
     pub fn fresh(id: ItemId, def: &ItemDef) -> Self {
-        let _ = def;
-        Self::new(id)
+        Self {
+            id,
+            wear: def.lifecycle.full(),
+        }
     }
 
     /// A unit of `id` holding no wear.
@@ -107,7 +109,11 @@ impl Item {
     /// magazine or an ammo box, whose contents are their value.
     #[must_use]
     pub fn wear(&self) -> Option<Wear> {
-        None
+        match self {
+            Self::Weapon(gun) => gun.wear(),
+            Self::Rig(piece) | Self::Other(piece) => piece.wear,
+            Self::Magazine(_) | Self::AmmoBox(_) => None,
+        }
     }
 }
 
@@ -120,11 +126,11 @@ pub enum Item {
     Magazine(Magazine),
     /// Rounds of one type in a box.
     AmmoBox(AmmoBox),
-    /// A rig by item id. Carried, it is a plain item holding no magazines; only a worn rig
+    /// A rig unit. Carried, it is a plain item holding no magazines; only a worn rig
     /// has slots.
-    Rig(ItemId),
-    /// Anything else by item id: backpacks, tools, bandages.
-    Other(ItemId),
+    Rig(Piece),
+    /// Anything else: backpacks, tools, bandages.
+    Other(Piece),
 }
 
 /// A dead enemy's gear. It has no limit on what it holds.
@@ -133,7 +139,7 @@ pub struct Remains {
     /// The rig it wore, with its magazines.
     pub rig: Option<Rig>,
     /// The backpack it wore.
-    pub backpack: Option<ItemId>,
+    pub backpack: Option<Piece>,
     /// What it carried.
     pub carried: Vec<Item>,
 }

@@ -674,8 +674,8 @@ fn moving_items_off_the_player_below_slowed_restores_full_speed() {
             .items
             .insert(ItemId::new("crate_b"), weighing(kg_b));
         config.loadout = config.loadout.with_inventory(vec![
-            Item::Other(ItemId::new("crate_a")),
-            Item::Other(ItemId::new("crate_b")),
+            Item::Other(Piece::new(ItemId::new("crate_a"))),
+            Item::Other(Piece::new(ItemId::new("crate_b"))),
         ]);
         looting_sim(config)
     };
@@ -712,7 +712,7 @@ fn moving_items_off_the_player_below_slowed_restores_full_speed() {
 #[test]
 fn taking_a_heavy_item_from_a_body_slows_the_player() {
     let mut config = loot_config(Remains {
-        carried: vec![Item::Other(ItemId::new("loot"))],
+        carried: vec![Item::Other(Piece::new(ItemId::new("loot")))],
         ..Remains::default()
     });
     config
@@ -756,9 +756,9 @@ fn weighed_remains_config() -> SimConfig {
     rig.stow(body_mag(10)).expect("the rig has a slot");
     let mut config = loot_config(Remains {
         rig: Some(rig),
-        backpack: Some(ItemId::new("backpack_small")),
+        backpack: Some(Piece::new(ItemId::new("backpack_small"))),
         carried: vec![
-            Item::Other(ItemId::new("loot")),
+            Item::Other(Piece::new(ItemId::new("loot"))),
             crate::test_support::ammo_box("bullet", 10),
             Item::Weapon(crate::test_support::rifle_from(body_mag(5))),
         ],
@@ -852,7 +852,7 @@ fn a_dead_target_that_was_no_enemy_leaves_a_body_with_no_grade() {
 #[test]
 fn a_player_who_looted_a_heavy_item_restarts_at_the_start_kit_load() {
     let mut config = loot_config(Remains {
-        carried: vec![Item::Other(ItemId::new("loot"))],
+        carried: vec![Item::Other(Piece::new(ItemId::new("loot")))],
         ..Remains::default()
     });
     config
@@ -1896,7 +1896,7 @@ fn wearing_a_rig_mid_reload_ends_it_and_the_rifle_keeps_its_magazine() {
 fn wearing_a_backpack_mid_reload_lets_it_finish() {
     let mut sim = sim_wearing(
         vec![mag(30, 30)],
-        vec![Item::Other(ItemId::new("pack_big"))],
+        vec![Item::Other(Piece::new(ItemId::new("pack_big")))],
     );
     let mut script = vec![reload(), idle(), wearing(0)];
     script.extend([idle(); 8]);
@@ -1965,7 +1965,12 @@ fn a_rig_wear_does_not_cut_a_shot_cooldown() {
 
 #[test]
 fn a_refused_wear_mid_reload_changes_nothing_and_the_reload_finishes() {
-    let inventory = || vec![Item::Other(ItemId::new("bandage")), rig_item("rig_five")];
+    let inventory = || {
+        vec![
+            Item::Other(Piece::new(ItemId::new("bandage"))),
+            rig_item("rig_five"),
+        ]
+    };
     for from in [0, 5] {
         let mut control = sim_wearing(vec![mag(30, 30)], inventory());
         let mut sim = sim_wearing(vec![mag(30, 30)], inventory());
@@ -1991,7 +1996,10 @@ fn a_refused_wear_mid_reload_changes_nothing_and_the_reload_finishes() {
 fn a_wear_while_looting_is_ignored() {
     let config = with_gear_to_wear(
         loot_config(two_magazines()),
-        vec![rig_item("rig_five"), Item::Other(ItemId::new("pack_big"))],
+        vec![
+            rig_item("rig_five"),
+            Item::Other(Piece::new(ItemId::new("pack_big"))),
+        ],
     );
     let mut sim = looting_sim(config);
     let before = sim.loadout().clone();
@@ -2029,7 +2037,7 @@ fn a_wear_while_searching_is_ignored() {
 fn a_backpack_swap_changes_resolved_capacity_on_the_next_tick() {
     let mut config = with_gear_to_wear(
         test_config(rifle_with(10), vec![]),
-        vec![Item::Other(ItemId::new("pack_big"))],
+        vec![Item::Other(Piece::new(ItemId::new("pack_big")))],
     );
     config.carry.items.insert(
         ItemId::new("backpack_small"),
@@ -2052,7 +2060,7 @@ fn a_backpack_swap_changes_resolved_capacity_on_the_next_tick() {
     assert_eq!(sim.stat(Stat::CarryCapacity), 45.0);
     assert_eq!(
         sim.loadout().inventory(),
-        [Item::Other(ItemId::new("backpack_small"))]
+        [Item::Other(Piece::new(ItemId::new("backpack_small")))]
     );
 }
 
@@ -2783,8 +2791,8 @@ fn a_given_count_counts_items_not_rounds() {
             Item::Magazine(empty_mag()),
             ammo_box("test_round", TEST_BOX_SIZE),
             ammo_box("test_round", TEST_BOX_SIZE),
-            Item::Other(ItemId::new("bandage")),
-            Item::Other(ItemId::new("bandage")),
+            Item::Other(Piece::new(ItemId::new("bandage"))),
+            Item::Other(Piece::new(ItemId::new("bandage"))),
         ]
     );
 }
@@ -2792,7 +2800,7 @@ fn a_given_count_counts_items_not_rounds() {
 #[test]
 fn a_given_item_goes_after_what_is_carried_and_leaves_the_rest_as_it_was() {
     let carried = vec![
-        Item::Other(ItemId::new("ballast")),
+        Item::Other(Piece::new(ItemId::new("ballast"))),
         ammo_box("test_round", 7),
     ];
     let mut sim = giving_sim(carried.clone());
@@ -2842,7 +2850,7 @@ fn wearing_a_taken_assault_rig_gives_five_rifle_slots() {
     assert_eq!(rifle_slots(&sim), 5);
     assert_eq!(
         sim.loadout().inventory().first(),
-        Some(&Item::Rig(ItemId::new("rig_chest"))),
+        Some(&Item::Rig(Piece::new(ItemId::new("rig_chest")))),
         "the chest rig took the assault rig's place in the inventory"
     );
 }
@@ -2861,7 +2869,7 @@ fn wearing_a_taken_backpack_raises_carry_capacity() {
     );
     assert_eq!(
         sim.loadout().inventory(),
-        [Item::Other(ItemId::new("backpack_small"))],
+        [Item::Other(Piece::new(ItemId::new("backpack_small")))],
         "the small backpack took the large one's place"
     );
     let after = sim.carry_sheet().capacity;

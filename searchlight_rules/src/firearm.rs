@@ -42,8 +42,8 @@ pub struct Firearm {
 impl Firearm {
     /// This weapon at `wear`.
     #[must_use]
-    pub fn with_wear(self, wear: Option<Wear>) -> Self {
-        let _ = wear;
+    pub fn with_wear(mut self, wear: Option<Wear>) -> Self {
+        self.wear = wear;
         self
     }
 

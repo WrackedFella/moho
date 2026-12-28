@@ -2,14 +2,15 @@
 
 use crate::ballistics::{MIN_SPEED, RoundStats};
 use crate::firearm::Firearm;
-use crate::inventory::{AmmoBox, AmmoBoxError, Item, Remains};
-use crate::item::{ItemDef, ItemId, ItemKind, SlotKind};
+use crate::inventory::{AmmoBox, AmmoBoxError, Item, Piece, Remains};
+use crate::item::{ItemDef, ItemId, ItemKind, SlotKind, Wear};
 use crate::loadout::{Loadout, WeaponSlot};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
 use crate::weapon::FirearmDef;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use thiserror::Error;
 
 /// A magazine in a kit: which magazine item, which round it holds, and how many.
@@ -244,7 +245,7 @@ impl KitDef {
         carried.extend(parts.carried);
         let remains = Remains {
             rig: Some(parts.rig),
-            backpack: self.backpack.clone(),
+            backpack: parts.backpack,
             carried,
         };
         Ok((remains, parts.rounds))
@@ -273,8 +274,8 @@ impl KitDef {
         for (slot, gun) in guns {
             loadout = loadout.with_weapon(slot, gun);
         }
-        if let Some(backpack) = &self.backpack {
-            loadout = loadout.with_backpack(backpack.clone());
+        if let Some(backpack) = parts.backpack {
+            loadout = loadout.with_backpack_piece(backpack);
         }
         Ok(Kit {
             weapon: parts.weapon,
@@ -295,7 +296,8 @@ impl KitDef {
             expected,
         };
 
-        let ItemKind::Rig(rig_spec) = &find(&self.rig)?.kind else {
+        let rig_def = find(&self.rig)?;
+        let ItemKind::Rig(rig_spec) = &rig_def.kind else {
             return Err(wrong(&self.rig, "rig"));
         };
         let Some(primary) = &self.weapons.primary else {
@@ -325,10 +327,13 @@ impl KitDef {
             worn.push((slot, entry, weapon));
         }
 
-        if let Some(backpack) = &self.backpack
-            && !matches!(find(backpack)?.kind, ItemKind::Backpack(_))
-        {
-            return Err(wrong(backpack, "backpack"));
+        let mut backpack = None;
+        if let Some(id) = &self.backpack {
+            let def = find(id)?;
+            if !matches!(def.kind, ItemKind::Backpack(_)) {
+                return Err(wrong(id, "backpack"));
+            }
+            backpack = Some(Piece::fresh(id.clone(), def));
         }
 
         let mut rounds = BTreeMap::new();
@@ -376,11 +381,12 @@ impl KitDef {
                     magazine: entry.magazine.clone(),
                     weapon: entry.weapon.clone(),
                 })?
-                .with_item(entry.weapon.clone());
+                .with_item(entry.weapon.clone())
+                .with_wear(find(&entry.weapon)?.lifecycle.full());
             guns.push((*slot, gun));
         }
         let weapon = worn[0].2;
-        let mut rig = Rig::new(self.rig.clone(), rig_spec);
+        let mut rig = Rig::of(Piece::fresh(self.rig.clone(), rig_def), rig_spec);
         for entry in &self.magazines {
             let spare = build(&mut rounds, &entry.magazine, &entry.round, entry.rounds)?;
             rig.stow(spare).map_err(|refused| {
@@ -410,12 +416,15 @@ impl KitDef {
             let fields = || KitError::EntryFields {
                 id: entry.item.clone(),
             };
-            let item = match &find(&entry.item)?.kind {
+            let def = find(&entry.item)?;
+            let item = match &def.kind {
                 ItemKind::Magazine(_) => {
                     let (Some(round), None) = (&entry.round, entry.count) else {
                         return Err(fields());
                     };
-                    Item::Magazine(build(&mut rounds, &entry.item, round, entry.rounds)?)
+                    let magazine = build(&mut rounds, &entry.item, round, entry.rounds)?;
+                    refuse_wear(entry)?;
+                    Item::Magazine(magazine)
                 }
                 ItemKind::Round(spec_round) => {
                     let (None, None, Some(count)) = (&entry.round, entry.rounds, entry.count)
@@ -443,13 +452,22 @@ impl KitDef {
                                 AmmoBoxError::Empty => fields(),
                             }
                         })?;
+                    refuse_wear(entry)?;
                     Item::AmmoBox(held)
                 }
-                _ => {
+                kind => {
                     if entry.round.is_some() || entry.rounds.is_some() || entry.count.is_some() {
                         return Err(fields());
                     }
-                    Item::Other(entry.item.clone())
+                    let piece = Piece {
+                        id: entry.item.clone(),
+                        wear: entry_wear(entry, def)?,
+                    };
+                    if matches!(kind, ItemKind::Rig(_)) {
+                        Item::Rig(piece)
+                    } else {
+                        Item::Other(piece)
+                    }
                 }
             };
             carried.push(item);
@@ -458,10 +476,48 @@ impl KitDef {
             weapon: weapon.clone(),
             guns,
             rig,
+            backpack,
             carried,
             rounds,
         })
     }
+}
+
+/// The wear of the carried unit `entry` lists, as a unit of the item `def`: the listed uses or
+/// condition, or the item's full wear when the entry lists none.
+fn entry_wear(entry: &KitItem, def: &ItemDef) -> Result<Option<Wear>, KitError> {
+    let full = def.lifecycle.full();
+    let listed = match (entry.uses, entry.condition, full) {
+        (None, None, _) => return Ok(full),
+        (Some(uses), None, Some(Wear::Uses(_))) => {
+            Wear::Uses(NonZeroU32::new(uses).ok_or_else(|| KitError::EntryFields {
+                id: entry.item.clone(),
+            })?)
+        }
+        (None, Some(condition), Some(Wear::Condition(_))) => Wear::Condition(condition),
+        _ => {
+            return Err(KitError::WearOnWrongItem {
+                id: entry.item.clone(),
+            });
+        }
+    };
+    if full.is_some_and(|full| listed.within(full)) {
+        Ok(Some(listed))
+    } else {
+        Err(KitError::OverFull {
+            id: entry.item.clone(),
+        })
+    }
+}
+
+/// Refuses an entry that lists uses or a condition for an item whose contents are its value.
+fn refuse_wear(entry: &KitItem) -> Result<(), KitError> {
+    if entry.uses.is_some() || entry.condition.is_some() {
+        return Err(KitError::WearOnWrongItem {
+            id: entry.item.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// Refuses a round that `weapon`'s barrel launches at a speed that is not finite or is not above
@@ -502,6 +558,7 @@ struct Parts {
     /// The weapons the kit wears by slot, the primary first.
     guns: Vec<(WeaponSlot, Firearm)>,
     rig: Rig,
+    backpack: Option<Piece>,
     carried: Vec<Item>,
     rounds: BTreeMap<ItemId, RoundStats>,
 }
@@ -1709,7 +1766,10 @@ mod tests {
         assert_eq!(kit.loadout.backpack(), Some(&id("backpack_small")));
         let inventory = kit.loadout.inventory();
         assert_eq!(inventory.len(), 4, "{inventory:?}");
-        assert_eq!(inventory[0], Item::Other(id("bandage")));
+        assert_eq!(
+            inventory[0],
+            Item::Other(Piece::worn(id("bandage"), Wear::Uses(NonZeroU32::MIN)))
+        );
         let held = |round: &str, rounds: u32| {
             Item::Magazine(
                 Magazine::filled(
@@ -1863,14 +1923,17 @@ mod tests {
         assert_eq!(rig.slots().len(), 3);
         let on_rig: Vec<u32> = rig.magazines().map(Magazine::rounds).collect();
         assert_eq!(on_rig, [12]);
-        assert_eq!(remains.backpack, Some(id("backpack_small")));
+        assert_eq!(remains.backpack, Some(Piece::new(id("backpack_small"))));
         assert_eq!(remains.carried.len(), 2, "{:?}", remains.carried);
         let Item::Weapon(rifle) = &remains.carried[0] else {
             panic!("the rifle comes first, got {:?}", remains.carried[0]);
         };
         assert_eq!(rifle.magazine().unwrap().rounds(), 29);
         assert!(rifle.is_chambered());
-        assert_eq!(remains.carried[1], Item::Other(id("bandage")));
+        assert_eq!(
+            remains.carried[1],
+            Item::Other(Piece::worn(id("bandage"), Wear::Uses(NonZeroU32::MIN)))
+        );
         assert_eq!(
             rounds.keys().collect::<Vec<_>>(),
             [&id("round_ball")],

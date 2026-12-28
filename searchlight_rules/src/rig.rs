@@ -40,7 +40,9 @@ impl Rig {
     /// The unit `piece` worn as a rig of `spec`, every slot free.
     #[must_use]
     pub fn of(piece: Piece, spec: &RigSpec) -> Self {
-        Self::new(piece.id, spec)
+        let mut rig = Self::new(piece.id.clone(), spec);
+        rig.piece = piece;
+        rig
     }
 
     /// The unit this rig is.

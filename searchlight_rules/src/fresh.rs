@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 use crate::firearm::{Firearm, FirearmError};
-use crate::inventory::{AmmoBox, Item};
+use crate::inventory::{AmmoBox, Item, Piece};
 use crate::item::{ItemDef, ItemId, ItemKind, MagazineSpec, MagazineWell};
 use crate::magazine::Magazine;
 
@@ -74,7 +74,7 @@ pub fn fresh_item(id: &ItemId, items: &BTreeMap<ItemId, ItemDef>) -> Result<Item
             AmmoBox::new(id.clone(), spec.box_size, spec)
                 .expect("a round section validated at load has a box size of one or more"),
         )),
-        ItemKind::Rig(_) => Ok(Item::Rig(id.clone())),
+        ItemKind::Rig(_) => Ok(Item::Rig(Piece::fresh(id.clone(), def))),
         ItemKind::Weapon(weapon) => {
             let (magazine, spec) = magazine_for_well(
                 items.iter().map(|(item, def)| (item.as_str(), def)),
@@ -89,9 +89,13 @@ pub fn fresh_item(id: &ItemId, items: &BTreeMap<ItemId, ItemDef>) -> Result<Item
                     weapon: id.clone(),
                     source,
                 })?;
-            Ok(Item::Weapon(firearm.with_item(id.clone())))
+            Ok(Item::Weapon(
+                firearm
+                    .with_item(id.clone())
+                    .with_wear(def.lifecycle.full()),
+            ))
         }
-        ItemKind::Backpack(_) | ItemKind::Plain => Ok(Item::Other(id.clone())),
+        ItemKind::Backpack(_) | ItemKind::Plain => Ok(Item::Other(Piece::fresh(id.clone(), def))),
     }
 }
 
@@ -330,7 +334,7 @@ mod tests {
 
         let item = fresh_item(&id("rig_assault"), &items).expect("a rig is fresh");
 
-        assert_eq!(item, Item::Rig(id("rig_assault")));
+        assert_eq!(item, Item::Rig(Piece::new(id("rig_assault"))));
     }
 
     #[test]
@@ -340,8 +344,14 @@ mod tests {
         let pack = fresh_item(&id("backpack_small"), &items).expect("a backpack is fresh");
         let tool = fresh_item(&id("crowbar"), &items).expect("a tool is fresh");
 
-        assert_eq!(pack, Item::Other(id("backpack_small")));
-        assert_eq!(tool, Item::Other(id("crowbar")));
+        assert_eq!(pack, Item::Other(Piece::new(id("backpack_small"))));
+        assert_eq!(
+            tool,
+            Item::Other(Piece::worn(
+                id("crowbar"),
+                crate::item::Wear::Condition(100)
+            ))
+        );
     }
 
     #[test]

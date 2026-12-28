@@ -66,7 +66,7 @@ mod tests {
         let loadout = player(3, 0);
         let remains = Remains {
             rig: Some(rig_with(2, 1)),
-            backpack: Some(ItemId::new("backpack_small")),
+            backpack: Some(Piece::new(ItemId::new("backpack_small"))),
             carried: vec![bandage()],
         };
 
@@ -153,7 +153,7 @@ mod tests {
         let defs = display_defs();
         let loadout = player(3, 1);
         let remains = Remains {
-            carried: vec![Item::Other(ItemId::new("mystery"))],
+            carried: vec![Item::Other(Piece::new(ItemId::new("mystery")))],
             ..Remains::default()
         };
 
