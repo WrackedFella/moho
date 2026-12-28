@@ -3,6 +3,7 @@
 
 use super::Overlay;
 use crate::menu::Rect;
+use crate::tooltip::cut_to;
 
 /// Font size of the name an overlaid cell shows, in points.
 pub(crate) const NAME_SIZE: f32 = 12.0;
@@ -16,7 +17,6 @@ pub(crate) const ICON_MIN: f32 = 8.0;
 const PAD: f32 = 3.0;
 /// Space between the icon and the name or the words, in points.
 const GAP: f32 = 2.0;
-const ELLIPSIS: &str = "…";
 
 /// One line of text laid out: the text as drawn, after any cut with an ellipsis, and the rect it
 /// takes, as wide as `measure` says the text is and as tall as its font size.
@@ -39,18 +39,13 @@ pub(crate) struct OverlayLayout {
 
 /// `text` if it is at most `room` wide, else its longest start that fits with an ellipsis.
 fn cut(text: &str, size: f32, room: f32, measure: &dyn Fn(&str, f32) -> f32) -> String {
-    if measure(text, size) <= room {
-        return text.to_owned();
+    let cut = cut_to(text, room, size, measure);
+    if cut == text {
+        return cut;
     }
-    let chars: Vec<char> = text.chars().collect();
-    (0..chars.len())
-        .rev()
-        .map(|kept| {
-            let start: String = chars[..kept].iter().collect();
-            format!("{}{ELLIPSIS}", start.trim_end())
-        })
-        .find(|candidate| measure(candidate, size) <= room)
-        .unwrap_or_else(|| ELLIPSIS.to_owned())
+    // Narrower than the cut it came from, so it still fits.
+    let start = cut.strip_suffix('…').unwrap_or(&cut).trim_end();
+    format!("{start}…")
 }
 
 /// The words on one or two lines at most `room` wide: the first breaks at a space, and what two
@@ -72,6 +67,17 @@ fn wrap(text: &str, room: f32, measure: &dyn Fn(&str, f32) -> f32) -> Vec<String
         lines.push(cut(&words[taken..].join(" "), WORDS_SIZE, room, measure));
     }
     lines
+}
+
+/// The icon's square centred on `middle` across and in the `[top, bottom]` room down, at most
+/// `across` wide; `None` when under [`ICON_MIN`] fits.
+fn icon_rect(middle: f32, [top, bottom]: [f32; 2], across: f32) -> Option<Rect> {
+    let side = ICON_MAX.min(bottom - top).min(across);
+    let centre = f32::midpoint(top, bottom);
+    (side >= ICON_MIN).then(|| Rect {
+        min: [middle - side / 2.0, centre - side / 2.0],
+        max: [middle + side / 2.0, centre + side / 2.0],
+    })
 }
 
 /// What a cell too small for its name and words shows: nothing, as an empty line at its corner.
@@ -98,8 +104,13 @@ pub(crate) fn layout(
     measure: &dyn Fn(&str, f32) -> f32,
 ) -> OverlayLayout {
     let room = rect.max[0] - rect.min[0] - 2.0 * PAD;
-    let height = rect.max[1] - rect.min[1];
-    if room <= 0.0 || height < 2.0 * PAD + NAME_SIZE {
+    let texts = if room > 0.0 {
+        wrap(&overlay.text, room, measure)
+    } else {
+        Vec::new()
+    };
+    let block = WORDS_SIZE * texts.len() as f32;
+    if room <= 0.0 || rect.max[1] - rect.min[1] < 2.0 * PAD + NAME_SIZE + block {
         return nothing(rect);
     }
     let middle = f32::midpoint(rect.min[0], rect.max[0]);
@@ -118,24 +129,13 @@ pub(crate) fn layout(
         rect.min[1] + PAD,
         NAME_SIZE,
     );
-    let texts = wrap(&overlay.text, room, measure);
-    let block = WORDS_SIZE * texts.len() as f32;
-    if height < 2.0 * PAD + NAME_SIZE + block {
-        return nothing(rect);
-    }
     let foot = rect.max[1] - PAD;
-    let icon = overlay.icon.and_then(|_| {
-        let top = name.rect.max[1] + GAP;
-        let bottom = foot - block - if texts.is_empty() { 0.0 } else { GAP };
-        let side = ICON_MAX.min(bottom - top).min(room);
-        (side >= ICON_MIN).then(|| {
-            let centre = f32::midpoint(top, bottom);
-            Rect {
-                min: [middle - side / 2.0, centre - side / 2.0],
-                max: [middle + side / 2.0, centre + side / 2.0],
-            }
-        })
-    });
+    let icon = if overlay.icon.is_some() {
+        let gap = if texts.is_empty() { 0.0 } else { GAP };
+        icon_rect(middle, [name.rect.max[1] + GAP, foot - block - gap], room)
+    } else {
+        None
+    };
     let words_top = if icon.is_some() {
         foot - block
     } else {

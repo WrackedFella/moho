@@ -252,22 +252,18 @@ fn paint_overlay(
     cell: &CellPaint,
     overlay: &Overlay,
 ) {
-    let measure = |text: &str, size: f32| {
-        let font = egui::FontId::proportional(size);
-        painter
-            .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE)
-            .size()
-            .x
+    let color = color_of(palette, PaintRole::CellOverlayText);
+    let galley = |text: &str, size: f32| {
+        painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(size), color)
     };
+    let measure = |text: &str, size: f32| galley(text, size).size().x;
     let name = cell.label.as_deref().unwrap_or_default();
     let laid = overlay::layout(cell.rect, name, overlay, &measure);
-    let color = color_of(palette, PaintRole::CellOverlayText);
     let line = |line: &overlay::Line, size: f32| {
         if line.text.is_empty() {
             return;
         }
-        let font = egui::FontId::proportional(size);
-        let galley = painter.layout_no_wrap(line.text.clone(), font, color);
+        let galley = galley(&line.text, size);
         let rect = egui::Rect::from_min_max(line.rect.min.into(), line.rect.max.into());
         painter.galley(rect.center() - galley.size() / 2.0, galley, color);
     };

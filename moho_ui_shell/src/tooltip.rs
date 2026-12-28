@@ -620,16 +620,20 @@ fn at_card(text: &str, measure: &dyn Fn(&str, f32) -> f32) -> Measured {
     }
 }
 
-/// `text` cut with a closing "…" to fit `width` points at the card's text size; whole when it
-/// fits. The longest prefix that fits is found by bisection, which assumes a longer text is never
-/// narrower.
-fn cut_to(text: &str, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> String {
-    if measure(text, CARD_TEXT) <= width {
+/// `text` cut with a closing "…" to fit `width` points at font `size`; whole when it fits. The
+/// longest prefix that fits is found by bisection, which assumes a longer text is never narrower.
+pub(crate) fn cut_to(
+    text: &str,
+    width: f32,
+    size: f32,
+    measure: &dyn Fn(&str, f32) -> f32,
+) -> String {
+    if measure(text, size) <= width {
         return text.to_owned();
     }
     let chars: Vec<char> = text.chars().collect();
     let cut = |keep: usize| chars[..keep].iter().chain(&['…']).collect::<String>();
-    let fits = |keep: usize| measure(&cut(keep), CARD_TEXT) <= width;
+    let fits = |keep: usize| measure(&cut(keep), size) <= width;
     if !fits(0) {
         return "…".to_owned();
     }
@@ -648,7 +652,7 @@ fn cut_to(text: &str, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> String 
 
 /// `text` as a card line cut to `width`.
 fn cut_measured(text: &str, width: f32, measure: &dyn Fn(&str, f32) -> f32) -> Measured {
-    at_card(&cut_to(text, width, measure), measure)
+    at_card(&cut_to(text, width, CARD_TEXT, measure), measure)
 }
 
 /// The pairs of a values line on a card `width` points across, measured at the card's text size:
