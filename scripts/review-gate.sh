@@ -6,6 +6,9 @@
 #   review-gate.sh decide <facts.json>   print `<state><TAB><description>` (nothing for a closed PR)
 #   review-gate.sh report <pr>           gather the facts, decide, post the status on the head
 #   review-gate.sh non-code-regex        print the regex of paths that need no review
+#   review-gate.sh field <name>          a review body on stdin -> Verdict, Route or Sign-off from
+#                                        its first 4 lines, Tier or Round from its `Head:` line
+#                                        (lower case and digits, or nothing)
 #
 # Facts: {state, draft, head_sha, enabled, labels[], body, files[], reviewers[], reviews[]}.
 # `reviews` carry user.login, commit_id, state, submitted_at, body, author_association.
@@ -31,6 +34,17 @@ set -euo pipefail
 CONTEXT="Review gate"
 # Keep in step with NON_CODE in pr-review.yml (`just review-gate-test` checks it).
 NON_CODE='\.md$|^wiki/|^_todo/|^\.github/|^\.claude/|^\.vscode/|^\.mcp\.json$|^\.gitignore$|^scripts/|^justfile$'
+
+# The verdict lines open the body; the `Head:` line follows them, after a blank line or not.
+# Nothing below it is read, since blocker text can quote these names.
+field() {
+    local name=$1 lines
+    case $name in
+        Tier | Round) lines=$(awk '/^Head:/ { print; exit }') ;;
+        *) lines=$(head -n4) ;;
+    esac
+    sed -nE "s/.*\\b$name: *([a-z0-9]+).*/\\1/p" <<<"$lines" | head -n1
+}
 
 decide() {
     jq -r --arg non_code "$NON_CODE" '
@@ -93,5 +107,6 @@ case ${1:-} in
     decide) decide "${2:?facts file}" ;;
     report) report "${2:?pr number}" ;;
     non-code-regex) printf '%s\n' "$NON_CODE" ;;
-    *) echo "usage: review-gate.sh decide <facts.json> | report <pr> | non-code-regex" >&2; exit 2 ;;
+    field) field "${2:?field name}" ;;
+    *) echo "usage: review-gate.sh decide <facts.json> | report <pr> | non-code-regex | field <name>" >&2; exit 2 ;;
 esac
