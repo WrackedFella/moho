@@ -2597,6 +2597,26 @@ mod tests {
     }
 
     #[test]
+    fn a_wear_error_on_a_magazine_comes_after_its_capacity_check() {
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "mag_rifle", "round": "round_ball", "rounds": 99, "condition": 5}]),
+        );
+
+        let error = wear_resolve(&def).expect_err("99 rounds do not fit 30");
+
+        assert_eq!(
+            error,
+            KitError::OverCapacity {
+                magazine: id("mag_rifle"),
+                rounds: 99,
+                capacity: 30,
+            }
+        );
+    }
+
+    #[test]
     fn a_wear_error_on_an_ammo_box_comes_after_its_box_size_check() {
         let def = wear_kit(
             "rig_plate",
