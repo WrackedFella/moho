@@ -257,6 +257,17 @@ review-gate-test:
     want="$(scripts/review-gate.sh non-code-regex)"
     grep -qF "NON_CODE: '$want'" .github/workflows/pr-review.yml \
         || { echo "review-gate: NON_CODE in pr-review.yml differs from scripts/review-gate.sh" >&2; exit 1; }
+    # Field reads from a review body: the `Head:` line directly under the verdict lines or after
+    # a blank line, and never a name quoted further down.
+    for gap in '' $'\n'; do
+        body=$'Verdict: reject\nRoute: fix\nSign-off: human\n'"$gap"$'\nHead: abc   Tier: full   Round: 2\n\nRound: 9 Route: none'
+        for c in Verdict:reject Route:fix Sign-off:human Tier:full Round:2; do
+            got="$(scripts/review-gate.sh field "${c%%:*}" <<<"$body")"
+            [[ $got == "${c#*:}" ]] || { echo "review-gate field ${c%%:*}: expected '${c#*:}', got '$got'" >&2; exit 1; }
+        done
+    done
+    [[ -z "$(scripts/review-gate.sh field Round <<<$'Verdict: approve\n\nRound: 9')" ]] \
+        || { echo "review-gate field: a Round outside the Head line must not be read" >&2; exit 1; }
     echo "review-gate: OK"
 
 # Self-test of when a review adds or removes `awaiting-sign-off`.
@@ -563,6 +574,8 @@ package-test:
 run-record-test:
     #!/usr/bin/env bash
     set -euo pipefail
+    # The caller's job context (a workflow's `PR`, for one) must not tag the fixture records.
+    unset PR JOB STEP ISSUE GATE_CLASS HEAD_SHA DEVFLOW_SHA RUN_URL EXECUTION_FILE GITHUB_STEP_SUMMARY
     f=scripts/fixtures/run-record
     diff "$f/records.jsonl" <(
         ISSUE=7 GATE_CLASS=domain HEAD_SHA=abc DEVFLOW_SHA=f20ec3e45100 RUN_URL= \

@@ -409,8 +409,8 @@ jobs:
           body=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
             --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.commit_id == \"$HEAD_SHA\" and (.body | startswith(\"Verdict:\"))) | {submitted_at, body}" |
             jq -sr --arg since "$SINCE" 'map(select(.submitted_at > $since)) | sort_by(.submitted_at) | last | .body // ""')
-          # The four verdict lines open the body; nothing below them is parsed.
-          field() { printf '%s\n' "$body" | head -n4 | sed -nE "s/.*\\b$1: *([a-z0-9]+).*/\\1/p" | head -n1; }
+          # Only the verdict lines and the `Head:` line are parsed (scripts/review-gate.sh field).
+          field() { printf '%s\n' "$body" | trusted/scripts/review-gate.sh field "$1"; }
           verdict=$(field Verdict)
           if [ -z "$verdict" ]; then
             said=$(jq -r '[(if type == "array" then .[] else . end) | select(.type == "result") | .result // ""] | last // ""' "$EXECUTION_FILE")
@@ -710,7 +710,7 @@ jobs:
           OUT: ${{ runner.temp }}/pr-review-dry-run.md
           STEP: review
         run: |
-          field() { head -n4 "$OUT" 2>/dev/null | sed -nE "s/.*\\b$1: *([a-z0-9]+).*/\\1/p" | head -n1; }
+          field() { if [ -f "$OUT" ]; then scripts/review-gate.sh field "$1" < "$OUT"; fi; }
           HEAD_SHA=${RANGE#*..} TIER=$(field Tier) ROUND=$(field Round) VERDICT=$(field Verdict) ROUTE=$(field Route) \
             scripts/review-usage.sh record "$EXECUTION_FILE" > "$RUNNER_TEMP/usage.jsonl"
           {
