@@ -225,7 +225,85 @@ fn a_lifted_foot_keeps_a_barely_bent_knee_forward() {
 }
 
 #[test]
-fn a_moved_hand_or_foot_keeps_the_hinge_axis_in_both_bones() {
+fn a_moved_hand_keeps_the_hinge_axis_in_both_bones() {
+    let (_dir, model) = load_bent(35.0);
+    let arm = arms_for(&model).right;
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let walking = playing(&model, "walk", 60);
+    let clip = walking.pose(&model);
+    let clip_hinge = hinge_in_bones(&clip, arm.upper, arm.lower, arm.hand);
+    let shoulder = origin(&clip, arm.upper);
+    let reach = length(&clip, arm.upper, arm.lower) + length(&clip, arm.lower, arm.hand);
+
+    for_each_move(|around, scale, what| {
+        let wrist =
+            (around * (origin(&clip, arm.hand) - shoulder) * scale).clamp_length_max(reach * 0.999);
+        let grip = Affine3A::from_rotation_translation(
+            around * rotation(&clip, arm.grip),
+            shoulder + wrist + around * (origin(&clip, arm.grip) - origin(&clip, arm.hand)),
+        );
+        let held = handing(
+            &walking,
+            arms,
+            None,
+            Some(anchored(&clip, spine, grip)),
+            1.0,
+        );
+
+        let pose = held.pose(&model);
+
+        let at = origin(&pose, arm.grip);
+        assert!(
+            at.distance(Vec3::from(grip.translation)) <= TOLERANCE,
+            "arm, {what}: the grip missed its target"
+        );
+        assert_hinge_kept(
+            &hinge_in_bones(&pose, arm.upper, arm.lower, arm.hand),
+            &clip_hinge,
+            ["upper arm", "forearm"],
+            what,
+        );
+    });
+}
+
+#[test]
+fn a_moved_foot_keeps_the_hinge_axis_in_both_bones() {
+    let (_dir, model) = load_bent(35.0);
+    let feet = feet_for(&model);
+    let leg = feet.left;
+    let standing = playing(&model, "bent", 0);
+    let clip = standing.pose(&model);
+    let clip_hinge = hinge_in_bones(&clip, leg.thigh, leg.calf, leg.foot);
+    let hip = origin(&clip, leg.thigh);
+    let reach = length(&clip, leg.thigh, leg.calf) + length(&clip, leg.calf, leg.foot);
+    let sole_from_ankle = origin(&clip, leg.sole) - origin(&clip, leg.foot);
+
+    for_each_move(|around, scale, what| {
+        let ankle =
+            (around * (origin(&clip, leg.foot) - hip) * scale).clamp_length_max(reach * 0.999);
+        let point = hip + ankle + sole_from_ankle;
+
+        let pose = planting(&standing, feet, Some(upright(point)), None, 1.0).pose(&model);
+
+        let at = origin(&pose, leg.sole);
+        assert!(
+            at.distance(point) <= TOLERANCE,
+            "leg, {what}: the sole is {} m from its target",
+            at.distance(point)
+        );
+        assert_hinge_kept(
+            &hinge_in_bones(&pose, leg.thigh, leg.calf, leg.foot),
+            &clip_hinge,
+            ["thigh", "calf"],
+            what,
+        );
+    });
+}
+
+/// Runs `check` for turns of 10 to 60 degrees about several axes, each with the end's distance
+/// from the root left as it is and scaled to 0.85 and 1.05 of it.
+fn for_each_move(mut check: impl FnMut(Quat, f32, &str)) {
     let axes = [
         Vec3::X,
         Vec3::Y,
@@ -233,72 +311,95 @@ fn a_moved_hand_or_foot_keeps_the_hinge_axis_in_both_bones() {
         Vec3::new(1.0, 1.0, 0.0).normalize(),
         Vec3::new(-1.0, 2.0, 1.0).normalize(),
     ];
+    for degrees in [10.0_f32, 25.0, 40.0, 60.0] {
+        for axis in axes {
+            for scale in [1.0_f32, 0.85, 1.05] {
+                let around = Quat::from_axis_angle(axis, degrees.to_radians());
+                check(
+                    around,
+                    scale,
+                    &format!("{degrees} degrees about {axis}, scaled {scale}"),
+                );
+            }
+        }
+    }
+}
+
+fn assert_hinge_kept(hinge: &[Vec3; 2], clip: &[Vec3; 2], bones: [&str; 2], what: &str) {
+    for (bone, name) in bones.iter().enumerate() {
+        let off = gap(hinge[bone], clip[bone]);
+        assert!(
+            off <= 0.1_f32.to_radians(),
+            "{what}: the hinge in the {name} is {} degrees off the clip's",
+            off.to_degrees()
+        );
+    }
+}
+
+#[test]
+fn a_target_straight_behind_the_root_keeps_lengths_and_finite_nodes() {
     let (_dir, model) = load_bent(35.0);
     let arms = arms_for(&model);
     let feet = feet_for(&model);
     let spine = node_named(&model, "spine_01");
-    let leg = feet.left;
-    let arm = arms.right;
-    let walking = playing(&model, "walk", 60);
-    let arm_clip = walking.pose(&model);
-    let standing = playing(&model, "bent", 0);
-    let leg_clip = standing.pose(&model);
-    let arm_hinge = hinge_in_bones(&arm_clip, arm.upper, arm.lower, arm.hand);
-    let leg_hinge = hinge_in_bones(&leg_clip, leg.thigh, leg.calf, leg.foot);
-    let shoulder = origin(&arm_clip, arm.upper);
-    let hip = origin(&leg_clip, leg.thigh);
 
-    for degrees in [10.0_f32, 25.0, 40.0, 60.0] {
-        for axis in axes {
-            let around = Quat::from_axis_angle(axis, degrees.to_radians());
-            let what = format!("{degrees} degrees about {axis}");
-
+    for (clip_name, ticks) in [("walk", 0), ("walk", 60), ("bent", 0)] {
+        let unheld = playing(&model, clip_name, ticks);
+        let clip = unheld.pose(&model);
+        for (right, arm) in [(false, arms.left), (true, arms.right)] {
+            let shoulder = origin(&clip, arm.upper);
+            let wrist = origin(&clip, arm.hand) - shoulder;
             let grip = Affine3A::from_rotation_translation(
-                around * rotation(&arm_clip, arm.grip),
-                shoulder + around * (origin(&arm_clip, arm.grip) - shoulder),
+                rotation(&clip, arm.grip),
+                shoulder - wrist + (origin(&clip, arm.grip) - origin(&clip, arm.hand)),
             );
-            let held = handing(
-                &walking,
-                arms,
-                None,
-                Some(anchored(&arm_clip, spine, grip)),
-                1.0,
-            );
-            let pose = held.pose(&model);
+            let target = Some(anchored(&clip, spine, grip));
+            let (left_target, right_target) = if right {
+                (None, target)
+            } else {
+                (target, None)
+            };
 
-            let at = origin(&pose, arm.grip);
-            assert!(
-                at.distance(Vec3::from(grip.translation)) <= TOLERANCE,
-                "arm, {what}: the grip missed its target"
-            );
-            let hinge = hinge_in_bones(&pose, arm.upper, arm.lower, arm.hand);
-            for (bone, name) in [(0, "upper arm"), (1, "forearm")] {
-                let off = gap(hinge[bone], arm_hinge[bone]);
+            let pose = handing(&unheld, arms, left_target, right_target, 1.0).pose(&model);
+
+            let what = format!("{clip_name} at tick {ticks}, right arm {right}");
+            assert_all_finite(&pose, &what);
+            for (parent, child) in [
+                (arm.upper, arm.lower),
+                (arm.lower, arm.hand),
+                (arm.hand, arm.grip),
+            ] {
+                let (was, is) = (length(&clip, parent, child), length(&pose, parent, child));
                 assert!(
-                    off <= 0.1_f32.to_radians(),
-                    "arm, {what}: the hinge in the {name} is {} degrees off the clip's",
-                    off.to_degrees()
+                    (was - is).abs() <= TOLERANCE,
+                    "{what}: {parent}->{child} was {was}, is {is}"
                 );
             }
+        }
+        for (right, leg) in [(false, feet.left), (true, feet.right)] {
+            let hip = origin(&clip, leg.thigh);
+            let ankle = origin(&clip, leg.foot) - hip;
+            let point = hip - ankle + (origin(&clip, leg.sole) - origin(&clip, leg.foot));
+            let target = Some(upright(point));
+            let (left_target, right_target) = if right {
+                (None, target)
+            } else {
+                (target, None)
+            };
 
-            let point = hip
-                + around * (origin(&leg_clip, leg.foot) - hip)
-                + (origin(&leg_clip, leg.sole) - origin(&leg_clip, leg.foot));
-            let pose = planting(&standing, feet, Some(upright(point)), None, 1.0).pose(&model);
+            let pose = planting(&unheld, feet, left_target, right_target, 1.0).pose(&model);
 
-            let at = origin(&pose, leg.sole);
-            assert!(
-                at.distance(point) <= TOLERANCE,
-                "leg, {what}: the sole is {} m from its target",
-                at.distance(point)
-            );
-            let hinge = hinge_in_bones(&pose, leg.thigh, leg.calf, leg.foot);
-            for (bone, name) in [(0, "thigh"), (1, "calf")] {
-                let off = gap(hinge[bone], leg_hinge[bone]);
+            let what = format!("{clip_name} at tick {ticks}, right leg {right}");
+            assert_all_finite(&pose, &what);
+            for (parent, child) in [
+                (leg.thigh, leg.calf),
+                (leg.calf, leg.foot),
+                (leg.foot, leg.sole),
+            ] {
+                let (was, is) = (length(&clip, parent, child), length(&pose, parent, child));
                 assert!(
-                    off <= 0.1_f32.to_radians(),
-                    "leg, {what}: the hinge in the {name} is {} degrees off the clip's",
-                    off.to_degrees()
+                    (was - is).abs() <= TOLERANCE,
+                    "{what}: {parent}->{child} was {was}, is {is}"
                 );
             }
         }
