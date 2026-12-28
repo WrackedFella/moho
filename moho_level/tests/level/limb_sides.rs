@@ -873,3 +873,130 @@ fn a_goal_on_or_a_hair_off_the_clip_ankle_of_a_bent_leg_keeps_every_node() {
         }
     }
 }
+
+fn load_hanging() -> (TempDir, Model) {
+    let (dir, path) = write_humanoid(&HumanoidSpec {
+        soles: true,
+        arms_down: true,
+        ..HumanoidSpec::default()
+    });
+    let model = load_model(&path).expect("humanoid loads");
+    (dir, model)
+}
+
+/// A few millimetres each way: back, forward and to either side, each also a little closer to
+/// the root so the limb is not quite straight.
+const NUDGES: [Vec3; 4] = [
+    Vec3::new(0.0, 0.003, -0.003),
+    Vec3::new(0.0, 0.003, 0.003),
+    Vec3::new(0.003, 0.003, 0.0),
+    Vec3::new(-0.003, 0.003, 0.0),
+];
+
+/// Each bone of the limb `root`, `mid`, `end` turned from the clip by no more than the tilt of
+/// its line plus the bend of the joint, and no more than 0.1 degrees besides: a twist about the
+/// bone's length would show here.
+fn assert_bones_turn_a_little(pose: &Pose, clip: &Pose, limb: [usize; 3], what: &str) {
+    let [root, mid, end] = limb;
+    let clip_line = (origin(clip, end) - origin(clip, root)).normalize();
+    let along = (origin(pose, end) - origin(pose, root)).normalize();
+    let tilt = gap(clip_line, along);
+    for (bone, from, to) in [(root, root, mid), (mid, mid, end)] {
+        let new_direction = (origin(pose, to) - origin(pose, from)).normalize();
+        let allowed = tilt + gap(along, new_direction) + 0.1_f32.to_radians();
+        let turned = angle_between(rotation(pose, bone), rotation(clip, bone));
+        assert!(
+            turned <= allowed,
+            "{what}: bone {bone} turned {} degrees, at most {} allowed",
+            turned.to_degrees(),
+            allowed.to_degrees()
+        );
+    }
+}
+
+#[test]
+fn a_hand_nudged_on_a_straight_hanging_arm_turns_each_bone_a_little_and_bends_the_elbow_down() {
+    let (_dir, model) = load_hanging();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = playing(&model, "arms_down", 0);
+    let clip = unheld.pose(&model);
+
+    for (right, arm) in [(false, arms.left), (true, arms.right)] {
+        let straight = (origin(&clip, arm.lower) - origin(&clip, arm.upper))
+            .cross(origin(&clip, arm.hand) - origin(&clip, arm.upper));
+        assert!(straight.length() < 1e-6, "the clip's arm is straight");
+        for nudge in NUDGES {
+            for with_direction in [false, true] {
+                let goal = Affine3A::from_rotation_translation(
+                    rotation(&clip, arm.grip),
+                    origin(&clip, arm.grip) + nudge,
+                );
+                let target = Some(anchored(&clip, spine, goal));
+                let (left_target, right_target) = if right {
+                    (None, target)
+                } else {
+                    (target, None)
+                };
+                let mut held = handing(&unheld, arms, left_target, right_target, 1.0);
+                let plain = held.pose(&model);
+                let (along, side) = line_and_side(&plain, arm.upper, arm.lower, arm.hand);
+                if with_direction {
+                    set_elbow(&mut held, right, side * 3.0);
+                }
+
+                let pose = held.pose(&model);
+
+                let what = format!("right {right}, nudge {nudge}, direction {with_direction}");
+                assert_sound(&pose, &clip, arm_bones(arm), &what);
+                assert!(
+                    origin(&pose, arm.grip).distance(Vec3::from(goal.translation)) <= TOLERANCE,
+                    "{what}: the grip missed its target"
+                );
+                let down = (Vec3::NEG_Y - along * Vec3::NEG_Y.dot(along)).normalize();
+                let (_, posed_side) = line_and_side(&pose, arm.upper, arm.lower, arm.hand);
+                assert!(
+                    posed_side.abs_diff_eq(down, TOLERANCE),
+                    "{what}: the elbow bends {posed_side}, not down {down}"
+                );
+                assert_bones_turn_a_little(&pose, &clip, [arm.upper, arm.lower, arm.hand], &what);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_foot_nudged_on_a_straight_leg_turns_each_bone_a_little_and_bends_the_knee_forward() {
+    let (_dir, model) = load_bent(35.0);
+    let feet = feet_for(&model);
+    let unplanted = playing(&model, "walk", 0);
+    let clip = unplanted.pose(&model);
+
+    for (right, leg) in [(false, feet.left), (true, feet.right)] {
+        for nudge in NUDGES {
+            let goal = origin(&clip, leg.sole) + nudge;
+            let target = Some(upright(goal));
+            let (left_target, right_target) = if right {
+                (None, target)
+            } else {
+                (target, None)
+            };
+
+            let pose = planting(&unplanted, feet, left_target, right_target, 1.0).pose(&model);
+
+            let what = format!("right {right}, nudge {nudge}");
+            assert_sound(&pose, &clip, leg_bones(leg), &what);
+            assert!(
+                origin(&pose, leg.sole).distance(goal) <= TOLERANCE,
+                "{what}: the sole missed its target"
+            );
+            let (along, side) = line_and_side(&pose, leg.thigh, leg.calf, leg.foot);
+            let forward = (Vec3::Z - along * Vec3::Z.dot(along)).normalize();
+            assert!(
+                side.abs_diff_eq(forward, TOLERANCE),
+                "{what}: the knee bends {side}, not forward {forward}"
+            );
+            assert_bones_turn_a_little(&pose, &clip, [leg.thigh, leg.calf, leg.foot], &what);
+        }
+    }
+}

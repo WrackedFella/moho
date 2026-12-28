@@ -122,6 +122,9 @@ pub struct HumanoidSpec {
     /// `thigh` radians from straight down toward +Z and the knee bent `knee` radians so the calf
     /// points back by that much, the feet flat. `Some((thigh, knee))`; the foot is ahead of the hip.
     pub bent_legs: Option<(f32, f32)>,
+    /// Adds the `arms_down` clip last: both upper arms held turned a quarter turn about +Z so
+    /// both arms hang straight down along -Y.
+    pub arms_down: bool,
 }
 
 /// `bob` loops over this many seconds.
@@ -528,6 +531,26 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
         }
         animations.push(json!({
             "name": "bent",
+            "samplers": samplers,
+            "channels": channels,
+        }));
+    }
+
+    if spec.arms_down {
+        let times = [0.0, 1.0];
+        let held = |q: Quat| [q.to_array(), q.to_array()].concat();
+        let mut samplers = Vec::new();
+        let mut channels = Vec::new();
+        for (bone, angle) in [("upperarm_l", FRAC_PI_2), ("upperarm_r", -FRAC_PI_2)] {
+            let (input, output) = blob.keys(&times, &held(Quat::from_rotation_z(angle)), "VEC4", 4);
+            channels.push(json!({
+                "sampler": samplers.len(),
+                "target": { "node": file(position_of(bone)), "path": "rotation" },
+            }));
+            samplers.push(json!({ "input": input, "output": output, "interpolation": "LINEAR" }));
+        }
+        animations.push(json!({
+            "name": "arms_down",
             "samplers": samplers,
             "channels": channels,
         }));

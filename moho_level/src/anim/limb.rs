@@ -104,7 +104,11 @@ fn clip_side(root: Vec3, mid: Vec3, clip_line: Vec3) -> Option<Vec3> {
     (side.length() > 1e-4 * mid.distance(root)).then_some(side)
 }
 
-/// [`bend_pole`] given the clip's root-to-end line `clip_line` and its side `clip_side`.
+/// The unit direction the middle joint bends away from the root-to-end direction `along`: the
+/// clip's side `clip_side`, measured against the clip's own root-to-end line `clip_line` and
+/// turned by the shortest arc from that line to `along`; or `fallbacks.0` when the clip limb is
+/// straight and has no plane (`clip_side` is `None`), then `fallbacks.1` when that is parallel
+/// to `along`, each taken against `along`.
 fn pole_against(
     clip_line: Vec3,
     clip_side: Option<Vec3>,
@@ -121,10 +125,7 @@ fn pole_against(
     unit(pole, fallbacks.0)
 }
 
-/// The unit direction the middle joint bends away from the root-to-end direction `along`: the
-/// clip's side, measured against the clip's own root-to-end line and turned by the shortest arc
-/// from that line to `along`; or `fallbacks.0` when the clip limb is straight and has no plane,
-/// then `fallbacks.1` when that is parallel to `along`.
+/// [`pole_against`] for the limb `root`, `mid`, `end` of the clip.
 #[cfg(test)]
 pub(crate) fn bend_pole(
     root: Vec3,
@@ -139,7 +140,7 @@ pub(crate) fn bend_pole(
 
 /// Turn the subtrees at `joints[0]` and `joints[1]` of `nodes` so that `joints[2]` lands on
 /// `end_goal` as near as the limb's segments reach without stretching, the middle joint
-/// bending as [`bend_pole`] says, then swung about the root-to-end line toward `toward.0` by
+/// bending as [`pole_against`] says, then swung about the root-to-end line toward `toward.0` by
 /// `toward.1` of the way when given. Each bone is turned by the one rotation that carries its
 /// direction and the joint's hinge axis (`along x side`) from the clip's to the new ones, so the
 /// joint stays a hinge about the same axis of each bone. Returns where `joints[2]` lands. `mask`
@@ -171,16 +172,24 @@ pub(crate) fn reach(
     let reach = clamped_reach(wanted.length(), upper_len, lower_len);
     let along = unit(wanted, clip_line);
     let clip_side = clip_side(root, mid, clip_line);
-    let mut side = pole_against(clip_line, clip_side, along, fallbacks);
-    if let Some((direction, weight)) = toward {
-        side = turned_side(side, along, direction, weight);
-    }
+    let base_side = pole_against(clip_line, clip_side, along, fallbacks);
+    let side = match toward {
+        Some((direction, weight)) => turned_side(base_side, along, direction, weight),
+        None => base_side,
+    };
     let forward = (reach * reach + upper_len * upper_len - lower_len * lower_len) / (2.0 * reach);
     let bend = (upper_len * upper_len - forward * forward).max(0.0).sqrt();
     let new_mid = root + along * forward + side * bend;
     let new_end = root + along * reach;
 
-    let clip_hinge = clip_line.cross(pole_against(clip_line, clip_side, clip_line, fallbacks));
+    // A clip limb with no plane has no side of its own: the new side turned back by the same arc
+    // stands for it, so the bones turn by the plain shortest arc rather than by a hinge that the
+    // fallbacks against two different lines make disagree.
+    let clip_hinge_side = match clip_side {
+        Some(_) => pole_against(clip_line, clip_side, clip_line, fallbacks),
+        None => rotation_arc(along, clip_line) * base_side,
+    };
+    let clip_hinge = clip_line.cross(clip_hinge_side);
     let new_hinge = along.cross(side);
     let upper = bone_turn(
         (unit(mid - root, clip_line), clip_hinge),
