@@ -1,0 +1,22 @@
+name: Probe eval token
+# Temporary: checks EVAL_QUEUE_TOKEN's access, creates nothing.
+on:
+  push:
+    branches: [claude/project-thread-ti51xm]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe
+        env:
+          GH_TOKEN: ${{ secrets.EVAL_QUEUE_TOKEN }}
+          REPO: WrackedFella/claude-skills
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "PROBE secret is empty"; exit 1; }
+          echo "PROBE read: $(gh api "repos/$REPO/issues/202/comments?per_page=1" --jq length 2>&1)"
+          # A blank body creates nothing: 422 means write access passed, 403 or 401 means it did not.
+          out=$(gh api "repos/$REPO/issues/202/comments" -f body= 2>&1) && echo "PROBE unexpected success"
+          echo "PROBE write: $out"
+          grep -q 'HTTP 422' <<<"$out"
