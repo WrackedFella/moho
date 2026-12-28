@@ -2613,4 +2613,102 @@ mod tests {
         );
         assert_eq!(loadout.inventory()[1].wear(), condition_of(100));
     }
+
+    #[test]
+    fn a_value_of_the_other_kind_or_both_kinds_is_refused_naming_the_item() {
+        let cases = [
+            (
+                "a bandage with both",
+                json!({"item": "bandage", "uses": 1, "condition": 50}),
+            ),
+            (
+                "a crowbar with both",
+                json!({"item": "crowbar", "uses": 1, "condition": 50}),
+            ),
+            (
+                "a crowbar with uses 1",
+                json!({"item": "crowbar", "uses": 1}),
+            ),
+            (
+                "a bandage with condition 10",
+                json!({"item": "bandage", "condition": 10}),
+            ),
+            (
+                "a rag with condition 10",
+                json!({"item": "rag", "condition": 10}),
+            ),
+            ("a rag with uses 1", json!({"item": "rag", "uses": 1})),
+        ];
+        for (label, entry) in cases {
+            let offender = entry["item"].as_str().expect("an item id").to_owned();
+            let def = wear_kit("rig_plate", json!(null), json!([entry]));
+
+            let error = wear_resolve(&def).expect_err(label);
+
+            assert_eq!(
+                error,
+                KitError::WearOnWrongItem { id: id(&offender) },
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_largest_uses_value_is_over_full_and_does_not_overflow() {
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "bandage", "uses": u32::MAX}]),
+        );
+
+        let resolved = wear_resolve(&def).expect_err("more uses than a new bandage");
+        let remains = wear_remains(&def).expect_err("more uses than a new bandage");
+
+        assert_eq!(resolved, KitError::OverFull { id: id("bandage") });
+        assert_eq!(remains, KitError::OverFull { id: id("bandage") });
+    }
+
+    #[test]
+    fn a_definitions_own_condition_is_its_full_value() {
+        let mut items = wear_items();
+        let gloves: ItemDef = serde_json::from_value(json!({
+            "name": "gloves", "class": "tool", "size": [1, 1], "weight": 0.1, "condition": 60
+        }))
+        .expect("the fixture item loads");
+        items.insert(id("gloves"), gloves);
+        let resolve_listing = |entry: Value| {
+            let def = wear_kit("rig_plate", json!(null), json!([entry]));
+            def.resolve(|item| items.get(item))
+                .map(|kit| kit.loadout.inventory()[0].wear())
+        };
+
+        let at_full = resolve_listing(json!({"item": "gloves", "condition": 60}));
+        let above = resolve_listing(json!({"item": "gloves", "condition": 61}));
+        let omitted = resolve_listing(json!({"item": "gloves"}));
+
+        assert_eq!(at_full, Ok(condition_of(60)));
+        assert_eq!(above, Err(KitError::OverFull { id: id("gloves") }));
+        assert_eq!(omitted, Ok(condition_of(60)));
+    }
+
+    #[test]
+    fn a_worn_out_carried_rig_is_a_rig_that_wears_out() {
+        use crate::loadout::Worn;
+
+        let items = wear_items();
+        let def = wear_kit(
+            "rig_plate",
+            json!(null),
+            json!([{"item": "rig_plate", "condition": 0}]),
+        );
+        let mut loadout = wear_resolve(&def).expect("the kit resolves").loadout;
+
+        let before = loadout.inventory()[0].clone();
+        let worn = loadout.wear(|item| items.get(item), 0);
+
+        assert!(matches!(before, Item::Rig(_)), "{before:?}");
+        assert_eq!(before.wear(), condition_of(0));
+        assert_eq!(worn, Ok(Worn::Rig));
+        assert_eq!(loadout.rig().piece().wear, condition_of(0));
+    }
 }
