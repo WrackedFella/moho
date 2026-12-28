@@ -102,6 +102,7 @@ pub(super) fn new_target(
 impl SearchlightSim {
     /// Lets every living enemy look for the player, think and move; returns the indices of
     /// those that want to fire.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(super) fn move_enemies(&mut self, dt: f32) -> Vec<usize> {
         self.merge_groups();
         self.apply_lifts();

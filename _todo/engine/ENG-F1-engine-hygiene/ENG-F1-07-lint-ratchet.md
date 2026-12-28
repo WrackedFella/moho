@@ -17,7 +17,6 @@ this card covers the ones that need judgment.
   or moved to the Won't-fix group with a reason the user agrees to.
 - `missing_errors_doc` / `missing_panics_doc` enabled for library crates
   (public error contracts are documented).
-- `too_many_lines` is enabled once [ENG-F1-03](ENG-F1-03-god-module-splits.md) lands.
 - Rust lint `missing_debug_implementations` enabled (30 sites at the
   2026-10 baseline; the project requires `Debug` on public types).
 - `prefs` video round-trip test exercises `Prefs::save`/load and fails when

@@ -42,6 +42,9 @@ mod layout;
 mod paint;
 #[cfg(test)]
 mod pin_tests;
+mod prompts;
+#[cfg(test)]
+mod prompts_tests;
 mod replace;
 mod slots;
 mod tooltips;
@@ -66,6 +69,8 @@ pub struct ItemLists<A> {
     /// The frame the lists are drawn in, each in a well; `None` draws them as a strip under the
     /// window's top band.
     pub frame: Option<Frame>,
+    /// Choices that parts of the screen offer while they have the player's attention.
+    pub prompts: Vec<Prompt<A>>,
 }
 
 impl<A> Default for ItemLists<A> {
@@ -76,8 +81,24 @@ impl<A> Default for ItemLists<A> {
             bar: Vec::new(),
             input: InputPassing::TakeAll,
             frame: None,
+            prompts: Vec::new(),
         }
     }
+}
+
+/// A choice a part of an item screen offers while it has the player's attention.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prompt<A> {
+    pub on: Element,
+    pub entry: KeyBarEntry<A>,
+}
+
+/// A part of an item screen that has a header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Element {
+    List(ListId),
+    Details,
 }
 
 /// The size of a framed item screen. Its width follows from its lists.
@@ -455,6 +476,9 @@ pub(crate) struct OpenLists<A> {
     views: Vec<View>,
     /// The index of the focused list.
     focus: usize,
+    /// Whether the focused list's header has the focus rather than one of its rows. Only read
+    /// through `header_has_focus`, which also checks the header still has something to choose.
+    header_focus: bool,
     held: Option<Held<A>>,
     /// Set by a left press on an item; ends at the next release.
     grab: Option<Grab>,
@@ -529,6 +553,10 @@ const STROKE: f32 = 1.0;
 const FOCUS_STROKE: f32 = 2.0;
 
 impl ListLayout {
+    fn is_rows(&self) -> bool {
+        matches!(self, Self::Rows)
+    }
+
     fn is_grid(&self) -> bool {
         matches!(self, Self::Grid { .. })
     }
@@ -728,6 +756,7 @@ impl<A> OpenLists<A> {
             data: Box::new(data),
             views,
             focus: 0,
+            header_focus: false,
             held: None,
             grab: None,
             selected: None,

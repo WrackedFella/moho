@@ -374,6 +374,7 @@ pub(super) fn check_bore(
 
 /// Plays the clips of `bored` and of `grip_only` that `held.body` has, one pass over each: the
 /// bore, the sway and the grip for `bored`, the grip alone for `grip_only`.
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 pub(super) fn check_listed(
     held: &HeldModels,
     run: &BobRun,

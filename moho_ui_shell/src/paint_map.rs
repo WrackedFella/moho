@@ -165,6 +165,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn mesh_clip_and_texture_delta_survive_mapping() {
         let tex = egui::TextureId::Managed(7);
         let primitives = vec![mesh_primitive(tex)];

@@ -2,9 +2,9 @@ use std::ops::Range;
 
 use super::columns::{self, Extent, Need, Part};
 use super::{
-    Area, BAND, CardArea, Columns, GridCell, Hit, ItemList, LIST_WIDTH, ListId, ListLayout,
-    OpenLists, ROW_HEIGHT, Rect, crosses, fitting, grid, grid_height, header, inside, max_scroll,
-    rect_of, row_in_slot, slots, step_of,
+    Area, BAND, CardArea, Columns, GridCell, Hit, ItemList, LIST_WIDTH, ListId, OpenLists,
+    ROW_HEIGHT, Rect, crosses, fitting, grid, grid_height, header, inside, max_scroll, rect_of,
+    row_in_slot, slots, step_of,
 };
 
 /// What a column holding `parts` needs across.
@@ -14,7 +14,7 @@ fn need_of<A>(lists: &[ItemList<A>], parts: &[Part<'_>]) -> Need {
         match part {
             Part::List(index) => {
                 let layout = &lists[*index].layout;
-                if matches!(layout, ListLayout::Rows) {
+                if layout.is_rows() {
                     need.fixed = need.fixed.max(LIST_WIDTH);
                 }
                 need.cells = need.cells.max(layout.cells_across().unwrap_or(0));
@@ -57,10 +57,7 @@ fn strip_columns<A>(lists: &[ItemList<A>], size: [f32; 2]) -> Columns {
         .filter_map(|list| list.layout.panel_size())
         .map(|(columns, _)| columns)
         .sum();
-    let rows_lists = lists
-        .iter()
-        .filter(|list| matches!(list.layout, ListLayout::Rows))
-        .count();
+    let rows_lists = lists.iter().filter(|list| list.layout.is_rows()).count();
     let pitch = grid::pitch(
         size[0],
         rows_lists,
@@ -96,6 +93,7 @@ fn strip_columns<A>(lists: &[ItemList<A>], size: [f32; 2]) -> Columns {
 
 impl<A> OpenLists<A> {
     /// The columns of the screen on a window `size` points across.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(super) fn columns(&self, size: [f32; 2]) -> Columns {
         let lists = &self.data.lists;
         let Some(frame) = &self.data.frame else {

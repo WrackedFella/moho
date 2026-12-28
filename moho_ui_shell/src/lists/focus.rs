@@ -3,9 +3,10 @@ use moho_input::key::{Key, MouseButton};
 
 use super::columns::Part;
 use super::grid::{self, Direction};
+use super::prompts::card_rect;
 use super::slots;
 use super::{
-    GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, last_index,
+    GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, inside, last_index,
     max_scroll, row_in_slot, wheel, wrap,
 };
 
@@ -33,6 +34,9 @@ impl<A> OpenLists<A> {
 
     /// The focused row of list `index`: on a slots panel the row in the focused slot, if any.
     pub(super) fn focus_row(&self, index: usize) -> Option<usize> {
+        if index == self.focus && self.header_has_focus() {
+            return None;
+        }
         let list = self.data.lists.get(index)?;
         let focus = self.views.get(index)?.focus;
         if list.layout.is_slots() {
@@ -93,6 +97,9 @@ impl<A> OpenLists<A> {
             }
             return;
         }
+        if self.hover_header(point, size) {
+            return;
+        }
         if self.on_pin(point) {
             return;
         }
@@ -116,8 +123,32 @@ impl<A> OpenLists<A> {
         }
     }
 
+    /// Pointing at the header of a list that can take the focus focuses it; pointing at the
+    /// Details card gives the focus back to the rows. Whether `point` did either.
+    fn hover_header(&mut self, point: [f32; 2], size: [f32; 2]) -> bool {
+        if self.data.prompts.is_empty() || self.under_floating_pin(point) {
+            return false;
+        }
+        self.settle_all(size);
+        let columns = self.columns(size);
+        let over = (0..self.data.lists.len()).find(|&index| {
+            !columns.covered[index]
+                && inside(columns.areas[index].title, point)
+                && self.header_can_focus(index)
+        });
+        if let Some(index) = over {
+            self.enter_header(index);
+            return true;
+        }
+        if self.header_focus && card_rect(&columns).is_some_and(|card| inside(card, point)) {
+            self.header_focus = false;
+            return true;
+        }
+        false
+    }
+
     /// Focuses list `index`, keeping its focused row.
-    fn set_focus_list(&mut self, index: usize) {
+    pub(super) fn set_focus_list(&mut self, index: usize) {
         self.focus = index;
         self.views[index].reveal.set(true);
         self.note_focus();
@@ -318,6 +349,10 @@ impl<A: Clone> OpenLists<A> {
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
     /// grid they jump to the nearest item, or with an item held to move step the place marker.
     fn arrow(&mut self, direction: Direction) {
+        if self.header_has_focus() {
+            self.arrow_from_header(direction);
+            return;
+        }
         if self
             .covered_lists()
             .get(self.focus)
@@ -335,7 +370,7 @@ impl<A: Clone> OpenLists<A> {
             .get(self.focus)
             .is_some_and(|list| list.layout.is_slots())
         {
-            if !self.step_slot(direction) {
+            if !self.step_slot(direction) && !self.header_stop(direction, false) {
                 self.leave_list(direction);
             }
             return;
@@ -343,8 +378,10 @@ impl<A: Clone> OpenLists<A> {
         let Some(extent) = self.focused_grid_extent() else {
             match direction {
                 Direction::Up | Direction::Down => {
-                    if !self.cross_from_rows(direction == Direction::Down) {
-                        self.step_row(direction == Direction::Down);
+                    let down = direction == Direction::Down;
+                    let to_header = self.at_rows_edge(down) && self.header_stop(direction, true);
+                    if !to_header && !self.cross_from_rows(down) {
+                        self.step_row(down);
                     }
                 }
                 Direction::Left | Direction::Right => self.step_list(direction == Direction::Right),
@@ -353,9 +390,81 @@ impl<A: Clone> OpenLists<A> {
         };
         if self.holding_to_move() {
             self.step_marker(direction, extent);
-        } else if !self.step_item(direction) {
+        } else if !self.step_item(direction) && !self.header_stop(direction, false) {
             self.leave_list(direction);
         }
+    }
+
+    /// Whether the focus is on the first row (`down` false) or the last row of the focused rows
+    /// list, or the list has none.
+    fn at_rows_edge(&self, down: bool) -> bool {
+        let len = self
+            .data
+            .lists
+            .get(self.focus)
+            .map_or(0, |list| list.rows.len());
+        let focus = self.views.get(self.focus).map_or(0, |view| view.focus);
+        if down { focus + 1 >= len } else { focus == 0 }
+    }
+
+    /// Up or Down with nothing further that way in the focused list: moves the focus to a header
+    /// that can take it, and says whether it did. Up reaches the list's own header; Down the
+    /// header of the list below it in its column, or on a `ring` list (a rows list, whose focus
+    /// wraps) alone in its column the list's own.
+    fn header_stop(&mut self, direction: Direction, ring: bool) -> bool {
+        match direction {
+            Direction::Up if self.header_can_focus(self.focus) => {
+                self.enter_header(self.focus);
+                true
+            }
+            Direction::Down => {
+                let column = self.focus_column();
+                let next = match self.beside_in(&column, true) {
+                    Some(below) => Some(below),
+                    None => (ring && column.len() < 2).then_some(self.focus),
+                };
+                match next {
+                    Some(next) if self.header_can_focus(next) => {
+                        self.enter_header(next);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// An arrow while a list's header has the focus. Left and Right go by column as from the rows;
+    /// Down goes back to the rows (the first of a rows list); Up goes to the list above in its
+    /// column, or on a rows list alone in its column wraps to its last row.
+    fn arrow_from_header(&mut self, direction: Direction) {
+        match direction {
+            Direction::Left | Direction::Right => self.step_list(direction == Direction::Right),
+            Direction::Down => {
+                if self.data.lists[self.focus].layout.is_rows() {
+                    self.views[self.focus].focus = 0;
+                }
+                self.leave_header();
+            }
+            Direction::Up => {
+                let column = self.focus_column();
+                if let Some(above) = self.beside_in(&column, false) {
+                    self.focus_list(above);
+                } else if column.len() < 2 && self.data.lists[self.focus].layout.is_rows() {
+                    let last = self.data.lists[self.focus].rows.len().saturating_sub(1);
+                    self.views[self.focus].focus = last;
+                    self.leave_header();
+                }
+            }
+        }
+    }
+
+    /// Gives the focus back to the rows of the focused list, bringing its focused row into view.
+    fn leave_header(&mut self) {
+        self.header_focus = false;
+        self.views[self.focus].reveal.set(true);
+        self.note_focus();
     }
 
     /// An arrow with nothing further that way in the focused grid or panel: Left and Right go to

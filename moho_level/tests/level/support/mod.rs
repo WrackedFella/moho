@@ -200,6 +200,7 @@ fn bounds(positions: &[[f32; 3]]) -> (Vec<f32>, Vec<f32>) {
 }
 
 /// Builds the glTF JSON (without a buffer uri) and the binary blob.
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn build(scene: &Scene) -> (Value, Vec<u8>) {
     let mut blob = Vec::new();
     let mut views = Vec::new();

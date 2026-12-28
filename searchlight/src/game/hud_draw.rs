@@ -344,6 +344,7 @@ impl SearchlightGame {
     /// playing and alive; otherwise shows none. `lists`
     /// is how many lists the inventory screen was just built with, which the weight lines sit
     /// under.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(super) fn refresh_screen_texts(&mut self, dead: bool, lists: usize) {
         /// The use prompt that shows below the crosshair.
         enum Prompt {

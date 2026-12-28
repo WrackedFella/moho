@@ -1,0 +1,18 @@
+fn busy() {} // cog=20
+fn simple() {} // cog=15
+
+#[cfg(test)]
+mod helpers;
+
+#[cfg(test)]
+mod tests {
+    const TOML: &str = r#"
+name = "x";
+"#;
+    fn inline_test() {} // cog=99
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn support_only() {} // cog=99
+
+fn after_tests() {} // cog=30

@@ -1,0 +1,1 @@
+fn complex_but_stable() {} // cog=50

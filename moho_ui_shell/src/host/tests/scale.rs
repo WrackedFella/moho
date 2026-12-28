@@ -29,6 +29,7 @@ fn designed_item_shell() -> UiShell<Cmd, Choice> {
         bar: Vec::new(),
         input: crate::lists::InputPassing::TakeAll,
         frame: None,
+        prompts: Vec::new(),
     });
     shell
 }

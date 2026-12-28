@@ -90,6 +90,7 @@ impl<'a> Renderer<'a> {
     ///
     /// This is intentionally not public to enforce using the builder pattern
     /// for initialization, which ensures all stages happen in the correct order.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub(crate) fn from_components(
         window: &'a winit::window::Window,
         device_setup: crate::device::DeviceSetup<'a>,
@@ -1060,6 +1061,7 @@ impl<'a> Renderer<'a> {
     /// mirror surfaces, scene copy and water surfaces, luminance histogram, bloom chain, tone-map pass, markers, SSAO, UI)
     /// and present the frame. No-op if `begin_frame` wasn't called or
     /// didn't acquire a surface texture.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     pub fn submit_frame(&mut self) {
         if self.pending_frame_view.is_none() {
             return;
