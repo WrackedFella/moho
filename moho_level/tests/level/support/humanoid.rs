@@ -118,6 +118,10 @@ pub struct HumanoidSpec {
     /// and `spine_01` pitching `BOB_PITCH_DEGREES` either way about +X once, so the head moves
     /// through both a translation and a rotation of the clip.
     pub bob: bool,
+    /// Adds the `bent` clip last: both legs held bent in the model's YZ plane, the thigh turned
+    /// `thigh` radians from straight down toward +Z and the knee bent `knee` radians so the calf
+    /// points back by that much, the feet flat. `Some((thigh, knee))`; the foot is ahead of the hip.
+    pub bent_legs: Option<(f32, f32)>,
 }
 
 /// `bob` loops over this many seconds.
@@ -494,6 +498,36 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
         }
         animations.push(json!({
             "name": "stand",
+            "samplers": samplers,
+            "channels": channels,
+        }));
+    }
+
+    if let Some((thigh_angle, knee_angle)) = spec.bent_legs {
+        let times = [0.0, 1.0];
+        let held = |q: Quat| [q.to_array(), q.to_array()].concat();
+        let thigh = held(Quat::from_rotation_x(-thigh_angle));
+        let calf = held(Quat::from_rotation_x(knee_angle));
+        let foot = held(Quat::from_rotation_x(thigh_angle - knee_angle));
+        let mut samplers = Vec::new();
+        let mut channels = Vec::new();
+        for (bone, values) in [
+            ("thigh_l", &thigh),
+            ("calf_l", &calf),
+            ("foot_l", &foot),
+            ("thigh_r", &thigh),
+            ("calf_r", &calf),
+            ("foot_r", &foot),
+        ] {
+            let (input, output) = blob.keys(&times, values, "VEC4", 4);
+            channels.push(json!({
+                "sampler": samplers.len(),
+                "target": { "node": file(position_of(bone)), "path": "rotation" },
+            }));
+            samplers.push(json!({ "input": input, "output": output, "interpolation": "LINEAR" }));
+        }
+        animations.push(json!({
+            "name": "bent",
             "samplers": samplers,
             "channels": channels,
         }));

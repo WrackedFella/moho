@@ -8,6 +8,7 @@ mod feet;
 mod hands;
 mod hash;
 mod humanoid;
+mod limb_sides;
 mod load;
 mod marker;
 mod model;
