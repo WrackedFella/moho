@@ -101,13 +101,32 @@ fn clamped_reach(wanted: f32, upper_len: f32, lower_len: f32) -> f32 {
 fn clip_side(root: Vec3, mid: Vec3, clip_line: Vec3) -> Option<Vec3> {
     let offset = mid - root;
     let side = offset - clip_line * offset.dot(clip_line);
-    (side.length() > 1e-4 * mid.distance(root)).then(|| side / side.length())
+    let length = side.length();
+    (length > 1e-4 * mid.distance(root)).then(|| side / length)
+}
+
+/// [`bend_pole`] given the clip's root-to-end line `clip_line` and its side `clip_side`.
+fn pole_against(
+    clip_line: Vec3,
+    clip_side: Option<Vec3>,
+    along: Vec3,
+    fallbacks: (Vec3, Vec3),
+) -> Vec3 {
+    if let Some(side) = clip_side {
+        return unit(rotation_arc(clip_line, along) * side, fallbacks.0);
+    }
+    let mut pole = fallbacks.0 - along * fallbacks.0.dot(along);
+    if pole.length_squared() <= 1e-12 {
+        pole = fallbacks.1 - along * fallbacks.1.dot(along);
+    }
+    unit(pole, fallbacks.0)
 }
 
 /// The unit direction the middle joint bends away from the root-to-end direction `along`: the
 /// clip's side, measured against the clip's own root-to-end line and turned by the shortest arc
 /// from that line to `along`; or `fallbacks.0` when the clip limb is straight and has no plane,
 /// then `fallbacks.1` when that is parallel to `along`.
+#[cfg(test)]
 pub(crate) fn bend_pole(
     root: Vec3,
     mid: Vec3,
@@ -116,14 +135,7 @@ pub(crate) fn bend_pole(
     fallbacks: (Vec3, Vec3),
 ) -> Vec3 {
     let clip_line = unit(end - root, Vec3::NEG_Y);
-    if let Some(side) = clip_side(root, mid, clip_line) {
-        return unit(rotation_arc(clip_line, along) * side, fallbacks.0);
-    }
-    let mut pole = fallbacks.0 - along * fallbacks.0.dot(along);
-    if pole.length_squared() <= 1e-12 {
-        pole = fallbacks.1 - along * fallbacks.1.dot(along);
-    }
-    unit(pole, fallbacks.0)
+    pole_against(clip_line, clip_side(root, mid, clip_line), along, fallbacks)
 }
 
 /// Turn the subtrees at `joints[0]` and `joints[1]` of `nodes` so that `joints[2]` lands on
@@ -159,7 +171,8 @@ pub(crate) fn reach(
     let clip_line = unit(end - root, Vec3::NEG_Y);
     let reach = clamped_reach(wanted.length(), upper_len, lower_len);
     let along = unit(wanted, clip_line);
-    let mut side = bend_pole(root, mid, end, along, fallbacks);
+    let clip_side = clip_side(root, mid, clip_line);
+    let mut side = pole_against(clip_line, clip_side, along, fallbacks);
     if let Some((direction, weight)) = toward {
         side = turned_side(side, along, direction, weight);
     }
@@ -168,7 +181,7 @@ pub(crate) fn reach(
     let new_mid = root + along * forward + side * bend;
     let new_end = root + along * reach;
 
-    let clip_hinge = clip_line.cross(bend_pole(root, mid, end, clip_line, fallbacks));
+    let clip_hinge = clip_line.cross(pole_against(clip_line, clip_side, clip_line, fallbacks));
     let new_hinge = along.cross(side);
     let upper = bone_turn(
         (unit(mid - root, clip_line), clip_hinge),

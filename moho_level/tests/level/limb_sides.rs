@@ -759,8 +759,8 @@ fn a_direction_parallel_or_anti_parallel_to_the_line_poses_as_no_direction() {
 
 #[test]
 fn a_clip_bend_just_above_the_plane_threshold_keeps_lengths_and_the_sole_on_target() {
-    // Half the knee bend is the angle of the knee off the hip-to-ankle line: 1.1e-4 rad is just
-    // above the 1e-4 of the thigh that counts as a bend.
+    // Half the knee bend is the angle of the knee off the hip-to-ankle line: 0.00011 rad is just
+    // above the 0.0001 of the thigh that counts as a bend.
     let bend = (2.2e-4_f32).to_degrees();
     let (_dir, model) = load_bent(bend);
     let feet = feet_for(&model);
