@@ -1,2 +1,0 @@
-# Tests edit copies of these files by matching multi-line text, so every OS checks them out with LF.
-searchlight/content/*.toml text eol=lf
