@@ -1,7 +1,8 @@
 //! The look behind an open menu screen: the scene dimmed, and a panel under the rows.
 
 use crate::image::ScreenImages;
-use crate::lists::{CellPaint, CornerText, FillPaint, HeaderPaint};
+use crate::lists::overlay;
+use crate::lists::{CellPaint, CornerText, FillPaint, HeaderPaint, Overlay};
 use crate::menu::{BAND, Rect};
 use crate::paint_role::{PaintRole, Palette};
 use crate::text::ScreenText;
@@ -94,7 +95,6 @@ pub(crate) fn paint_layers_with_images(
     layers: &Layers<'_>,
     images: &ScreenImages,
 ) {
-    let _ = images;
     let Layers {
         texts,
         rows,
@@ -162,7 +162,7 @@ pub(crate) fn paint_layers_with_images(
             .set(selection_slot, egui::Shape::Rect(fill));
     }
     for cell in cells {
-        paint_cell(&painter, cell);
+        paint_cell(&painter, palette, images, cell);
     }
     for tooltip in tooltips {
         let fill = color_of(palette, tooltip.role);
@@ -189,7 +189,7 @@ pub(crate) fn paint_layers_with_images(
         painter.rect_filled(panel, PANEL_ROUNDING, fill);
     }
     for cell in bar {
-        paint_cell(&painter, cell);
+        paint_cell(&painter, palette, images, cell);
     }
 }
 
@@ -204,18 +204,28 @@ fn paint_bar(painter: &egui::Painter, bar: &BarPaint) {
 
 /// Strokes the box of `cell` and centres its label in it, all clipped to the cell's band. The
 /// label is cut short with an ellipsis where it would not fit inside the stroke.
-fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
+///
+/// A cell with an overlay has its see-through fill under the stroke, and the overlay's name, icon
+/// and words over it in place of the label and the corner texts.
+fn paint_cell(painter: &egui::Painter, palette: &Palette, images: &ScreenImages, cell: &CellPaint) {
     let clip = egui::Rect::from_min_max(cell.clip.min.into(), cell.clip.max.into());
     let painter = painter.with_clip_rect(clip);
     let rect = egui::Rect::from_min_max(cell.rect.min.into(), cell.rect.max.into());
     let [r, g, b, a] = cell.color;
     let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+    if cell.overlay.is_some() {
+        painter.rect_filled(rect, 0.0, color_of(palette, PaintRole::CellOverlay));
+    }
     painter.rect_stroke(
         rect,
         0.0,
         egui::Stroke::new(cell.width, color),
         egui::StrokeKind::Inside,
     );
+    if let Some(overlay) = &cell.overlay {
+        paint_overlay(&painter, palette, images, cell, overlay);
+        return;
+    }
     if let Some(label) = &cell.label {
         let [r, g, b, a] = cell.text_color;
         let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
@@ -231,16 +241,46 @@ fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
         painter.galley(at, galley, color);
     }
     paint_corners(&painter, rect, cell);
-    if let Some(overlay) = &cell.overlay {
-        let measure = |text: &str, size: f32| {
-            let font = egui::FontId::proportional(size);
-            painter
-                .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE)
-                .size()
-                .x
-        };
-        let name = cell.label.as_deref().unwrap_or_default();
-        let _ = crate::lists::overlay::layout(cell.rect, name, overlay, &measure);
+}
+
+/// Draws `overlay`'s name, then its icon, then its words, laid out in `cell`'s box. An icon whose
+/// image was never added is left out.
+fn paint_overlay(
+    painter: &egui::Painter,
+    palette: &Palette,
+    images: &ScreenImages,
+    cell: &CellPaint,
+    overlay: &Overlay,
+) {
+    let measure = |text: &str, size: f32| {
+        let font = egui::FontId::proportional(size);
+        painter
+            .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE)
+            .size()
+            .x
+    };
+    let name = cell.label.as_deref().unwrap_or_default();
+    let laid = overlay::layout(cell.rect, name, overlay, &measure);
+    let color = color_of(palette, PaintRole::CellOverlayText);
+    let line = |line: &overlay::Line, size: f32| {
+        let font = egui::FontId::proportional(size);
+        let galley = painter.layout_no_wrap(line.text.clone(), font, color);
+        let rect = egui::Rect::from_min_max(line.rect.min.into(), line.rect.max.into());
+        painter.galley(rect.center() - galley.size() / 2.0, galley, color);
+    };
+    line(&laid.name, overlay::NAME_SIZE);
+    if let (Some(icon), Some(shown)) = (laid.icon, overlay.icon)
+        && let Some(texture) = images.texture(shown.image)
+    {
+        let tint = shown
+            .role
+            .map_or(egui::Color32::WHITE, |role| color_of(palette, role));
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        let rect = egui::Rect::from_min_max(icon.min.into(), icon.max.into());
+        painter.image(texture, rect, uv, tint);
+    }
+    for words in &laid.words {
+        line(words, overlay::WORDS_SIZE);
     }
 }
 

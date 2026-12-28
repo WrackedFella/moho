@@ -436,7 +436,7 @@ impl<A> OpenLists<A> {
                     width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
                     corners: list.rows[row].corners.clone(),
-                    overlay: None,
+                    overlay: list.rows[row].overlay.clone(),
                 });
             }
             if index == self.focus && self.holding_to_move() {
@@ -508,16 +508,18 @@ impl<A> OpenLists<A> {
         } else {
             PaintRole::Slot
         });
-        let (label, text_color, corners) = match row_in_slot(list, place.id) {
+        let (label, text_color, corners, overlay) = match row_in_slot(list, place.id) {
             Some(row) => (
                 self.row_label(list, row),
                 color,
                 list.rows[row].corners.clone(),
+                list.rows[row].overlay.clone(),
             ),
             None => (
                 place.empty.clone(),
                 palette.color(PaintRole::SlotEmptyText),
                 Corners::default(),
+                None,
             ),
         };
         CellPaint {
@@ -528,7 +530,7 @@ impl<A> OpenLists<A> {
             width: if focused { FOCUS_STROKE } else { STROKE },
             label: Some(label),
             corners,
-            overlay: None,
+            overlay,
         }
     }
 
