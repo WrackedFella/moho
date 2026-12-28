@@ -5400,11 +5400,20 @@ fn the_inventory_key_does_nothing_while_dead() {
 }
 
 #[test]
-fn a_finished_search_opens_the_inventory_with_the_bodys_list() {
+fn using_a_body_opens_the_inventory_with_its_list() {
     let (mut game, mut clock) = game_beside_a_body();
     assert_eq!(game.screen, Screen::Playing);
+    let using = SearchlightCommand {
+        use_pressed: true,
+        ..SearchlightCommand::default()
+    };
 
-    search_the_body(&mut game, &mut clock);
+    tick_with(&mut game, &mut clock, &using);
+    assert_eq!(
+        game.sim().looting(),
+        Some(0),
+        "the body is open on the tick of the press"
+    );
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
     headless.advance(&mut game, Duration::ZERO);
 
@@ -5519,7 +5528,7 @@ fn open_body_screen() -> SearchlightGame {
 }
 
 #[test]
-fn a_search_finishing_with_the_gear_screen_open_turns_it_into_the_loot_screen() {
+fn a_press_with_the_gear_screen_open_turns_it_into_the_loot_screen() {
     use crate::inventory::{BODY, INVENTORY};
 
     let (mut game, mut clock) = game_beside_a_body();
@@ -5529,15 +5538,12 @@ fn a_search_finishing_with_the_gear_screen_open_turns_it_into_the_loot_screen() 
         use_pressed: true,
         ..SearchlightCommand::default()
     };
-    tick_with(&mut game, &mut clock, &using);
     game.route_input(&mut ctx, TAB, true, false);
     game.route_input(&mut ctx, TAB, false, false);
     assert_eq!(game.screen, Screen::Inventory);
     let before = lists_on_top(&game);
 
-    for _ in 0..30 {
-        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
-    }
+    tick_with(&mut game, &mut clock, &using);
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
     headless.advance(&mut game, Duration::ZERO);
     let after = lists_on_top(&game);

@@ -936,17 +936,13 @@ fn use_on_a_living_enemy_starts_no_search() {
     look_down_at_the_body(&mut living);
 
     let (dead_opened, _) = search(&mut dead, 30);
-    let (living_opened, feedback) = search(&mut living, 30);
+    let (living_opened, _) = search(&mut living, 30);
 
     assert!(
         dead_opened.is_some(),
         "a dead enemy in the same place is searched"
     );
     assert_eq!(living_opened, None);
-    assert!(
-        !feedback.contains(&Feedback::SearchCancelled),
-        "no search was started to cancel"
-    );
     assert_eq!(living.looting(), None);
     assert_eq!(living.enemies_alive(), 1);
     assert!(living.bodies().is_empty());

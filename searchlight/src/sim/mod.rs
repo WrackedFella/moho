@@ -772,3 +772,6 @@ mod walk_tests;
 
 #[cfg(test)]
 mod load_follow_tests;
+
+#[cfg(test)]
+mod open_body_tests;
