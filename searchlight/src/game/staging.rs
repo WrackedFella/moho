@@ -371,6 +371,15 @@ impl HeldStage {
 
 /// Places every mesh of `body` as `frame` poses it: skinned meshes with their joint palette
 /// (written to `palette` once per run of meshes on one skin), the rest at their node.
+/// The sim's low-stance body, or `None` while it has none.
+fn low_body(sim: &SearchlightSim) -> Option<LowBody<'_>> {
+    Some(LowBody {
+        animator: sim.player_low_animator()?,
+        tuning: &SHIPPED_LOW_STANCE,
+        blend: sim.low_blend(),
+    })
+}
+
 fn place_skinned_body(
     body: &StagedModel,
     frame: &FramePose,
@@ -573,7 +582,7 @@ impl Stage {
     pub(super) fn held_pose(&self, sim: &SearchlightSim, drawn: &Drawn) -> Option<FramePose> {
         let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
         let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
-        let Some(low) = sim.player_low_animator() else {
+        let Some(low) = low_body(sim) else {
             return Some(frame_pose_held_with(
                 &held.body.model,
                 animator,
@@ -582,11 +591,6 @@ impl Stage {
                 held.fist.as_ref(),
                 &sim.held_pose(),
             ));
-        };
-        let low = LowBody {
-            animator: low,
-            tuning: &SHIPPED_LOW_STANCE,
-            blend: sim.low_blend(),
         };
         Some(frame_pose_low(
             &held.body.model,
@@ -618,23 +622,16 @@ impl Stage {
         };
         let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
         let model = &held.enemy_body.model;
-        let nodes = match sim.player_low_animator() {
-            Some(low) if sim.drawn_posture() == Posture::Crouched => {
-                let low = LowBody {
-                    animator: low,
-                    tuning: &SHIPPED_LOW_STANCE,
-                    blend: sim.low_blend(),
-                };
-                drawn_nodes_low(
-                    model,
-                    animator,
-                    &low,
-                    drawn,
-                    tuning,
-                    held.fist.as_ref(),
-                    &sim.held_pose(),
-                )
-            }
+        let nodes = match low_body(sim) {
+            Some(low) if sim.drawn_posture() == Posture::Crouched => drawn_nodes_low(
+                model,
+                animator,
+                &low,
+                drawn,
+                tuning,
+                held.fist.as_ref(),
+                &sim.held_pose(),
+            ),
             _ => drawn_nodes_held(
                 model,
                 animator,
