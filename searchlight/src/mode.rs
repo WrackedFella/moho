@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use glam::Vec3;
 use searchlight_rules::prelude::*;
 
 use crate::arena::Arena;
@@ -30,6 +31,14 @@ struct Waves {
     seen_kills: u32,
 }
 
+/// The place and look a save-checkpoint control stored: the floor point under the player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Checkpoint {
+    feet: Vec3,
+    yaw: f32,
+    pitch: f32,
+}
+
 /// A sim that starts empty and, on a level with waves, is fed enemies as the player clears them.
 #[derive(Debug)]
 pub struct ArenaMode {
@@ -38,6 +47,8 @@ pub struct ArenaMode {
     arena: Arc<Arena>,
     /// `None` on a level without waves: nothing spawns and nothing is scored.
     waves: Option<Waves>,
+    /// The one saved checkpoint, if any.
+    checkpoint: Option<Checkpoint>,
 }
 
 impl ArenaMode {
@@ -52,6 +63,7 @@ impl ArenaMode {
                 tuning: waves,
                 seen_kills: 0,
             }),
+            checkpoint: None,
         };
         mode.step_waves(None);
         mode
@@ -145,7 +157,13 @@ impl ArenaMode {
                 }
             }
             ControlAction::Give { item, count } => self.sim.give(&item, count),
+            ControlAction::SaveCheckpoint | ControlAction::ReturnToCheckpoint => {}
         }
+    }
+
+    /// Whether a return to the checkpoint is queued for the coming tick.
+    pub fn return_pending(&self) -> bool {
+        false
     }
 
     /// What control `index` of the arena does, or `None` if there is no such control.
@@ -198,6 +216,7 @@ impl ArenaMode {
             sim: SearchlightSim::with_start(Arc::clone(&arena), config, Start::Empty),
             arena,
             waves: None,
+            checkpoint: None,
         }
     }
 
@@ -1309,5 +1328,235 @@ mod tests {
             }]
         );
         assert_eq!(carried(&mode), [full_ap_box(), full_ap_box()]);
+    }
+
+    /// How far a settled place or look may be from the one asked for.
+    const CHECKPOINT_TOLERANCE: f32 = 0.01;
+
+    /// A command that moves, turns and looks as given, and presses use when `used`.
+    fn acting(forward: f32, right: f32, turn: (f32, f32), used: bool) -> SearchlightCommand {
+        SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward,
+                right,
+                yaw_delta: turn.0,
+                pitch_delta: turn.1,
+                ..moho_physics::CharacterCommand::default()
+            },
+            use_pressed: used,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// A level without enemy spawns whose player stands at `spawn` facing +Z, with a save post
+    /// 1 m ahead and a return post 1 m behind, both wide enough to be used from a step aside.
+    fn checkpoint_mode(spawn: Vec3) -> ArenaMode {
+        let save = (
+            spawn + Vec3::new(-1.5, 0.0, 1.0),
+            spawn + Vec3::new(1.5, 2.0, 1.4),
+        );
+        let back = (
+            spawn + Vec3::new(-1.5, 0.0, -1.4),
+            spawn + Vec3::new(1.5, 2.0, -1.0),
+        );
+        let arena = arena_with_controls(&[], spawn, &[], &[], &[save, back]);
+        let arena = with_actions(
+            arena,
+            &[
+                ControlAction::SaveCheckpoint,
+                ControlAction::ReturnToCheckpoint,
+            ],
+        );
+        ArenaMode::for_level(arena, calm_config(), tuning(1, 1, 100))
+    }
+
+    /// Where the player's feet stand.
+    fn feet_now(mode: &ArenaMode) -> Vec3 {
+        crate::sim::feet_of(mode.sim().character_body(), &mode.sim().player())
+    }
+
+    /// Turns the player to face the return post and steps toward it, still within its reach.
+    fn face_the_return_post(mode: &mut ArenaMode, look: f32) {
+        mode.tick(&acting(0.0, 0.0, (std::f32::consts::PI, look), false), DT);
+        for _ in 0..3 {
+            mode.tick(&acting(1.0, 0.0, (0.0, 0.0), false), DT);
+        }
+    }
+
+    fn assert_feet_at(mode: &ArenaMode, wanted: Vec3) {
+        let feet = feet_now(mode);
+        assert!(
+            feet.abs_diff_eq(wanted, CHECKPOINT_TOLERANCE),
+            "the feet are at {feet:?}, wanted {wanted:?}"
+        );
+    }
+
+    fn assert_look(mode: &ArenaMode, yaw: f32, pitch: f32) {
+        let state = mode.sim().player();
+        assert!(
+            (state.yaw - yaw).abs() < CHECKPOINT_TOLERANCE
+                && (state.pitch - pitch).abs() < CHECKPOINT_TOLERANCE,
+            "the look is yaw {} pitch {}, wanted yaw {yaw} pitch {pitch}",
+            state.yaw,
+            state.pitch
+        );
+    }
+
+    #[test]
+    fn return_puts_the_player_at_the_saved_checkpoint_facing_its_way() {
+        let spawn = Vec3::new(2.0, 0.0, -3.0);
+        let mut mode = checkpoint_mode(spawn);
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.1), false), DT);
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let saved_feet = feet_now(&mode);
+        face_the_return_post(&mut mode, -0.3);
+        let away = (feet_now(&mode) - saved_feet).length();
+        assert!(
+            away > 0.05,
+            "the player walked {away} m from the checkpoint"
+        );
+        assert!(
+            mode.sim().player().yaw.abs() > 1.0,
+            "the player turned around"
+        );
+
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        mode.tick(&idle(), DT);
+
+        assert_feet_at(&mode, saved_feet);
+        assert_look(&mode, 0.0, 0.1);
+    }
+
+    #[test]
+    fn return_without_a_checkpoint_goes_to_the_player_spawn() {
+        let spawn = Vec3::new(2.0, 0.0, -3.0);
+        let mut mode = checkpoint_mode(spawn);
+        mode.tick(&idle(), DT);
+        face_the_return_post(&mut mode, -0.3);
+        let away = (feet_now(&mode) - spawn).length();
+        assert!(away > 0.05, "the player walked {away} m from the start");
+
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        mode.tick(&idle(), DT);
+
+        assert_feet_at(&mode, spawn);
+        assert_look(&mode, 0.0, 0.0);
+    }
+
+    #[test]
+    fn a_second_save_replaces_the_first() {
+        let spawn = Vec3::new(2.0, 0.0, -3.0);
+        let mut mode = checkpoint_mode(spawn);
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let first = feet_now(&mode);
+        for _ in 0..8 {
+            mode.tick(&acting(0.0, 1.0, (0.0, 0.0), false), DT);
+        }
+        mode.tick(&acting(0.0, 0.0, (0.2, 0.15), false), DT);
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let second = feet_now(&mode);
+        let second_yaw = mode.sim().player().yaw;
+        assert!(
+            (second - first).length() > 0.1,
+            "the second save is {} m from the first",
+            (second - first).length()
+        );
+        face_the_return_post(&mut mode, -0.3 - 0.15);
+
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        mode.tick(&idle(), DT);
+
+        assert_feet_at(&mode, second);
+        assert_look(&mode, second_yaw, 0.15);
+    }
+
+    #[test]
+    fn a_restart_keeps_the_saved_checkpoint() {
+        let spawn = Vec3::new(2.0, 0.0, -3.0);
+        let mut mode = checkpoint_mode(spawn);
+        for _ in 0..8 {
+            mode.tick(&acting(0.0, 1.0, (0.0, 0.0), false), DT);
+        }
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let saved = feet_now(&mode);
+        assert!(
+            (saved - spawn).length() > 0.1,
+            "the checkpoint is not at the start"
+        );
+        mode.sim_mut().kill_player();
+        mode.tick(&idle(), DT);
+        mode.tick(&restart(), DT);
+        mode.tick(&idle(), DT);
+        assert!(!mode.sim().player_body().is_dead());
+        assert_feet_at(&mode, spawn);
+        mode.tick(&acting(0.0, 0.0, (std::f32::consts::PI, 0.0), false), DT);
+
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        mode.tick(&idle(), DT);
+
+        assert_feet_at(&mode, saved);
+    }
+
+    #[test]
+    fn return_leaves_the_player_still() {
+        let spawn = Vec3::new(2.0, 0.0, -3.0);
+        let mut mode = checkpoint_mode(spawn);
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let saved = feet_now(&mode);
+        face_the_return_post(&mut mode, 0.0);
+        let running = mode.sim().player().velocity.length();
+        assert!(running > 0.5, "the player moves at {running} m/s");
+
+        mode.tick(&acting(1.0, 0.0, (0.0, 0.0), true), DT);
+        mode.tick(&idle(), DT);
+        let first = mode.sim().player();
+        mode.tick(&idle(), DT);
+        mode.tick(&idle(), DT);
+
+        assert!(
+            first.velocity.length() < 1e-3,
+            "the returned player moves at {:?}",
+            first.velocity
+        );
+        assert_feet_at(&mode, saved);
+    }
+
+    #[test]
+    fn checkpoint_controls_work_without_waves() {
+        let spawn = Vec3::new(2.0, 0.0, -3.0);
+        let mut mode = checkpoint_mode(spawn);
+        mode.tick(&acting(0.0, 1.0, (0.0, 0.0), false), DT);
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let saved = feet_now(&mode);
+        face_the_return_post(&mut mode, 0.0);
+
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        mode.tick(&idle(), DT);
+
+        assert!(!mode.has_waves());
+        assert_eq!(mode.tally(), None);
+        assert_eq!(mode.sim().enemy_count(), 0);
+        assert_feet_at(&mode, saved);
+    }
+
+    #[test]
+    fn the_return_is_pending_from_its_use_until_the_tick_that_applies_it() {
+        let spawn = Vec3::new(2.0, 0.0, -3.0);
+        let mut mode = checkpoint_mode(spawn);
+        let at_start = mode.return_pending();
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let after_save = mode.return_pending();
+        face_the_return_post(&mut mode, 0.0);
+        let before_use = mode.return_pending();
+
+        mode.tick(&acting(0.0, 0.0, (0.0, 0.0), true), DT);
+        let after_use = mode.return_pending();
+        mode.tick(&idle(), DT);
+        let after_applied = mode.return_pending();
+
+        assert_eq!(
+            [at_start, after_save, before_use, after_use, after_applied],
+            [false, false, false, true, false]
+        );
     }
 }

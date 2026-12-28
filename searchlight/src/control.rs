@@ -12,6 +12,10 @@ pub enum ControlAction {
     NextWave,
     /// Puts `count` of the item `item` in the player's inventory.
     Give { item: ItemId, count: NonZeroU32 },
+    /// Saves the player's place and look as the level's one checkpoint.
+    SaveCheckpoint,
+    /// Puts the player back at the checkpoint, or at the level's start when none is saved.
+    ReturnToCheckpoint,
 }
 
 impl ControlAction {
@@ -51,7 +55,7 @@ impl ControlAction {
     pub fn is_host_action(&self) -> bool {
         match self {
             Self::NextWave => true,
-            Self::Give { .. } => false,
+            Self::Give { .. } | Self::SaveCheckpoint | Self::ReturnToCheckpoint => false,
         }
     }
 
@@ -79,8 +83,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_names_next_wave_and_refuses_anything_else() {
-        let named = ControlAction::parse("next_wave");
+    fn parse_names_each_action_and_refuses_anything_else() {
+        let named =
+            ["next_wave", "save_checkpoint", "return_to_checkpoint"].map(ControlAction::parse);
         let refused = [
             "",
             "bogus",
@@ -88,11 +93,60 @@ mod tests {
             "next wave",
             " next_wave",
             "next_wave ",
+            "Save_Checkpoint",
+            "save checkpoint",
+            " save_checkpoint",
+            "save_checkpoint ",
+            "Return_To_Checkpoint",
+            "return to checkpoint",
+            "return_to_checkpoint ",
+            "checkpoint",
         ]
         .map(ControlAction::parse);
 
-        assert_eq!(named, Some(ControlAction::NextWave));
-        assert_eq!(refused, [const { None }; 6]);
+        assert_eq!(
+            named,
+            [
+                Some(ControlAction::NextWave),
+                Some(ControlAction::SaveCheckpoint),
+                Some(ControlAction::ReturnToCheckpoint),
+            ]
+        );
+        assert_eq!(refused, [const { None }; 14]);
+    }
+
+    #[test]
+    fn from_properties_names_the_checkpoint_actions() {
+        let save = properties(&[("action", "save_checkpoint")]);
+        let back = properties(&[("action", "return_to_checkpoint")]);
+
+        let parsed = [save, back].map(|p| ControlAction::from_properties(&p));
+
+        assert_eq!(
+            parsed,
+            [
+                Some(ControlAction::SaveCheckpoint),
+                Some(ControlAction::ReturnToCheckpoint),
+            ]
+        );
+    }
+
+    #[test]
+    fn checkpoint_actions_are_not_host_actions() {
+        let actions = [
+            ControlAction::SaveCheckpoint,
+            ControlAction::ReturnToCheckpoint,
+        ];
+
+        for action in actions {
+            let honored: Vec<bool> = [0, 1, 2, u8::MAX]
+                .into_iter()
+                .map(|slot| action.honored_from(slot))
+                .collect();
+
+            assert!(!action.is_host_action(), "{action:?}");
+            assert_eq!(honored, [true; 4], "{action:?}");
+        }
     }
 
     fn properties(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

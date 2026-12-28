@@ -274,6 +274,10 @@ impl SearchlightSim {
         Ok(())
     }
 
+    /// Queues the player's return to the floor point `feet` facing `yaw` and `pitch`, applied at
+    /// the start of the next tick's step.
+    pub fn return_player_to(&mut self, _feet: Vec3, _yaw: f32, _pitch: f32) {}
+
     /// Whether a path from `from` ends within the arrive radius of `point`.
     fn reaches(&self, from: Vec3, point: Vec3) -> bool {
         path_reaches(
@@ -315,5 +319,121 @@ impl SearchlightSim {
         occupants.iter().all(|position| {
             Vec2::new(position.x - marker.x, position.z - marker.z).length() >= clearance
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use moho_physics::Stance;
+
+    use super::super::test_fixtures::{
+        CROUCH_TICKS, PRONE_TICKS, SETTLE_TICKS, crouch_press, hold, idle, prone_config, rifle_with,
+    };
+    use super::*;
+    use crate::input::SearchlightCommand;
+    use crate::sim::feet_of;
+    use crate::test_support::{DT, flat_floor, test_config};
+
+    /// How far from a wanted place or look a settled value may be.
+    const TOLERANCE: f32 = 5e-4;
+
+    fn settled() -> SearchlightSim {
+        let mut sim = SearchlightSim::new(
+            flat_floor(),
+            Vec3::ZERO,
+            &[],
+            test_config(rifle_with(5), vec![]),
+        );
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim
+    }
+
+    fn feet_height(sim: &SearchlightSim) -> f32 {
+        feet_of(&sim.body, &sim.player()).y
+    }
+
+    #[test]
+    fn return_player_to_sets_the_place_and_look_on_the_next_tick() {
+        let mut sim = settled();
+        let before = sim.player();
+        let feet = Vec3::new(5.0, 0.0, -3.0);
+
+        sim.return_player_to(feet, 1.0, 0.3);
+        let queued = sim.player();
+        sim.tick(&idle(), DT);
+
+        let after = sim.player();
+        let wanted = feet + Vec3::Y * sim.body.centre_above_feet(Stance::Stand);
+        assert_eq!(
+            queued.position, before.position,
+            "nothing moves before the tick"
+        );
+        assert!(
+            after.position.abs_diff_eq(wanted, TOLERANCE),
+            "the player is at {:?}, wanted {wanted:?}",
+            after.position
+        );
+        assert!((after.yaw - 1.0).abs() < TOLERANCE, "yaw {}", after.yaw);
+        assert!(
+            (after.pitch - 0.3).abs() < TOLERANCE,
+            "pitch {}",
+            after.pitch
+        );
+    }
+
+    #[test]
+    fn return_player_to_stops_a_moving_player() {
+        let mut sim = settled();
+        let walk = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        hold(&mut sim, &walk, 20);
+        assert!(sim.player().velocity.length() > 0.5, "the player is moving");
+
+        sim.return_player_to(Vec3::new(-4.0, 0.0, 6.0), 0.0, 0.0);
+        sim.tick(&idle(), DT);
+
+        let speed = sim.player().velocity.length();
+        assert!(
+            speed < 0.1,
+            "the returned player still moves at {speed} m/s"
+        );
+    }
+
+    #[test]
+    fn a_place_saved_crouched_returns_a_standing_player_with_feet_on_the_floor() {
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], prone_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        assert_eq!(sim.player().stance, Stance::Crouch);
+        let saved = feet_of(&sim.body, &sim.player()) + Vec3::new(4.0, 0.0, -2.0);
+        let stand = SearchlightCommand {
+            sprint: true,
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&stand, DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        assert_eq!(sim.player().stance, Stance::Stand);
+
+        sim.return_player_to(saved, 0.0, 0.0);
+        sim.tick(&idle(), DT);
+
+        let height = feet_height(&sim);
+        assert!(
+            height.abs() < TOLERANCE,
+            "the feet are {height} m off the floor on the first tick after"
+        );
+        let player = sim.player();
+        assert!(
+            (player.position.x - saved.x).abs() < TOLERANCE
+                && (player.position.z - saved.z).abs() < TOLERANCE,
+            "the player is at {:?}, wanted x and z of {saved:?}",
+            player.position
+        );
     }
 }
