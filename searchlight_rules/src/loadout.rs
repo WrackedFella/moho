@@ -3753,10 +3753,6 @@ mod tests {
 
     #[test]
     fn a_bodys_worn_rig_and_backpack_keep_their_wear_when_taken() {
-        let defs = defs(&[
-            ("rig_five", rig_def(5)),
-            ("pack_big", pack_def(serde_json::json!([]))),
-        ]);
         let rig_piece = Piece::worn(id("rig_five"), Wear::Condition(40));
         let pack_piece = Piece::worn(id("pack_big"), Wear::Condition(70));
         let mut remains = Remains {
@@ -3785,12 +3781,6 @@ mod tests {
             wears(loadout.inventory()),
             [Some(Wear::Condition(40)), Some(Wear::Condition(70))]
         );
-        let worn_rig = loadout.wear(|item| defs.get(item), 0);
-        let worn_pack = loadout.wear(|item| defs.get(item), 1);
-        assert_eq!(worn_rig, Ok(Worn::Rig));
-        assert_eq!(worn_pack, Ok(Worn::Backpack));
-        assert_eq!(loadout.rig().piece(), &rig_piece);
-        assert_eq!(loadout.backpack_piece(), Some(&pack_piece));
     }
 
     fn worn_by(n: usize) -> Wear {

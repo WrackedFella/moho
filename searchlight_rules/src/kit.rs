@@ -260,7 +260,9 @@ impl KitDef {
     /// magazine of the weapon's well, or a carried box of a caliber its loaded magazine takes,
     /// that its barrel launches at a speed not finite or not above
     /// [`crate::MIN_SPEED`], or more magazines of a kind than the rig has slots of it. Rig
-    /// magazines that do not fit the weapon are allowed.
+    /// magazines that do not fit the weapon are allowed. A carried entry that lists uses or a
+    /// condition its item does not have, or both, is [`KitError::WearOnWrongItem`]; one that
+    /// lists a value above its item's full is [`KitError::OverFull`].
     pub fn resolve<'a>(
         &self,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
