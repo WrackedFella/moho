@@ -96,13 +96,12 @@ fn clamped_reach(wanted: f32, upper_len: f32, lower_len: f32) -> f32 {
         .max(1e-6)
 }
 
-/// The unit side of the clip limb's bend, square to its root-to-end line `clip_line`, or `None`
-/// when the clip limb is straight and has no plane.
+/// The side of the clip limb's bend, square to its root-to-end line `clip_line` and not
+/// normalised, or `None` when the clip limb is straight and has no plane.
 fn clip_side(root: Vec3, mid: Vec3, clip_line: Vec3) -> Option<Vec3> {
     let offset = mid - root;
     let side = offset - clip_line * offset.dot(clip_line);
-    let length = side.length();
-    (length > 1e-4 * mid.distance(root)).then(|| side / length)
+    (side.length() > 1e-4 * mid.distance(root)).then_some(side)
 }
 
 /// [`bend_pole`] given the clip's root-to-end line `clip_line` and its side `clip_side`.
@@ -639,5 +638,24 @@ mod tests {
             Vec3::Y,
             "the clip's side, turned with the line; the turn is about Y so Y stays",
         );
+    }
+
+    #[test]
+    fn a_line_a_hair_off_the_first_fallback_takes_the_second_and_stays_square_to_it() {
+        let (shoulder, elbow, wrist) = (
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.5, 0.0),
+            Vec3::ZERO,
+        );
+        let along = Vec3::new(0.0, -1.0, -7e-7).normalize();
+
+        let pole = bend_pole(shoulder, elbow, wrist, along, ARM);
+
+        assert!((pole.length() - 1.0).abs() <= 1e-6, "a unit, got {pole}");
+        assert!(
+            pole.dot(along).abs() < 3e-7,
+            "square to the line, got {pole}"
+        );
+        assert_near(pole, Vec3::NEG_Z, "the second fallback, back");
     }
 }
