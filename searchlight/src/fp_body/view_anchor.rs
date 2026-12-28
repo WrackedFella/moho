@@ -8,6 +8,7 @@ use moho_level::humanoid::Bone;
 use searchlight_rules::prelude::*;
 
 use crate::held_pose::HeldPose;
+use crate::tuning::SHIPPED_BODY;
 
 use super::{Drawn, LEFT_HAND, RIFLE_HAND, bone, lay_lean, node_index, view_forward};
 
@@ -39,6 +40,22 @@ pub(super) fn pinned_root(
     let head = standing.transform_point3(nodes[bone(model, Bone::Head)].translation.into());
     let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), held);
     Affine3A::from_translation(pin_offset(head, spot, drawn.hold)) * standing
+}
+
+/// Where a low body of posed `nodes` stands in the world: [`pinned_root`] with the head bone
+/// `low.drop` under the eye instead of at the hold's height.
+pub(super) fn low_root(
+    model: &Model,
+    nodes: &[Affine3A],
+    drawn: &Drawn,
+    held: &HeldBodyTuning,
+    low: LowHold,
+) -> Affine3A {
+    let under_the_eye = Drawn {
+        hold: VerticalHold::Eye { lift: -low.drop },
+        ..*drawn
+    };
+    pinned_root(model, nodes, &under_the_eye, held)
 }
 
 /// The index of `model`'s hold point `name`.
@@ -73,8 +90,20 @@ fn arms(model: &Model) -> Arms {
     }
 }
 
+/// How a low body differs from a standing one in where it is pinned and where the rifle sits.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LowHold {
+    /// How far under the eye the head bone is pinned, in metres.
+    pub(super) drop: f32,
+    /// How far back from its standing place the rifle sits, in metres, in the view's frame.
+    pub(super) back: f32,
+}
+
 /// Where `source` holds the left and right hold points when the view is level, in the view's
-/// frame: `source` at no pitch, pinned under the eye as at `drawn` with no pitch and no lean.
+/// frame: `source` at no pitch and no lean, standing under the eye as it does when the player
+/// stands, then lifted by the hold's lift. Standing under the eye means the standing eye height
+/// above the floor under it, so the lift is measured from the rifle's standing place, not from the
+/// head bone, which stands a little under the eye.
 fn level_holds(
     model: &Model,
     source: &Animator,
@@ -87,13 +116,27 @@ fn level_holds(
         lean: Lean::default(),
         ..*drawn
     };
+    let (standing, lift) = match drawn.hold {
+        VerticalHold::Floor => (level, 0.0),
+        VerticalHold::Eye { lift } => (
+            Drawn {
+                feet: level
+                    .feet
+                    .with_y(level.eye.y - SHIPPED_BODY.standing.eye_height),
+                hold: VerticalHold::Floor,
+                ..level
+            },
+            lift,
+        ),
+    };
     let mut level_source = source.clone();
     level_source.set_aim_pitch(0.0);
     let nodes = level_source.pose(model).nodes().to_vec();
-    let in_the_world = pinned_root(model, &nodes, &level, held);
+    let in_the_world = pinned_root(model, &nodes, &standing, held);
     let level_view = view_frame(&level, lean).inverse();
+    let lifted = Affine3A::from_translation(Vec3::Y * lift);
     [LEFT_HAND.hold, RIFLE_HAND.hold]
-        .map(|name| level_view * in_the_world * nodes[hold_node(model, name)])
+        .map(|name| lifted * level_view * in_the_world * nodes[hold_node(model, name)])
 }
 
 /// `holds` moved by `pose` in the view's frame: turned about the right hand's hold point, then
@@ -117,6 +160,9 @@ fn posed_holds([left, right]: [Affine3A; 2], pose: &HeldPose) -> [Affine3A; 2] {
 ///
 /// `source` is the animator whose clip says where the hands hold the rifle; it is not the clip the
 /// body plays, so a crouched or prone body can take its hold points from the standing rifle clip.
+///
+/// With `low` the body is `animator` as it stands, not pitched with the view, pinned with its head
+/// `low.drop` under the eye, and the rifle sits `low.back` further back.
 pub(super) fn anchored_nodes(
     model: &Model,
     animator: &Animator,
@@ -124,16 +170,24 @@ pub(super) fn anchored_nodes(
     drawn: &Drawn,
     (held, lean): (&HeldBodyTuning, &LeanTuning),
     pose: &HeldPose,
+    low: Option<LowHold>,
 ) -> Vec<Affine3A> {
-    let in_the_view = posed_holds(level_holds(model, source, drawn, held, lean), pose);
+    let back = Affine3A::from_translation(Vec3::new(0.0, 0.0, -low.map_or(0.0, |low| low.back)));
+    let in_the_view =
+        posed_holds(level_holds(model, source, drawn, held, lean), pose).map(|hold| back * hold);
 
     let mut pitched = animator.clone();
-    pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
+    if low.is_none() {
+        pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
+    }
     let posed = pitched.pose(model);
     let head = bone(model, Bone::Head);
     let mut nodes = posed.nodes().to_vec();
-    let laid = lay_lean(model, &mut nodes, head, drawn.lean, lean);
-    let world = pinned_root(model, &nodes, drawn, held);
+    let laid = lay_lean(model, &mut nodes, head, drawn.lean, lean, low.is_some());
+    let world = match low {
+        None => pinned_root(model, &nodes, drawn, held),
+        Some(low) => low_root(model, &nodes, drawn, held, low),
+    };
 
     let pelvis = bone(model, Bone::Pelvis);
     let view = view_frame(drawn, lean);
@@ -145,6 +199,6 @@ pub(super) fn anchored_nodes(
     pitched.set_hand_targets(Some(left), Some(right));
     pitched.set_hand_weight(1.0);
     let mut nodes = pitched.pose(model).nodes().to_vec();
-    lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    lay_lean(model, &mut nodes, head, drawn.lean, lean, low.is_some());
     nodes
 }

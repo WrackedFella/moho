@@ -2,6 +2,7 @@
 //! player's attribute sheet.
 
 use moho_physics::{CharacterBody, Hull, HullShape, Stature};
+use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
 
 use crate::held_pose::HeldPose;
@@ -69,6 +70,43 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     crouch_lift: 0.0,
     prone_lift: 0.02,
 };
+
+/// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
+/// the head bone reaches the eye.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LowStance {
+    /// The clip the body is held in, at time 0.
+    pub clip: &'static str,
+    /// How far the back is raised, in radians, shared over the spine bones the body has.
+    pub back_tilt: f32,
+    /// The chest turn in radians as `Animator::set_aim_yaw` takes it, past the clip's own.
+    pub chest_turn: f32,
+    /// How far under the eye the head bone sits, in metres.
+    pub head_under_eye: f32,
+    /// How far further back than its standing place the rifle sits, in metres, in the view's frame.
+    pub rifle_back: f32,
+}
+
+/// The body drawn crouched: `crouch_idle` with the back raised 35 degrees and the chest turned
+/// 31 degrees to put the left shoulder forward, the head bone 3.2 cm under the eye and the rifle
+/// 5 cm further back.
+pub const SHIPPED_LOW_STANCE: LowStance = LowStance {
+    clip: "crouch_idle",
+    back_tilt: 35.0_f32.to_radians(),
+    chest_turn: -31.0_f32.to_radians(),
+    head_under_eye: 0.032,
+    rifle_back: 0.05,
+};
+
+/// The low stance a body drawn in `posture` is posed in; `None` for the standing body. The prone
+/// body is posed as the crouched one until it has a stance of its own.
+#[must_use]
+pub const fn low_stance_for(posture: Posture) -> Option<&'static LowStance> {
+    match posture {
+        Posture::Standing => None,
+        Posture::Crouched | Posture::Prone => Some(&SHIPPED_LOW_STANCE),
+    }
+}
 
 /// Where the standing player's rifle sits at low-ready: 7 cm lower and 4 cm back, turned 19 degrees
 /// muzzle down and 10 degrees muzzle left, and canted 15 degrees with its top toward the left arm.

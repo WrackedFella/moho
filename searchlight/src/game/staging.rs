@@ -1,8 +1,11 @@
 //! staging
 
 use crate::fp_body::{
-    Fist, check_magazine_place, drawn_nodes_held, frame_pose_held_with, posed_nodes,
+    Fist, LowBody, check_magazine_place, drawn_nodes_held, drawn_nodes_low, frame_pose_held_with,
+    frame_pose_low, low_animator, low_sole_height, observer_root, posed_nodes,
 };
+use crate::tuning::SHIPPED_LOW_STANCE;
+use searchlight_rules::Stance as Posture;
 
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
@@ -366,6 +369,14 @@ impl HeldStage {
     }
 }
 
+/// The sim's low-stance body, or `None` while it has none.
+fn low_body(sim: &SearchlightSim) -> Option<LowBody<'_>> {
+    Some(LowBody {
+        animator: sim.player_low_animator()?,
+        place: sim.low_place()?,
+    })
+}
+
 /// Places every mesh of `body` as `frame` poses it: skinned meshes with their joint palette
 /// (written to `palette` once per run of meshes on one skin), the rest at their node.
 fn place_skinned_body(
@@ -415,6 +426,9 @@ pub(super) struct HeldStage {
     check_grab: GrabOffset,
     /// [`Self::check_grab`] worked out from the full body.
     observer_check_grab: GrabOffset,
+    /// How far the full body is lowered to stand on the floor crouched, worked out once from its
+    /// held pose.
+    observer_sole_height: f32,
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
     /// The fist laid over the hands of every body drawn.
@@ -477,6 +491,10 @@ impl Stage {
             .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
         let observer_check_grab = GrabOffset::load_check(&observer_models)
             .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
+        let observer_sole_height = low_sole_height(
+            &held.full_body,
+            &low_animator(&held.full_body, &SHIPPED_LOW_STANCE),
+        );
         let mut next = StagedIds {
             mesh: HELD_MESH_BASE,
             texture: 0,
@@ -496,6 +514,7 @@ impl Stage {
             observer_grab,
             check_grab,
             observer_check_grab,
+            observer_sole_height,
             palette: Vec::new(),
             fist: None,
         });
@@ -552,15 +571,14 @@ impl Stage {
 
     /// Places the player's body as `pose` (from [`Stage::held_pose`]) draws it, skinned meshes
     /// with their palette, and the rifle in its hand with the magazine where the reload has it.
-    /// Nothing without a held body. While the player is not settled standing the body is not
-    /// drawn (the standing body would show its inside), but the rifle and magazine still are: the
-    /// pose is pinned to the eye, so the standing hold keeps them where the view expects them.
+    /// Nothing without a held body. The body is drawn standing and crouched, on every tick of a
+    /// change between them; lying down it is not drawn, but the rifle and magazine still are.
     pub(super) fn place_held_body(&mut self, sim: &SearchlightSim, pose: &FramePose) {
         let Some(held) = &mut self.held else {
             return;
         };
         let world = self.scene.world_meshes_mut();
-        if sim.is_standing() {
+        if sim.drawn_posture() != Posture::Prone {
             place_skinned_body(&held.body, pose, &mut held.palette, world);
         }
         held.place_player_rifle(pose, world, sim);
@@ -570,11 +588,23 @@ impl Stage {
     /// body or a sim posing one.
     pub(super) fn held_pose(&self, sim: &SearchlightSim, drawn: &Drawn) -> Option<FramePose> {
         let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
-        Some(frame_pose_held_with(
+        let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
+        let Some(low) = low_body(sim) else {
+            return Some(frame_pose_held_with(
+                &held.body.model,
+                animator,
+                drawn,
+                tuning,
+                held.fist.as_ref(),
+                &sim.held_pose(),
+            ));
+        };
+        Some(frame_pose_low(
             &held.body.model,
             animator,
+            &low,
             drawn,
-            (sim.held_body_tuning(), &sim.lean_view_tuning()),
+            tuning,
             held.fist.as_ref(),
             &sim.held_pose(),
         ))
@@ -597,16 +627,34 @@ impl Stage {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
-        let nodes = drawn_nodes_held(
-            &held.enemy_body.model,
-            animator,
-            drawn,
-            (sim.held_body_tuning(), &sim.lean_view_tuning()),
-            held.fist.as_ref(),
-            &sim.held_pose(),
-        );
-        let root =
-            Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
+        let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
+        let model = &held.enemy_body.model;
+        let low = low_body(sim).filter(|_| sim.drawn_posture() == Posture::Crouched);
+        let nodes = match &low {
+            Some(low) => drawn_nodes_low(
+                model,
+                animator,
+                low,
+                drawn,
+                tuning,
+                held.fist.as_ref(),
+                &sim.held_pose(),
+            ),
+            None => drawn_nodes_held(
+                model,
+                animator,
+                drawn,
+                tuning,
+                held.fist.as_ref(),
+                &sim.held_pose(),
+            ),
+        };
+        let root = match &low {
+            Some(_) => observer_root(drawn, held.observer_sole_height),
+            None => {
+                Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet)
+            }
+        };
         let pose = FramePose::from_nodes(root, nodes);
         let world = self.scene.world_meshes_mut();
         place_skinned_body(&held.enemy_body, &pose, &mut held.palette, world);

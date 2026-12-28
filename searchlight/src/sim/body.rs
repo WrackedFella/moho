@@ -7,6 +7,7 @@ use moho_physics::CharacterBody;
 use searchlight_rules::prelude::*;
 
 use super::SearchlightSim;
+use crate::tuning::LowStance;
 
 /// The body the player holds the rifle with: its model and the clip playback the sim advances.
 /// Simulation state (ADR-0039); a frame poses a clone of the animator and never writes back.
@@ -14,6 +15,9 @@ use super::SearchlightSim;
 pub(super) struct PlayerBody {
     pub(super) model: Arc<moho_level::Model>,
     pub(super) animator: Animator,
+    /// The body of a low stance, held still at time 0 of its clip: present while the tick's
+    /// [`SearchlightSim::drawn_posture`] is not standing. Nothing reads it back into the sim.
+    low: Option<(Animator, &'static LowStance)>,
     /// The stride speeds of the model's gait clips, measured once.
     gaits: Gaits,
 }
@@ -29,6 +33,7 @@ impl PlayerBody {
         Self {
             model,
             animator,
+            low: None,
             gaits,
         }
     }
@@ -66,6 +71,23 @@ impl SearchlightSim {
             .map(|body| body.animator.pose(&body.model))
     }
 
+    /// The player's low-stance body posed as of the last tick: `Some` from the first tick of a
+    /// change to a low stance to the last tick of the change back, `None` otherwise and for a sim
+    /// with no player body.
+    pub fn player_low_pose(&self) -> Option<Pose> {
+        self.held_body
+            .as_ref()
+            .and_then(|body| body.low.as_ref().map(|(low, _)| low.pose(&body.model)))
+    }
+
+    /// The player's low-stance playback state, which a frame clones to pose the low body; `None`
+    /// while a standing body is drawn and for a sim with no player body.
+    pub fn player_low_animator(&self) -> Option<&Animator> {
+        self.held_body
+            .as_ref()
+            .and_then(|body| body.low.as_ref().map(|(low, _)| low))
+    }
+
     /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
     /// no player body.
     pub fn player_animator(&self) -> Option<&Animator> {
@@ -85,9 +107,17 @@ impl SearchlightSim {
     pub(super) fn pose_player_body(&mut self) {
         let state = self.player();
         let tuning = self.held_body_tuning;
+        let low_stance = self.low_stance();
         let Some(body) = &mut self.held_body else {
             return;
         };
+        match (&body.low, low_stance) {
+            (Some((_, built)), Some(want)) if *built == want => {}
+            (_, Some(want)) => {
+                body.low = Some((crate::fp_body::low_animator(&body.model, want), want));
+            }
+            (_, None) => body.low = None,
+        }
         crate::fp_body::pose_from_state(
             &body.model,
             &mut body.animator,
@@ -523,6 +553,87 @@ mod tests {
             poses[0], poses[239],
             "walking, leaning and looking moves the body"
         );
+    }
+
+    #[test]
+    fn two_runs_of_the_same_inputs_give_equal_low_poses_every_tick() {
+        let model = held_model();
+        let crouching_sim = || {
+            SearchlightSim::new(long_floor(), Vec3::ZERO, &[], crouching_config()).with_player_body(
+                Arc::clone(&model),
+                crate::test_support::measured_gaits(&model),
+            )
+        };
+        let (mut first, mut second) = (crouching_sim(), crouching_sim());
+        // Stand, crouch, hold, move, rise, stand.
+        let script: Vec<SearchlightCommand> = (0..260)
+            .map(|tick| match tick {
+                0..30 => idle(),
+                30 => crouch_press(),
+                31..90 => idle(),
+                90..150 => walk_forward(),
+                150 => crouch_press(),
+                _ => idle(),
+            })
+            .collect();
+        let mut seen = Vec::new();
+
+        for (tick, command) in script.iter().enumerate() {
+            first.tick(command, DT);
+            second.tick(command, DT);
+
+            let low = first.player_low_pose();
+            assert_eq!(low, second.player_low_pose(), "tick {tick}");
+            assert_eq!(
+                low.is_some(),
+                first.drawn_posture() != Posture::Standing,
+                "tick {tick}: the low pose is there while a low stance is drawn"
+            );
+            seen.push(low);
+        }
+
+        assert!(seen[0].is_none(), "standing has no low pose");
+        assert!(
+            seen[30].is_some(),
+            "the first tick of the crouch has a low pose"
+        );
+        assert!(seen[149].is_some(), "moving crouched keeps the low pose");
+        assert!(
+            seen[150].is_some(),
+            "the first tick of the rise still has the low pose"
+        );
+        assert!(
+            seen.last().is_some_and(Option::is_none),
+            "standing again has none"
+        );
+        let held: Vec<_> = seen.iter().flatten().collect();
+        assert!(
+            held.windows(2).all(|pair| pair[0] == pair[1]),
+            "the low pose is held still: no tick, walking included, moves it"
+        );
+    }
+
+    #[test]
+    fn a_crouched_low_pose_does_not_drift_over_six_hundred_ticks() {
+        let model = held_model();
+        let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], crouching_config())
+            .with_player_body(
+                Arc::clone(&model),
+                crate::test_support::measured_gaits(&model),
+            );
+        hold(&mut sim, &idle(), 30);
+        sim.tick(&crouch_press(), DT);
+        let at_tick_30 = sim.player_low_pose().expect("the crouch has a low pose");
+        let rifle_time = base_time(&sim);
+
+        hold(&mut sim, &idle(), 600);
+
+        assert_ne!(
+            base_time(&sim),
+            rifle_time,
+            "the rifle's clip played on through the run"
+        );
+        assert_eq!(sim.player_low_pose(), Some(at_tick_30));
     }
 
     #[test]

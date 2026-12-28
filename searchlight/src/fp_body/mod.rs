@@ -21,6 +21,9 @@ mod fist_tests;
 mod gait_tests;
 #[cfg(test)]
 mod grip_tests;
+mod low_stance;
+#[cfg(test)]
+mod low_stance_tests;
 mod magazine_check;
 #[cfg(test)]
 mod reload_view_tests;
@@ -44,10 +47,14 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 pub use checks::{
-    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY,
-    SEAT_TOLERANCE, SeatFault, bob_check, bore_check, seat_check,
+    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, LowStanceFault,
+    MUZZLE_SWAY, SEAT_TOLERANCE, SeatFault, bob_check, bore_check, low_stance_check, seat_check,
 };
 
+pub(crate) use low_stance::drawn_nodes_low;
+pub use low_stance::{
+    LowBody, LowPlace, frame_pose_low, low_animator, low_sole_height, observer_root,
+};
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
 
 #[cfg(test)]
@@ -398,7 +405,7 @@ pub(crate) fn drawn_nodes_held(
     pose: &HeldPose,
 ) -> Vec<Affine3A> {
     let mut nodes =
-        view_anchor::anchored_nodes(model, animator, animator, drawn, (held, lean), pose);
+        view_anchor::anchored_nodes(model, animator, animator, drawn, (held, lean), pose, None);
     lay_fists_for(model, &mut nodes, fist, animator);
     nodes
 }
@@ -412,13 +419,16 @@ pub(crate) fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
 /// everything from `spine_01` up takes the rigid roll and slide [`leaned_parts`] gives the upper
 /// body's hit volumes, about the posed pelvis, so the head lands the lean's shift to the side.
 /// The pelvis and legs stay. Returns the transform it laid over those nodes, the identity when
-/// there is no lean.
+/// there is no lean. With `keep_height` the upper body is also moved vertically so the head stays at
+/// its unleaned height: a crouched body's head is off the roll's axis, so rolling it alone would
+/// raise it on one side and sink it on the other.
 fn lay_lean(
     model: &Model,
     nodes: &mut [Affine3A],
     head: usize,
     lean: Lean,
     tuning: &LeanTuning,
+    keep_height: bool,
 ) -> Affine3A {
     if lean.amount() == 0.0 {
         return Affine3A::IDENTITY;
@@ -430,10 +440,14 @@ fn lay_lean(
         .zip(leaned_parts(lean, tuning, head.y - pelvis.y))
         .find_map(|(part, offset)| (part == BodyPart::Torso).then_some(offset))
         .expect("BodyPart::ALL lists the torso");
-    let slide = Affine3A::from_rotation_translation(
+    let mut slide = Affine3A::from_rotation_translation(
         upper.rotation,
         pelvis + upper.translation - upper.rotation * pelvis,
     );
+    if keep_height {
+        let sunk = head.y - slide.transform_point3(head).y;
+        slide = Affine3A::from_translation(Vec3::Y * sunk) * slide;
+    }
     let spine = bone(model, Bone::Spine);
     for (index, node) in nodes.iter_mut().enumerate() {
         if is_under(model, index, spine) {
