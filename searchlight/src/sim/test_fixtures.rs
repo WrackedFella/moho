@@ -307,29 +307,18 @@ pub(super) fn opened(feedback: &[Feedback]) -> bool {
         .any(|feedback| matches!(feedback, Feedback::SearchOpened { .. }))
 }
 
-/// Presses use on the first tick and then idles, up to `cap` ticks, until a tick reports the
-/// screen opening. Returns that tick's index and all the feedback up to it, drained.
-pub(super) fn search(sim: &mut SearchlightSim, cap: usize) -> (Option<usize>, Vec<Feedback>) {
-    let mut all = Vec::new();
-    for tick in 0..cap {
-        let command = if tick == 0 { using() } else { idle() };
-        sim.tick(&command, DT);
-        let feedback = sim.drain_feedback();
-        let done = opened(&feedback);
-        all.extend(feedback);
-        if done {
-            return (Some(tick), all);
-        }
-    }
-    (None, all)
+/// Presses use for one tick and reports whether that tick opened a body's screen, draining the
+/// feedback.
+pub(super) fn press_use(sim: &mut SearchlightSim) -> bool {
+    sim.tick(&using(), DT);
+    opened(&sim.drain_feedback())
 }
 
 /// A sim whose player opened the body and whose screen is open.
 pub(super) fn looting_sim(config: SimConfig) -> SearchlightSim {
     let mut sim = sim_with_a_body(config, &[]);
     look_down_at_the_body(&mut sim);
-    let (done, _) = search(&mut sim, 30);
-    assert!(done.is_some(), "the body never opened");
+    assert!(press_use(&mut sim), "the body never opened");
     assert_eq!(sim.looting(), Some(0));
     sim
 }

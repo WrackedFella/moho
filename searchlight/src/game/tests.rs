@@ -5286,17 +5286,8 @@ fn the_inventory_key_does_nothing_while_dead() {
 fn using_a_body_opens_the_inventory_with_its_list() {
     let (mut game, mut clock) = game_beside_a_body();
     assert_eq!(game.screen, Screen::Playing);
-    let using = SearchlightCommand {
-        use_pressed: true,
-        ..SearchlightCommand::default()
-    };
 
-    tick_with(&mut game, &mut clock, &using);
-    assert_eq!(
-        game.sim().looting(),
-        Some(0),
-        "the body is open on the tick of the press"
-    );
+    use_the_body(&mut game, &mut clock);
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
     headless.advance(&mut game, Duration::ZERO);
 
@@ -5992,7 +5983,7 @@ fn the_character_screen_drops_the_load_row_when_the_sim_lightens_the_player() {
     for _ in 0..30 {
         tick_with(&mut game, &mut clock, &SearchlightCommand::default());
     }
-    assert_eq!(game.sim().looting(), Some(0), "the search never finished");
+    assert_eq!(game.sim().looting(), Some(0), "the body never opened");
     assert_eq!(game.screen, Screen::Character);
     let unchanged = rows_of(&game, "Movement speed");
 
@@ -9585,7 +9576,7 @@ fn a_body_row_selected_before_the_screen_closed_does_not_survive_into_the_gear_s
     game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
     let closing = game.command();
     tick_with(&mut game, &mut clock, &closing);
-    assert_eq!(game.sim().looting(), None, "the setup: the search ended");
+    assert_eq!(game.sim().looting(), None, "the setup: the screen closed");
 
     game.route_input(&mut ctx, TAB, true, false);
     game.route_input(&mut ctx, TAB, false, false);

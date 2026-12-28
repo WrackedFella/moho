@@ -939,7 +939,7 @@ pub(super) fn weighed_loot_config(body_kg: f32, carried_kg: f32) -> crate::sim::
     config
 }
 
-/// A game whose one enemy lies dead 1.5 m ahead, searched, with the loot screen open.
+/// A game whose one enemy lies dead 1.5 m ahead, opened, with the loot screen open.
 pub(super) fn game_looting(config: crate::sim::SimConfig) -> (SearchlightGame, GameClock) {
     game_looting_waves(config, wave_tuning(1))
 }

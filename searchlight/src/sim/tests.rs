@@ -801,9 +801,9 @@ fn looted_weight_is_none_until_a_body_is_open() {
     look_down_at_the_body(&mut sim);
     let unsearched = sim.looted_weight();
 
-    let (done, _) = search(&mut sim, 30);
+    let done = press_use(&mut sim);
 
-    assert!(done.is_some(), "the search never finished");
+    assert!(done, "the press never opened the body");
     assert_eq!(unsearched, None);
     assert!(sim.looted_weight().is_some());
 }
@@ -909,14 +909,11 @@ fn use_on_a_living_enemy_starts_no_search() {
     look_down_at_the_body(&mut dead);
     look_down_at_the_body(&mut living);
 
-    let (dead_opened, _) = search(&mut dead, 30);
-    let (living_opened, _) = search(&mut living, 30);
+    let dead_opened = press_use(&mut dead);
+    let living_opened = press_use(&mut living);
 
-    assert!(
-        dead_opened.is_some(),
-        "a dead enemy in the same place is searched"
-    );
-    assert_eq!(living_opened, None);
+    assert!(dead_opened, "a dead enemy in the same place is opened");
+    assert!(!living_opened);
     assert_eq!(living.looting(), None);
     assert_eq!(living.enemies_alive(), 1);
     assert!(living.bodies().is_empty());
@@ -944,8 +941,9 @@ fn a_move_queued_on_the_tick_the_player_dies_is_not_applied() {
     let death = death_tick();
     let mut sim = sim_with_a_body_and_a_shooter(100);
     look_down_at_the_body(&mut sim);
-    let (opened_on, _) = search(&mut sim, 30);
-    let elapsed = 1 + opened_on.expect("the body never opened") + 1;
+    assert!(press_use(&mut sim), "the body never opened");
+    // The tilt and the press have run.
+    let elapsed = 2;
     assert!(elapsed < death, "the screen opens after the death tick");
     for _ in elapsed..death {
         sim.tick(&idle(), DT);
@@ -1072,11 +1070,11 @@ fn a_body_behind_a_wall_is_not_in_view() {
     look_down_at_the_body(&mut open);
     look_down_at_the_body(&mut walled);
 
-    let (opened_behind_the_wall, _) = search(&mut walled, 30);
+    let opened_behind_the_wall = press_use(&mut walled);
 
     assert_eq!(open.body_in_view(), Some(0));
     assert_eq!(walled.body_in_view(), None);
-    assert_eq!(opened_behind_the_wall, None);
+    assert!(!opened_behind_the_wall);
     assert_eq!(walled.looting(), None);
 }
 
@@ -1084,7 +1082,7 @@ fn a_body_behind_a_wall_is_not_in_view() {
 fn a_control_in_reach_keeps_the_use_over_a_body_in_view() {
     // The body lies 1 m ahead; the ray, 40 degrees down, passes 0.6 m from its point and
     // reaches the post 0.1 m after its closest approach, so the post does not hide the body
-    // by being nearer: only the control's priority keeps the search from starting.
+    // by being nearer: only the control's priority keeps the body from opening.
     let near = Vec3::new(0.0, 0.0, 1.0);
     let post = (Vec3::new(-0.3, 0.0, 1.45), Vec3::new(0.3, 1.0, 1.9));
     let route = [Vec3::new(0.0, 0.0, 10.0)];
@@ -1127,7 +1125,7 @@ fn a_body_in_line_but_beyond_search_reach_is_not_in_view() {
     look_down_at_the_body(&mut near);
     look_down_at_the_body(&mut far);
 
-    let (opened_far, _) = search(&mut far, 30);
+    let opened_far = press_use(&mut far);
 
     assert_eq!(
         near.body_in_view(),
@@ -1135,7 +1133,7 @@ fn a_body_in_line_but_beyond_search_reach_is_not_in_view() {
         "dead on the ray and within the default reach"
     );
     assert_eq!(far.body_in_view(), None);
-    assert_eq!(opened_far, None);
+    assert!(!opened_far);
     assert_eq!(far.looting(), None);
 }
 
@@ -1146,14 +1144,14 @@ fn a_body_looked_at_just_short_of_its_point_is_in_view() {
 
     sim.tick(&turning(0.0, -pitch), DT);
     sim.drain_feedback();
-    let (opened_on, _) = search(&mut sim, 30);
+    let opened_on = press_use(&mut sim);
 
     assert_eq!(
         sim.body_in_view(),
         Some(0),
         "the floor ahead of it is not a wall"
     );
-    assert!(opened_on.is_some(), "the search never finished");
+    assert!(opened_on, "the press never opened the body");
 }
 
 #[test]

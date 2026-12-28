@@ -65,17 +65,17 @@ fn a_shooter_kills_a_player_whose_loot_screen_is_open() {
 
     sim.tick(&using(), DT);
     assert_eq!(sim.looting(), Some(0), "the press opened the body");
-    let mut open_before_each_tick = Vec::new();
+    let mut open_before_the_tick = None;
     let died = (0..300).any(|_| {
-        open_before_each_tick.push(sim.looting());
+        open_before_the_tick = sim.looting();
         sim.tick(&idle(), DT);
         sim.drain_feedback().contains(&Feedback::PlayerDied)
     });
 
     assert!(died, "the shooter never killed the player");
     assert_eq!(
-        open_before_each_tick.last(),
-        Some(&Some(0)),
+        open_before_the_tick,
+        Some(0),
         "the screen was open when the fatal shot came"
     );
     assert!(sim.player_body().is_dead());
@@ -103,9 +103,8 @@ fn a_press_on_the_tick_the_player_dies_opens_nothing() {
 #[test]
 fn a_press_beyond_reach_opens_nothing() {
     let mut near = sim_with_a_body(loot_config(two_magazines()), &[]);
-    let mut config = loot_config(two_magazines());
-    config.search_reach = 1.0;
-    let mut far = sim_with_a_body(config, &[]);
+    let mut far = sim_with_a_body(loot_config(two_magazines()), &[]);
+    far.origin.1.search_reach = 1.0;
     look_down_at_the_body(&mut near);
     look_down_at_the_body(&mut far);
 

@@ -13,3 +13,23 @@ The load and reach numbers (`LOAD_TICKS`, `SEARCH_REACH`, `BODY_RADIUS`) are set
 Section: 1 Layers, the `hud` row (only the body prompt entry changes)
 
 the body prompt (`search_prompt`: always `[key] Search`)
+
+## wiki/searchlight/architecture.md
+Section: 10 Looting, item 3 (only one sentence changes)
+
+Replace "If the gear screen is open when a search finishes, it becomes the loot screen; it stays one screen and one Escape returns to play." with "If the gear screen is open when a body is used, it becomes the loot screen; it stays one screen and one Escape returns to play."
+
+## wiki/searchlight/architecture.md
+Section: 10 Looting, item 5 (only one clause changes)
+
+Replace "which applies `Loadout::wear` unless a search is under way or a body is open" with "which applies `Loadout::wear` unless a body is open".
+
+## wiki/searchlight/architecture.md
+Section: 10 Looting, item 6 (only one phrase changes)
+
+Replace "Closing the screen, a hand reload, a search or open body, the player's death" with "Closing the screen, a hand reload, opening a body, the player's death".
+
+## wiki/searchlight/architecture.md
+Section: 10 Looting, item 6.1 (only one phrase changes)
+
+Replace "ignored during a search or an open body and while a reload runs" with "ignored while a body is open and while a reload runs".

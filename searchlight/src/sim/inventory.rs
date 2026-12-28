@@ -54,8 +54,8 @@ pub(super) struct Loading {
 }
 
 impl SearchlightSim {
-    /// Wears the rig or backpack at inventory index `from`, on the gear screen only: a search or
-    /// an open body ignores it. A new rig stops a reload under way, so the weapon in hand keeps the
+    /// Wears the rig or backpack at inventory index `from`, on the gear screen only: an open
+    /// body ignores it. A new rig stops a reload under way, so the weapon in hand keeps the
     /// magazine it has; a hand reload's staged magazine goes back to the inventory. A refused
     /// wear changes nothing.
     pub(super) fn wear(&mut self, from: usize) {
@@ -80,7 +80,7 @@ impl SearchlightSim {
     }
 
     /// Starts loading the magazine at `magazine` from the box at inventory index `from`, on the
-    /// gear screen only: a search or an open body ignores it. A load the loadout would refuse
+    /// gear screen only: an open body ignores it. A load the loadout would refuse
     /// (not a magazine and a box, another caliber, a full magazine) changes nothing and starts
     /// no load.
     pub(super) fn begin_load(&mut self, magazine: Source, from: usize, load_ticks: u32) {
@@ -105,7 +105,7 @@ impl SearchlightSim {
     }
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
-    /// magazine, an empty box, a refusal, a search or loot screen, or a reload that took the
+    /// magazine, an empty box, a refusal, a loot screen, or a reload that took the
     /// magazine being loaded into the weapon in hand.
     pub(super) fn step_loading(&mut self, load_ticks: u32) {
         let Some(mut load) = self.loading.take() else {

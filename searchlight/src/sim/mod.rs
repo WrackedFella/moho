@@ -312,7 +312,7 @@ pub struct SearchlightSim {
     kills: u32,
     /// The bodies enemies left, by target number.
     bodies: BTreeMap<u16, DeadBody>,
-    /// Whether a body is being searched or its screen is open.
+    /// Whether a body's screen is open.
     loot: LootState,
     /// The magazine being loaded from an ammo box, if one is.
     loading: Option<Loading>,
