@@ -9882,7 +9882,7 @@ fn tick_and_check_the_held_frame(
         let now = held_in_the_view(renderer);
         assert_eq!(now.len(), previous.len(), "{label}: the rifle is drawn");
         // The tick the pin flips to the floor, the drawn eye at alpha 0 still lags by a tick's
-        // rise: the settle pop of a stance change that ends standing, which it has always had.
+        // rise: the settle pop of a stance change that ends standing.
         let state = game.sim().player();
         let settled_standing = state.from == moho_physics::Stance::Stand
             && state.stance == moho_physics::Stance::Stand;
