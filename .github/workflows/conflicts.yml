@@ -102,7 +102,7 @@ jobs:
           read -r ref sha < <(gh api "repos/$GH_REPO/pulls/$PR" --jq '[.head.ref, .head.sha] | @tsv')
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.pr.outputs.ref }}
           fetch-depth: 0
