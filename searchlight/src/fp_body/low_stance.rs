@@ -6,6 +6,7 @@ use moho_level::Model;
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use searchlight_rules::prelude::*;
 
+use super::checks::lowest_skin;
 use super::view_anchor::{self, LowHold};
 use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
@@ -124,23 +125,22 @@ pub fn frame_pose_low(
     FramePose { root, nodes }
 }
 
-/// The root of the observer's low body: the drawn yaw and the horizontal place of the drawn feet,
-/// at the height that puts the head bone `place.head_under_eye` under `drawn.eye`.
-///
-/// # Panics
-/// When `model` lacks `head`.
+/// The height of `model`'s lowest skin over its own origin in the held pose of `low`, in metres:
+/// how far a body in that stance has to be lowered to stand on the floor. The pose is held still,
+/// so one value serves every frame.
 #[must_use]
-pub fn observer_root(
-    model: &Model,
-    nodes: &[Affine3A],
-    drawn: &Drawn,
-    place: &LowPlace,
-) -> Affine3A {
-    let head = node_index(model, "head").expect("the body was checked for its humanoid bones");
-    let height = drawn.eye.y - place.head_under_eye - nodes[head].translation.y;
+pub fn low_sole_height(model: &Model, low: &Animator) -> f32 {
+    let pose = FramePose::from_nodes(Affine3A::IDENTITY, low.pose(model).nodes().to_vec());
+    lowest_skin(model, &pose, &mut Vec::new())
+}
+
+/// The root of the observer's low body: the drawn yaw and feet, lowered by `sole_height`
+/// ([`low_sole_height`]) so its lowest skin is on the floor. It never reads the eye (ADR-0046).
+#[must_use]
+pub fn observer_root(drawn: &Drawn, sole_height: f32) -> Affine3A {
     Affine3A::from_rotation_translation(
         Quat::from_rotation_y(drawn.yaw),
-        Vec3::new(drawn.feet.x, height, drawn.feet.z),
+        drawn.feet - Vec3::Y * sole_height,
     )
 }
 

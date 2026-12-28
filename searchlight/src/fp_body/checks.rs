@@ -645,6 +645,10 @@ pub fn seat_check(held: &HeldModels) -> Result<(), SeatFault> {
 /// How far the lower foot's skin may be from the floor, in metres, for the foot to be on it.
 const FOOT_TOLERANCE: f32 = 0.01;
 
+/// How far the full body's head bone may be from the height of the eye when it stands crouched on
+/// the floor, in metres.
+const LOW_HEAD_TOLERANCE: f32 = 0.05;
+
 /// The view pitches, in degrees, a crouched body's hands are checked at, and the range its skin is
 /// checked over (to 1 degree short of straight up and down).
 const LOW_GRIP_PITCHES: std::ops::RangeInclusive<i32> = -75..=75;
@@ -677,6 +681,15 @@ pub enum LowStanceFault {
         /// How far the lowest skin is above the floor, in metres, negative under it.
         gap: f32,
     },
+    /// The full body, standing crouched on the floor, has its head too far from the eye's height.
+    #[error(
+        "crouched full body: the head bone is {gap:.3} m above the eye, over \
+         {LOW_HEAD_TOLERANCE} m from it"
+    )]
+    HeadOffEye {
+        /// How far the head bone is above the eye, in metres, negative under it.
+        gap: f32,
+    },
     /// The left hand is more than [`GRIP_TOLERANCE`] off the rifle's `grip_l`.
     #[error(
         "crouched {body}, looking {pitch} degrees up: the left hand is {:.1} cm off its grip on \
@@ -695,11 +708,12 @@ pub enum LowStanceFault {
 }
 
 /// Poses both bodies of `held` crouched, as the sim and the observer draw them (the low stance's
-/// clip held still, the back raised and the head pinned under the crouched eye), and checks that
-/// the lower foot is within 1 cm of the floor, that the left hand is within [`GRIP_TOLERANCE`] of
-/// the rifle's `grip_l` at every 5 degrees from 75 down to 75 up, and that on the first-person body
-/// no skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`] at any whole degree of
-/// pitch short of 90.
+/// clip held still and the back raised, the first-person body pinned under the crouched eye and the
+/// full body standing on the floor), and checks that the lower foot is within 1 cm of the floor,
+/// that the full body's head is within 5 cm of the eye's height, that the left hand is within
+/// [`GRIP_TOLERANCE`] of the rifle's `grip_l` at every 5 degrees from 75 down to 75 up, and that on
+/// the first-person body no skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`]
+/// at any whole degree of pitch short of 90.
 ///
 /// # Errors
 /// The first [`LowStanceFault`].
@@ -736,6 +750,7 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
     ] {
         let rifle_clip = idle_animator(body);
         let low = low_animator(body, &SHIPPED_LOW_STANCE);
+        let sole_height = super::low_sole_height(body, &low);
         let low_body = LowBody {
             animator: &low,
             place: LowPlace::at(&SHIPPED_LOW_STANCE, 1.0),
@@ -761,14 +776,14 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
                     None,
                     &HeldPose::SHOULDERED,
                 );
-                let root = super::observer_root(body, &nodes, drawn, &low_body.place);
+                let root = super::observer_root(drawn, sole_height);
                 FramePose::from_nodes(root, nodes)
             }
         };
         let level = pose_at(&at(0));
-        let gap = lowest_skin(body, &level, &mut palette);
-        if gap.abs() > FOOT_TOLERANCE {
-            return Err(LowStanceFault::FootOffFloor { body: name, gap });
+        check_low_foot(name, body, &level, &mut palette)?;
+        if !pinned {
+            check_low_head(body, &level, eye)?;
         }
         let hold_l = node_index(body, LEFT_HAND.hold)
             .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.hold));
@@ -806,8 +821,32 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
     Ok(())
 }
 
+/// Checks that the lowest skin of `body` in `pose` is within [`FOOT_TOLERANCE`] of a floor at 0.
+fn check_low_foot(
+    name: &'static str,
+    body: &Model,
+    pose: &FramePose,
+    palette: &mut Vec<Affine3A>,
+) -> Result<(), LowStanceFault> {
+    let gap = lowest_skin(body, pose, palette);
+    if gap.abs() > FOOT_TOLERANCE {
+        return Err(LowStanceFault::FootOffFloor { body: name, gap });
+    }
+    Ok(())
+}
+
+/// Checks that the head bone of `body` in `pose` is within [`LOW_HEAD_TOLERANCE`] of the height
+/// `eye`.
+fn check_low_head(body: &Model, pose: &FramePose, eye: f32) -> Result<(), LowStanceFault> {
+    let gap = pose.world(bone(body, Bone::Head)).translation.y - eye;
+    if gap.abs() > LOW_HEAD_TOLERANCE {
+        return Err(LowStanceFault::HeadOffEye { gap });
+    }
+    Ok(())
+}
+
 /// The height of the lowest skin of `model` in `pose`, in the world. `palette` is scratch.
-fn lowest_skin(model: &Model, pose: &FramePose, palette: &mut Vec<Affine3A>) -> f32 {
+pub(super) fn lowest_skin(model: &Model, pose: &FramePose, palette: &mut Vec<Affine3A>) -> f32 {
     let (mut points, mut owners) = (Vec::new(), Vec::new());
     let mut lowest = f32::INFINITY;
     for mesh in model.meshes() {

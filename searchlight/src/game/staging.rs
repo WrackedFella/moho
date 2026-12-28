@@ -2,8 +2,9 @@
 
 use crate::fp_body::{
     Fist, LowBody, check_magazine_place, drawn_nodes_held, drawn_nodes_low, frame_pose_held_with,
-    frame_pose_low, observer_root, posed_nodes,
+    frame_pose_low, low_animator, low_sole_height, observer_root, posed_nodes,
 };
+use crate::tuning::SHIPPED_LOW_STANCE;
 use searchlight_rules::Stance as Posture;
 
 use super::{
@@ -425,6 +426,9 @@ pub(super) struct HeldStage {
     check_grab: GrabOffset,
     /// [`Self::check_grab`] worked out from the full body.
     observer_check_grab: GrabOffset,
+    /// How far the full body is lowered to stand on the floor crouched, worked out once from its
+    /// held pose.
+    observer_sole_height: f32,
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
     /// The fist laid over the hands of every body drawn.
@@ -487,6 +491,10 @@ impl Stage {
             .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
         let observer_check_grab = GrabOffset::load_check(&observer_models)
             .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
+        let observer_sole_height = low_sole_height(
+            &held.full_body,
+            &low_animator(&held.full_body, &SHIPPED_LOW_STANCE),
+        );
         let mut next = StagedIds {
             mesh: HELD_MESH_BASE,
             texture: 0,
@@ -506,6 +514,7 @@ impl Stage {
             observer_grab,
             check_grab,
             observer_check_grab,
+            observer_sole_height,
             palette: Vec::new(),
             fist: None,
         });
@@ -641,7 +650,7 @@ impl Stage {
             ),
         };
         let root = match &low {
-            Some(low) => observer_root(model, &nodes, drawn, &low.place),
+            Some(_) => observer_root(drawn, held.observer_sole_height),
             None => {
                 Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet)
             }

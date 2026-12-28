@@ -14,7 +14,7 @@ use crate::sim::SearchlightSim;
 use crate::test_support::{
     DT, flat_floor, long_floor, mag, measured_gaits, rifle_from, test_config,
 };
-use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_STANCE};
+use crate::tuning::{LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_STANCE};
 
 /// How far, in metres, a point of the rifle may sit from its place in the view and be in the
 /// same place.
@@ -116,7 +116,7 @@ fn low_pose(body: &Model, held: &Animator, low: &Animator, drawn: &Drawn, blend:
     )
 }
 
-/// The observer's body: the low body standing on the drawn feet with no pin under the camera.
+/// The observer's body: the low body standing on the floor with no pin under the camera.
 fn observer_pose(full: &Model, held: &Animator, low: &Animator, drawn: &Drawn) -> FramePose {
     let low_body = LowBody {
         animator: low,
@@ -131,7 +131,7 @@ fn observer_pose(full: &Model, held: &Animator, low: &Animator, drawn: &Drawn) -
         None,
         &HeldPose::SHOULDERED,
     );
-    let root = super::observer_root(full, &nodes, drawn, &low_body.place);
+    let root = super::observer_root(drawn, super::low_sole_height(full, low));
     FramePose::from_nodes(root, nodes)
 }
 
@@ -297,6 +297,45 @@ fn the_observer_body_crouches_with_its_lower_foot_on_the_floor() {
             "{what}: the head is at {head} m, a standing body's"
         );
     }
+}
+
+#[test]
+fn the_observer_root_is_the_drawn_feet_lowered_by_the_sole_height() {
+    let drawn = Drawn {
+        feet: Vec3::new(1.0, 2.0, 3.0),
+        ..crouched_view(0.0, Lean::default())
+    };
+    let raised_eye = Drawn {
+        eye: drawn.eye + Vec3::Y,
+        ..drawn
+    };
+
+    let root = super::observer_root(&drawn, 0.05);
+
+    assert!(
+        Vec3::from(root.translation).abs_diff_eq(Vec3::new(1.0, 1.95, 3.0), 1e-6),
+        "the root is at {}",
+        root.translation
+    );
+    assert_eq!(root, super::observer_root(&raised_eye, 0.05));
+}
+
+#[test]
+fn the_sole_height_is_the_lowest_skin_of_the_held_pose() {
+    let full = load(BODY);
+    // Every clip of the placeholder rests on its origin, so bend this one through it.
+    let bent = LowStance {
+        clip: "prone_idle",
+        back_tilt: -0.5,
+        ..SHIPPED_LOW_STANCE
+    };
+    let low = low_animator(&full, &bent);
+    let pose = FramePose::from_nodes(Affine3A::IDENTITY, low.pose(&full).nodes().to_vec());
+
+    let height = super::low_sole_height(&full, &low);
+
+    assert!(height.abs() > 0.01, "the pose rests on its origin");
+    assert!((height - lowest_skin(&full, &pose)).abs() < 1e-6);
 }
 
 #[test]

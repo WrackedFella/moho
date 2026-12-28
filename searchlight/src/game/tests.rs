@@ -8121,8 +8121,8 @@ fn body_sets(game: &SearchlightGame, renderer: &HeldRenderer) -> (usize, usize) 
         .skinned
         .iter()
         .filter(|draw| {
-            // A low observer body is pinned in height to the eye, so only the yaw and the
-            // horizontal place of the feet say which body it is.
+            // A low observer body is lowered until its sole is on the floor, so only the yaw and
+            // the horizontal place of the feet say which body it is.
             let placed = placement(&draw.instance);
             placed.matrix3.abs_diff_eq(root.matrix3, 1e-3)
                 && (placed.translation.x - root.translation.x).abs() < 1e-3
@@ -9846,6 +9846,41 @@ fn the_observer_shows_the_crouched_body_with_its_head_at_the_height_of_the_view(
     assert!(
         (-0.02..0.12).contains(&lower_foot),
         "the lower foot is at {lower_foot} m on a floor at 0"
+    );
+}
+
+#[test]
+fn the_observers_crouched_body_stays_on_the_floor_on_every_tick_of_a_stance_change() {
+    let (mut game, models) = crouching_held_game();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = HeldRenderer::default();
+    settle(&mut game, &mut clock);
+    run_observer(&mut game);
+    let mut heights = Vec::new();
+    let mut eyes = Vec::new();
+
+    for command in &crouch_hold_rise_and_rest() {
+        tick_with(&mut game, &mut clock, command);
+        if game.sim().drawn_posture() != searchlight_rules::Stance::Crouched {
+            continue;
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let foot = joint_in_world(&models.full_body, &renderer.skinned[0], "foot_l");
+        heights.push(foot.translation.y);
+        eyes.push(game.sim().player_eye().y);
+    }
+
+    let spread = |values: &[f32]| {
+        let highest = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        highest - values.iter().copied().fold(f32::INFINITY, f32::min)
+    };
+    assert!(
+        spread(&eyes) > 0.3,
+        "the eye moved through the stance change: {eyes:?}"
+    );
+    assert!(
+        spread(&heights) < 1e-3,
+        "the foot rose or sank with the eye: {heights:?}"
     );
 }
 
