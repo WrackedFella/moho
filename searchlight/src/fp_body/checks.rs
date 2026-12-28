@@ -9,15 +9,18 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use super::{
-    Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain,
-    bone, frame_pose, hand_and_well, idle_animator, node_index, play_for_speed, rifle_transform,
-    view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, LowBody, SKIN_CLEARANCE, WIDEST_VIEW,
+    aim_chain, bone, drawn_nodes_low, frame_pose, frame_pose_low, hand_and_well, idle_animator,
+    low_animator, node_index, play_for_speed, rifle_transform, view_forward,
 };
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
 use crate::head_bob::{Bob, HeadBobLevel};
+use crate::held_pose::HeldPose;
 use crate::lean::lean_offset;
-use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN};
+use crate::tuning::{
+    SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_LOW_STANCE,
+};
 use searchlight_rules::Stage;
 
 /// The scripted run of the head bob check.
@@ -636,6 +639,181 @@ pub fn seat_check(held: &HeldModels) -> Result<(), SeatFault> {
         return Err(SeatFault::OffSlot { clip, distance });
     }
     Ok(())
+}
+
+/// How far the lower foot's skin may be from the floor, in metres, for the foot to be on it.
+const FOOT_TOLERANCE: f32 = 0.01;
+
+/// The view pitches, in degrees, a crouched body's hands are checked at, and the range its skin is
+/// checked over (to 1 degree short of straight up and down).
+const LOW_GRIP_PITCHES: std::ops::RangeInclusive<i32> = -75..=75;
+const LOW_SKIN_PITCHES: std::ops::RangeInclusive<i32> = -89..=89;
+
+/// What the low stance check found wrong with a body.
+#[derive(Debug, Error, PartialEq)]
+#[non_exhaustive]
+pub enum LowStanceFault {
+    /// Skin the view can see is nearer the eye than [`SKIN_CLEARANCE`].
+    #[error(
+        "crouched, looking {pitch} degrees up: skin on {bone} is {distance:.3} m in front of the \
+         eye, under {SKIN_CLEARANCE} m"
+    )]
+    TooClose {
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// The node the skin moves with.
+        bone: String,
+        /// The nearest depth of that skin along the view, in metres.
+        distance: f32,
+    },
+    /// The lower foot is not within 1 cm of the floor.
+    #[error(
+        "crouched {body}: the lowest skin is {gap:.3} m off the floor, over {FOOT_TOLERANCE} m"
+    )]
+    FootOffFloor {
+        /// Which body: the first-person body or the full body.
+        body: &'static str,
+        /// How far the lowest skin is above the floor, in metres, negative under it.
+        gap: f32,
+    },
+    /// The left hand is more than [`GRIP_TOLERANCE`] off the rifle's `grip_l`.
+    #[error(
+        "crouched {body}, looking {pitch} degrees up: the left hand is {:.1} cm off its grip on \
+         the rifle, over {} cm",
+        distance * 100.0,
+        GRIP_TOLERANCE * 100.0
+    )]
+    HandOffGrip {
+        /// Which body: the first-person body or the full body.
+        body: &'static str,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// The distance between `hold_l` and `grip_l`, in metres.
+        distance: f32,
+    },
+}
+
+/// Poses both bodies of `held` crouched, as the sim and the observer draw them (the low stance's
+/// clip held still, the back tilted and the head pinned under the crouched eye), and checks that
+/// the lower foot is within 1 cm of the floor, that the left hand is within [`GRIP_TOLERANCE`] of
+/// the rifle's `grip_l` at every 5 degrees from 75 down to 75 up, and that on the first-person body
+/// no skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`] at any whole degree of
+/// pitch short of 90.
+///
+/// # Errors
+/// The first [`LowStanceFault`].
+///
+/// # Panics
+/// When a body lacks the low stance's clip, `rifle_idle` or a humanoid bone, or a model lacks a
+/// point; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
+pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
+    let eye = SHIPPED_BODY
+        .crouched
+        .map_or(SHIPPED_BODY.standing.eye_height, |stature| {
+            stature.eye_height
+        });
+    let at = |degrees: i32| Drawn {
+        yaw: 0.0,
+        pitch: (degrees as f32).to_radians(),
+        eye: Vec3::Y * eye,
+        feet: Vec3::ZERO,
+        lean: Lean::default(),
+        hold: VerticalHold::Eye {
+            lift: SHIPPED_HELD_BODY.crouch_lift,
+        },
+    };
+    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+    let grip_l = held
+        .rifle
+        .node(LEFT_HAND.grip)
+        .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.grip))
+        .rest;
+    let mut palette = Vec::new();
+    for (name, body, pinned) in [
+        ("first-person body", &*held.body, true),
+        ("full body", &*held.full_body, false),
+    ] {
+        let rifle_clip = idle_animator(body);
+        let low = low_animator(body, &SHIPPED_LOW_STANCE);
+        let low_body = LowBody {
+            animator: &low,
+            tuning: &SHIPPED_LOW_STANCE,
+            blend: 1.0,
+        };
+        let pose_at = |drawn: &Drawn| {
+            if pinned {
+                frame_pose_low(
+                    body,
+                    &rifle_clip,
+                    &low_body,
+                    drawn,
+                    tuning,
+                    None,
+                    &HeldPose::SHOULDERED,
+                )
+            } else {
+                let nodes = drawn_nodes_low(
+                    body,
+                    &rifle_clip,
+                    &low_body,
+                    drawn,
+                    tuning,
+                    None,
+                    &HeldPose::SHOULDERED,
+                );
+                FramePose::from_nodes(Affine3A::from_translation(drawn.feet), nodes)
+            }
+        };
+        let level = pose_at(&at(0));
+        let gap = lowest_skin(body, &level, &mut palette);
+        if gap.abs() > FOOT_TOLERANCE {
+            return Err(LowStanceFault::FootOffFloor { body: name, gap });
+        }
+        let hold_l = node_index(body, LEFT_HAND.hold)
+            .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.hold));
+        for pitch in LOW_GRIP_PITCHES.step_by(5) {
+            let pose = pose_at(&at(pitch));
+            let placed = rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
+                panic!("the models were checked for their points: {error}")
+            });
+            let distance = Vec3::from(pose.world(hold_l).translation)
+                .distance(Vec3::from((placed * grip_l).translation));
+            if distance > GRIP_TOLERANCE {
+                return Err(LowStanceFault::HandOffGrip {
+                    body: name,
+                    pitch,
+                    distance,
+                });
+            }
+        }
+        if !pinned {
+            continue;
+        }
+        for pitch in LOW_SKIN_PITCHES {
+            let drawn = at(pitch);
+            let pose = pose_at(&drawn);
+            let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), 0.0);
+            if let Some((bone, distance)) = skin_in_view(body, &pose, &view, &mut palette) {
+                return Err(LowStanceFault::TooClose {
+                    pitch,
+                    bone,
+                    distance,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The height of the lowest skin of `model` in `pose`, in the world. `palette` is scratch.
+fn lowest_skin(model: &Model, pose: &FramePose, palette: &mut Vec<Affine3A>) -> f32 {
+    let (mut points, mut owners) = (Vec::new(), Vec::new());
+    let mut lowest = f32::INFINITY;
+    for mesh in model.meshes() {
+        posed_vertices(model, pose, mesh, palette, &mut points, &mut owners);
+        lowest = points.iter().map(|point| point.y).fold(lowest, f32::min);
+    }
+    lowest
 }
 
 /// The nearest skin of `model` in `pose` that [`WIDEST_VIEW`] from `view` sees nearer than

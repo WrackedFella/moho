@@ -1,8 +1,11 @@
 //! staging
 
 use crate::fp_body::{
-    Fist, check_magazine_place, drawn_nodes_held, frame_pose_held_with, posed_nodes,
+    Fist, LowBody, check_magazine_place, drawn_nodes_held, drawn_nodes_low, frame_pose_held_with,
+    frame_pose_low, posed_nodes,
 };
+use crate::tuning::SHIPPED_LOW_STANCE;
+use searchlight_rules::Stance as Posture;
 
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
@@ -552,15 +555,14 @@ impl Stage {
 
     /// Places the player's body as `pose` (from [`Stage::held_pose`]) draws it, skinned meshes
     /// with their palette, and the rifle in its hand with the magazine where the reload has it.
-    /// Nothing without a held body. While the player is not settled standing the body is not
-    /// drawn (the standing body would show its inside), but the rifle and magazine still are: the
-    /// pose is pinned to the eye, so the standing hold keeps them where the view expects them.
+    /// Nothing without a held body. The body is drawn standing and crouched, on every tick of a
+    /// change between them; lying down it is not drawn, but the rifle and magazine still are.
     pub(super) fn place_held_body(&mut self, sim: &SearchlightSim, pose: &FramePose) {
         let Some(held) = &mut self.held else {
             return;
         };
         let world = self.scene.world_meshes_mut();
-        if sim.is_standing() {
+        if sim.drawn_posture() != Posture::Prone {
             place_skinned_body(&held.body, pose, &mut held.palette, world);
         }
         held.place_player_rifle(pose, world, sim);
@@ -570,11 +572,28 @@ impl Stage {
     /// body or a sim posing one.
     pub(super) fn held_pose(&self, sim: &SearchlightSim, drawn: &Drawn) -> Option<FramePose> {
         let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
-        Some(frame_pose_held_with(
+        let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
+        let Some(low) = sim.player_low_animator() else {
+            return Some(frame_pose_held_with(
+                &held.body.model,
+                animator,
+                drawn,
+                tuning,
+                held.fist.as_ref(),
+                &sim.held_pose(),
+            ));
+        };
+        let low = LowBody {
+            animator: low,
+            tuning: &SHIPPED_LOW_STANCE,
+            blend: sim.low_blend(),
+        };
+        Some(frame_pose_low(
             &held.body.model,
             animator,
+            &low,
             drawn,
-            (sim.held_body_tuning(), &sim.lean_view_tuning()),
+            tuning,
             held.fist.as_ref(),
             &sim.held_pose(),
         ))
@@ -597,14 +616,34 @@ impl Stage {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
-        let nodes = drawn_nodes_held(
-            &held.enemy_body.model,
-            animator,
-            drawn,
-            (sim.held_body_tuning(), &sim.lean_view_tuning()),
-            held.fist.as_ref(),
-            &sim.held_pose(),
-        );
+        let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
+        let model = &held.enemy_body.model;
+        let nodes = match sim.player_low_animator() {
+            Some(low) if sim.drawn_posture() == Posture::Crouched => {
+                let low = LowBody {
+                    animator: low,
+                    tuning: &SHIPPED_LOW_STANCE,
+                    blend: sim.low_blend(),
+                };
+                drawn_nodes_low(
+                    model,
+                    animator,
+                    &low,
+                    drawn,
+                    tuning,
+                    held.fist.as_ref(),
+                    &sim.held_pose(),
+                )
+            }
+            _ => drawn_nodes_held(
+                model,
+                animator,
+                drawn,
+                tuning,
+                held.fist.as_ref(),
+                &sim.held_pose(),
+            ),
+        };
         let root =
             Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
         let pose = FramePose::from_nodes(root, nodes);

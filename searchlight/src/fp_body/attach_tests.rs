@@ -137,11 +137,7 @@ fn the_rifle_sits_the_same_under_the_eye_in_every_stance() {
         prone_lift: 0.08,
         ..held()
     };
-    let standing_head_y = posed(&body, &animator, &drawn(0.0, Lean::default()))
-        .world(node(&body, "head"))
-        .translation
-        .y;
-    let standing_eye = Vec3::new(3.0, standing_head_y, -2.0);
+    let standing_eye = Vec3::new(3.0, SHIPPED_BODY.standing.eye_height, -2.0);
     let standing = level_from(standing_eye, 0.0, VerticalHold::Floor);
     let reference = hands_from_the_eye(
         &body,

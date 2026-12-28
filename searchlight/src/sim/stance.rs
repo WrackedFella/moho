@@ -164,10 +164,24 @@ impl SearchlightSim {
 
     /// The stance whose body a frame draws: the lower of the two stances of a change, from its
     /// first tick to its last.
-    ///
-    /// Not yet written: this is always standing.
     pub fn drawn_posture(&self) -> Posture {
-        Posture::Standing
+        let (from, to, _) = self.stance_leg();
+        let low = |stance| match stance {
+            Posture::Standing => 0,
+            Posture::Crouched => 1,
+            Posture::Prone => 2,
+        };
+        if low(from) >= low(to) { from } else { to }
+    }
+
+    /// How far the player has got toward the crouch, in `[0, 1]`: 0 settled standing or prone, 1
+    /// settled crouched, blended by the leg fraction through a change between them. The crouched
+    /// rifle sits further back than the standing and prone ones.
+    pub fn low_blend(&self) -> f32 {
+        let (from, to, fraction) = self.stance_leg();
+        let weight = |stance| f32::from(u8::from(stance == Posture::Crouched));
+        let (start, end) = (weight(from), weight(to));
+        start + (end - start) * fraction.clamp(0.0, 1.0)
     }
 
     /// The stature of `stance`. Mirrors the engine: a body without a prone stature crouches in

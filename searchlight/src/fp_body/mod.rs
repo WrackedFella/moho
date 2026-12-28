@@ -47,10 +47,11 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 pub use checks::{
-    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY,
-    SEAT_TOLERANCE, SeatFault, bob_check, bore_check, seat_check,
+    BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, LowStanceFault,
+    MUZZLE_SWAY, SEAT_TOLERANCE, SeatFault, bob_check, bore_check, low_stance_check, seat_check,
 };
 
+pub(crate) use low_stance::drawn_nodes_low;
 pub use low_stance::{LowBody, frame_pose_low, low_animator};
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
 
@@ -402,7 +403,7 @@ pub(crate) fn drawn_nodes_held(
     pose: &HeldPose,
 ) -> Vec<Affine3A> {
     let mut nodes =
-        view_anchor::anchored_nodes(model, animator, animator, drawn, (held, lean), pose);
+        view_anchor::anchored_nodes(model, animator, animator, drawn, (held, lean), pose, None);
     lay_fists_for(model, &mut nodes, fist, animator);
     nodes
 }

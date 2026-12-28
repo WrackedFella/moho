@@ -76,7 +76,7 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
 pub struct LowStance {
     /// The clip the body is held in, at time 0.
     pub clip: &'static str,
-    /// How far the back is tilted, in radians, shared over the spine bones the body has.
+    /// How far the back is tilted forward, in radians, shared over the spine bones the body has.
     pub back_tilt: f32,
     /// The chest turn in radians as `Animator::set_aim_yaw` takes it, past the clip's own.
     pub chest_turn: f32,

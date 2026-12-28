@@ -91,8 +91,11 @@ UPPER_ARM, LOWER_ARM = 0.30, 0.27
 # Each box in its bone's space: centre, size, material.
 BOXES = {
     "pelvis": ((0.0, 0.02, 0.0), (0.32, 0.18, 0.20), "cloth"),
-    "spine_01": ((0.0, 0.18, 0.0), (0.38, 0.44, 0.22), "cloth"),
-    "neck_01": ((0.0, 0.05, 0.0), (0.10, 0.10, 0.10), "skin"),
+    # The chest ends at the shoulders and is shallow, so its top edge stays 5.5 cm from the eye of a
+    # crouched body that looks straight down, leaning, with its back tilted forward. The neck
+    # reaches down to meet it.
+    "spine_01": ((0.0, 0.15, 0.0), (0.38, 0.38, 0.14), "cloth"),
+    "neck_01": ((0.0, 0.02, 0.0), (0.10, 0.16, 0.10), "skin"),
     "head": ((0.0, 0.12, 0.01), (0.20, 0.24, 0.22), "skin"),
     "upperarm_l": ((0.0, -0.15, 0.0), (0.10, 0.30, 0.10), "cloth"),
     "lowerarm_l": ((0.0, -0.135, 0.0), (0.09, 0.27, 0.09), "cloth"),
@@ -348,7 +351,9 @@ CLIPS = (
     ("walk", 1.0, 9, lambda t: merge(legs_walk(t, 25.0, 40.0), arms_swing(t, 15.0))),
     ("run", 0.7, 9, lambda t: merge(legs_walk(t, 45.0, 80.0, lean=10.0), arms_swing(t, 35.0),
                                     {"lowerarm_l": euler_x(-80.0), "lowerarm_r": euler_x(-80.0)})),
-    ("crouch_idle", 2.0, 3, lambda t: crouch()),
+    # Deeper than the walk's crouch: the game tilts this clip's back until its head bone is 3.2 cm
+    # under the crouched eye (SHIPPED_LOW_STANCE), which puts the lower foot on the floor.
+    ("crouch_idle", 2.0, 3, lambda t: crouch(1.09)),
     ("crouch_walk", 1.2, 9, lambda t: merge(
         crouch(),
         {"thigh_l": euler_x(-80.0 - 15.0 * math.sin(2 * math.pi * t)),

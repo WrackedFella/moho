@@ -8649,7 +8649,7 @@ fn crouching_held_game() -> (SearchlightGame, crate::fp_body::HeldModels) {
 }
 
 #[test]
-fn the_first_person_body_is_hidden_while_the_player_is_not_standing() {
+fn the_first_person_body_is_drawn_while_the_player_crouches_and_rises() {
     let (mut game, models) = crouching_held_game();
     let mut renderer = HeldRenderer::default();
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
@@ -8690,9 +8690,8 @@ fn the_first_person_body_is_hidden_while_the_player_is_not_standing() {
     );
     assert!(skinned_meshes > 0, "the body has skinned meshes");
     for (tick, (standing, drawn, stance)) in seen.iter().enumerate() {
-        let expected = if *standing { skinned_meshes } else { 0 };
         assert_eq!(
-            *drawn, expected,
+            *drawn, skinned_meshes,
             "tick {tick}: {drawn} skinned draws with the player {stance:?}, standing {standing}"
         );
     }
@@ -8727,9 +8726,10 @@ fn a_crouched_player_still_sees_the_rifle_and_magazine_near_the_eye() {
     held_frame(&mut game, &mut renderer, 1.0);
 
     assert!(!game.sim().is_standing(), "the player is crouched");
-    assert!(
-        renderer.skinned.is_empty(),
-        "the crouched body is not drawn"
+    assert_eq!(
+        renderer.skinned.len(),
+        skinned_meshes_of(&models.body),
+        "the crouched body is drawn"
     );
     let (_, _, eye) = renderer.camera.expect("a frame began");
     let held: Vec<Vec3> = renderer
@@ -8919,13 +8919,13 @@ fn restarting_while_crouched_draws_the_first_person_body_again() {
         tick_with(&mut game, &mut clock, &SearchlightCommand::default());
     }
     held_frame(&mut game, &mut renderer, 1.0);
-    let hidden_crouched = renderer.skinned.len();
+    let drawn_crouched = renderer.skinned.len();
     game.mode.sim_mut().kill_player();
 
     tick_with(&mut game, &mut clock, &restart_command());
     held_frame(&mut game, &mut renderer, 1.0);
 
-    assert_eq!(hidden_crouched, 0, "the crouched body is not drawn");
+    assert_eq!(drawn_crouched, skinned_meshes, "the crouched body is drawn");
     assert!(
         game.sim().is_standing(),
         "the restarted player should stand"
@@ -9746,8 +9746,25 @@ fn the_rifle_moves_less_than_a_centimetre_a_tick_in_the_view_through_a_stance_ch
     let standing = held_in_the_view(&renderer);
     let mut previous = standing.clone();
     let mut crouched = Vec::new();
+    // The rifle sways with the clip's time, so what a crouch moves is read against a player who
+    // stood the same ticks.
+    let (mut control, _) = crouching_held_game();
+    let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut control_renderer = HeldRenderer::default();
+    settle(&mut control, &mut control_clock);
+    let (mut standing_at_the_crouch, mut standing_at_the_end) = (Vec::new(), Vec::new());
 
     for (tick, command) in crouch_hold_rise_and_rest().iter().enumerate() {
+        tick_with(
+            &mut control,
+            &mut control_clock,
+            &SearchlightCommand::default(),
+        );
+        held_frame(&mut control, &mut control_renderer, 1.0);
+        standing_at_the_end = held_in_the_view(&control_renderer);
+        if tick == 40 {
+            standing_at_the_crouch.clone_from(&standing_at_the_end);
+        }
         tick_with(&mut game, &mut clock, command);
         held_frame(&mut game, &mut renderer, 1.0);
 
@@ -9772,13 +9789,13 @@ fn the_rifle_moves_less_than_a_centimetre_a_tick_in_the_view_through_a_stance_ch
         standing.len(),
         "the rifle is drawn crouched"
     );
-    for (before, after) in standing.iter().zip(&crouched) {
+    for (before, after) in standing_at_the_crouch.iter().zip(&crouched) {
         assert!(
             (*after - *before).distance(Vec3::new(0.0, 0.0, back)) < 0.01,
             "crouched the rifle sits at {after:?} in the view, standing at {before:?}: {back} m back"
         );
     }
-    for (before, after) in standing.iter().zip(&previous) {
+    for (before, after) in standing_at_the_end.iter().zip(&previous) {
         assert!(
             before.distance(*after) < 0.01,
             "standing again the rifle is at {after:?} in the view, it was at {before:?}"
