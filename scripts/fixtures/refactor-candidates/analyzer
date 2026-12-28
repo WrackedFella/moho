@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stands in for rust-code-analysis-cli: a function is any `fn name` line, scored by its
+# `cog=N` comment, so the report's test sees which lines survived test stripping.
+file=${!#}
+[[ -z ${ANALYZER_SILENT:-} ]] || exit 0
+awk 'match($0, /fn [a-z_]+/) {
+    name = substr($0, RSTART + 3, RLENGTH - 3); cog = 0
+    if (match($0, /cog=[0-9]+/)) cog = substr($0, RSTART + 4, RLENGTH - 4)
+    printf "%s{\"kind\":\"function\",\"name\":\"%s\",\"start_line\":%d,\"spaces\":[],\"metrics\":{\"cognitive\":{\"sum\":%d}}}", sep, name, NR, cog; sep = "," }
+    BEGIN { printf "{\"kind\":\"unit\",\"spaces\":[" } END { print "]}" }' "$file"
