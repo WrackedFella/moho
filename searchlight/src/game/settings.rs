@@ -8,6 +8,8 @@ use super::{
     conflict_screen, control_mesh_id, controls_rows_with, controls_screen, hud, inventory, label,
     look_from, settings_categories_screen, settings_page,
 };
+use crate::levels::{LEVELS, LevelChoice};
+use crate::menu::level_screen;
 
 /// The note on a Controls row whose edit was refused as reserved.
 const REFUSED_NOTE: &str = "That input can't be bound";
@@ -65,6 +67,15 @@ impl SearchlightGame {
         for event in events {
             match event {
                 MenuEvent::Chosen(MenuAction::Play | MenuAction::Resume) => self.enter_play(),
+                MenuEvent::Chosen(MenuAction::Levels) => {
+                    self.stage.shell().menu_mut().push(level_screen());
+                }
+                MenuEvent::Chosen(MenuAction::Level(index)) => {
+                    if let Some(level) = LEVELS.get(index) {
+                        self.request_level(&LevelChoice::Named(level));
+                    }
+                    self.enter_play();
+                }
                 MenuEvent::Chosen(MenuAction::Settings) => {
                     self.stage
                         .shell()
@@ -189,10 +200,7 @@ impl SearchlightGame {
                 | MenuEvent::PromptChosen { .. }
                 | MenuEvent::PressedEmpty { .. }
                 | MenuEvent::Chosen(
-                    MenuAction::Item(_)
-                    | MenuAction::ItemAction(_)
-                    | MenuAction::UseSelected
-                    | MenuAction::Level(_),
+                    MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
                 ) => {}
             }
         }
@@ -799,7 +807,7 @@ mod menu_tests {
     use crate::game::*;
 
     const MAIN: [&str; 3] = ["Play", "Settings", "Quit"];
-    const PAUSE: [&str; 3] = ["Resume", "Settings", "Quit"];
+    const PAUSE: [&str; 4] = ["Resume", "Settings", "Quit", "Level"];
 
     fn menu_game() -> SearchlightGame {
         game_with_a_moving_enemy().with_main_menu()
@@ -953,7 +961,7 @@ mod menu_tests {
         assert!(!game.stage.cursor_captured, "the cursor is free in a menu");
         press_keys(&mut game, &mut ctx, &[Key::ArrowDown]);
 
-        move_cursor(&mut game, &mut ctx, row_point(3, 0));
+        move_cursor(&mut game, &mut ctx, row_point(4, 0));
         click(&mut game, &mut ctx);
 
         assert_eq!(game.screen, Screen::Playing);
@@ -1118,7 +1126,7 @@ mod settings_tests {
     use crate::input::build_action_map;
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
-    const PAUSE: [&str; 3] = ["Resume", "Settings", "Quit"];
+    const PAUSE: [&str; 4] = ["Resume", "Settings", "Quit", "Level"];
 
     /// Records the engine's quality calls; the draw calls do nothing.
     #[derive(Default)]

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use moho_input::bindings::BindingWarning;
 use moho_ui_shell::Console;
-use moho_ui_shell::console::registry::{CommandSpec, ParseFn};
+use moho_ui_shell::console::registry::CommandSpec;
 use searchlight_rules::prelude::*;
 
 use crate::aim::Magnification;
@@ -205,14 +205,15 @@ pub fn parse_grade(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
 pub fn console(
     bindings: &BTreeMap<String, String>,
 ) -> (Console<ConsoleCommand>, Vec<BindingWarning>) {
-    console_with_grade(bindings, parse_grade)
-}
-
-fn console_with_grade(
-    bindings: &BTreeMap<String, String>,
-    parse_grade: ParseFn<ConsoleCommand>,
-) -> (Console<ConsoleCommand>, Vec<BindingWarning>) {
     let (mut console, warnings) = Console::new(bindings);
+    console
+        .register(CommandSpec {
+            name: "level".to_owned(),
+            usage: "level <name|path.glb>".to_owned(),
+            help: "switch to a level by name or to a glTF file".to_owned(),
+            parse: parse_level,
+        })
+        .expect("\"level\" is not an engine command and is registered once");
     console
         .register(CommandSpec {
             name: "tgm".to_owned(),
@@ -304,23 +305,14 @@ fn console_with_grade(
     (console, warnings)
 }
 
-/// [`console`] for a level that has waves or not: without waves `grade` replies that there are
-/// none.
-pub fn console_for(
-    bindings: &BTreeMap<String, String>,
-    has_waves: bool,
-) -> (Console<ConsoleCommand>, Vec<BindingWarning>) {
-    let grade = if has_waves {
-        parse_grade
-    } else {
-        parse_grade_without_waves
+/// Parses `level <name|path.glb>`: a shipped level's name, or the path of a glTF file.
+pub fn parse_level(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    let [arg] = args else {
+        return Err("Usage: level <name|path.glb>".to_owned());
     };
-    console_with_grade(bindings, grade)
-}
-
-/// `grade` on a level without waves: the force acts through the wave step, which it lacks.
-fn parse_grade_without_waves(_args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    Err("No waves on this level".to_owned())
+    crate::levels::choose(Some(std::ffi::OsStr::new(arg)))
+        .map(|choice| (ConsoleCommand::Level(choice), String::new()))
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -440,25 +432,20 @@ mod tests {
     }
 
     #[test]
-    fn grade_without_waves_says_there_are_no_waves_on_this_level() {
-        let (mut console, _) = console_for(&BTreeMap::new(), false);
+    fn grade_parses_on_any_level_and_leaves_the_no_waves_reply_to_the_game() {
+        let (mut console, _) = console(&BTreeMap::new());
 
         console.submit("grade rookie");
 
-        assert_eq!(last_line(&console), "No waves on this level");
-        assert!(console.take_commands().is_empty());
-        assert!(
-            !printed(&console)
-                .iter()
-                .any(|line| line.starts_with("Grade forced")),
-            "{:?}",
-            printed(&console)
+        assert_eq!(
+            console.take_commands(),
+            vec![ConsoleCommand::ForceGrade(Some(Grade::Rookie))]
         );
     }
 
     #[test]
     fn grade_with_waves_still_forces_the_grade() {
-        let (mut console, _) = console_for(&BTreeMap::new(), true);
+        let (mut console, _) = console(&BTreeMap::new());
 
         console.submit("grade rookie");
 

@@ -200,6 +200,11 @@ impl ArenaMode {
         &self.sim
     }
 
+    /// The level this mode plays.
+    pub fn arena(&self) -> &Arc<Arena> {
+        &self.arena
+    }
+
     /// Takes the sim's pending feedback, oldest first.
     pub fn drain_feedback(&mut self) -> Vec<Feedback> {
         self.sim.drain_feedback()

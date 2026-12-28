@@ -50,6 +50,8 @@ pub enum MenuAction {
     Page(SettingsPage),
     /// Switches to the level at this index of [`LEVELS`].
     Level(usize),
+    /// Opens the list of levels.
+    Levels,
 }
 
 /// The row at `index` of an item list: `label` and `count`, with no tooltip or actions.
@@ -145,16 +147,22 @@ impl MenuAction {
             MenuAction::UseSelected => "Use",
             MenuAction::Page(page) => page.label(),
             MenuAction::Level(index) => LEVELS.get(index).map_or("Level", |level| level.display),
+            MenuAction::Levels => "Level",
         }
     }
 }
 
-/// The list of levels to switch to: one button per shipped level, then Back. Not implemented.
+/// The list of levels to switch to: one button per shipped level by display name, then Back;
+/// Escape is Back.
 pub fn level_screen() -> MenuScreen<MenuAction> {
+    let mut items: Vec<MenuItem<MenuAction>> = (0..LEVELS.len())
+        .map(|index| MenuAction::Level(index).button())
+        .collect();
+    items.push(MenuAction::Back.button());
     MenuScreen {
-        title: None,
-        items: Vec::new(),
-        back: None,
+        title: Some("Level".to_owned()),
+        items,
+        back: Some(MenuAction::Back),
         settings: None,
         bar: Vec::new(),
     }
@@ -175,7 +183,7 @@ pub fn main_screen() -> MenuScreen<MenuAction> {
     }
 }
 
-/// Resume, Settings and Quit, in that order; Escape resumes.
+/// Resume, Settings, Quit and Level, in that order; Escape resumes.
 pub fn pause_screen() -> MenuScreen<MenuAction> {
     MenuScreen {
         title: None,
@@ -183,6 +191,7 @@ pub fn pause_screen() -> MenuScreen<MenuAction> {
             MenuAction::Resume.button(),
             MenuAction::Settings.button(),
             MenuAction::Quit.button(),
+            MenuAction::Levels.button(),
         ],
         back: Some(MenuAction::Resume),
         settings: None,

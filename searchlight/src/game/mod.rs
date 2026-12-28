@@ -56,6 +56,7 @@ use crate::input::{
 };
 use crate::inventory;
 use crate::lean::{lean_offset, rolled_view_matrix};
+use crate::levels;
 use crate::load_time::LoadTime;
 use crate::menu::{
     MenuAction, conflict_screen, controls_rows_with, controls_screen, main_screen, pause_screen,
@@ -77,6 +78,7 @@ mod audio;
 mod console;
 mod hud_draw;
 mod inventory_screens;
+mod level_switch;
 mod settings;
 mod staging;
 mod tracers;
@@ -378,6 +380,16 @@ pub struct SearchlightGame {
     check_reading: Option<MagazineReading>,
     /// Ticks the last check's reading stays up.
     check_ticks_left: u32,
+    /// What a level switch builds the next level from; `None` for a game that cannot switch.
+    keeper: Option<level_switch::LevelKeeper>,
+    /// The level in play, when it was opened from a file.
+    loaded: Option<moho_level::LoadedLevel>,
+    /// The scatter rules every level is scattered with.
+    scatter_rules: Option<Arc<moho_core::content::Definitions<moho_level::ScatterRule>>>,
+    /// How many scatter piece meshes the level in play uploaded, from [`SCATTER_MESH_BASE`].
+    scatter_meshes: u32,
+    /// The switch asked for since the last command, sent with the next one.
+    queued_switch: Option<levels::LevelSwitch>,
 }
 
 impl SearchlightGame {
@@ -431,6 +443,11 @@ impl SearchlightGame {
             colour_coding: true,
             check_reading: None,
             check_ticks_left: 0,
+            keeper: None,
+            loaded: None,
+            scatter_rules: None,
+            scatter_meshes: 0,
+            queued_switch: None,
         }
     }
 
@@ -478,6 +495,17 @@ impl SearchlightGame {
         arena: &crate::arena::Arena,
         assets: &moho_core::assets::AssetRoots,
     ) -> Result<Self, ScatterSetupError> {
+        self.stage_scatter(rules, arena, assets)?;
+        Ok(self)
+    }
+
+    /// [`Self::with_scatter`] on a game already built.
+    pub(super) fn stage_scatter(
+        &mut self,
+        rules: &moho_core::content::Definitions<moho_level::ScatterRule>,
+        arena: &crate::arena::Arena,
+        assets: &moho_core::assets::AssetRoots,
+    ) -> Result<(), ScatterSetupError> {
         let rules: Vec<_> = rules.iter().collect();
         let surfaces = arena
             .meshes
@@ -518,7 +546,9 @@ impl SearchlightGame {
         let scatter = self.stage.scene.scatter_mut();
         scatter.set_reference_fov(self.stage.fov_degrees.to_radians());
         scatter.set_field(Arc::new(field), pieces);
-        Ok(self)
+        self.scatter_meshes = u32::try_from(next_mesh - SCATTER_MESH_BASE)
+            .expect("a level's scatter pieces fit a u32 count");
+        Ok(())
     }
 
     pub fn sim(&self) -> &SearchlightSim {
@@ -648,55 +678,12 @@ impl From<SearchlightCommand> for GameCommand {
     }
 }
 
-// Stub: lets the level-switch tests drive `tick` before `Game::Command` becomes `GameCommand`;
-// the switch is dropped. Remove when the command type changes.
-impl From<GameCommand> for SearchlightCommand {
-    fn from(command: GameCommand) -> Self {
-        command.sim
-    }
-}
+/// The command reads as the sim's command it carries, so a reader of a field needs no `.sim`.
+impl std::ops::Deref for GameCommand {
+    type Target = SearchlightCommand;
 
-impl SearchlightGame {
-    /// Keeps what a level switch rebuilds the game from: where level names resolve, the sim's
-    /// config and the wave tuning.
-    #[must_use]
-    pub fn with_level_switching(
-        self,
-        _assets: moho_core::assets::AssetRoots,
-        _config: crate::sim::SimConfig,
-        _tuning: crate::wave::WaveTuning,
-    ) -> Self {
-        self
-    }
-
-    /// Stages `arena`, opened as `loaded`, as the level in play.
-    pub fn install_level(
-        &mut self,
-        loaded: moho_level::LoadedLevel,
-        arena: Arc<crate::arena::Arena>,
-    ) {
-        drop(loaded);
-        self.menu_feed = MenuFeed::new(arena.menu_cameras.clone());
-        self.stage.body = *self.mode.sim().character_body();
-        self.stage.add_named_arena(
-            arena.meshes.clone(),
-            &arena.material_names,
-            &arena.dummy_spawns,
-            &arena.mirrors,
-            &arena.water,
-        );
-        let material = self
-            .stage
-            .scene
-            .material_table
-            .find_or_push(&self::staging::Paint::Control);
-        for (index, control) in arena.controls.iter().enumerate() {
-            self.stage.scene.world_meshes_mut().upsert(
-                control_mesh_id(index),
-                control.mesh.clone(),
-                material,
-            );
-        }
+    fn deref(&self) -> &SearchlightCommand {
+        &self.sim
     }
 }
 
@@ -730,10 +717,9 @@ fn low_ready_request(
     }
 }
 
-impl Game for SearchlightGame {
-    type Command = SearchlightCommand;
-
-    fn command(&mut self) -> SearchlightCommand {
+impl SearchlightGame {
+    /// The sim's part of the next command, sampled from the input and the host levels.
+    fn sim_command(&mut self) -> SearchlightCommand {
         self.apply_console_commands();
         // The host or a screen released every input, clearing the latches.
         if std::mem::take(&mut self.latch_cleared_by_host) || self.input_captured() {
@@ -789,8 +775,32 @@ impl Game for SearchlightGame {
             ..command
         })
     }
+}
 
-    fn tick(&mut self, ctx: &mut TickContext<'_>, command: &SearchlightCommand) {
+impl Game for SearchlightGame {
+    type Command = GameCommand;
+
+    fn command(&mut self) -> GameCommand {
+        let sim = self.sim_command();
+        GameCommand {
+            sim,
+            // A host action like `god_mode`: once commands are per player slot, only slot 0's
+            // switch is read.
+            switch: self.queued_switch.take(),
+        }
+    }
+
+    fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
+        if let Some(switch) = &command.switch {
+            self.apply_switch(switch);
+        }
+    }
+
+    fn tick(&mut self, ctx: &mut TickContext<'_>, command: &GameCommand) {
+        if let Some(switch) = &command.switch {
+            self.apply_switch(switch);
+        }
+        let command = &command.sim;
         self.previous = self.mode.sim().player();
         self.previous_lean = self.mode.sim().player_lean();
         self.previous_lean_view = self.mode.sim().lean_view_tuning();

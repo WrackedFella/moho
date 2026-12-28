@@ -479,6 +479,11 @@ impl Stage {
         }
     }
 
+    /// The models the held body was staged from, if one was.
+    pub(super) fn held_models(&self) -> Option<&HeldModels> {
+        self.held.as_ref().map(|held| &held.models)
+    }
+
     /// Uploads every mesh and base-colour image of the player's body, the rifle and the
     /// magazine, skinned meshes with their skins, to be placed each frame.
     fn add_held_body(&mut self, held: HeldModels, grab: GrabOffset, observer_grab: GrabOffset) {
@@ -2204,7 +2209,7 @@ mod enemy_body_tests {
                 tick_length: Duration::from_secs_f32(1.0 / 60.0),
                 clock: &mut clock,
             };
-            game.tick(&mut ctx, command);
+            game.tick(&mut ctx, &(*command).into());
         }
     }
 
