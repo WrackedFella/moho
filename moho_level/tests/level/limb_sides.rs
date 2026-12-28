@@ -628,3 +628,248 @@ proptest! {
         }
     }
 }
+
+fn assert_sound(pose: &Pose, clip: &Pose, bones: [(usize, usize); 3], what: &str) {
+    assert_all_finite(pose, what);
+    for (parent, child) in bones {
+        let (was, is) = (length(clip, parent, child), length(pose, parent, child));
+        assert!(
+            (was - is).abs() <= TOLERANCE,
+            "{what}: {parent}->{child} was {was}, is {is}"
+        );
+    }
+}
+
+fn arm_bones(arm: Arm) -> [(usize, usize); 3] {
+    [
+        (arm.upper, arm.lower),
+        (arm.lower, arm.hand),
+        (arm.hand, arm.grip),
+    ]
+}
+
+fn leg_bones(leg: Leg) -> [(usize, usize); 3] {
+    [
+        (leg.thigh, leg.calf),
+        (leg.calf, leg.foot),
+        (leg.foot, leg.sole),
+    ]
+}
+
+fn set_elbow(animator: &mut Animator, right: bool, direction: Vec3) {
+    if right {
+        animator.set_elbow_directions(None, Some(direction));
+    } else {
+        animator.set_elbow_directions(Some(direction), None);
+    }
+}
+
+#[test]
+fn a_goal_exactly_at_the_root_keeps_lengths_and_finite_nodes_with_or_without_a_direction() {
+    let (_dir, model) = load_bent(35.0);
+    let arms = arms_for(&model);
+    let feet = feet_for(&model);
+    let spine = node_named(&model, "spine_01");
+
+    for (clip_name, ticks) in [("walk", 0), ("walk", 60), ("bent", 0)] {
+        let unheld = playing(&model, clip_name, ticks);
+        let clip = unheld.pose(&model);
+        for (right, arm) in [(false, arms.left), (true, arms.right)] {
+            let grip = Affine3A::from_rotation_translation(
+                rotation(&clip, arm.grip),
+                origin(&clip, arm.upper) + origin(&clip, arm.grip) - origin(&clip, arm.hand),
+            );
+            let target = Some(anchored(&clip, spine, grip));
+            let (left_target, right_target) = if right {
+                (None, target)
+            } else {
+                (target, None)
+            };
+            let held = handing(&unheld, arms, left_target, right_target, 1.0);
+            for direction in [None, Some(Vec3::Y), Some(Vec3::new(1.0, -1.0, 0.5))] {
+                let mut directed = held.clone();
+                if let Some(direction) = direction {
+                    set_elbow(&mut directed, right, direction);
+                }
+
+                let pose = directed.pose(&model);
+
+                let what = format!("{clip_name} {ticks}, right {right}, direction {direction:?}");
+                assert_sound(&pose, &clip, arm_bones(arm), &what);
+            }
+        }
+        for (right, leg) in [(false, feet.left), (true, feet.right)] {
+            let point =
+                origin(&clip, leg.thigh) + origin(&clip, leg.sole) - origin(&clip, leg.foot);
+            let target = Some(upright(point));
+            let (left_target, right_target) = if right {
+                (None, target)
+            } else {
+                (target, None)
+            };
+
+            let pose = planting(&unheld, feet, left_target, right_target, 1.0).pose(&model);
+
+            let what = format!("{clip_name} {ticks}, right leg {right}");
+            assert_sound(&pose, &clip, leg_bones(leg), &what);
+        }
+    }
+}
+
+#[test]
+fn a_direction_parallel_or_anti_parallel_to_the_line_poses_as_no_direction() {
+    let (_dir, model) = load_bent(35.0);
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+
+    for (ticks, right, delta) in [
+        (60, true, Vec3::new(0.0, 0.0, 0.03)),
+        (60, true, Vec3::new(0.05, 0.1, 0.0)),
+        (25, false, Vec3::new(0.15, -0.15, 0.2)),
+    ] {
+        let unheld = playing(&model, "walk", ticks);
+        let clip = unheld.pose(&model);
+        let arm = if right { arms.right } else { arms.left };
+        let goal = Affine3A::from_rotation_translation(
+            rotation(&clip, arm.grip),
+            origin(&clip, arm.grip) + delta,
+        );
+        let target = Some(anchored(&clip, spine, goal));
+        let (left_target, right_target) = if right {
+            (None, target)
+        } else {
+            (target, None)
+        };
+        let held = handing(&unheld, arms, left_target, right_target, 1.0);
+        let plain = held.pose(&model);
+        let (along, _) = line_and_side(&plain, arm.upper, arm.lower, arm.hand);
+
+        for direction in [along * 3.0, -along * 3.0] {
+            let mut directed = held.clone();
+            set_elbow(&mut directed, right, direction);
+
+            let pose = directed.pose(&model);
+
+            let what = format!("tick {ticks}, right {right}, {direction}");
+            assert_all_finite(&pose, &what);
+            assert_pose_kept(&pose, &plain, &what);
+        }
+    }
+}
+
+#[test]
+fn a_clip_bend_just_above_the_plane_threshold_keeps_lengths_and_the_sole_on_target() {
+    // Half the knee bend is the angle of the knee off the hip-to-ankle line: 1.1e-4 rad is just
+    // above the 1e-4 of the thigh that counts as a bend.
+    let bend = (2.2e-4_f32).to_degrees();
+    let (_dir, model) = load_bent(bend);
+    let feet = feet_for(&model);
+    let leg = feet.left;
+    let unplanted = playing(&model, "bent", 0);
+    let clip = unplanted.pose(&model);
+    let hip = origin(&clip, leg.thigh);
+    let sole_from_ankle = origin(&clip, leg.sole) - origin(&clip, leg.foot);
+
+    for axis in [Vec3::NEG_X, Vec3::Y] {
+        for degrees in [30.0_f32, 170.0] {
+            let around = Quat::from_axis_angle(axis, degrees.to_radians());
+            let point = hip + around * (origin(&clip, leg.foot) - hip) + sole_from_ankle;
+
+            let pose = planting(&unplanted, feet, Some(upright(point)), None, 1.0).pose(&model);
+
+            let what = format!("{degrees} degrees about {axis}");
+            assert_sound(&pose, &clip, leg_bones(leg), &what);
+            let at = origin(&pose, leg.sole);
+            assert!(
+                at.distance(point) <= 1e-3,
+                "{what}: the sole is {} m from its target",
+                at.distance(point)
+            );
+        }
+    }
+}
+
+/// The angle in radians from `a` to `b` about the unit `axis`.
+fn signed_angle(a: Vec3, b: Vec3, axis: Vec3) -> f32 {
+    axis.dot(a.cross(b)).atan2(a.dot(b))
+}
+
+#[test]
+fn a_direction_at_part_weight_swings_from_the_side_the_moved_hand_has_without_one() {
+    let (_dir, model) = load_bent(35.0);
+    let arms = arms_for(&model);
+    let arm = arms.right;
+    let spine = node_named(&model, "spine_01");
+    let unheld = playing(&model, "walk", 60);
+    let clip = unheld.pose(&model);
+    let goal = Affine3A::from_rotation_translation(
+        rotation(&clip, arm.grip),
+        origin(&clip, arm.grip) + Vec3::new(0.05, 0.1, 0.0),
+    );
+    let target = Some(anchored(&clip, spine, goal));
+    let full = handing(&unheld, arms, None, target, 1.0).pose(&model);
+    let (along, side) = line_and_side(&full, arm.upper, arm.lower, arm.hand);
+    let direction = Quat::from_axis_angle(along, 2.0) * side;
+    let mut swings = Vec::new();
+
+    for weight in [0.0_f32, 0.5, 1.0] {
+        let held = handing(&unheld, arms, None, target, weight);
+        let (line, plain_side) = {
+            let plain = held.pose(&model);
+            let (line, plain_side) = line_and_side(&plain, arm.upper, arm.lower, arm.hand);
+            (line, plain_side)
+        };
+        let mut directed = held.clone();
+        set_elbow(&mut directed, true, direction);
+
+        let pose = directed.pose(&model);
+
+        let (_, posed_side) = line_and_side(&pose, arm.upper, arm.lower, arm.hand);
+        let square = (direction - line * direction.dot(line)).normalize();
+        let wanted = weight * signed_angle(plain_side, square, line);
+        let swung = signed_angle(plain_side, posed_side, line);
+        assert!(
+            (swung - wanted).abs() <= TOLERANCE,
+            "weight {weight}: the elbow swung {swung} rad, not {wanted}"
+        );
+        swings.push(swung);
+    }
+    assert!(swings[1].abs() > 0.1, "half weight does swing the elbow");
+    assert!(
+        swings[1].abs() < swings[2].abs() || (swings[1] - swings[2]).abs() <= TOLERANCE,
+        "half weight swings no further than full: {swings:?}"
+    );
+}
+
+#[test]
+fn a_goal_on_or_a_hair_off_the_clip_ankle_of_a_bent_leg_keeps_every_node() {
+    for bend in [11.0_f32, 60.0] {
+        let (_dir, model) = load_bent(bend);
+        let feet = feet_for(&model);
+        let leg = feet.left;
+        let unplanted = playing(&model, "bent", 0);
+        let clip = unplanted.pose(&model);
+        let hip = origin(&clip, leg.thigh);
+
+        for (radians, metres) in [(0.0_f32, 1e-4_f32), (1e-4, 2e-4)] {
+            let around = Quat::from_rotation_x(radians);
+            let point = hip + around * (origin(&clip, leg.sole) - hip);
+
+            let pose = planting(&unplanted, feet, Some(upright(point)), None, 1.0).pose(&model);
+
+            for node in 0..clip.nodes().len() {
+                let moved = origin(&pose, node).distance(origin(&clip, node));
+                assert!(
+                    moved <= metres,
+                    "bend {bend}, {radians} rad: node {node} moved {moved} m"
+                );
+                let turned = angle_between(rotation(&pose, node), rotation(&clip, node));
+                assert!(
+                    turned <= 0.1_f32.to_radians(),
+                    "bend {bend}, {radians} rad: node {node} turned {} degrees",
+                    turned.to_degrees()
+                );
+            }
+        }
+    }
+}
