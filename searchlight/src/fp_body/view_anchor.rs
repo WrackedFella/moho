@@ -97,6 +97,23 @@ pub(super) struct LowHold {
     pub(super) drop: f32,
     /// How far back from its standing place the rifle sits, in metres, in the view's frame.
     pub(super) back: f32,
+    /// How far above the feet's level the left hand's target is held while it is off the rifle, in
+    /// metres; `None` for no clamp.
+    pub(super) hand_floor: Option<f32>,
+}
+
+/// `hold`, a point in `view`'s frame, with its place raised to `floor` in the world when it is
+/// lower; `hold` itself when there is no floor.
+fn above_floor(hold: Affine3A, view: Affine3A, floor: Option<f32>) -> Affine3A {
+    let Some(floor) = floor else {
+        return hold;
+    };
+    let mut world = view * hold;
+    if world.translation.y >= floor {
+        return hold;
+    }
+    world.translation.y = floor;
+    view.inverse() * world
 }
 
 /// Where `source` holds the left and right hold points when the view is level, in the view's
@@ -173,8 +190,26 @@ pub(super) fn anchored_nodes(
     low: Option<LowHold>,
 ) -> Vec<Affine3A> {
     let back = Affine3A::from_translation(Vec3::new(0.0, 0.0, -low.map_or(0.0, |low| low.back)));
-    let in_the_view =
+    let view = view_frame(drawn, lean);
+    let [left_hold, right_hold] =
         posed_holds(level_holds(model, source, drawn, held, lean), pose).map(|hold| back * hold);
+    // The floor is met where the hold is carried with a level view: it keeps a hand off the floor
+    // in a reload, and never pulls it off a rifle that a view looking down has taken to the floor.
+    let level_view = view_frame(
+        &Drawn {
+            pitch: 0.0,
+            lean: Lean::default(),
+            ..*drawn
+        },
+        lean,
+    );
+    let left_hold = above_floor(
+        left_hold,
+        level_view,
+        low.and_then(|low| low.hand_floor)
+            .map(|height| drawn.feet.y + height),
+    );
+    let in_the_view = [left_hold, right_hold];
 
     let mut pitched = animator.clone();
     if low.is_none() {
@@ -190,7 +225,6 @@ pub(super) fn anchored_nodes(
     };
 
     let pelvis = bone(model, Bone::Pelvis);
-    let view = view_frame(drawn, lean);
     let [left, right] = in_the_view.map(|local| HandTarget {
         anchor: pelvis,
         offset: posed.nodes()[pelvis].inverse() * laid.inverse() * world.inverse() * view * local,

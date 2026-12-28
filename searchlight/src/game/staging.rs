@@ -5,7 +5,6 @@ use crate::fp_body::{
     frame_pose_low, low_animator, low_sole_height, observer_root, posed_nodes,
 };
 use crate::tuning::SHIPPED_LOW_STANCE;
-use searchlight_rules::Stance as Posture;
 
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
@@ -576,16 +575,14 @@ impl Stage {
 
     /// Places the player's body as `pose` (from [`Stage::held_pose`]) draws it, skinned meshes
     /// with their palette, and the rifle in its hand with the magazine where the reload has it.
-    /// Nothing without a held body. The body is drawn standing and crouched, on every tick of a
-    /// change between them; lying down it is not drawn, but the rifle and magazine still are.
+    /// Nothing without a held body. The body is drawn in every stance, on every tick of a change
+    /// between them.
     pub(super) fn place_held_body(&mut self, sim: &SearchlightSim, pose: &FramePose) {
         let Some(held) = &mut self.held else {
             return;
         };
         let world = self.scene.world_meshes_mut();
-        if sim.drawn_posture() != Posture::Prone {
-            place_skinned_body(&held.body, pose, &mut held.palette, world);
-        }
+        place_skinned_body(&held.body, pose, &mut held.palette, world);
         held.place_player_rifle(pose, world, sim);
     }
 
@@ -634,7 +631,12 @@ impl Stage {
         };
         let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
         let model = &held.enemy_body.model;
-        let low = low_body(sim).filter(|_| sim.drawn_posture() == Posture::Crouched);
+        let low = low_body(sim);
+        let sole_height = if sim.low_stance().is_some_and(|stance| stance.on_sole) {
+            held.observer_sole_height
+        } else {
+            0.0
+        };
         let nodes = match &low {
             Some(low) => drawn_nodes_low(
                 model,
@@ -655,7 +657,7 @@ impl Stage {
             ),
         };
         let root = match &low {
-            Some(_) => observer_root(drawn, held.observer_sole_height),
+            Some(_) => observer_root(drawn, sole_height),
             None => {
                 Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet)
             }

@@ -10,7 +10,8 @@ use super::checks::lowest_skin;
 use super::view_anchor::{self, LowHold};
 use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
-use crate::tuning::LowStance;
+use crate::tuning::{LowStance, low_stance_for};
+use searchlight_rules::Stance as Posture;
 
 /// The bone that takes back the spine's aim, so the head stays level.
 const NECK: &str = "neck_01";
@@ -58,10 +59,19 @@ pub struct LowBody<'a> {
 }
 
 impl LowBody<'_> {
-    fn hold(&self) -> LowHold {
+    /// The hold of this body on `model`. The hand floor is the one of the stance whose clip the
+    /// body is held in: the body carries its animator and place, not the stance itself.
+    fn hold(&self, model: &Model) -> LowHold {
+        let playing = Some(self.animator.base().clip());
+        let hand_floor = [Posture::Crouched, Posture::Prone]
+            .into_iter()
+            .filter_map(low_stance_for)
+            .find(|stance| model.clip(stance.clip) == playing)
+            .and_then(|stance| stance.hand_floor);
         LowHold {
             drop: self.place.head_under_eye,
             back: self.place.rifle_back,
+            hand_floor,
         }
     }
 }
@@ -121,7 +131,7 @@ pub fn frame_pose_low(
     pose: &HeldPose,
 ) -> FramePose {
     let nodes = drawn_nodes_low(model, animator, low, drawn, tuning, fist, pose);
-    let root = view_anchor::low_root(model, &nodes, drawn, tuning.0, low.hold());
+    let root = view_anchor::low_root(model, &nodes, drawn, tuning.0, low.hold(model));
     FramePose { root, nodes }
 }
 
@@ -165,7 +175,7 @@ pub(crate) fn drawn_nodes_low(
         drawn,
         tuning,
         pose,
-        Some(low.hold()),
+        Some(low.hold(model)),
     );
     lay_fists_for(model, &mut nodes, fist, low.animator);
     nodes
