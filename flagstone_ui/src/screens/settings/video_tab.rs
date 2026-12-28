@@ -5,6 +5,7 @@ use super::controls_tab::toggle_row;
 use super::{SettingsField, SettingsMenu};
 use crate::prefs::{Prefs, RESOLUTION_PRESETS, WindowMode};
 
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 pub fn render(menu: &mut SettingsMenu, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         // Video Section Header

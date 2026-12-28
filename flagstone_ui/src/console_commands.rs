@@ -283,6 +283,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn strategy_commands_parse_with_todays_replies() {
         use StrategyConsoleCommand::{SetSunDirection, SetTimeOfDay, Spawn};
         let spawn = |kind: &str, args: Option<&str>| Spawn {

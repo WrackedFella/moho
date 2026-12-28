@@ -30,6 +30,7 @@ fn executable_folder() -> std::io::Result<PathBuf> {
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "existing debt")]
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())

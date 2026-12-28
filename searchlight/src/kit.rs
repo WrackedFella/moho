@@ -1765,6 +1765,7 @@ muzzle_velocity_factor = {factor}
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn a_mod_rifle_carried_by_enemies_equips_fires_reloads_and_loads() {
         use crate::input::{InventoryCommand, SearchlightCommand};
         use crate::sim::{Feedback, SearchlightSim};

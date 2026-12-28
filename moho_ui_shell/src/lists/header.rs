@@ -124,6 +124,44 @@ pub(super) fn screen_rect(rect: Rect) -> ScreenRect {
     }
 }
 
+/// Lays out `header` while it has the focus: its title in the focus colour and `prompts` at the
+/// right in place of its value and bar, which come back when the focus leaves. With no prompt to
+/// draw (all are hidden) the value and bar stay.
+pub(crate) fn layout_focused(
+    header: &Header,
+    at: &HeaderBox,
+    prompts: Vec<HeaderText>,
+    measure: &dyn Fn(&str, f32) -> f32,
+    palette: &Palette,
+) -> HeaderPaint {
+    let shown = Header {
+        value: if prompts.is_empty() {
+            header.value.clone()
+        } else {
+            None
+        },
+        ..header.clone()
+    };
+    let mut paint = layout(&shown, at, measure, palette);
+    let edge = prompts.iter().fold(at.line.max[0], |edge, prompt| {
+        edge.min(prompt.text.offset[0] + at.window[0] - prompt.widest)
+    });
+    for title in paint.texts.iter_mut().filter(|shown| {
+        shown.text.anchor == Anchor::Left
+            && shown.text.size == at.title_size
+            && shown.text.text == header.title
+    }) {
+        title.text.color = palette.color(PaintRole::TextFocused);
+        if !prompts.is_empty() {
+            title.widest = title
+                .widest
+                .min((edge - PART_GAP - at.line.min[0]).max(0.0));
+        }
+    }
+    paint.texts.extend(prompts);
+    paint
+}
+
 /// Lays `header` out in `at`; `measure` is the width the shell draws a text of some size at.
 ///
 /// The value always shows whole, at the right end of the line. A bar takes up to a quarter of the

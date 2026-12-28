@@ -360,6 +360,7 @@ impl SearchlightSim {
         Self::assemble(world, spawns, config)
     }
 
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn assemble(mut world: PhysicsWorld, spawns: Spawns, config: SimConfig) -> Self {
         world.set_gravity(config.gravity);
         let player = world.add_character(CharacterSpawn {

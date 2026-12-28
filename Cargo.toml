@@ -67,7 +67,6 @@ missing_errors_doc = "allow"
 missing_fields_in_debug = "allow"
 missing_panics_doc = "allow"
 needless_pass_by_value = "allow"
-too_many_lines = "allow"
 trivially_copy_pass_by_ref = "allow"
 unnecessary_wraps = "allow"
 

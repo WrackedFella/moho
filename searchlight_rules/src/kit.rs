@@ -266,6 +266,7 @@ impl KitDef {
     }
 
     /// The pieces both [`Self::resolve`] and [`Self::resolve_remains`] build from.
+    #[expect(clippy::too_many_lines, reason = "existing debt")]
     fn resolve_parts<'a>(
         &self,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
