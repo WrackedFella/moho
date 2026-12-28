@@ -9841,3 +9841,235 @@ fn the_observer_shows_the_crouched_body_with_its_head_at_the_height_of_the_view(
         "the lower foot is at {lower_foot} m on a floor at 0"
     );
 }
+
+fn crouch_command() -> SearchlightCommand {
+    SearchlightCommand {
+        crouch: true,
+        ..SearchlightCommand::default()
+    }
+}
+
+fn prone_command() -> SearchlightCommand {
+    SearchlightCommand {
+        prone: true,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// Ticks `game` once with `command`, then draws the frames at alpha 0 and 1, checking after each
+/// that the body is drawn exactly when `drawn_body` says and that the rifle moved less than a
+/// centimetre in the view since `previous`. Returns the rifle as the last frame placed it.
+fn tick_and_check_the_held_frame(
+    game: &mut SearchlightGame,
+    clock: &mut GameClock,
+    renderer: &mut HeldRenderer,
+    command: &SearchlightCommand,
+    previous: Vec<Vec3>,
+    body_draws: usize,
+    label: &str,
+) -> Vec<Vec3> {
+    let mut previous = previous;
+    tick_with(game, clock, command);
+    let drawn_body = game.sim().drawn_posture() != searchlight_rules::Stance::Prone;
+    for alpha in [0.0, 1.0] {
+        held_frame(game, renderer, alpha);
+
+        assert_eq!(
+            renderer.skinned.len(),
+            if drawn_body { body_draws } else { 0 },
+            "{label}, alpha {alpha}: the body is drawn exactly when the drawn posture is not prone"
+        );
+        let now = held_in_the_view(renderer);
+        assert_eq!(now.len(), previous.len(), "{label}: the rifle is drawn");
+        // The tick the pin flips to the floor, the drawn eye at alpha 0 still lags by a tick's
+        // rise: the settle pop of a stance change that ends standing, which it has always had.
+        let state = game.sim().player();
+        let settled_standing = state.from == moho_physics::Stance::Stand
+            && state.stance == moho_physics::Stance::Stand;
+        if settled_standing && alpha == 0.0 {
+            continue;
+        }
+        for (before, after) in previous.iter().zip(&now) {
+            assert!(
+                before.distance(*after) < 0.01,
+                "{label}, alpha {alpha}: the rifle jumped from {before:?} to {after:?} in the view"
+            );
+        }
+        previous = now;
+    }
+    previous
+}
+
+#[test]
+fn a_crouched_player_going_prone_draws_the_body_only_until_the_drawn_posture_is_prone() {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    press_and_wait(&mut game, &mut clock, &crouch_command(), 40);
+    assert_eq!(game.sim().player().stance, moho_physics::Stance::Crouch);
+    let mut renderer = HeldRenderer::default();
+    held_frame(&mut game, &mut renderer, 1.0);
+    let mut previous = held_in_the_view(&renderer);
+    let body_draws = skinned_meshes_of(&models.body);
+
+    for tick in 0..90 {
+        let command = if tick == 0 {
+            prone_command()
+        } else {
+            SearchlightCommand::default()
+        };
+        previous = tick_and_check_the_held_frame(
+            &mut game,
+            &mut clock,
+            &mut renderer,
+            &command,
+            previous,
+            body_draws,
+            &format!("tick {tick}"),
+        );
+    }
+
+    assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+}
+
+#[test]
+fn rising_from_prone_through_crouched_draws_the_body_from_the_first_crouched_tick() {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    press_and_wait(&mut game, &mut clock, &crouch_command(), 40);
+    press_and_wait(&mut game, &mut clock, &prone_command(), 90);
+    assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+    let body_draws = skinned_meshes_of(&models.body);
+    let mut renderer = HeldRenderer::default();
+    let mut crouched_since = None;
+    let mut postures = BTreeSet::new();
+
+    let rise = std::iter::once(crouch_command())
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 59))
+        .chain(std::iter::once(crouch_command()))
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 59));
+    for (tick, command) in rise.enumerate() {
+        tick_with(&mut game, &mut clock, &command);
+        let posture = game.sim().drawn_posture();
+        postures.insert(format!("{posture:?}"));
+        if posture == searchlight_rules::Stance::Crouched && crouched_since.is_none() {
+            crouched_since = Some(tick);
+        }
+
+        for alpha in [0.0, 1.0] {
+            held_frame(&mut game, &mut renderer, alpha);
+
+            let expected = if crouched_since.is_some() {
+                body_draws
+            } else {
+                0
+            };
+            assert_eq!(
+                renderer.skinned.len(),
+                expected,
+                "tick {tick}, alpha {alpha}, {posture:?}: drawn from the first crouched tick on"
+            );
+        }
+    }
+
+    assert!(
+        crouched_since.is_some(),
+        "the rise passed through a drawn crouch: {postures:?}"
+    );
+    assert_eq!(game.sim().player().stance, moho_physics::Stance::Stand);
+    assert_eq!(
+        game.sim().drawn_posture(),
+        searchlight_rules::Stance::Standing
+    );
+}
+
+#[test]
+fn tapping_crouch_quickly_draws_the_body_every_tick_and_never_jumps_the_rifle() {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    let mut renderer = HeldRenderer::default();
+    held_frame(&mut game, &mut renderer, 1.0);
+    let mut previous = held_in_the_view(&renderer);
+    let body_draws = skinned_meshes_of(&models.body);
+    let mut not_standing = 0;
+
+    // Crouch for 3 ticks, stand for 3 ticks, ten times.
+    for tick in 0..60 {
+        let command = if tick % 3 == 0 {
+            crouch_command()
+        } else {
+            SearchlightCommand::default()
+        };
+        previous = tick_and_check_the_held_frame(
+            &mut game,
+            &mut clock,
+            &mut renderer,
+            &command,
+            previous,
+            body_draws,
+            &format!("tick {tick}"),
+        );
+        not_standing += usize::from(!game.sim().is_standing());
+    }
+
+    assert!(not_standing > 20, "the taps changed the stance");
+}
+
+#[test]
+fn a_crouched_observer_looking_straight_up_or_down_and_leaning_keeps_a_finite_body_at_the_views_height()
+ {
+    let mut gaps = Vec::new();
+    for pitch_delta in [-3.0_f32, 3.0] {
+        for lean in [None, Some(LeanSide::Left), Some(LeanSide::Right)] {
+            let (mut game, models) = crouching_held_game();
+            let mut clock = GameClock::new(0.0, 1.0, 1.0);
+            settle(&mut game, &mut clock);
+            press_and_wait(&mut game, &mut clock, &crouch_command(), 40);
+            let look = SearchlightCommand {
+                movement: moho_physics::CharacterCommand {
+                    pitch_delta,
+                    ..moho_physics::CharacterCommand::default()
+                },
+                lean,
+                ..SearchlightCommand::default()
+            };
+            for _ in 0..40 {
+                tick_with(&mut game, &mut clock, &look);
+            }
+            assert!(!game.sim().is_standing(), "the player is crouched");
+            run_observer(&mut game);
+            let mut renderer = HeldRenderer::default();
+
+            held_frame(&mut game, &mut renderer, 1.0);
+
+            let label = format!("pitch step {pitch_delta}, lean {lean:?}");
+            assert_eq!(
+                renderer.skinned.len(),
+                skinned_meshes_of(&models.full_body),
+                "{label}: the full body is drawn"
+            );
+            for draw in &renderer.skinned {
+                assert!(
+                    draw.palette
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .all(|v| v.is_finite()),
+                    "{label}: a joint transform is not finite"
+                );
+            }
+            let head = joint_in_world(&models.full_body, &renderer.skinned[0], "head")
+                .translation
+                .y;
+            let eye = game.sim().player_eye().y;
+            gaps.push((label, head - eye));
+        }
+    }
+
+    assert!(
+        gaps.iter().all(|(_, gap)| gap.abs() < 0.05),
+        "the head is not within 5 cm of the view's height: {gaps:?}"
+    );
+}

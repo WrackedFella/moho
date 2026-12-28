@@ -615,6 +615,29 @@ mod tests {
     }
 
     #[test]
+    fn a_crouched_low_pose_does_not_drift_over_six_hundred_ticks() {
+        let model = held_model();
+        let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], crouching_config())
+            .with_player_body(
+                Arc::clone(&model),
+                crate::test_support::measured_gaits(&model),
+            );
+        hold(&mut sim, &idle(), 30);
+        sim.tick(&crouch_press(), DT);
+        let at_tick_30 = sim.player_low_pose().expect("the crouch has a low pose");
+        let rifle_time = base_time(&sim);
+
+        hold(&mut sim, &idle(), 600);
+
+        assert_ne!(
+            base_time(&sim),
+            rifle_time,
+            "the rifle's clip played on through the run"
+        );
+        assert_eq!(sim.player_low_pose(), Some(at_tick_30));
+    }
+
+    #[test]
     fn a_sim_without_a_player_body_has_no_pose() {
         let mut sim = arena_sim(rifle_with(5), vec![]);
 

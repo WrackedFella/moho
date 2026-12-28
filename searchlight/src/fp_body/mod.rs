@@ -417,13 +417,16 @@ pub(crate) fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
 /// everything from `spine_01` up takes the rigid roll and slide [`leaned_parts`] gives the upper
 /// body's hit volumes, about the posed pelvis, so the head lands the lean's shift to the side.
 /// The pelvis and legs stay. Returns the transform it laid over those nodes, the identity when
-/// there is no lean.
+/// there is no lean. With `keep_height` the upper body is also moved vertically so the head stays at
+/// its unleaned height: a crouched body's head is off the roll's axis, so rolling it alone would
+/// raise it on one side and sink it on the other.
 fn lay_lean(
     model: &Model,
     nodes: &mut [Affine3A],
     head: usize,
     lean: Lean,
     tuning: &LeanTuning,
+    keep_height: bool,
 ) -> Affine3A {
     if lean.amount() == 0.0 {
         return Affine3A::IDENTITY;
@@ -435,10 +438,14 @@ fn lay_lean(
         .zip(leaned_parts(lean, tuning, head.y - pelvis.y))
         .find_map(|(part, offset)| (part == BodyPart::Torso).then_some(offset))
         .expect("BodyPart::ALL lists the torso");
-    let slide = Affine3A::from_rotation_translation(
+    let mut slide = Affine3A::from_rotation_translation(
         upper.rotation,
         pelvis + upper.translation - upper.rotation * pelvis,
     );
+    if keep_height {
+        let sunk = head.y - slide.transform_point3(head).y;
+        slide = Affine3A::from_translation(Vec3::Y * sunk) * slide;
+    }
     let spine = bone(model, Bone::Spine);
     for (index, node) in nodes.iter_mut().enumerate() {
         if is_under(model, index, spine) {

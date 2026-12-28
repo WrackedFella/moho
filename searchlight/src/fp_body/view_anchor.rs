@@ -183,7 +183,7 @@ pub(super) fn anchored_nodes(
     let posed = pitched.pose(model);
     let head = bone(model, Bone::Head);
     let mut nodes = posed.nodes().to_vec();
-    let laid = lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    let laid = lay_lean(model, &mut nodes, head, drawn.lean, lean, low.is_some());
     let world = match low {
         None => pinned_root(model, &nodes, drawn, held),
         Some(low) => low_root(model, &nodes, drawn, held, low),
@@ -199,6 +199,6 @@ pub(super) fn anchored_nodes(
     pitched.set_hand_targets(Some(left), Some(right));
     pitched.set_hand_weight(1.0);
     let mut nodes = pitched.pose(model).nodes().to_vec();
-    lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    lay_lean(model, &mut nodes, head, drawn.lean, lean, low.is_some());
     nodes
 }
