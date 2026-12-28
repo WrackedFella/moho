@@ -390,6 +390,8 @@ pub struct SearchlightGame {
     scatter_meshes: u32,
     /// The switch asked for since the last command, sent with the next one.
     queued_switch: Option<levels::LevelSwitch>,
+    /// The path `queued_switch` names, when it is a borrowed one.
+    queued_switch_path: Option<PathBuf>,
 }
 
 impl SearchlightGame {
@@ -448,6 +450,7 @@ impl SearchlightGame {
             scatter_rules: None,
             scatter_meshes: 0,
             queued_switch: None,
+            queued_switch_path: None,
         }
     }
 
@@ -529,25 +532,37 @@ impl SearchlightGame {
 
         let mut next_mesh = SCATTER_MESH_BASE;
         let mut pieces = Vec::new();
-        for (id, rule) in rules
+        let mut refused = None;
+        'rules: for (id, rule) in rules
             .iter()
             .filter(|(_, rule)| rule.interaction() == moho_level::Interaction::None)
         {
             for (piece, scatter_piece) in rule.pieces().iter().enumerate() {
-                let draw = stage_scatter_piece(
+                match stage_scatter_piece(
                     &mut self.stage.scene,
                     (id, piece, &scatter_piece.model),
                     assets,
                     &mut next_mesh,
-                )?;
-                pieces.push(draw);
+                ) {
+                    Ok(draw) => pieces.push(draw),
+                    Err(error) => {
+                        refused = Some(error);
+                        break 'rules;
+                    }
+                }
             }
         }
-        let scatter = self.stage.scene.scatter_mut();
-        scatter.set_reference_fov(self.stage.fov_degrees.to_radians());
-        scatter.set_field(Arc::new(field), pieces);
+        // The meshes of the pieces staged before a refusal are in the scene all the same, so a
+        // later unstage must know them.
         self.scatter_meshes = u32::try_from(next_mesh - SCATTER_MESH_BASE)
             .expect("a level's scatter pieces fit a u32 count");
+        let scatter = self.stage.scene.scatter_mut();
+        if let Some(error) = refused {
+            scatter.clear();
+            return Err(error);
+        }
+        scatter.set_reference_fov(self.stage.fov_degrees.to_radians());
+        scatter.set_field(Arc::new(field), pieces);
         Ok(())
     }
 
@@ -670,11 +685,18 @@ impl SearchlightGame {
 pub struct GameCommand {
     pub sim: SearchlightCommand,
     pub switch: Option<crate::levels::LevelSwitch>,
+    /// The file `switch` asks for when it is a borrowed path: kept as the path it is, which its
+    /// name's text may not spell back (a path that is not UTF-8).
+    pub switch_path: Option<PathBuf>,
 }
 
 impl From<SearchlightCommand> for GameCommand {
     fn from(sim: SearchlightCommand) -> Self {
-        Self { sim, switch: None }
+        Self {
+            sim,
+            switch: None,
+            switch_path: None,
+        }
     }
 }
 
@@ -787,20 +809,33 @@ impl Game for SearchlightGame {
             // A host action like `god_mode`: once commands are per player slot, only slot 0's
             // switch is read.
             switch: self.queued_switch.take(),
+            switch_path: self.queued_switch_path.take(),
         }
     }
 
     fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
         if let Some(switch) = &command.switch {
-            self.apply_switch(switch);
+            self.apply_switch(switch, command.switch_path.as_deref());
         }
     }
 
     fn tick(&mut self, ctx: &mut TickContext<'_>, command: &GameCommand) {
-        if let Some(switch) = &command.switch {
-            self.apply_switch(switch);
+        let mut sim = command.sim;
+        if let Some(switch) = &command.switch
+            && self.apply_switch(switch, command.switch_path.as_deref())
+        {
+            // The input was sampled for the level just left: the new sim starts on none,
+            // keeping only the host's levels.
+            sim = SearchlightCommand {
+                god_mode: sim.god_mode,
+                forced_grade: sim.forced_grade,
+                simple: sim.simple,
+                round_gravity: sim.round_gravity,
+                load_ticks: sim.load_ticks,
+                ..SearchlightCommand::default()
+            };
         }
-        let command = &command.sim;
+        let command = &sim;
         self.previous = self.mode.sim().player();
         self.previous_lean = self.mode.sim().player_lean();
         self.previous_lean_view = self.mode.sim().lean_view_tuning();

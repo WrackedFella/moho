@@ -189,12 +189,9 @@ pub fn parse_grade(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
         )),
         [name] => name
             .parse::<Grade>()
-            .map(|grade| {
-                (
-                    ConsoleCommand::ForceGrade(Some(grade)),
-                    format!("Grade forced: {}", grade.name()),
-                )
-            })
+            // No reply here: only the game knows whether the level has waves to force, so it
+            // confirms when it applies the command.
+            .map(|grade| (ConsoleCommand::ForceGrade(Some(grade)), String::new()))
             .map_err(|_| format!("Usage: {}", grade_usage())),
         _ => Err(format!("Usage: {}", grade_usage())),
     }
@@ -424,10 +421,6 @@ mod tests {
                 vec![ConsoleCommand::ForceGrade(Some(grade))],
                 "{grade:?}"
             );
-            assert_eq!(
-                last_line(&console),
-                format!("Grade forced: {}", grade.name())
-            );
         }
     }
 
@@ -449,7 +442,6 @@ mod tests {
 
         console.submit("grade rookie");
 
-        assert_eq!(last_line(&console), "Grade forced: rookie");
         assert_eq!(
             console.take_commands(),
             vec![ConsoleCommand::ForceGrade(Some(Grade::Rookie))]

@@ -651,6 +651,28 @@ fn grade_on_a_level_without_waves_says_so_when_applied_and_forces_nothing() {
         Some("No waves on this level")
     );
     assert_eq!(command.sim.forced_grade, None);
+    assert!(
+        !printed_anywhere(&game, "Grade forced"),
+        "a grade was claimed forced on a level without waves"
+    );
+}
+
+#[test]
+fn grade_on_a_level_with_waves_confirms_the_force_once_when_applied() {
+    let mut game = game_on("arena.glb");
+    type_into_console(&game, "grade rookie");
+
+    let command = command_of(&mut game);
+    let again = command_of(&mut game);
+
+    let confirmations = console_lines(&game)
+        .iter()
+        .filter(|line| line.as_str() == "Grade forced: rookie")
+        .count();
+    assert_eq!(confirmations, 1);
+    assert_eq!(command.sim.forced_grade, Some(Grade::Rookie));
+    assert_eq!(again.sim.forced_grade, Some(Grade::Rookie));
+    assert!(!printed_anywhere(&game, "No waves"));
 }
 
 #[test]
@@ -1191,6 +1213,9 @@ fn a_switch_resets_lean_aim_and_the_carry_as_a_restart_does() {
     assert!(switched.aiming && switched.lean_side.is_some());
 
     type_into_console(&switched, "level arena");
+    // The switch tick starts the new life on no input, as the restart tick below does; the step
+    // after it reads the held keys, as the one after the restart does.
+    step(&mut switched, &mut clock);
     step(&mut switched, &mut clock);
     restarted.mode.sim_mut().kill_player();
     tick_game(&mut restarted, &mut clock, GameCommand::default());
@@ -1205,4 +1230,125 @@ fn a_switch_resets_lean_aim_and_the_carry_as_a_restart_does() {
         view_and_carry_state(&switched),
         view_and_carry_state(&restarted)
     );
+}
+
+/// What a tick of input would change about a new sim: where the player stands, the magazine and
+/// whether a reload runs.
+fn sim_after_one_tick(game: &SearchlightGame) -> String {
+    format!(
+        "{:?}",
+        (
+            game.sim().player(),
+            game.sim().magazine_reading(),
+            game.sim().is_reloading(),
+        )
+    )
+}
+
+#[test]
+fn the_command_sampled_for_the_old_level_does_not_reach_the_new_sim() {
+    let mut fresh = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    tick_game(&mut fresh, &mut clock, GameCommand::default());
+    let mut game = game_on("arena.glb");
+    for _ in 0..30 {
+        step(&mut game, &mut clock);
+    }
+    type_into_console(&game, "level arena");
+    let mut command = command_of(&mut game);
+    command.sim = SearchlightCommand {
+        movement: moho_physics::movement::CharacterCommand {
+            forward: 1.0,
+            jump: true,
+            ..Default::default()
+        },
+        fire: true,
+        fire_held: true,
+        reload: true,
+        crouch: true,
+        ..SearchlightCommand::default()
+    };
+    assert!(command.switch.is_some());
+
+    tick_game(&mut game, &mut clock, command);
+
+    assert_eq!(sim_after_one_tick(&game), sim_after_one_tick(&fresh));
+}
+
+#[test]
+fn the_host_levels_still_ride_the_switch_tick() {
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    type_into_console(&game, "tgm 1");
+    type_into_console(&game, "grade veteran");
+    type_into_console(&game, "level arena");
+    let command = command_of(&mut game);
+    assert!(command.sim.god_mode && command.switch.is_some());
+
+    tick_game(&mut game, &mut clock, command);
+    let next = command_of(&mut game);
+
+    assert!(next.sim.god_mode);
+    assert_eq!(next.sim.forced_grade, Some(Grade::Veteran));
+}
+
+/// Scatter rules whose one rule has a piece that stages and a second whose model is nowhere.
+fn rules_whose_second_piece_fails() -> Arc<moho_core::content::Definitions<moho_level::ScatterRule>>
+{
+    let dir = tempfile::tempdir().expect("temp folder");
+    std::fs::write(
+        dir.path().join("scatter.toml"),
+        "[grass]\nmaterial = \"grass\"\ndensity = 4.0\npieces = [{ model = \"scatter/grass_clump.glb\" }, { model = \"scatter/not_there.glb\" }]\n",
+    )
+    .expect("the rules are written");
+    Arc::new(crate::launch::load_scatter_rules(dir.path(), &[]).expect("the rules parse"))
+}
+
+#[test]
+fn a_scatter_piece_that_fails_after_one_staged_is_removed_by_the_next_switch() {
+    let (loaded, arena) = level_arena("arena.glb");
+    let config = shipped_config();
+    let tuning = WaveTuning::default();
+    let mode = ArenaMode::for_level(Arc::clone(&arena), config.clone(), tuning.clone());
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+        .with_level_switching(placeholder_assets(), config, tuning)
+        .with_scatter_rules(rules_whose_second_piece_fails());
+    game.install_level(loaded, arena);
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = LiveMeshes::default();
+    assert!(
+        printed_anywhere(&game, "Scatter piece refused"),
+        "the second piece did not fail: {:?}",
+        console_lines(&game)
+    );
+    assert!(game.scatter_meshes > 0, "the staged piece is not tracked");
+    let baseline = fresh_live_shapes("proving_ground.glb");
+    game.scatter_rules = None;
+
+    switch_and_draw(&mut game, &mut clock, &mut renderer, "level proving_ground");
+    draw(&mut game, &mut renderer);
+
+    assert_eq!(renderer.shapes(), baseline);
+    assert_eq!(game.scatter_meshes, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_level_path_that_is_not_utf8_switches_like_any_other() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().expect("temp folder");
+    let path = dir.path().join(OsStr::from_bytes(b"borrowed\xff.glb"));
+    std::fs::copy(assets_root().join("proving_ground.glb"), &path).expect("the copy is made");
+    assert!(path.to_str().is_none(), "the path is utf-8");
+    let proving_start = start_of("proving_ground.glb");
+    let mut game = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+
+    game.request_level(&crate::levels::LevelChoice::Path(path));
+    step(&mut game, &mut clock);
+
+    assert!(!game.mode.has_waves(), "the borrowed map did not load");
+    assert!(flat_distance(game.sim().player().position, proving_start) < 0.1);
 }

@@ -1,6 +1,7 @@
 //! Changing level while the game runs: asking for one, building it, and swapping it in whole.
 
 use std::ffi::OsStr;
+use std::path::Path;
 
 use moho_core::assets::AssetRoots;
 use moho_level::LoadedLevel;
@@ -111,11 +112,14 @@ impl SearchlightGame {
         };
         match moho_level::level_hash(&path) {
             Ok(hash) => {
-                let name = match choice {
-                    LevelChoice::Named(level) => level.name.to_owned(),
-                    LevelChoice::Path(path) => path.to_string_lossy().into_owned(),
+                let (name, borrowed) = match choice {
+                    LevelChoice::Named(level) => (level.name.to_owned(), None),
+                    LevelChoice::Path(path) => {
+                        (path.to_string_lossy().into_owned(), Some(path.clone()))
+                    }
                 };
                 self.queued_switch = Some(LevelSwitch { name, hash });
+                self.queued_switch_path = borrowed;
             }
             Err(error) => self.print(&error.to_string()),
         }
@@ -123,15 +127,20 @@ impl SearchlightGame {
 
     /// Switches to the level `switch` names, or prints why it cannot and keeps the level in play.
     /// Nothing is torn down until the new level has built.
-    pub(super) fn apply_switch(&mut self, switch: &LevelSwitch) {
-        match self.build_level(switch) {
+    ///
+    /// `path` is the borrowed file the switch names, when it does. Returns whether the level
+    /// changed.
+    pub(super) fn apply_switch(&mut self, switch: &LevelSwitch, path: Option<&Path>) -> bool {
+        match self.build_level(switch, path) {
             Ok((loaded, arena, mode)) => {
                 self.enter_level(loaded, arena, mode);
                 self.print(&format!("Level: {}", switch.name));
+                true
             }
             Err(reason) => {
                 tracing::warn!(level = switch.name, reason, "Level switch refused");
                 self.print(&reason);
+                false
             }
         }
     }
@@ -139,12 +148,16 @@ impl SearchlightGame {
     fn build_level(
         &self,
         switch: &LevelSwitch,
+        path: Option<&Path>,
     ) -> Result<(LoadedLevel, Arc<Arena>, ArenaMode), String> {
         let keeper = self
             .keeper
             .as_ref()
             .ok_or_else(|| "This game cannot switch level".to_owned())?;
-        let choice = levels::choose(Some(OsStr::new(&switch.name))).map_err(|e| e.to_string())?;
+        let choice = match path {
+            Some(path) => LevelChoice::Path(path.to_owned()),
+            None => levels::choose(Some(OsStr::new(&switch.name))).map_err(|e| e.to_string())?,
+        };
         let path = choice.path(&keeper.assets).map_err(|e| e.to_string())?;
         let loaded = LoadedLevel::open(&path, Some(&switch.hash), arena_mesh_id(0))
             .map_err(|error| error.to_string())?;
@@ -231,6 +244,9 @@ impl SearchlightGame {
             world.remove(control_mesh_id(index));
         }
         self.scatter_meshes = 0;
+        // The old level's field would otherwise keep placing pieces whose meshes are gone when
+        // the next level stages none, or fails to.
+        self.stage.scene.scatter_mut().clear();
         self.stage.segments.clear();
         self.stage.enemies.clear();
         self.stage.end_tracers();

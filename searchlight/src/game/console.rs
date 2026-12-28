@@ -32,7 +32,13 @@ impl SearchlightGame {
                         .console_mut()
                         .print("No waves on this level");
                 }
-                ConsoleCommand::ForceGrade(grade) => self.forced_grade = grade,
+                ConsoleCommand::ForceGrade(grade) => {
+                    self.forced_grade = grade;
+                    if let Some(grade) = grade {
+                        let text = format!("Grade forced: {}", grade.name());
+                        self.stage.shell().console_mut().print(&text);
+                    }
+                }
                 ConsoleCommand::Simple(SimpleArg::Toggle) => {
                     self.simple = !self.simple;
                     let text = if self.simple {
