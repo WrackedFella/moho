@@ -1,6 +1,6 @@
 //! The loot screen: a container's contents beside the player's inventory.
 
-use moho_ui_shell::{ActionTarget, InputPassing, ItemLists, RowAction};
+use moho_ui_shell::{ActionTarget, Frame, InputPassing, ItemLists, RowAction};
 use searchlight_rules::prelude::*;
 
 use super::gear::{Offers, mark_magazines, mark_weapons};
@@ -52,6 +52,7 @@ pub fn loot_lists<'a>(
         back: Some(MenuAction::Back),
         bar: Vec::new(),
         input: InputPassing::TakeAll,
+        frame: Some(Frame::default()),
         ..ItemLists::default()
     }
 }

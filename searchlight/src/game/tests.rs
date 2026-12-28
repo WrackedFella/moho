@@ -5844,6 +5844,71 @@ fn a_player_over_capacity_sees_the_real_load_on_both_screens() {
     assert!(is_painted(&on_gear, "33.0 of 30.0 kg"));
 }
 
+/// Asserts that the lists screen on top is framed and that its list headers sit whole on a
+/// 1920x1080 window, centred across it: the left edge of the leftmost title and the right edge
+/// of the rightmost weight mirror each other about the window's middle.
+fn assert_framed_whole_and_centred_at_1080p(game: &mut SearchlightGame, screen: &str) {
+    const SIZE: [f32; 2] = [1920.0, 1080.0];
+    const CELL: f32 = 60.0;
+    let titles = titles_on_top(game);
+    let framed = game
+        .stage
+        .shell()
+        .menu_mut()
+        .top_lists()
+        .expect("a lists screen is open")
+        .frame
+        .is_some();
+
+    let texts = texts_painted_at(game, SIZE);
+
+    assert!(framed, "the {screen} screen has a frame");
+    for text in &texts {
+        assert!(
+            text.rect.min.x >= 0.0
+                && text.rect.min.y >= 0.0
+                && text.rect.max.x <= SIZE[0]
+                && text.rect.max.y <= SIZE[1],
+            "{screen}: {:?} at {:?} is not whole on the screen",
+            text.text,
+            text.rect
+        );
+    }
+    let left = titles
+        .iter()
+        .map(|title| text_named(&texts, title).rect.min.x)
+        .fold(f32::MAX, f32::min);
+    let right = texts
+        .iter()
+        .filter(|text| text.text.ends_with("kg"))
+        .map(|text| text.rect.max.x)
+        .fold(f32::MIN, f32::max);
+    assert!(
+        right > left,
+        "{screen}: the weights sit right of the titles"
+    );
+    let middle = f32::midpoint(left, right);
+    assert!(
+        (middle - SIZE[0] / 2.0).abs() <= CELL,
+        "{screen}: the lists' headers span {left}..{right}, centred at {middle}"
+    );
+}
+
+#[test]
+fn the_gear_screens_lists_are_whole_and_centred_at_1080p() {
+    let mut gear = game_carrying(20.0);
+    open_gear_screen(&mut gear);
+
+    assert_framed_whole_and_centred_at_1080p(&mut gear, "gear");
+}
+
+#[test]
+fn the_loot_screens_lists_are_whole_and_centred_at_1080p() {
+    let (mut loot, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+
+    assert_framed_whole_and_centred_at_1080p(&mut loot, "loot");
+}
+
 #[test]
 fn no_loot_or_gear_screen_text_overlaps_at_720p_and_1080p() {
     for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
