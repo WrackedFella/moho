@@ -28,21 +28,19 @@ impl Rig {
     /// A rig of the item `item` with every slot free.
     #[must_use]
     pub fn new(item: ItemId, spec: &RigSpec) -> Self {
-        let kinds = kinds_of(spec);
-        Self {
-            piece: Piece::new(item),
-            slots: vec![None; kinds.len()],
-            kinds,
-            next: 0,
-        }
+        Self::of(Piece::new(item), spec)
     }
 
     /// The unit `piece` worn as a rig of `spec`, every slot free.
     #[must_use]
     pub fn of(piece: Piece, spec: &RigSpec) -> Self {
-        let mut rig = Self::new(piece.id.clone(), spec);
-        rig.piece = piece;
-        rig
+        let kinds = kinds_of(spec);
+        Self {
+            piece,
+            slots: vec![None; kinds.len()],
+            kinds,
+            next: 0,
+        }
     }
 
     /// The unit this rig is.

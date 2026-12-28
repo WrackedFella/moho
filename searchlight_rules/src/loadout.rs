@@ -328,9 +328,8 @@ impl Loadout {
 
     /// This loadout wearing the backpack item `backpack`.
     #[must_use]
-    pub fn with_backpack(mut self, backpack: ItemId) -> Self {
-        self.backpack = Some(Piece::new(backpack));
-        self
+    pub fn with_backpack(self, backpack: ItemId) -> Self {
+        self.with_backpack_piece(Piece::new(backpack))
     }
 
     /// This loadout wearing the backpack unit `backpack`.
