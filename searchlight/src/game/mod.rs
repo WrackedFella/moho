@@ -732,7 +732,13 @@ impl Game for SearchlightGame {
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
         self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
         let dt = ctx.tick_length.as_secs_f32();
+        let returning = self.mode.return_pending();
         self.mode.tick(command, dt);
+        if returning {
+            // The player was teleported: draw them there from the first frame, not slid from
+            // where they stood.
+            self.previous = self.mode.sim().player();
+        }
         if self.weapon_panel {
             // The latch must see the first tick of a reload, which a frame can miss.
             self.panel_latch.observe(&self.mode.sim().weapon_readout());

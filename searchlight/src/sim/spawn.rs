@@ -7,7 +7,7 @@ use glam::{Vec2, Vec3};
 use moho_core::rng::StreamId;
 use moho_core::sim_math::atan2;
 use moho_level::NavMesh;
-use moho_physics::{CharacterBody, PhysicsWorld};
+use moho_physics::{CharacterBody, CharacterEffect, PhysicsWorld};
 use searchlight_rules::prelude::*;
 
 use super::enemies::new_target;
@@ -276,7 +276,20 @@ impl SearchlightSim {
 
     /// Queues the player's return to the floor point `feet` facing `yaw` and `pitch`, applied at
     /// the start of the next tick's step.
-    pub fn return_player_to(&mut self, _feet: Vec3, _yaw: f32, _pitch: f32) {}
+    pub fn return_player_to(&mut self, feet: Vec3, yaw: f32, pitch: f32) {
+        let centre = feet + Vec3::Y * self.body.centre_above_feet(self.player().stance);
+        for effect in [
+            CharacterEffect::Teleport {
+                position: centre,
+                keep_velocity: false,
+            },
+            CharacterEffect::SetLook { yaw, pitch },
+        ] {
+            self.world
+                .queue_effect(self.player, effect)
+                .expect("the sim never removes the player");
+        }
+    }
 
     /// Whether a path from `from` ends within the arrive radius of `point`.
     fn reaches(&self, from: Vec3, point: Vec3) -> bool {

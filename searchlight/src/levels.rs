@@ -32,6 +32,10 @@ pub const LEVELS: &[NamedLevel] = &[
         name: "scatter_field",
         file: "scatter_field.glb",
     },
+    NamedLevel {
+        name: "testing_cell",
+        file: "testing_cell.glb",
+    },
 ];
 
 /// The level a launch argument asks for.

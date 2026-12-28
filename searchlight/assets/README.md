@@ -6,6 +6,7 @@
 | `proving_ground.glb` | Test range, +Z downrange from a firing line at z = 0 (the player spawn): dummies at 25, 50, 100 and 200 m, each distance marked on the floor by a strip and its number in block digits (1 cm high, material `mark`); 0.6, 1.0 and 1.4 m cover blocks beside the firing line; a 3 m platform behind it, reached by stairs (0.2 m rise, 0.3 m run) or a 30 degree slope, whose front edge is a ledge over a marked drop area. No enemy spawns, waypoints or covers. |
 | `parkour.glb` | Movement test level, +Z the direction of travel; one `player_spawn`, no enemy spawns, so no waves. A gap ladder of ten 2 m lanes (0.5 to 5.0 m gaps over a 2 m pit, each lane's width in decimetres in block digits on its run-up, coloured `mark_run` when a running jump clears it and `mark` otherwise) and a course of three steps, three ledges and three ramps, each labelled (steps and ledges in centimetres, ramps in degrees). Each take-off edge has a `gap_NN` marker (extras `width` in metres and `clears`: `stand`, `run` or `none`, the smallest movement that clears it); each course piece has a `course_NN` marker at its foot (extras `kind` `step`/`ledge`/`slope`, `value`, `passable` `walk`/`jump`/`none`). Markers face +Z. The game ignores both marker kinds; the labels are set from what the headless tests in `searchlight/src/levels.rs` measure with the shipped movement tuning. |
 | `scatter_field.glb` | Scatter test level: a flat 160 m by 160 m field of material `grass` at y = 0, crossed by a 4 m wide `stone` path along Z, with one `player_spawn` at the south-west corner. No enemy spawns, dummies or waves. The `grass` rule of `content/scatter.toml` places its pieces on the grass only. |
+| `testing_cell.glb` | Testing room: a 20 m square floor closed by four walls and open above, one `player_spawn` at the south wall, no enemy spawns, so no waves. A 2 m platform at the north wall is reached by a ramp of about 27 degrees. Three posts: `control_01` (`save_checkpoint`) and `control_02` (`return_to_checkpoint`) by the spawn, and `control_03` (`save_checkpoint`) on the platform beside the ramp's top. |
 | `scatter/grass_clump.glb` | The `grass` rule's piece: a clump of 30 tapering blades, drawn from both sides (300 triangles), within 0.3 m of its origin and up to 0.6 m tall. |
 | `rifle_shot.wav` | A short synthesized gunshot (22.05 kHz, mono, 16-bit). |
 | `callout_leader_down.wav` | The callout a surviving group member plays when its leader dies: two falling tones, about 0.6 s, no voice (22.05 kHz, mono, 16-bit). A missing file stops the launch. |
@@ -28,7 +29,7 @@ with an error naming it. `dummy_NN` is optional, and without an enemy spawn a na
 is a console notice. A node named `searchlight_level`
 is ignored.
 
-Launch a level by name (`arena`, the default, `proving_ground`, `parkour` or `scatter_field`) or by the path of a `.glb`
+Launch a level by name (`arena`, the default, `proving_ground`, `parkour`, `scatter_field` or `testing_cell`) or by the path of a `.glb`
 or `.gltf` file: `cargo run -p searchlight -- proving_ground`. Put borrowed maps in
 `searchlight/assets/local/`, which git ignores; never commit them. CC0 maps
 are fine to keep locally; game maps (for example Counter-Strike) are all rights reserved,
@@ -73,7 +74,7 @@ what its generator makes.
 script stops generating it; each
 `cover_NN` also carries a `shielded_from` extra (`+x`, `-x`, `+z` or `-z`: the direction from
 the cover point to the geometry that hides it). Each `control_NN` carries an `action` extra
-(`next_wave`, or `give` with an `item` extra naming the item and an optional `count` extra, a
+(`next_wave`, `save_checkpoint`, `return_to_checkpoint`, or `give` with an `item` extra naming the item and an optional `count` extra, a
 positive whole number defaulting to 1); the game stands a usable post on its floor point, and a
 level naming any other action, or none, fails to load.
 

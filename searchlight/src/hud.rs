@@ -249,7 +249,8 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave",
-        ControlAction::SaveCheckpoint | ControlAction::ReturnToCheckpoint => "",
+        ControlAction::SaveCheckpoint => "Save checkpoint",
+        ControlAction::ReturnToCheckpoint => "Return to checkpoint",
         ControlAction::Give { item, count } => {
             return give_prompt(key, &item, count, GiveKind::Other);
         }

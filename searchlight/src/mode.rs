@@ -9,7 +9,7 @@ use searchlight_rules::prelude::*;
 use crate::arena::Arena;
 use crate::control::ControlAction;
 use crate::input::SearchlightCommand;
-use crate::sim::{Feedback, SearchlightSim, SimConfig, SpawnError, Start};
+use crate::sim::{Feedback, SearchlightSim, SimConfig, SpawnError, Start, feet_of};
 use crate::wave::{WaveState, WaveTuning};
 
 /// The player slot of the only player until slots exist; it is the host.
@@ -49,6 +49,8 @@ pub struct ArenaMode {
     waves: Option<Waves>,
     /// The one saved checkpoint, if any.
     checkpoint: Option<Checkpoint>,
+    /// A return is queued in the sim for the coming tick.
+    return_pending: bool,
 }
 
 impl ArenaMode {
@@ -64,6 +66,7 @@ impl ArenaMode {
                 seen_kills: 0,
             }),
             checkpoint: None,
+            return_pending: false,
         };
         mode.step_waves(None);
         mode
@@ -127,6 +130,7 @@ impl ArenaMode {
     pub fn tick(&mut self, command: &SearchlightCommand, dt: f32) {
         let restarting = command.restart && self.sim.player_body().is_dead();
         self.sim.tick(command, dt);
+        self.return_pending = false;
         if restarting && let Some(waves) = self.waves.as_mut() {
             waves.state = WaveState::begin(&waves.tuning);
             waves.seen_kills = 0;
@@ -157,13 +161,31 @@ impl ArenaMode {
                 }
             }
             ControlAction::Give { item, count } => self.sim.give(&item, count),
-            ControlAction::SaveCheckpoint | ControlAction::ReturnToCheckpoint => {}
+            ControlAction::SaveCheckpoint => {
+                let player = self.sim.player();
+                self.checkpoint = Some(Checkpoint {
+                    feet: feet_of(self.sim.character_body(), &player),
+                    yaw: player.yaw,
+                    pitch: player.pitch,
+                });
+            }
+            ControlAction::ReturnToCheckpoint => {
+                let saved = self.checkpoint.unwrap_or(Checkpoint {
+                    feet: self.arena.player_spawn,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                });
+                self.sim
+                    .return_player_to(saved.feet, saved.yaw, saved.pitch);
+                self.return_pending = true;
+            }
         }
     }
 
-    /// Whether a return to the checkpoint is queued for the coming tick.
+    /// Whether a return to the checkpoint is queued for the coming tick, so the view must jump
+    /// to it rather than blend.
     pub fn return_pending(&self) -> bool {
-        false
+        self.return_pending
     }
 
     /// What control `index` of the arena does, or `None` if there is no such control.
@@ -217,6 +239,7 @@ impl ArenaMode {
             arena,
             waves: None,
             checkpoint: None,
+            return_pending: false,
         }
     }
 

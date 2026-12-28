@@ -47,6 +47,8 @@ impl ControlAction {
     fn parse(name: &str) -> Option<Self> {
         match name {
             "next_wave" => Some(Self::NextWave),
+            "save_checkpoint" => Some(Self::SaveCheckpoint),
+            "return_to_checkpoint" => Some(Self::ReturnToCheckpoint),
             _ => None,
         }
     }
