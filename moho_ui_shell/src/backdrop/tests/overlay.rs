@@ -563,3 +563,49 @@ fn an_icon_added_later_stops_the_warning_and_a_removed_one_is_fine_to_ask_for() 
         "asking after a remove does not panic"
     );
 }
+
+#[test]
+fn a_removed_image_warns_again_exactly_once_on_the_next_request() {
+    let warnings = Warnings::default();
+    let ctx = egui::Context::default();
+    let mut images = ScreenImages::default();
+    let count = || warnings.0.lock().expect("no panic holds the lock").len();
+
+    let counts = tracing::subscriber::with_default(warnings.clone(), || {
+        let _ = images.texture(ICON);
+        let unknown = count();
+        let _ = images.texture(ICON);
+        let asked_twice = count();
+        images.add(&ctx, ICON, &icon_image());
+        images.remove(ICON);
+        let _ = images.texture(ICON);
+        let _ = images.texture(ICON);
+        [unknown, asked_twice, count()]
+    });
+
+    assert_eq!(counts, [1, 1, 2]);
+}
+
+#[test]
+fn an_icon_whose_image_was_never_added_takes_no_room_from_the_words() {
+    let rect = bandage_rect();
+    let with_icon = [overlaid(rect, overlay(ScreenImageId(404), None))];
+    let without = [overlaid(
+        rect,
+        Overlay {
+            icon: None,
+            text: WORDS.to_owned(),
+        },
+    )];
+    let never_added = ScreenImages::default();
+
+    let missing = frame(&with_icon, &Palette::default(), Images::Kept(&never_added));
+    let none = drawn(&without, &Palette::default());
+
+    let missing: Vec<_> = missing.into_iter().map(|(_, shape)| shape).collect();
+    assert_eq!(
+        painted(&missing, WORDS).0,
+        painted(&none, WORDS).0,
+        "the words sit where they do with no icon"
+    );
+}

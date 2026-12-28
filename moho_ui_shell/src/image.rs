@@ -53,12 +53,26 @@ pub(crate) struct ScreenImages {
     freed: bool,
     /// The ids a cell icon named while they had no texture, already warned about.
     warned: RefCell<BTreeSet<ScreenImageId>>,
+    /// Stands for the images of a context that is not the shell's: no icon has a texture there,
+    /// and none is warned about.
+    foreign: bool,
 }
 
 impl ScreenImages {
+    /// No images, for painting into an egui context the shell does not own.
+    pub(crate) fn foreign() -> Self {
+        Self {
+            foreign: true,
+            ..Self::default()
+        }
+    }
+
     /// The texture of image `id` for a cell icon. An id that was never added has none, and the
     /// first request for it warns; adding the id re-arms the warning.
     pub(crate) fn texture(&self, id: ScreenImageId) -> Option<egui::TextureId> {
+        if self.foreign {
+            return None;
+        }
         let found = self.textures.get(&id).map(egui::TextureHandle::id);
         if found.is_none() && self.warned.borrow_mut().insert(id) {
             tracing::warn!(

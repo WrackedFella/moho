@@ -307,3 +307,77 @@ fn a_framed_grid_is_painted_with_its_gridlines_and_fills_over_the_wells() {
         .rposition(|c| *c == crate::PaintRole::CellFill.default_color());
     assert!(fill > line, "the item's fill is over the lines");
 }
+
+#[test]
+fn painting_into_a_foreign_context_draws_an_overlay_without_its_icon() {
+    use crate::image::ScreenImageId;
+    use crate::lists::{CellIcon, GridCell, GridPos, Overlay};
+    const ICON: ScreenImageId = ScreenImageId(7);
+    let mut shell = shell();
+    shell.add_image(
+        ICON,
+        &Rgba8Image::new([1, 1], vec![[255, 255, 255, 255]]).expect("one pixel"),
+    );
+    shell.menu_mut().push_lists(ItemLists {
+        lists: vec![ItemList {
+            id: ListId(1),
+            header: String::new().into(),
+            layout: ListLayout::Grid {
+                width: 8,
+                empty_rows: 1,
+            },
+            rows: vec![ListRow {
+                cell: Some(GridCell {
+                    at: GridPos { column: 0, row: 0 },
+                    width: 2,
+                    height: 2,
+                }),
+                overlay: Some(Overlay {
+                    icon: Some(CellIcon {
+                        image: ICON,
+                        role: None,
+                    }),
+                    text: "Stops a bleed".to_owned(),
+                }),
+                ..item("Bandage", Choice::Play, vec![])
+            }],
+        }],
+        back: None,
+        bar: Vec::new(),
+        input: crate::lists::InputPassing::TakeAll,
+        frame: None,
+        prompts: Vec::new(),
+    });
+    let foreign = egui::Context::default();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 720.0),
+        )),
+        ..egui::RawInput::default()
+    };
+
+    let mut output = foreign.run_ui(input, |ui| shell.paint(ui.ctx()));
+    output.textures_delta.clear();
+
+    let mut shapes = Vec::new();
+    for clipped in &output.shapes {
+        flat_shapes(&clipped.shape, &mut shapes);
+    }
+    let texts: Vec<_> = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let icons = shapes
+        .iter()
+        .filter(|shape| {
+            matches!(shape, egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default())
+        })
+        .count();
+    assert_eq!(icons, 0, "an icon's texture belongs to the shell's context");
+    assert!(texts.contains(&"Bandage"), "{texts:?}");
+    assert!(texts.contains(&"Stops a bleed"), "{texts:?}");
+}

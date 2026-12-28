@@ -258,7 +258,21 @@ fn paint_overlay(
     };
     let measure = |text: &str, size: f32| galley(text, size).size().x;
     let name = cell.label.as_deref().unwrap_or_default();
-    let laid = overlay::layout(cell.rect, name, overlay, &measure);
+    // An icon with no texture takes no room, so the words centre as they do with no icon.
+    let icon = overlay
+        .icon
+        .and_then(|shown| images.texture(shown.image).map(|texture| (shown, texture)));
+    let iconless;
+    let to_lay = if icon.is_none() && overlay.icon.is_some() {
+        iconless = Overlay {
+            icon: None,
+            text: overlay.text.clone(),
+        };
+        &iconless
+    } else {
+        overlay
+    };
+    let laid = overlay::layout(cell.rect, name, to_lay, &measure);
     let line = |line: &overlay::Line, size: f32| {
         if line.text.is_empty() {
             return;
@@ -268,14 +282,12 @@ fn paint_overlay(
         painter.galley(rect.center() - galley.size() / 2.0, galley, color);
     };
     line(&laid.name, overlay::NAME_SIZE);
-    if let (Some(icon), Some(shown)) = (laid.icon, overlay.icon)
-        && let Some(texture) = images.texture(shown.image)
-    {
+    if let (Some(rect), Some((shown, texture))) = (laid.icon, icon) {
         let tint = shown
             .role
             .map_or(egui::Color32::WHITE, |role| color_of(palette, role));
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        let rect = egui::Rect::from_min_max(icon.min.into(), icon.max.into());
+        let rect = egui::Rect::from_min_max(rect.min.into(), rect.max.into());
         painter.image(texture, rect, uv, tint);
     }
     for words in &laid.words {

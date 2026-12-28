@@ -104,13 +104,23 @@ pub(crate) fn layout(
     measure: &dyn Fn(&str, f32) -> f32,
 ) -> OverlayLayout {
     let room = rect.max[0] - rect.min[0] - 2.0 * PAD;
-    let texts = if room > 0.0 {
+    let height = rect.max[1] - rect.min[1];
+    let mut texts = if room > 0.0 {
         wrap(&overlay.text, room, measure)
     } else {
         Vec::new()
     };
+    if texts.len() == 2 && height < 2.0 * PAD + NAME_SIZE + 2.0 * WORDS_SIZE {
+        // Two lines do not fit under the name: one cut line keeps the words showing.
+        let all = overlay
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        texts = vec![cut(&all, WORDS_SIZE, room, measure)];
+    }
     let block = WORDS_SIZE * texts.len() as f32;
-    if room <= 0.0 || rect.max[1] - rect.min[1] < 2.0 * PAD + NAME_SIZE + block {
+    if room <= 0.0 || height < 2.0 * PAD + NAME_SIZE + block {
         return nothing(rect);
     }
     let middle = f32::midpoint(rect.min[0], rect.max[0]);

@@ -398,6 +398,32 @@ fn a_slots_item_shows_its_overlay() {
     assert_eq!(cell_of(&stack, "Pouch (empty)").overlay, None);
 }
 
+#[test]
+fn two_lines_of_words_that_do_not_fit_the_height_fall_back_to_one_cut_line() {
+    let words = overlay("Stops a bleed and closes", true);
+
+    for height in [28.0, 34.0, 37.0] {
+        let cell = boxed(96.0, height);
+
+        let laid = layout(cell, "Bandage", &words, &measure);
+
+        assert_eq!(laid.name.text, "Bandage", "{height}");
+        assert_eq!(laid.words.len(), 1, "{height}: {:?}", laid.words);
+        assert!(laid.words[0].text.ends_with('…'), "{height}: {laid:?}");
+        assert!(
+            laid.words[0].text.starts_with("Stops"),
+            "{height}: {laid:?}"
+        );
+        assert_eq!(laid.icon, None, "{height}: the icon goes first");
+        for rect in parts(&laid) {
+            assert!(within(cell, rect), "{height}: {rect:?}");
+        }
+    }
+    let too_short = layout(boxed(96.0, 27.0), "Bandage", &words, &measure);
+    assert_eq!(too_short.name.text, "", "not even one words line fits");
+    assert_eq!(too_short.words, []);
+}
+
 fn finite(rect: Rect) -> bool {
     rect.min
         .iter()
