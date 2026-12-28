@@ -942,7 +942,6 @@ fn a_move_queued_on_the_tick_the_player_dies_is_not_applied() {
     let mut sim = sim_with_a_body_and_a_shooter(100);
     look_down_at_the_body(&mut sim);
     assert!(press_use(&mut sim), "the body never opened");
-    // The tilt and the press have run.
     let elapsed = 2;
     assert!(elapsed < death, "the screen opens after the death tick");
     for _ in elapsed..death {
