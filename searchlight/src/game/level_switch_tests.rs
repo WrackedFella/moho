@@ -667,6 +667,79 @@ fn a_switch_keeps_god_mode_and_the_grade_force() {
 }
 
 #[test]
+fn a_switch_brings_the_first_wave_of_the_forced_grade_as_a_restart_does() {
+    let wave_grades = |game: &SearchlightGame| -> Vec<Option<Grade>> {
+        (0..game.mode.sim().enemy_count())
+            .map(|index| game.mode.sim().enemy_grade(index))
+            .collect()
+    };
+    let mut switched = game_on("arena.glb");
+    let mut restarted = game_on("arena.glb");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    for game in [&switched, &restarted] {
+        type_into_console(game, "grade veteran");
+    }
+    type_into_console(&switched, "level arena");
+
+    step(&mut switched, &mut clock);
+    let forced = command_of(&mut restarted);
+    restarted.mode.sim_mut().kill_player();
+    tick_game(&mut restarted, &mut clock, GameCommand::default());
+    let restart = SearchlightCommand {
+        restart: true,
+        ..forced.sim
+    };
+    tick_game(&mut restarted, &mut clock, restart.into());
+
+    let after_restart = wave_grades(&restarted);
+    assert!(!after_restart.is_empty(), "the restart brought no wave");
+    assert!(
+        after_restart
+            .iter()
+            .all(|grade| *grade == Some(Grade::Veteran)),
+        "{after_restart:?}"
+    );
+    assert_eq!(wave_grades(&switched), after_restart);
+}
+
+#[test]
+fn a_broken_other_shipped_level_still_launches_and_its_switch_is_refused_naming_the_file() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    temp_level(&dir, "parkour.glb", EMPTY_LEVEL);
+    let assets = placeholder_assets()
+        .with_folder(dir.path())
+        .expect("the override folder exists");
+    let (loaded, arena) = level_arena("arena.glb");
+
+    // Only whether the launch survives matters here, not the shape of what it returns.
+    let gives = format!("{:?}", crate::launch::switchable_gives(&arena, &assets));
+
+    assert!(
+        !gives.starts_with("Err"),
+        "the launch stops on another level's broken file: {gives}"
+    );
+    let tuning = WaveTuning::default();
+    let config = shipped_config();
+    let mode = ArenaMode::for_level(Arc::clone(&arena), config.clone(), tuning.clone());
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+        .with_level_switching(assets, config, tuning);
+    game.install_level(loaded, arena)
+        .expect("the level installs");
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    type_into_console(&game, "level parkour");
+
+    step(&mut game, &mut clock);
+
+    assert!(game.mode.has_waves(), "the arena was left");
+    assert!(
+        printed_anywhere(&game, "parkour.glb"),
+        "no error names the file: {:?}",
+        console_lines(&game)
+    );
+}
+
+#[test]
 fn grade_works_after_switching_from_a_level_without_waves() {
     let mut game = game_on("proving_ground.glb");
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
