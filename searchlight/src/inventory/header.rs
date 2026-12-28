@@ -121,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn the_header_reads_20_of_30_kg_with_three_marks() {
+    fn the_header_reads_20_of_30_kg_with_two_marks() {
         let header = load_header(20.0, 30.0, &THRESHOLDS);
 
         assert_eq!(header.text, "20.0 of 30.0 kg");
