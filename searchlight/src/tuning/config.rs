@@ -9,9 +9,8 @@ use moho_core::content::ContentRoots;
 
 use super::movement::leg_ticks;
 use super::{
-    BODY_RADIUS, LOAD_TICKS, SEARCH_REACH, SEARCH_TICKS, SHIPPED_BODY, SHIPPED_CONVERGENCE,
-    SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE,
-    SHIPPED_WALK_SPEED,
+    BODY_RADIUS, LOAD_TICKS, SEARCH_REACH, SHIPPED_BODY, SHIPPED_CONVERGENCE, SHIPPED_HELD_BODY,
+    SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE, SHIPPED_WALK_SPEED,
 };
 #[cfg(test)]
 use super::{SHIPPED_CARRY, SHIPPED_PLAYER};
@@ -104,7 +103,6 @@ fn build(kit: Kit, carry: CarryConfig, rifle_carry: CarryTuning) -> SimConfig {
             prone_cone_scale: 0.5,
         },
         load_ticks: LOAD_TICKS,
-        search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
         body_radius: BODY_RADIUS,
         enemy_remains: Remains::default(),

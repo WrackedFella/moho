@@ -307,31 +307,57 @@ pub(super) fn opened(feedback: &[Feedback]) -> bool {
         .any(|feedback| matches!(feedback, Feedback::SearchOpened { .. }))
 }
 
-/// Presses use on the first tick and then idles, up to `cap` ticks, until a tick reports the
-/// screen opening. Returns that tick's index and all the feedback up to it, drained.
-pub(super) fn search(sim: &mut SearchlightSim, cap: usize) -> (Option<usize>, Vec<Feedback>) {
-    let mut all = Vec::new();
-    for tick in 0..cap {
-        let command = if tick == 0 { using() } else { idle() };
-        sim.tick(&command, DT);
-        let feedback = sim.drain_feedback();
-        let done = opened(&feedback);
-        all.extend(feedback);
-        if done {
-            return (Some(tick), all);
-        }
-    }
-    (None, all)
+/// Presses use for one tick and reports whether that tick opened a body's screen, draining the
+/// feedback.
+pub(super) fn press_use(sim: &mut SearchlightSim) -> bool {
+    sim.tick(&using(), DT);
+    opened(&sim.drain_feedback())
 }
 
-/// A sim whose search of the body finished and whose screen is open.
+/// A sim whose player opened the body and whose screen is open.
 pub(super) fn looting_sim(config: SimConfig) -> SearchlightSim {
     let mut sim = sim_with_a_body(config, &[]);
     look_down_at_the_body(&mut sim);
-    let (done, _) = search(&mut sim, 30);
-    assert!(done.is_some(), "the search never finished");
+    assert!(press_use(&mut sim), "the body never opened");
     assert_eq!(sim.looting(), Some(0));
     sim
+}
+
+/// Where a second enemy stands, facing the player and out of the body's way.
+const KILLER_AT: Vec3 = Vec3::new(-6.0, 0.0, 6.0);
+
+/// A sim with a body at [`BODY_AT`] and a living enemy that shoots the player on sight
+/// after a long reaction, for `damage` a shot.
+pub(super) fn sim_with_a_body_and_a_shooter(damage: u32) -> SearchlightSim {
+    let mut config = test_config(rifle_with(30), vec![]);
+    config.enemy.patrol_speed = 0.0;
+    config.enemy.reaction_ticks = 60;
+    config.enemy.damage = damage;
+    config.enemy_remains = two_magazines();
+    let arena = arena_with(
+        &[],
+        Vec3::ZERO,
+        &[BODY_AT, KILLER_AT],
+        &[Vec3::new(-3.0, 0.0, 3.0)],
+    );
+    let mut sim = SearchlightSim::start(arena, config);
+    sim.tick(&idle(), DT);
+    sim.kill_enemy(0);
+    sim.tick(&idle(), DT);
+    sim.drain_feedback();
+    sim
+}
+
+/// The index, counted from the sim's start, of the tick on which the shooter kills a player
+/// who does nothing.
+pub(super) fn death_tick() -> usize {
+    let mut sim = sim_with_a_body_and_a_shooter(100);
+    (0..300)
+        .find(|_| {
+            sim.tick(&idle(), DT);
+            sim.drain_feedback().contains(&Feedback::PlayerDied)
+        })
+        .expect("the shooter never killed the player")
 }
 
 /// A sim on open ground whose player carries `kg` against 30 kg of capacity.

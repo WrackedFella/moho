@@ -810,17 +810,14 @@ pub(super) fn game_beside_a_body() -> (SearchlightGame, GameClock) {
     (game, clock)
 }
 
-/// Searches the body of [`game_beside_a_body`] until the sim reports it open.
-pub(super) fn search_the_body(game: &mut SearchlightGame, clock: &mut GameClock) {
+/// Presses use on the body of [`game_beside_a_body`] and checks the sim opened it.
+pub(super) fn use_the_body(game: &mut SearchlightGame, clock: &mut GameClock) {
     let using = SearchlightCommand {
         use_pressed: true,
         ..SearchlightCommand::default()
     };
     tick_with(game, clock, &using);
-    for _ in 0..30 {
-        tick_with(game, clock, &SearchlightCommand::default());
-    }
-    assert_eq!(game.sim().looting(), Some(0), "the search never finished");
+    assert_eq!(game.sim().looting(), Some(0), "the body never opened");
 }
 
 /// Where `list` sits among the lists on top of the screen.
@@ -942,7 +939,7 @@ pub(super) fn weighed_loot_config(body_kg: f32, carried_kg: f32) -> crate::sim::
     config
 }
 
-/// A game whose one enemy lies dead 1.5 m ahead, searched, with the loot screen open.
+/// A game whose one enemy lies dead 1.5 m ahead, opened, with the loot screen open.
 pub(super) fn game_looting(config: crate::sim::SimConfig) -> (SearchlightGame, GameClock) {
     game_looting_waves(config, wave_tuning(1))
 }
@@ -972,7 +969,7 @@ pub(super) fn game_looting_waves(
         ..SearchlightCommand::default()
     };
     tick_with(&mut game, &mut clock, &look);
-    search_the_body(&mut game, &mut clock);
+    use_the_body(&mut game, &mut clock);
     HeadlessLoop::new(LoopConfig::new(60)).advance(&mut game, Duration::ZERO);
     assert_eq!(game.screen, Screen::Inventory);
     (game, clock)

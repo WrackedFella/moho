@@ -1,7 +1,7 @@
 //! The simulation's tuning, with the rifle's numbers taken from its definition.
 //!
 //! The shipped numbers live by system: `body` (bodies and the player's sheet), `movement`
-//! (paces, lean, stances), `screens` (timings and reaches of the HUD and searches) and
+//! (paces, lean, stances), `screens` (timings and reaches of the HUD and reaches to bodies) and
 //! `config` (the builders that assemble a `SimConfig`). A new constant goes in its system's
 //! file and is re-exported here.
 
@@ -22,6 +22,4 @@ pub use config::{tuning, with_enemy_kit};
 pub use movement::{
     SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE, SHIPPED_WALK_SPEED,
 };
-pub use screens::{
-    BODY_RADIUS, CHECK_SHOW_TICKS, LOAD_TICKS, SEARCH_REACH, SEARCH_TICKS, STRIP_FADE_TICKS,
-};
+pub use screens::{BODY_RADIUS, CHECK_SHOW_TICKS, LOAD_TICKS, SEARCH_REACH, STRIP_FADE_TICKS};

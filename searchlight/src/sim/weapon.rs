@@ -76,8 +76,8 @@ pub(super) fn weapon_defs(config: &SimConfig) -> BTreeMap<ItemId, ItemDef> {
 }
 
 impl SearchlightSim {
-    /// Starts reloading the weapon in hand with the magazine at `from`, on the gear screen only: a search
-    /// or an open body ignores it. Only an inventory source is accepted, and nothing starts
+    /// Starts reloading the weapon in hand with the magazine at `from`, on the gear screen only: an open
+    /// body ignores it. Only an inventory source is accepted, and nothing starts
     /// while a reload runs or when the loadout refuses the magazine.
     pub(super) fn begin_hand_reload(&mut self, from: Source) {
         if !matches!(self.loot, LootState::Idle) {

@@ -50,7 +50,7 @@ use self::hit_volumes::{hip_piece, lean_volumes};
 use self::inventory::Loading;
 pub use self::inventory::{CarryConfig, CarrySheet};
 use self::loot::LootState;
-pub use self::loot::{DeadBody, SearchProgress, USE_REACH, UseTarget};
+pub use self::loot::{DeadBody, USE_REACH, UseTarget};
 pub use self::readout::{MagazineReadout, WeaponReadout};
 pub use self::rounds::RoundTrace;
 #[cfg(test)]
@@ -147,8 +147,6 @@ pub struct SimConfig {
     pub accuracy: AccuracyTuning,
     /// Ticks one round takes to load from an ammo box.
     pub load_ticks: u32,
-    /// Ticks a search of a dead enemy takes.
-    pub search_ticks: u32,
     /// How far from the eye a body can be searched, in metres.
     pub search_reach: f32,
     /// How close to the use ray a body's point must pass for the body to be in view, in metres.
@@ -206,11 +204,8 @@ pub enum Feedback {
     Callout { kind: CalloutKind, from: Vec3 },
     /// A weapon switch finished: the weapon taken in hand can fire.
     Drawn,
-    /// A search finished, or a searched body was used again: the screen opens with the body
-    /// numbered `body`.
+    /// The player used a body: the screen opens with the body numbered `body`.
     SearchOpened { body: u16 },
-    /// The body went out of view or reach before the search finished.
-    SearchCancelled,
     /// A control put `count` of the item `item` in the inventory.
     Given { item: ItemId, count: NonZeroU32 },
 }
@@ -317,7 +312,7 @@ pub struct SearchlightSim {
     kills: u32,
     /// The bodies enemies left, by target number.
     bodies: BTreeMap<u16, DeadBody>,
-    /// Whether a body is being searched or its screen is open.
+    /// Whether a body's screen is open.
     loot: LootState,
     /// The magazine being loaded from an ammo box, if one is.
     loading: Option<Loading>,
@@ -772,3 +767,6 @@ mod walk_tests;
 
 #[cfg(test)]
 mod load_follow_tests;
+
+#[cfg(test)]
+mod open_body_tests;

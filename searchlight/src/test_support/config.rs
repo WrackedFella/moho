@@ -109,7 +109,6 @@ pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
             prone_cone_scale: 0.5,
         },
         load_ticks: LOAD_TICKS,
-        search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
         body_radius: BODY_RADIUS,
         enemy_remains: Remains::default(),
@@ -126,8 +125,6 @@ pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
     }
 }
 
-/// Ticks a search takes in the test config.
-pub(crate) const SEARCH_TICKS: u32 = 6;
 /// How far from the eye a body can be searched in the test config, in metres: the eye is 1.63 m
 /// over the floor, so a body lying 1.5 m away is 2.2 m from it.
 pub(crate) const SEARCH_REACH: f32 = 3.0;

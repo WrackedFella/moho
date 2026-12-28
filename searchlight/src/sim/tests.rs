@@ -551,7 +551,7 @@ fn a_fight_with_rounds_in_flight_replays_every_feedback_tick_for_tick() {
 
 use crate::input::InventoryCommand;
 use crate::mode::ArenaMode;
-use crate::test_support::{SEARCH_TICKS, wave_tuning};
+use crate::test_support::wave_tuning;
 
 use crate::test_support::{carrying, weighing};
 
@@ -801,9 +801,9 @@ fn looted_weight_is_none_until_a_body_is_open() {
     look_down_at_the_body(&mut sim);
     let unsearched = sim.looted_weight();
 
-    let (done, _) = search(&mut sim, 30);
+    let done = press_use(&mut sim);
 
-    assert!(done.is_some(), "the search never finished");
+    assert!(done, "the press never opened the body");
     assert_eq!(unsearched, None);
     assert!(sim.looted_weight().is_some());
 }
@@ -903,82 +903,20 @@ fn a_dead_enemy_leaves_a_body_at_its_floor_point() {
 }
 
 #[test]
-fn a_finished_search_opens_the_bodys_two_magazines() {
-    let mut sim = sim_with_a_body(loot_config(two_magazines()), &[]);
-    look_down_at_the_body(&mut sim);
-
-    let (opened_on, feedback) = search(&mut sim, 30);
-
-    let tick = opened_on.expect("the search never finished");
-    let ticks = usize::try_from(SEARCH_TICKS).unwrap();
-    assert!(
-        (ticks - 1..=ticks + 1).contains(&tick),
-        "the search finished on tick {tick}, not after about {ticks}"
-    );
-    assert!(feedback.contains(&Feedback::SearchOpened { body: 0 }));
-    assert_eq!(sim.looting(), Some(0));
-    let carried = &sim.bodies()[&0].remains.carried;
-    assert_eq!(carried.len(), 2, "{carried:?}");
-    assert!(
-        carried
-            .iter()
-            .all(|item| matches!(item, Item::Magazine(m) if m.rounds() == 30)),
-        "{carried:?}"
-    );
-    assert!(sim.bodies()[&0].searched);
-}
-
-#[test]
 fn use_on_a_living_enemy_starts_no_search() {
     let mut dead = sim_with_a_body(loot_config(two_magazines()), &[]);
     let mut living = loot_sim(loot_config(two_magazines()), &[]);
     look_down_at_the_body(&mut dead);
     look_down_at_the_body(&mut living);
 
-    let (dead_opened, _) = search(&mut dead, 30);
-    let (living_opened, feedback) = search(&mut living, 30);
+    let dead_opened = press_use(&mut dead);
+    let living_opened = press_use(&mut living);
 
-    assert!(
-        dead_opened.is_some(),
-        "a dead enemy in the same place is searched"
-    );
-    assert_eq!(living_opened, None);
-    assert!(
-        !feedback.contains(&Feedback::SearchCancelled),
-        "no search was started to cancel"
-    );
+    assert!(dead_opened, "a dead enemy in the same place is opened");
+    assert!(!living_opened);
     assert_eq!(living.looting(), None);
     assert_eq!(living.enemies_alive(), 1);
     assert!(living.bodies().is_empty());
-}
-
-#[test]
-fn leaving_reach_cancels_the_search() {
-    let mut config = loot_config(two_magazines());
-    config.search_ticks = 90;
-    let mut sim = sim_with_a_body(config, &[]);
-    look_down_at_the_body(&mut sim);
-    assert_eq!(sim.body_in_view(), Some(0), "the body starts in view");
-
-    let mut feedback = Vec::new();
-    sim.tick(&using(), DT);
-    feedback.extend(sim.drain_feedback());
-    for _ in 0..60 {
-        sim.tick(&backing_away(), DT);
-        feedback.extend(sim.drain_feedback());
-    }
-    for _ in 0..100 {
-        sim.tick(&idle(), DT);
-        feedback.extend(sim.drain_feedback());
-    }
-
-    let cancelled = feedback
-        .iter()
-        .filter(|feedback| **feedback == Feedback::SearchCancelled)
-        .count();
-    assert_eq!(cancelled, 1, "{feedback:?}");
-    assert!(!opened(&feedback), "{feedback:?}");
-    assert_eq!(sim.looting(), None);
 }
 
 #[test]
@@ -998,51 +936,13 @@ fn using_a_searched_body_again_opens_it_the_same_tick() {
     assert_eq!(sim.looting(), Some(0));
 }
 
-/// Where a second enemy stands, facing the player and out of the body's way.
-const KILLER_AT: Vec3 = Vec3::new(-6.0, 0.0, 6.0);
-
-/// A sim with a body at [`BODY_AT`] and a living enemy that shoots the player on sight
-/// after a long reaction, for `damage` a shot. Searches take `search_ticks`.
-fn sim_with_a_body_and_a_shooter(damage: u32, search_ticks: u32) -> SearchlightSim {
-    let mut config = test_config(rifle_with(30), vec![]);
-    config.enemy.patrol_speed = 0.0;
-    config.enemy.reaction_ticks = 60;
-    config.enemy.damage = damage;
-    config.enemy_remains = two_magazines();
-    config.search_ticks = search_ticks;
-    let arena = arena_with(
-        &[],
-        Vec3::ZERO,
-        &[BODY_AT, KILLER_AT],
-        &[Vec3::new(-3.0, 0.0, 3.0)],
-    );
-    let mut sim = SearchlightSim::start(arena, config);
-    sim.tick(&idle(), DT);
-    sim.kill_enemy(0);
-    sim.tick(&idle(), DT);
-    sim.drain_feedback();
-    sim
-}
-
-/// The index, counted from the sim's start, of the tick on which the shooter kills a player
-/// who does nothing.
-fn death_tick() -> usize {
-    let mut sim = sim_with_a_body_and_a_shooter(100, SEARCH_TICKS);
-    (0..300)
-        .find(|_| {
-            sim.tick(&idle(), DT);
-            sim.drain_feedback().contains(&Feedback::PlayerDied)
-        })
-        .expect("the shooter never killed the player")
-}
-
 #[test]
 fn a_move_queued_on_the_tick_the_player_dies_is_not_applied() {
     let death = death_tick();
-    let mut sim = sim_with_a_body_and_a_shooter(100, 2);
+    let mut sim = sim_with_a_body_and_a_shooter(100);
     look_down_at_the_body(&mut sim);
-    let (opened_on, _) = search(&mut sim, 30);
-    let elapsed = 1 + opened_on.expect("the search never finished") + 1;
+    assert!(press_use(&mut sim), "the body never opened");
+    let elapsed = 2;
     assert!(elapsed < death, "the screen opens after the death tick");
     for _ in elapsed..death {
         sim.tick(&idle(), DT);
@@ -1056,45 +956,6 @@ fn a_move_queued_on_the_tick_the_player_dies_is_not_applied() {
     assert!(sim.drain_feedback().contains(&Feedback::PlayerDied));
     assert_eq!(sim.loadout().inventory().len(), 0, "{:?}", sim.loadout());
     assert_eq!(sim.bodies()[&0].remains, two_magazines());
-}
-
-/// Presses use so a `search_ticks` search would finish on tick `finish` of a sim whose
-/// shooter does `damage` a shot, and returns each tick's feedback up to and including it.
-fn feedback_of_a_search_finishing_on(
-    finish: usize,
-    damage: u32,
-    search_ticks: u32,
-) -> Vec<Vec<Feedback>> {
-    let mut sim = sim_with_a_body_and_a_shooter(damage, search_ticks);
-    look_down_at_the_body(&mut sim);
-    let press = finish - usize::try_from(search_ticks).unwrap();
-    (1..=finish)
-        .map(|tick| {
-            let command = if tick == press { using() } else { idle() };
-            sim.tick(&command, DT);
-            sim.drain_feedback()
-        })
-        .collect()
-}
-
-#[test]
-fn a_search_finishing_on_the_tick_the_player_dies_opens_nothing() {
-    let death = death_tick();
-    let ticks = 20;
-    // The same schedule against a shooter that cannot kill finishes the search on `death`.
-    let control = feedback_of_a_search_finishing_on(death, 1, ticks);
-    let last = control.last().expect("the schedule has ticks");
-    assert!(opened(last), "the schedule misses the finish: {control:?}");
-
-    let lethal = feedback_of_a_search_finishing_on(death, 100, ticks);
-
-    let last = lethal.last().expect("the schedule has ticks");
-    assert!(last.contains(&Feedback::PlayerDied), "{lethal:?}");
-    assert!(!opened(last), "{lethal:?}");
-    assert!(
-        !last.contains(&Feedback::SearchCancelled),
-        "death ends the search without a word: {lethal:?}"
-    );
 }
 
 #[test]
@@ -1208,11 +1069,11 @@ fn a_body_behind_a_wall_is_not_in_view() {
     look_down_at_the_body(&mut open);
     look_down_at_the_body(&mut walled);
 
-    let (opened_behind_the_wall, _) = search(&mut walled, 30);
+    let opened_behind_the_wall = press_use(&mut walled);
 
     assert_eq!(open.body_in_view(), Some(0));
     assert_eq!(walled.body_in_view(), None);
-    assert_eq!(opened_behind_the_wall, None);
+    assert!(!opened_behind_the_wall);
     assert_eq!(walled.looting(), None);
 }
 
@@ -1220,7 +1081,7 @@ fn a_body_behind_a_wall_is_not_in_view() {
 fn a_control_in_reach_keeps_the_use_over_a_body_in_view() {
     // The body lies 1 m ahead; the ray, 40 degrees down, passes 0.6 m from its point and
     // reaches the post 0.1 m after its closest approach, so the post does not hide the body
-    // by being nearer: only the control's priority keeps the search from starting.
+    // by being nearer: only the control's priority keeps the body from opening.
     let near = Vec3::new(0.0, 0.0, 1.0);
     let post = (Vec3::new(-0.3, 0.0, 1.45), Vec3::new(0.3, 1.0, 1.9));
     let route = [Vec3::new(0.0, 0.0, 10.0)];
@@ -1263,7 +1124,7 @@ fn a_body_in_line_but_beyond_search_reach_is_not_in_view() {
     look_down_at_the_body(&mut near);
     look_down_at_the_body(&mut far);
 
-    let (opened_far, _) = search(&mut far, 30);
+    let opened_far = press_use(&mut far);
 
     assert_eq!(
         near.body_in_view(),
@@ -1271,7 +1132,7 @@ fn a_body_in_line_but_beyond_search_reach_is_not_in_view() {
         "dead on the ray and within the default reach"
     );
     assert_eq!(far.body_in_view(), None);
-    assert_eq!(opened_far, None);
+    assert!(!opened_far);
     assert_eq!(far.looting(), None);
 }
 
@@ -1282,152 +1143,14 @@ fn a_body_looked_at_just_short_of_its_point_is_in_view() {
 
     sim.tick(&turning(0.0, -pitch), DT);
     sim.drain_feedback();
-    let (opened_on, _) = search(&mut sim, 30);
+    let opened_on = press_use(&mut sim);
 
     assert_eq!(
         sim.body_in_view(),
         Some(0),
         "the floor ahead of it is not a wall"
     );
-    assert!(opened_on.is_some(), "the search never finished");
-}
-
-#[test]
-fn a_search_opens_exactly_search_ticks_after_the_press() {
-    for ticks in [1_u32, 2, 6, 10] {
-        let mut config = loot_config(two_magazines());
-        config.search_ticks = ticks;
-        let mut sim = sim_with_a_body(config, &[]);
-        look_down_at_the_body(&mut sim);
-
-        let (opened_on, _) = search(&mut sim, 30);
-
-        assert_eq!(
-            opened_on,
-            Some(usize::try_from(ticks).unwrap()),
-            "{ticks} ticks"
-        );
-    }
-}
-
-/// A sim looking at a body whose search takes `ticks`.
-fn sim_to_search_for(ticks: u32) -> SearchlightSim {
-    let mut config = loot_config(two_magazines());
-    config.search_ticks = ticks;
-    let mut sim = sim_with_a_body(config, &[]);
-    look_down_at_the_body(&mut sim);
-    sim
-}
-
-#[test]
-fn search_progress_counts_from_the_press() {
-    let mut sim = sim_to_search_for(10);
-    assert_eq!(sim.search_progress(), None, "no search before the press");
-
-    sim.tick(&using(), DT);
-    assert_eq!(
-        sim.search_progress(),
-        Some(SearchProgress {
-            elapsed: 0,
-            total: 10
-        })
-    );
-
-    for elapsed in 1..=3 {
-        sim.tick(&idle(), DT);
-        assert_eq!(
-            sim.search_progress(),
-            Some(SearchProgress { elapsed, total: 10 })
-        );
-    }
-}
-
-#[test]
-fn changing_search_ticks_mid_search_keeps_the_started_total() {
-    let mut sim = sim_to_search_for(10);
-    sim.tick(&using(), DT);
-    sim.tick(&idle(), DT);
-
-    sim.origin.1.search_ticks = 40;
-    sim.tick(&idle(), DT);
-
-    assert_eq!(
-        sim.search_progress(),
-        Some(SearchProgress {
-            elapsed: 2,
-            total: 10
-        })
-    );
-}
-
-#[test]
-fn a_one_tick_search_shows_progress_after_the_press_and_opens_the_next_tick() {
-    let mut sim = sim_to_search_for(1);
-
-    sim.tick(&using(), DT);
-    assert_eq!(
-        sim.search_progress(),
-        Some(SearchProgress {
-            elapsed: 0,
-            total: 1
-        })
-    );
-    assert_eq!(sim.looting(), None);
-
-    sim.tick(&idle(), DT);
-
-    assert_eq!(sim.search_progress(), None);
-    assert_eq!(sim.looting(), Some(0));
-}
-
-#[test]
-fn pressing_use_again_mid_search_does_not_reset_the_progress() {
-    let mut sim = sim_to_search_for(10);
-    sim.tick(&using(), DT);
-    sim.tick(&idle(), DT);
-    sim.tick(&idle(), DT);
-
-    sim.tick(&using(), DT);
-    assert_eq!(
-        sim.search_progress(),
-        Some(SearchProgress {
-            elapsed: 3,
-            total: 10
-        })
-    );
-
-    sim.tick(&idle(), DT);
-    assert_eq!(
-        sim.search_progress(),
-        Some(SearchProgress {
-            elapsed: 4,
-            total: 10
-        })
-    );
-}
-
-#[test]
-fn a_cancelled_search_has_no_progress() {
-    let mut sim = sim_to_search_for(90);
-    sim.tick(&using(), DT);
-    assert!(sim.search_progress().is_some());
-
-    for _ in 0..60 {
-        sim.tick(&backing_away(), DT);
-    }
-
-    assert_eq!(sim.search_progress(), None);
-}
-
-#[test]
-fn reopening_a_searched_body_has_no_progress() {
-    let mut sim = looting_sim(loot_config(two_magazines()));
-    sim.tick(&asking(InventoryCommand::Close), DT);
-
-    sim.tick(&using(), DT);
-
-    assert_eq!(sim.looting(), Some(0));
-    assert_eq!(sim.search_progress(), None);
+    assert!(opened_on, "the press never opened the body");
 }
 
 #[test]
@@ -2019,21 +1742,6 @@ fn a_wear_while_looting_is_ignored() {
 }
 
 #[test]
-fn a_wear_while_searching_is_ignored() {
-    let config = with_gear_to_wear(loot_config(two_magazines()), vec![rig_item("rig_five")]);
-    let mut sim = sim_with_a_body(config, &[]);
-    look_down_at_the_body(&mut sim);
-    sim.tick(&using(), DT);
-    assert_eq!(sim.searching(), Some(0), "the search has begun");
-    let before = sim.loadout().clone();
-
-    sim.tick(&wearing(0), DT);
-
-    assert_eq!(sim.searching(), Some(0), "the search goes on");
-    assert_eq!(sim.loadout(), &before);
-}
-
-#[test]
 fn a_backpack_swap_changes_resolved_capacity_on_the_next_tick() {
     let mut config = with_gear_to_wear(
         test_config(rifle_with(10), vec![]),
@@ -2401,25 +2109,6 @@ fn a_load_while_looting_is_refused() {
     assert_eq!(sim.looting(), None);
     assert_eq!(magazine_at(&sim, 0).rounds(), 2, "the gear screen loads");
     assert_eq!(boxed_in(&sim, 1), Some(8));
-}
-
-#[test]
-fn a_load_while_searching_is_refused() {
-    let mut config = with_round_defs(loot_config(two_magazines()));
-    config.loadout = config
-        .loadout
-        .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
-    let mut sim = sim_with_a_body(config, &[]);
-    look_down_at_the_body(&mut sim);
-    sim.tick(&using(), DT);
-    assert_eq!(sim.searching(), Some(0), "the search has begun");
-    let before = sim.loadout().clone();
-
-    sim.tick(&loading(Source::Inventory(0), 1), DT);
-    idle_for(&mut sim, L);
-
-    assert_eq!(sim.searching(), Some(0), "the search goes on");
-    assert_eq!(sim.loadout(), &before);
 }
 
 #[test]

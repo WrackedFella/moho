@@ -1,5 +1,5 @@
-//! Looting and using: the control or body the player looks at, searching a body and the screen
-//! that shows its remains.
+//! Looting and using: the control or body the player looks at, opening a body on a press and
+//! the screen that shows its remains.
 
 use std::collections::BTreeMap;
 
@@ -16,28 +16,14 @@ use crate::tag::SurfaceTag;
 /// How far from the eye a control can be used, in metres.
 pub const USE_REACH: f32 = 2.0;
 
-/// Whether a body is being searched or its screen is open.
+/// Whether a body's screen is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LootState {
     Idle,
-    /// A search of `body` with `left` of its `total` ticks to go. `total` is the tuning the
-    /// search began with, so a later change does not skew the share done.
-    Searching {
-        body: u16,
-        left: u32,
-        total: u32,
-    },
     /// The screen shows `body`'s contents.
     Open {
         body: u16,
     },
-}
-
-/// How far a search has come: `elapsed` of its `total` ticks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SearchProgress {
-    pub elapsed: u32,
-    pub total: u32,
 }
 
 /// What a use press acts on.
@@ -70,12 +56,12 @@ pub struct DeadBody {
     pub remains: Remains,
     /// The enemy's grade, or `None` for a target that had none.
     pub grade: Option<Grade>,
-    /// Whether the player has finished searching it, which makes using it again instant.
+    /// Whether the player has opened it.
     pub searched: bool,
 }
 
 impl SearchlightSim {
-    /// Applies the inventory command, then advances the search or starts one on a use press.
+    /// Applies the inventory command, then opens the body in view on a use press.
     pub(super) fn step_looting(&mut self, command: &SearchlightCommand) {
         match command.inventory {
             Some(InventoryCommand::Close) => {
@@ -96,37 +82,10 @@ impl SearchlightSim {
             Some(InventoryCommand::Equip { from }) => self.equip(from),
             None => self.step_loading(self.load_time(command)),
         }
-        match self.loot {
-            LootState::Searching { body, left, total } => {
-                if self.body_in_view() != Some(body) {
-                    self.loot = LootState::Idle;
-                    self.outbox.push(Feedback::SearchCancelled);
-                } else if left <= 1 {
-                    self.open_body(body);
-                } else {
-                    self.loot = LootState::Searching {
-                        body,
-                        left: left - 1,
-                        total,
-                    };
-                }
-            }
-            LootState::Idle | LootState::Open { .. } if command.use_pressed => {
-                if let Some(UseTarget::Body(body)) = self.use_target() {
-                    let searched = self.bodies.get(&body).is_some_and(|dead| dead.searched);
-                    let ticks = self.config().search_ticks;
-                    if searched || ticks == 0 {
-                        self.open_body(body);
-                    } else {
-                        self.loot = LootState::Searching {
-                            body,
-                            left: ticks,
-                            total: ticks,
-                        };
-                    }
-                }
-            }
-            LootState::Idle | LootState::Open { .. } => {}
+        if command.use_pressed
+            && let Some(UseTarget::Body(body)) = self.use_target()
+        {
+            self.open_body(body);
         }
         if !matches!(self.loot, LootState::Idle) {
             self.stop_loading();
@@ -229,25 +188,6 @@ impl SearchlightSim {
         &self.bodies
     }
 
-    /// The number of the body being searched, if a search is under way.
-    pub fn searching(&self) -> Option<u16> {
-        match self.loot {
-            LootState::Searching { body, .. } => Some(body),
-            LootState::Idle | LootState::Open { .. } => None,
-        }
-    }
-
-    /// How far the search under way has come, if one is.
-    pub fn search_progress(&self) -> Option<SearchProgress> {
-        match self.loot {
-            LootState::Searching { left, total, .. } => Some(SearchProgress {
-                elapsed: total.saturating_sub(left),
-                total,
-            }),
-            LootState::Idle | LootState::Open { .. } => None,
-        }
-    }
-
     /// What the body whose screen is open holds, if any.
     pub fn looted_remains(&self) -> Option<&Remains> {
         self.looting()
@@ -282,7 +222,7 @@ impl SearchlightSim {
     pub fn looting(&self) -> Option<u16> {
         match self.loot {
             LootState::Open { body } => Some(body),
-            LootState::Idle | LootState::Searching { .. } => None,
+            LootState::Idle => None,
         }
     }
 }
