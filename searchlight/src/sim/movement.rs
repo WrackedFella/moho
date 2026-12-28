@@ -440,7 +440,7 @@ mod tests {
     fn gaining_no_sprint_load_mid_run_empties_stamina_and_stops_sprint() {
         let heavy_body = || {
             let mut config = loot_config(Remains {
-                carried: vec![Item::Other(ItemId::new("loot"))],
+                carried: vec![Item::Other(Piece::new(ItemId::new("loot")))],
                 ..Remains::default()
             });
             config
@@ -565,7 +565,7 @@ mod tests {
     #[test]
     fn dropping_a_no_sprint_load_regrows_stamina_from_zero_and_waits_for_the_restart_fraction() {
         let mut config = loot_config(Remains {
-            carried: vec![Item::Other(ItemId::new("loot"))],
+            carried: vec![Item::Other(Piece::new(ItemId::new("loot")))],
             ..Remains::default()
         });
         config

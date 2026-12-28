@@ -149,7 +149,7 @@ fn every_kind_of_item() -> Vec<Item> {
             )
             .expect("a box of 20 fits a box of 20"),
         ),
-        Item::Rig(ItemId::new("body_rig")),
+        Item::Rig(Piece::new(ItemId::new("body_rig"))),
         bandage(),
     ]
 }
@@ -318,10 +318,10 @@ fn wear_and_load_offer_on_the_arranged_rows_of_their_items() {
         ItemClass::Gear,
     );
     let loadout = player(3, 0).with_inventory(vec![
-        Item::Other(ItemId::new("rag")),
+        Item::Other(Piece::new(ItemId::new("rag"))),
         Item::Magazine(mag(30, 17)),
         crate::test_support::ammo_box("test_round", 10),
-        Item::Other(ItemId::new("backpack_large")),
+        Item::Other(Piece::new(ItemId::new("backpack_large"))),
     ]);
 
     let shown = gear_with(&loadout, &defs);
@@ -367,8 +367,8 @@ fn wear_and_load_offer_on_the_arranged_rows_of_their_items() {
 
     let reversed = player(3, 0).with_inventory(vec![
         crate::test_support::ammo_box("test_round", 10),
-        Item::Other(ItemId::new("rag")),
-        Item::Other(ItemId::new("backpack_large")),
+        Item::Other(Piece::new(ItemId::new("rag"))),
+        Item::Other(Piece::new(ItemId::new("backpack_large"))),
         Item::Magazine(mag(30, 17)),
     ]);
     assert_eq!(
@@ -478,7 +478,7 @@ fn every_body_row_offers_take_last() {
     let loadout = rifle_and_pistol().with_inventory(vec![bandage()]);
     let remains = Remains {
         rig: Some(rig_with(2, 1)),
-        backpack: Some(ItemId::new("backpack_small")),
+        backpack: Some(Piece::new(ItemId::new("backpack_small"))),
         carried: vec![
             bandage(),
             Item::Weapon(gun("test_smg", "smg", 30)),
@@ -554,8 +554,8 @@ fn only_the_bodys_rows_offer_take() {
 fn the_rows_that_wear_something_are_labelled_equip() {
     let defs = gear_defs();
     let loadout = player(3, 0).with_inventory(vec![
-        Item::Rig(ItemId::new("rig_assault")),
-        Item::Other(ItemId::new("backpack_large")),
+        Item::Rig(Piece::new(ItemId::new("rig_assault"))),
+        Item::Other(Piece::new(ItemId::new("backpack_large"))),
     ]);
 
     let shown = gear_with(&loadout, &defs);

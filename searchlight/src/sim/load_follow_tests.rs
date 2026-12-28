@@ -113,7 +113,7 @@ fn each_other_inventory_action_leaves_the_load_running() {
         Action {
             label: "puts on a backpack",
             inventory: vec![
-                Item::Other(ItemId::new("pack_big")),
+                Item::Other(Piece::new(ItemId::new("pack_big"))),
                 loading_mag(),
                 ammo_box("test_round", 10),
             ],

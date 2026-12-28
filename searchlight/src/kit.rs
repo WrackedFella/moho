@@ -1006,7 +1006,7 @@ name = "Assault rig"
                     let (remains, _) = &worn;
                     let rig = remains.rig.as_ref().expect("a veteran wears a rig");
                     assert_eq!(rig.item(), &ItemId::new("rig_assault"), "{}", grade.name());
-                    let backpack = remains.backpack.as_ref().map(ItemId::as_str);
+                    let backpack = remains.backpack.as_ref().map(|piece| piece.id.as_str());
                     assert!(
                         matches!(backpack, Some("backpack_large" | "backpack_frame")),
                         "{}: {backpack:?}",

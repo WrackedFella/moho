@@ -1,7 +1,7 @@
 //! What is carried: instances of items, a dead enemy's remains, and the places a move names.
 
 use crate::firearm::Firearm;
-use crate::item::{ItemId, RoundSpec};
+use crate::item::{ItemDef, ItemId, RoundSpec, Wear};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
 use thiserror::Error;
@@ -69,6 +69,54 @@ impl AmmoBox {
     }
 }
 
+/// One carried unit of an item by id, with how worn it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    /// The item this unit is of.
+    pub id: ItemId,
+    /// How worn the unit is; `None` for an item that does not wear.
+    pub wear: Option<Wear>,
+}
+
+impl Piece {
+    /// A new unit of `id`, as defined by `def`, at its full wear.
+    #[must_use]
+    pub fn fresh(id: ItemId, def: &ItemDef) -> Self {
+        Self {
+            id,
+            wear: def.lifecycle.full(),
+        }
+    }
+
+    /// A unit of `id` holding no wear.
+    #[must_use]
+    pub fn new(id: ItemId) -> Self {
+        Self { id, wear: None }
+    }
+
+    /// A unit of `id` at `wear`.
+    #[must_use]
+    pub fn worn(id: ItemId, wear: Wear) -> Self {
+        Self {
+            id,
+            wear: Some(wear),
+        }
+    }
+}
+
+impl Item {
+    /// How worn this item is: its own wear for a weapon, rig or plain item; `None` for a
+    /// magazine or an ammo box, whose contents are their value.
+    #[must_use]
+    pub fn wear(&self) -> Option<Wear> {
+        match self {
+            Self::Weapon(gun) => gun.wear(),
+            Self::Rig(piece) | Self::Other(piece) => piece.wear,
+            Self::Magazine(_) | Self::AmmoBox(_) => None,
+        }
+    }
+}
+
 /// One thing carried.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -78,11 +126,11 @@ pub enum Item {
     Magazine(Magazine),
     /// Rounds of one type in a box.
     AmmoBox(AmmoBox),
-    /// A rig by item id. Carried, it is a plain item holding no magazines; only a worn rig
+    /// A rig unit. Carried, it is a plain item holding no magazines; only a worn rig
     /// has slots.
-    Rig(ItemId),
-    /// Anything else by item id: backpacks, tools, bandages.
-    Other(ItemId),
+    Rig(Piece),
+    /// Anything else: backpacks, tools, bandages.
+    Other(Piece),
 }
 
 /// A dead enemy's gear. It has no limit on what it holds.
@@ -91,7 +139,7 @@ pub struct Remains {
     /// The rig it wore, with its magazines.
     pub rig: Option<Rig>,
     /// The backpack it wore.
-    pub backpack: Option<ItemId>,
+    pub backpack: Option<Piece>,
     /// What it carried.
     pub carried: Vec<Item>,
 }

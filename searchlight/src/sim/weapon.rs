@@ -2236,7 +2236,7 @@ mod tests {
         assert_eq!(
             sim.loadout().inventory(),
             [
-                Item::Other(ItemId::new("ballast")),
+                Item::Other(Piece::new(ItemId::new("ballast"))),
                 Item::Magazine(mag(30, 9))
             ]
         );
@@ -2392,7 +2392,7 @@ mod tests {
     fn a_refused_wear_mid_hand_reload_changes_nothing_and_the_reload_finishes() {
         let inventory = || {
             vec![
-                Item::Other(ItemId::new("bandage")),
+                Item::Other(Piece::new(ItemId::new("bandage"))),
                 rig_item("rig_five"),
                 Item::Magazine(mag(30, 30)),
             ]
@@ -2415,7 +2415,7 @@ mod tests {
             assert_eq!(
                 sim.loadout().inventory(),
                 [
-                    Item::Other(ItemId::new("bandage")),
+                    Item::Other(Piece::new(ItemId::new("bandage"))),
                     rig_item("rig_five"),
                     Item::Magazine(mag(30, 9))
                 ],

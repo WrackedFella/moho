@@ -42,7 +42,7 @@ fn item_items(item: &Item, weapon: &ItemId, out: &mut Vec<Carried>) {
         Item::Weapon(rifle) => rifle_items(rifle, weapon, out),
         Item::Magazine(magazine) => magazine_items(magazine, out),
         Item::AmmoBox(held) => out.push((held.round().clone(), held.count())),
-        Item::Rig(id) | Item::Other(id) => out.push((id.clone(), 1)),
+        Item::Rig(piece) | Item::Other(piece) => out.push((piece.id.clone(), 1)),
     }
 }
 
@@ -82,7 +82,7 @@ pub fn remains_items(remains: &Remains, weapon: &ItemId) -> Vec<Carried> {
         remains
             .backpack
             .iter()
-            .map(|backpack| (backpack.clone(), 1)),
+            .map(|backpack| (backpack.id.clone(), 1)),
     );
     for item in &remains.carried {
         item_items(item, weapon, &mut out);
@@ -93,6 +93,7 @@ pub fn remains_items(remains: &Remains, weapon: &ItemId) -> Vec<Carried> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::Piece;
 
     fn id(name: &str) -> ItemId {
         ItemId::new(name)
@@ -102,9 +103,9 @@ mod tests {
     fn remains_list_the_backpack_then_what_was_carried_with_loose_round_counts() {
         let remains = Remains {
             rig: None,
-            backpack: Some(id("pack")),
+            backpack: Some(Piece::new(id("pack"))),
             carried: vec![
-                Item::Other(id("rag")),
+                Item::Other(Piece::new(id("rag"))),
                 Item::AmmoBox(crate::test_support::ammo_box("round", 7)),
             ],
         };

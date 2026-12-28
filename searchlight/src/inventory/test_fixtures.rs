@@ -10,7 +10,7 @@ use crate::test_support::{mag, rifle_from, rig_spec, test_items};
 pub(super) type Defs = std::collections::BTreeMap<ItemId, ItemDef>;
 
 pub(super) fn bandage() -> Item {
-    Item::Other(ItemId::new("bandage"))
+    Item::Other(Piece::new(ItemId::new("bandage")))
 }
 
 pub(super) fn weapon() -> ItemId {
@@ -86,7 +86,7 @@ pub(super) fn sparse_player() -> Loadout {
     .expect("four slots for a four-slot spec");
     Loadout::new(rifle_from(mag(30, 30)), rig)
         .with_backpack(ItemId::new("backpack_small"))
-        .with_inventory(vec![bandage(), Item::Other(ItemId::new("rag"))])
+        .with_inventory(vec![bandage(), Item::Other(Piece::new(ItemId::new("rag")))])
 }
 
 /// A body wearing a rig with magazines in slots 0 and 2 of 3, a backpack, and two items.
@@ -100,8 +100,8 @@ pub(super) fn full_body() -> Remains {
             )
             .expect("three slots for a three-slot spec"),
         ),
-        backpack: Some(ItemId::new("backpack_small")),
-        carried: vec![bandage(), Item::Other(ItemId::new("rag"))],
+        backpack: Some(Piece::new(ItemId::new("backpack_small"))),
+        carried: vec![bandage(), Item::Other(Piece::new(ItemId::new("rag")))],
     }
 }
 
@@ -198,9 +198,9 @@ pub(super) fn offering_wear(lists: &ItemLists<MenuAction>, list: ListId) -> Vec<
 pub(super) fn player_with_spare_gear() -> Loadout {
     player(3, 1).with_inventory(vec![
         bandage(),
-        Item::Rig(ItemId::new("rig_assault")),
-        Item::Other(ItemId::new("backpack_large")),
-        Item::Other(ItemId::new("rag")),
+        Item::Rig(Piece::new(ItemId::new("rig_assault"))),
+        Item::Other(Piece::new(ItemId::new("backpack_large"))),
+        Item::Other(Piece::new(ItemId::new("rag"))),
     ])
 }
 

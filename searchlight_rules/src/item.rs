@@ -100,6 +100,39 @@ pub enum Lifecycle {
     Uses(NonZeroU32),
 }
 
+impl Lifecycle {
+    /// The wear a new item of this lifecycle starts with; `None` for an unchanging item.
+    #[must_use]
+    pub fn full(self) -> Option<Wear> {
+        match self {
+            Self::Unchanging => None,
+            Self::Condition(condition) => Some(Wear::Condition(condition)),
+            Self::Uses(uses) => Some(Wear::Uses(uses)),
+        }
+    }
+}
+
+/// How worn one carried unit is, of the kind its item's [`Lifecycle`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Wear {
+    /// Condition from 0 (worn out) to 100 (new).
+    Condition(u8),
+    /// A number of uses left.
+    Uses(NonZeroU32),
+}
+
+impl Wear {
+    /// Whether this wear is of the same kind as `full` and not above it.
+    #[must_use]
+    pub fn within(self, full: Wear) -> bool {
+        match (self, full) {
+            (Self::Condition(held), Self::Condition(top)) => held <= top,
+            (Self::Uses(held), Self::Uses(top)) => held <= top,
+            _ => false,
+        }
+    }
+}
+
 /// The round section of an item definition.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawRoundSpec")]
@@ -1297,5 +1330,60 @@ mod tests {
             .expect("a padded name is valid");
 
         assert_eq!(item.name, "Chest rig");
+    }
+
+    fn uses(count: u32) -> Wear {
+        Wear::Uses(NonZeroU32::new(count).expect("a test uses count is not zero"))
+    }
+
+    #[test]
+    fn a_lifecycle_has_a_full_wear() {
+        let unchanging = Lifecycle::Unchanging.full();
+        let new_condition = Lifecycle::Condition(100).full();
+        let three_uses = Lifecycle::Uses(NonZeroU32::new(3).unwrap()).full();
+        let one_use = Lifecycle::Uses(NonZeroU32::MIN).full();
+
+        assert_eq!(unchanging, None);
+        assert_eq!(new_condition, Some(Wear::Condition(100)));
+        assert_eq!(three_uses, Some(uses(3)));
+        assert_eq!(one_use, Some(uses(1)));
+    }
+
+    #[test]
+    fn a_wear_is_within_its_full_value_up_to_the_boundary_and_never_across_kinds() {
+        assert!(Wear::Condition(100).within(Wear::Condition(100)));
+        assert!(Wear::Condition(0).within(Wear::Condition(100)));
+        assert!(!Wear::Condition(101).within(Wear::Condition(100)));
+        assert!(uses(3).within(uses(3)));
+        assert!(uses(1).within(uses(3)));
+        assert!(!uses(4).within(uses(3)));
+        assert!(!Wear::Condition(1).within(uses(3)));
+        assert!(!uses(1).within(Wear::Condition(100)));
+    }
+
+    fn any_wear() -> impl proptest::strategy::Strategy<Value = Wear> {
+        use proptest::strategy::Strategy;
+        proptest::prop_oneof![
+            proptest::prelude::any::<u8>().prop_map(Wear::Condition),
+            (1..=u32::MAX).prop_map(uses),
+        ]
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn wear_within_full_is_total(a in any_wear(), b in any_wear(), c in any_wear()) {
+            let same_kind = std::mem::discriminant(&a) == std::mem::discriminant(&b);
+
+            proptest::prop_assert!(a.within(a));
+            if same_kind {
+                proptest::prop_assert!(a.within(b) || b.within(a));
+            } else {
+                proptest::prop_assert!(!a.within(b));
+                proptest::prop_assert!(!b.within(a));
+            }
+            if a.within(b) && b.within(c) {
+                proptest::prop_assert!(a.within(c));
+            }
+        }
     }
 }

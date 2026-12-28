@@ -124,7 +124,7 @@ pub(crate) fn carrying(mut config: SimConfig, kg: f32) -> SimConfig {
         .insert(ItemId::new("ballast"), named("ballast", weighing(kg)));
     config.loadout = config
         .loadout
-        .with_inventory(vec![Item::Other(ItemId::new("ballast"))]);
+        .with_inventory(vec![Item::Other(Piece::new(ItemId::new("ballast")))]);
     config
 }
 
