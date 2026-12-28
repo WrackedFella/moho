@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 
+use crate::image::ScreenImageId;
 use crate::key_bar::KeyBarEntry;
 use crate::menu::{
     BAND, CONTROL_HEIGHT, DEFAULT_SIZE, MenuEvent, ROW_SIZE, Rect, SETTING_SIZE, wheel,
@@ -39,6 +40,9 @@ pub(crate) use header::HeaderPaint;
 pub use header::{Header, HeaderValue};
 pub(crate) use hold::moved_far;
 mod layout;
+pub(crate) mod overlay;
+#[cfg(test)]
+mod overlay_tests;
 mod paint;
 #[cfg(test)]
 mod pin_tests;
@@ -298,6 +302,8 @@ pub(crate) struct CellPaint {
     pub label: Option<String>,
     /// The texts at the box's corners; the place marker has none.
     pub corners: Corners,
+    /// The overlay laid over the box; the painter lays it out, since only it can measure text.
+    pub overlay: Option<Overlay>,
 }
 
 /// A filled rectangle the shell draws behind the selected item, clipped to `clip`.
@@ -329,10 +335,28 @@ pub struct ListRow<A> {
     pub slot: Option<SlotId>,
     /// The game's small texts at the item's four corners, on a grid cell or a slot.
     pub corners: Corners,
+    /// Laid over the item's cell or slot; a rows list ignores it.
+    pub overlay: Option<Overlay>,
+}
+
+/// A see-through fill over an item's cell with an icon and a few words on it; the item's name
+/// stays readable.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overlay {
+    pub icon: Option<CellIcon>,
+    pub text: String,
+}
+
+/// An image the game uploaded, and the role that colours it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellIcon {
+    pub image: ScreenImageId,
+    /// Multiplies the image's colours, so white art takes the role's colour. `None` leaves them.
+    pub role: Option<PaintRole>,
 }
 
 impl<A> ListRow<A> {
-    /// A row with no count, tooltip, actions, cell, slot or corners.
+    /// A row with no count, tooltip, actions, cell, slot, corners or overlay.
     pub fn new(label: impl Into<String>, item: A) -> Self {
         Self {
             label: label.into(),
@@ -344,6 +368,7 @@ impl<A> ListRow<A> {
             cell: None,
             slot: None,
             corners: Corners::default(),
+            overlay: None,
         }
     }
 }

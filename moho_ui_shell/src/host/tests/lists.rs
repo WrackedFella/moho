@@ -315,6 +315,7 @@ fn a_right_click_on_a_list_row_opens_its_actions() {
                     cell: None,
                     slot: None,
                     corners: crate::lists::Corners::default(),
+                    overlay: None,
                 }],
             }],
             back: None,

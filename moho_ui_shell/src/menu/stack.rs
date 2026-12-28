@@ -399,6 +399,7 @@ mod tests {
                     cell: None,
                     slot: None,
                     corners: crate::lists::Corners::default(),
+                    overlay: None,
                 }],
             }],
             back: Some(Act::Back),

@@ -71,6 +71,10 @@ pub enum PaintRole {
     ScrollTrack,
     /// The thumb of a framed grid's scrollbar.
     ScrollThumb,
+    /// The see-through fill of an item's overlay.
+    CellOverlay,
+    /// The name and words on an item's overlay.
+    CellOverlayText,
     /// A role the game names itself.
     Game(GameRole),
 }
@@ -114,6 +118,8 @@ impl PaintRole {
             Self::StatBetter => [110, 200, 110, 255],
             Self::StatWorse => [220, 90, 80, 255],
             Self::Selection => [90, 140, 230, 90],
+            Self::CellOverlay => [8, 10, 12, 205],
+            Self::CellOverlayText => [232, 230, 223, 255],
         }
     }
 }

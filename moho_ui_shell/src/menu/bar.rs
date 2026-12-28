@@ -71,6 +71,7 @@ impl<A> MenuStack<A> {
                     width: BAR_STROKE,
                     label: Some(entry_text(entry)),
                     corners: Corners::default(),
+                    overlay: None,
                 }
             })
             .collect()

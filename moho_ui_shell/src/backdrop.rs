@@ -1,5 +1,6 @@
 //! The look behind an open menu screen: the scene dimmed, and a panel under the rows.
 
+use crate::image::ScreenImages;
 use crate::lists::{CellPaint, CornerText, FillPaint, HeaderPaint};
 use crate::menu::{BAND, Rect};
 use crate::paint_role::{PaintRole, Palette};
@@ -79,8 +80,21 @@ pub(crate) struct Layers<'a> {
     pub bar: &'a [CellPaint],
 }
 
-/// Paints `layers` as [`paint_screen`] does, with the selection fill over the panel.
+/// Paints `layers` as [`paint_screen`] does, with the selection fill over the panel, drawing no
+/// icons.
+#[cfg(test)]
 pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Layers<'_>) {
+    paint_layers_with_images(ctx, palette, layers, &ScreenImages::default());
+}
+
+/// [`paint_layers`] with the cells' overlay icons looked up in `images`.
+pub(crate) fn paint_layers_with_images(
+    ctx: &egui::Context,
+    palette: &Palette,
+    layers: &Layers<'_>,
+    images: &ScreenImages,
+) {
+    let _ = images;
     let Layers {
         texts,
         rows,
@@ -217,6 +231,17 @@ fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
         painter.galley(at, galley, color);
     }
     paint_corners(&painter, rect, cell);
+    if let Some(overlay) = &cell.overlay {
+        let measure = |text: &str, size: f32| {
+            let font = egui::FontId::proportional(size);
+            painter
+                .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE)
+                .size()
+                .x
+        };
+        let name = cell.label.as_deref().unwrap_or_default();
+        let _ = crate::lists::overlay::layout(cell.rect, name, overlay, &measure);
+    }
 }
 
 /// Draws each of `cell`'s corner texts in its corner of `rect`, inset by `CORNER_INSET`. A text

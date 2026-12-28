@@ -342,7 +342,7 @@ impl<G, A> UiShell<G, A> {
             let screen = ctx.content_rect().size();
             let size = [screen.x, screen.y];
             let measure = |text: &str, text_size: f32| line_width(ctx, text, text_size);
-            backdrop::paint_layers(
+            backdrop::paint_layers_with_images(
                 ctx,
                 self.menu.palette(),
                 &backdrop::Layers {
@@ -355,6 +355,7 @@ impl<G, A> UiShell<G, A> {
                     tooltips: &self.menu.tooltips(size, &measure),
                     bar: &self.menu.bar_cells(size),
                 },
+                &self.images,
             );
             expose_rows(ctx, &self.menu.row_nodes(size));
         }
