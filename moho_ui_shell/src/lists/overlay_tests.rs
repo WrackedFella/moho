@@ -234,7 +234,8 @@ fn words_past_two_lines_are_cut_with_an_ellipsis() {
     );
     assert!(laid.words[1].text.ends_with('…'), "{:?}", laid.words[1]);
     assert!(
-        words.starts_with(laid.words[1].text.trim_end_matches('…').trim_end()),
+        words["Stops a bleed and ".len()..]
+            .starts_with(laid.words[1].text.trim_end_matches('…').trim_end()),
         "what shows is the start of the words: {:?}",
         laid.words[1]
     );
