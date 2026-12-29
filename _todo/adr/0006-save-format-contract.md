@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Applies to:** `moho_core/src/persist.rs`, `flagstone/src/save.rs`, `flagstone_game/src/scene_persistence.rs`, `moho_render_api/src/persistence.rs`
+
 ## Context
 
 Persisted data is encoded with `bincode` 2.0.1 through its own

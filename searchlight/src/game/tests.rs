@@ -2479,6 +2479,14 @@ fn row_point(game: &SearchlightGame, row: usize) -> [f64; 2] {
     [640.0, 360.0 + (row as f64 - (rows - 1) as f64 / 2.0) * 56.0]
 }
 
+/// The position of the row labelled `wanted` on the top menu screen.
+fn row_of(game: &SearchlightGame, wanted: &str) -> usize {
+    labels(game)
+        .iter()
+        .position(|label| label == wanted)
+        .unwrap_or_else(|| panic!("the screen lists no {wanted} row"))
+}
+
 fn move_cursor(game: &mut SearchlightGame, ctx: &mut EventContext<'_>, at: [f64; 2]) {
     game.event(
         ctx,
@@ -2552,7 +2560,7 @@ fn a_game_built_with_new_still_starts_in_play() {
 
 #[test]
 fn play_starts_the_arena_and_captures_the_cursor() {
-    let mut game = menu_game();
+    let mut game = launched_on_the_default_level(menu_game());
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
@@ -2560,6 +2568,7 @@ fn play_starts_the_arena_and_captures_the_cursor() {
     let enemy = game.sim().enemy_state(0);
 
     press_keys(&mut game, &mut ctx, &[Key::Enter]);
+    pick_the_default_level(&mut game, &mut ctx);
     game.event(&mut ctx, motion());
     let after = run_frames(&mut game, &mut headless, 30);
 
@@ -2573,7 +2582,7 @@ fn play_starts_the_arena_and_captures_the_cursor() {
 
 #[test]
 fn play_from_the_menu_is_a_fresh_first_wave() {
-    let mut game = menu_game();
+    let mut game = launched_on_the_default_level(menu_game());
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
     let mut headless = HeadlessLoop::new(LoopConfig::new(60));
@@ -2582,6 +2591,7 @@ fn play_from_the_menu_is_a_fresh_first_wave() {
     let on_the_menu = run_frames(&mut game, &mut headless, 60);
 
     press_keys(&mut game, &mut ctx, &[Key::Enter]);
+    pick_the_default_level(&mut game, &mut ctx);
     game.event(&mut ctx, motion());
 
     assert_eq!(on_the_menu, standing, "no tick ran before Play");
@@ -2607,11 +2617,8 @@ fn quit_on_the_main_menu_requests_exit() {
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
 
-    press_keys(
-        &mut game,
-        &mut ctx,
-        &[Key::ArrowDown, Key::ArrowDown, Key::Enter],
-    );
+    press_down_to(&mut game, &mut ctx, MenuAction::Quit);
+    press_keys(&mut game, &mut ctx, &[Key::Enter]);
 
     assert_eq!(focused(&game), Some(MenuAction::Quit));
     assert!(ctx.exit_requested());
@@ -2620,18 +2627,21 @@ fn quit_on_the_main_menu_requests_exit() {
 
 #[test]
 fn the_arrow_keys_and_enter_choose_play() {
-    let sequences: [&[Key]; 3] = [
-        &[Key::Enter],
-        &[Key::ArrowDown, Key::ArrowUp, Key::Enter],
-        &[Key::ArrowDown, Key::ArrowDown, Key::ArrowDown, Key::Enter],
+    let mut full_turn = vec![Key::ArrowDown; labels(&menu_game()).len()];
+    full_turn.push(Key::Enter);
+    let sequences: [Vec<Key>; 3] = [
+        vec![Key::Enter],
+        vec![Key::ArrowDown, Key::ArrowUp, Key::Enter],
+        full_turn,
     ];
 
     for keys in sequences {
-        let mut game = menu_game();
+        let mut game = launched_on_the_default_level(menu_game());
         let clock = GameClock::default();
         let mut ctx = EventContext::new(&clock, None, None);
 
-        press_keys(&mut game, &mut ctx, keys);
+        press_keys(&mut game, &mut ctx, &keys);
+        pick_the_default_level(&mut game, &mut ctx);
 
         assert_eq!(game.screen, Screen::Playing, "{keys:?}");
         assert!(game.stage.cursor_captured, "{keys:?}");
@@ -2641,7 +2651,7 @@ fn the_arrow_keys_and_enter_choose_play() {
 
 #[test]
 fn a_click_on_play_starts_the_arena() {
-    let mut game = menu_game();
+    let mut game = launched_on_the_default_level(menu_game());
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
     press_keys(&mut game, &mut ctx, &[Key::ArrowUp]);
@@ -2651,6 +2661,7 @@ fn a_click_on_play_starts_the_arena() {
     let after_a_miss = (game.screen, ctx.exit_requested());
     let play = row_point(&game, 0);
     click_at(&mut game, &mut ctx, play);
+    pick_the_default_level(&mut game, &mut ctx);
     let command = game.command();
 
     assert_eq!(after_a_miss, (Screen::MainMenu, false));
@@ -2665,7 +2676,7 @@ fn a_click_acts_on_the_item_the_cursor_last_moved_over() {
     let mut game = menu_game();
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
-    let quit = row_point(&game, 2);
+    let quit = row_point(&game, row_of(&game, "Quit"));
 
     click_at(&mut game, &mut ctx, quit);
 
@@ -2781,7 +2792,8 @@ fn settings_on_the_main_menu_changes_nothing() {
         game.mode.score(),
     );
 
-    press_keys(&mut game, &mut ctx, &[Key::ArrowDown, Key::Enter]);
+    press_down_to(&mut game, &mut ctx, MenuAction::Settings);
+    press_keys(&mut game, &mut ctx, &[Key::Enter]);
     let settings_title = title(&game);
     // Back is the last of the categories' seven rows, which all fit at 720 points.
     press_keys(&mut game, &mut ctx, &[Key::ArrowUp]);
@@ -2820,7 +2832,7 @@ fn a_repeated_left_button_press_over_an_item_chooses_nothing() {
     let mut game = menu_game();
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
-    let quit = row_point(&game, 2);
+    let quit = row_point(&game, row_of(&game, "Quit"));
     move_cursor(&mut game, &mut ctx, quit);
 
     game.route_input(&mut ctx, Input::Mouse(MouseButton::Left), true, true);
@@ -2838,7 +2850,7 @@ fn a_repeated_arrow_key_still_moves_the_selection() {
 
     game.route_input(&mut ctx, Input::Key(Key::ArrowDown), true, true);
 
-    assert_eq!(focused(&game), Some(MenuAction::Settings));
+    assert_eq!(focused(&game), Some(MenuAction::Continue));
 }
 
 #[test]
@@ -2858,7 +2870,7 @@ fn moving_the_cursor_over_a_menu_item_selects_it() {
     let mut game = menu_game();
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
-    let quit = row_point(&game, 2);
+    let quit = row_point(&game, row_of(&game, "Quit"));
 
     move_cursor(&mut game, &mut ctx, quit);
 
@@ -2867,7 +2879,7 @@ fn moving_the_cursor_over_a_menu_item_selects_it() {
 
 #[test]
 fn a_key_held_into_play_does_not_stick_after_play() {
-    let mut game = turning_menu_game();
+    let mut game = launched_on_the_default_level(turning_menu_game());
     let clock = GameClock::default();
     let mut ctx = EventContext::new(&clock, None, None);
     game.event(&mut ctx, Event::Window(WindowEvent::Focused(true)));
@@ -2876,6 +2888,7 @@ fn a_key_held_into_play_does_not_stick_after_play() {
     game.input.mouse_motion(400.0, 300.0);
 
     press_keys(&mut game, &mut ctx, &[Key::Enter]);
+    pick_the_default_level(&mut game, &mut ctx);
     let command = game.command();
     game.route_input(&mut ctx, Input::Key(Key::W), false, false);
     let after_release = game.command();
@@ -3089,11 +3102,8 @@ fn quit_on_the_pause_menu_requests_exit() {
     pause(&mut game, &mut ctx);
     assert!(!ctx.exit_requested());
 
-    press_keys(
-        &mut game,
-        &mut ctx,
-        &[Key::ArrowDown, Key::ArrowDown, Key::Enter],
-    );
+    press_down_to(&mut game, &mut ctx, MenuAction::Quit);
+    press_keys(&mut game, &mut ctx, &[Key::Enter]);
 
     assert_eq!(focused(&game), Some(MenuAction::Quit));
     assert!(ctx.exit_requested());
@@ -3108,7 +3118,8 @@ fn settings_on_the_pause_menu_changes_nothing_and_stays_paused() {
     pause(&mut game, &mut ctx);
     let world = world_of(&game);
 
-    press_keys(&mut game, &mut ctx, &[Key::ArrowDown, Key::Enter]);
+    press_down_to(&mut game, &mut ctx, MenuAction::Settings);
+    press_keys(&mut game, &mut ctx, &[Key::Enter]);
     game.event(&mut ctx, motion());
 
     assert_eq!(title(&game).as_deref(), Some("Settings"));

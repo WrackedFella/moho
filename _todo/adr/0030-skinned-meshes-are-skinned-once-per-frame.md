@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #701; amends [0024](0024-models-are-gltf-data-placed-by-node.md) and [0025](0025-world-meshes-are-placed-per-frame.md): a world mesh may carry a skin and be placed with a joint palette
 
+**Applies to:** `moho_renderer/src/skinning.rs`, `shaders/skin.wgsl`
+
 ## Context
 
 [ENG-F39](https://github.com/WrackedFella/moho/issues/635) draws rigged characters.

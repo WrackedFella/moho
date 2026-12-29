@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-12-21); built by ENG-F18-37 [#1291](https://github.com/WrackedFella/moho/issues/1291); amends [0026](0026-menus-and-settings-controls-are-ui-shell-seams.md): a screen takes every key and button unless its game marks it to pass on what it does not use. Amended 2026-12-27 (Justin): the keys of a screen's prompts and header tabs count with its key bar's
 
+**Applies to:** `moho_ui_shell/src/menu.rs`, `moho_ui_shell/src/menu/**`, `moho_ui_shell/src/key_bar.rs`, `searchlight/src/game/inventory_screens.rs`
+
 ## Context
 
 [ADR-0026](0026-menus-and-settings-controls-are-ui-shell-seams.md) made menu screens part of

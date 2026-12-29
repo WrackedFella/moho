@@ -551,9 +551,37 @@ pub(super) fn walk_command() -> SearchlightCommand {
     }
 }
 
-/// Opens Settings from the main menu, whose Settings row is its second.
+/// Presses Down until the row of `wanted` has the focus on the top menu screen, so a row added
+/// or moved later breaks no test that counts presses.
+///
+/// # Panics
+/// If a full turn of the screen's rows never focuses `wanted`.
+pub(super) fn press_down_to(
+    game: &mut SearchlightGame,
+    ctx: &mut EventContext<'_>,
+    wanted: MenuAction,
+) {
+    let rows = game
+        .stage
+        .shell()
+        .menu_mut()
+        .top()
+        .expect("a menu screen is open")
+        .items
+        .len();
+    for _ in 0..=rows {
+        if focused(game) == Some(wanted) {
+            return;
+        }
+        press_keys(game, ctx, &[Key::ArrowDown]);
+    }
+    panic!("a full turn of {rows} rows never focused {wanted:?}");
+}
+
+/// Opens Settings from the main menu.
 pub(super) fn open_settings(game: &mut SearchlightGame, ctx: &mut EventContext<'_>) {
-    press_keys(game, ctx, &[Key::ArrowDown, Key::Enter]);
+    press_down_to(game, ctx, MenuAction::Settings);
+    press_keys(game, ctx, &[Key::Enter]);
     assert_eq!(title(game).as_deref(), Some("Settings"));
 }
 
@@ -697,6 +725,18 @@ pub(super) fn press_item(
 ) {
     focus_row(game, what, wanted);
     press_keys(game, ctx, &[Key::Enter]);
+}
+
+/// `game` told it was launched on the first of the shipped levels, the one a plain fixture
+/// stands for.
+pub(super) fn launched_on_the_default_level(game: SearchlightGame) -> SearchlightGame {
+    game.with_level_name(crate::levels::LEVELS[0].name)
+}
+
+/// On the level list a main-menu Play opened, picks the level the fixture game was launched on.
+pub(super) fn pick_the_default_level(game: &mut SearchlightGame, ctx: &mut EventContext<'_>) {
+    let display = crate::levels::LEVELS[0].display;
+    press_item(game, ctx, display, is_button(display));
 }
 
 pub(super) fn focus_control(game: &SearchlightGame, action: SearchlightAction) {

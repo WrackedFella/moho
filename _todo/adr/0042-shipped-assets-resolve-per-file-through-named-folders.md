@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-11-25); lands with ENG-F51-01, #952; amended 2026-11-27 (rule 6, ENG-F51-02 #996); amends [0012](0012-engine-crate-map-for-m2.md): the seam list gains asset roots and the install locator
 
+**Applies to:** `moho_core/src/assets.rs`, `moho_core/src/install.rs`, `moho_core/src/content.rs`
+
 ## Context
 
 ENG-F51 (#951, answering #948) makes a built game find the files it ships with, and lets a

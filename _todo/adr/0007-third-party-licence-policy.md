@@ -2,6 +2,8 @@
 
 **Status:** Accepted; amended by [0034](0034-authoring-tools-outside-the-build-may-be-copyleft.md)
 
+**Applies to:** `Cargo.toml`, `deny.toml`
+
 ## Context
 
 The shipped games will be sold as closed-source binaries (confirmed

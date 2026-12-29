@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-21; extends [0012](0012-engine-crate-map-for-m2.md))
 
+**Applies to:** `moho_level/src/nav.rs`, `moho_level/src/nav/**`
+
 ## Context
 
 [ADR-0012](0012-engine-crate-map-for-m2.md) lists the engine's public seams and makes adding

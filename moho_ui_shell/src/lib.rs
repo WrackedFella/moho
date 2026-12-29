@@ -19,6 +19,7 @@ mod paint_role;
 pub mod settings;
 pub mod shape;
 pub mod text;
+mod toast;
 mod tooltip;
 
 pub use apply::{
@@ -31,15 +32,16 @@ pub use image::{ScreenImage, ScreenImageError, ScreenImageId};
 pub use key_bar::KeyBarEntry;
 pub use layers::UiLayers;
 pub use lists::{
-    ActionTarget, Caption, Column, ColumnPart, CornerText, Corners, Element, Frame, GridCell,
-    GridPos, Header, HeaderValue, InputPassing, ItemList, ItemLists, ListId, ListLayout, ListRow,
-    PanelPart, Pin, Place, Popup, Prompt, RowAction, RowRef, SlotId, SlotPlace,
+    ActionTarget, Caption, CellIcon, Column, ColumnPart, CornerText, Corners, Element, Frame,
+    GridCell, GridPos, Header, HeaderValue, InputPassing, ItemList, ItemLists, ListId, ListLayout,
+    ListRow, Overlay, PanelPart, Pin, Place, Popup, Prompt, RowAction, RowRef, SlotId, SlotPlace,
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
 pub use paint_role::{GameRole, PaintRole, Palette};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 pub use shape::{Border, Dot, InsetBorder, Polygon, ScreenShape, ScreenShapeError, ShapeKind};
 pub use text::{Anchor, ScreenRect, ScreenText, ScreenTextError, TextWidthError};
+pub use toast::{ToastSettings, Toasts};
 pub use tooltip::{
     BarMark, BarSpan, Compared, Fraction, FractionError, NamedValue, StatBar, Tooltip, TooltipPart,
 };

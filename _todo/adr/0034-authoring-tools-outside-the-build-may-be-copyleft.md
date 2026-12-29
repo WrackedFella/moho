@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #824; amends [0007](0007-third-party-licence-policy.md)
 
+**Applies to:** `searchlight/tools/**`, `flagstone/tools/**`
+
 ## Context
 
 Searchlight maps are built in Blender with a Searchlight add-on (GDD §5 Authoring,

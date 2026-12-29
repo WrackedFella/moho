@@ -21,6 +21,7 @@ mod menu;
 mod scale;
 mod shapes;
 mod text;
+mod toasts;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
@@ -107,6 +108,7 @@ fn item(label: &str, item: Choice, actions: Vec<RowAction<Choice>>) -> ListRow<C
         cell: None,
         slot: None,
         corners: crate::lists::Corners::default(),
+        overlay: None,
     }
 }
 

@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #655 (ENG-F39-05); answers the open questions of engine request #543
 
+**Applies to:** `moho_level/src/anim.rs`, `moho_level/src/anim/**`, `searchlight/src/held_pose.rs`, `searchlight/src/character.rs`
+
 ## Context
 
 [ENG-F39](https://github.com/WrackedFella/moho/issues/635) lets a game play clips on a rigged

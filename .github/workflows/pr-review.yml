@@ -121,6 +121,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
             scripts/carry-verdict.sh
+            scripts/gh-shim.sh
             scripts/review-decision.sh
             scripts/review-gate.sh
           sparse-checkout-cone-mode: false
@@ -273,6 +274,14 @@ jobs:
           PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
           GATE_NOTE: the review is running.
         run: trusted/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
+      # A review can outlast its token's hour. The `gh` stand-in serves the work item read
+      # earlier in the run to an agent that reads it again (scripts/gh-shim.sh). Installed from
+      # the default branch, before the PR head replaces the workspace.
+      - name: Keep work-item reads past the token's hour
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
+        run: |
+          install -D trusted/scripts/gh-shim.sh "$RUNNER_TEMP/gh-shim/gh"
+          echo "$RUNNER_TEMP/gh-shim" >> "$GITHUB_PATH"
       - name: Check out the PR head
         if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -310,6 +319,7 @@ jobs:
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           PR_REVIEW_MAX_ROUNDS: ${{ env.MAX_ROUNDS }}
+          GH_SPOOL: ${{ runner.temp }}/gh-spool
         with:
           # The action hands this token to gh for the review's reads, thread resolves and
           # follow-ups. Empty (no App) falls back to the Claude app. The review itself is

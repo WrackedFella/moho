@@ -1,7 +1,8 @@
 //! Game-drawn screen images: pictures a game uploads once and positions each frame, the image
 //! counterpart of [`ScreenText`](crate::text::ScreenText).
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use moho_render_api::Rgba8Image;
 
@@ -50,9 +51,38 @@ pub(crate) struct ScreenImages {
     placed: Vec<ScreenImage>,
     /// A texture was freed since the last frame, so that frame must run to deliver the free.
     freed: bool,
+    /// The ids a cell icon named while they had no texture, already warned about.
+    warned: RefCell<BTreeSet<ScreenImageId>>,
+    /// Stands for the images of a context that is not the shell's: no icon has a texture there,
+    /// and none is warned about.
+    foreign: bool,
 }
 
 impl ScreenImages {
+    /// No images, for painting into an egui context the shell does not own.
+    pub(crate) fn foreign() -> Self {
+        Self {
+            foreign: true,
+            ..Self::default()
+        }
+    }
+
+    /// The texture of image `id` for a cell icon. An id that was never added has none, and the
+    /// first request for it warns; adding the id re-arms the warning.
+    pub(crate) fn texture(&self, id: ScreenImageId) -> Option<egui::TextureId> {
+        if self.foreign {
+            return None;
+        }
+        let found = self.textures.get(&id).map(egui::TextureHandle::id);
+        if found.is_none() && self.warned.borrow_mut().insert(id) {
+            tracing::warn!(
+                image = id.0,
+                "a cell icon names an image that was never added"
+            );
+        }
+        found
+    }
+
     /// Uploads `image` to `ctx` under `id`, freeing any texture already there.
     pub(crate) fn add(&mut self, ctx: &egui::Context, id: ScreenImageId, image: &Rgba8Image) {
         let [width, height] = image.size();
@@ -67,6 +97,7 @@ impl ScreenImages {
             egui::TextureOptions::LINEAR,
         );
         self.freed |= self.textures.insert(id, handle).is_some();
+        self.warned.get_mut().remove(&id);
     }
 
     /// Frees the texture under `id` and unplaces it for the next frame; an unknown id is

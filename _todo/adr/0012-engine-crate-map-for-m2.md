@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-08); extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (seam 13, scatter rules) and [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (scene import carries paint; seam 14, ground looks)
 
+**Applies to:** `scripts/layering.txt`
+
 ## Context
 
 M1 and M2 add six engine capabilities: the shared loop ([ENG-F11](https://github.com/WrackedFella/moho/issues/81)), the UI

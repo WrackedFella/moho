@@ -1387,6 +1387,7 @@ mod mutation_tests {
     use crate::sim::{dummy_hit_volumes, stand_height};
 
     use super::*;
+    use crate::game::test_fixtures::{launched_on_the_default_level, pick_the_default_level};
     use crate::game::*;
 
     /// Records what the stage hands the backend; mesh handles count up from 1.
@@ -1828,13 +1829,14 @@ mod mutation_tests {
 
     #[test]
     fn the_arena_and_crosshair_appear_on_the_first_frame_after_play_with_no_enemy_boxes() {
-        let mut game = game_with_an_arena_on_the_main_menu();
+        let mut game = launched_on_the_default_level(game_with_an_arena_on_the_main_menu());
         let mut renderer = FakeRenderer::default();
         frame_with(&mut game, &mut renderer);
         let clock = moho_app::GameClock::default();
         let mut ctx = EventContext::new(&clock, None, None);
 
         game.route_input(&mut ctx, Input::Key(Key::Enter), true, false);
+        pick_the_default_level(&mut game, &mut ctx);
         frame_with(&mut game, &mut renderer);
 
         assert_eq!(
@@ -1847,11 +1849,12 @@ mod mutation_tests {
 
     #[test]
     fn a_paused_frame_still_draws_the_world_with_no_enemy_boxes_but_not_the_crosshair() {
-        let mut game = game_with_an_arena_on_the_main_menu();
+        let mut game = launched_on_the_default_level(game_with_an_arena_on_the_main_menu());
         let mut renderer = FakeRenderer::default();
         let clock = moho_app::GameClock::default();
         let mut ctx = EventContext::new(&clock, None, None);
         game.route_input(&mut ctx, Input::Key(Key::Enter), true, false);
+        pick_the_default_level(&mut game, &mut ctx);
         frame_with(&mut game, &mut renderer);
         assert_eq!(crosshair_vertices(&game), 16);
 
@@ -1874,11 +1877,12 @@ mod mutation_tests {
 
     #[test]
     fn a_frame_after_resuming_draws_the_crosshair_again() {
-        let mut game = game_with_an_arena_on_the_main_menu();
+        let mut game = launched_on_the_default_level(game_with_an_arena_on_the_main_menu());
         let mut renderer = FakeRenderer::default();
         let clock = moho_app::GameClock::default();
         let mut ctx = EventContext::new(&clock, None, None);
         game.route_input(&mut ctx, Input::Key(Key::Enter), true, false);
+        pick_the_default_level(&mut game, &mut ctx);
         game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
         frame_with(&mut game, &mut renderer);
         assert_eq!(crosshair_vertices(&game), 0);
@@ -1992,7 +1996,8 @@ mod mutation_tests {
 
     #[test]
     fn play_from_a_camera_view_starts_at_the_player_spawn_with_no_enemy_boxes() {
-        let mut game = game_with_an_arena_on_the_main_menu().with_menu_cameras(two_cameras());
+        let mut game = launched_on_the_default_level(game_with_an_arena_on_the_main_menu())
+            .with_menu_cameras(two_cameras());
         let mut renderer = FakeRenderer::default();
         let clock = moho_app::GameClock::default();
         let mut ctx = EventContext::new(&clock, None, None);
@@ -2004,6 +2009,7 @@ mod mutation_tests {
         assert_eq!(seen_from(&renderer, Vec3::X).0.x, 40.0, "a camera shows");
 
         game.route_input(&mut ctx, Input::Key(Key::Enter), true, false);
+        pick_the_default_level(&mut game, &mut ctx);
         frame_with(&mut game, &mut renderer);
 
         let (eye, _) = seen_from(&renderer, Vec3::X);

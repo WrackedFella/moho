@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-11-24); lands with FPS-F7-03, #606
 
+**Applies to:** `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight_rules/src/stamina.rs`
+
 ## Context
 
 GDD §4.12 makes the player's capability the sum of what they wear and what is happening to

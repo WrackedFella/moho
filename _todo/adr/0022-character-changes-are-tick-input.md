@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-21); supersedes [0014](0014-characters-move-by-velocity.md) (accepted 2026-10-12)
 
+**Applies to:** `moho_physics/src/movement.rs`, `moho_physics/src/world.rs`, `moho_physics/src/world/**`, `searchlight/src/character.rs`
+
 ## Context
 
 [ADR-0014](0014-characters-move-by-velocity.md) split character movement into a velocity in state, rules in one pure step, and impacts reported. Three `PhysicsWorld` setters (position, added velocity, look) wrote character state outside the step. A replay or a predicting client of the command stream had no record of those writes, and when two systems wrote in one tick, call order decided the result. [ADR-0011](0011-simulation-stays-network-ready.md) promises that replays need only the initial state and the command sequence.

@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-08); narrowed by [0018](0018-paused-commands-apply-at-the-tick-boundary.md): while paused, a command may apply at the tick boundary without a tick
 
+**Applies to:** `flagstone_game/src/simulation.rs`, `searchlight/src/sim/**`, `searchlight/src/control.rs`
+
 ## Context
 
 Multiplayer is not planned and may never ship. What makes it expensive is

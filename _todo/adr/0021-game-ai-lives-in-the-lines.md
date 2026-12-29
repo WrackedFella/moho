@@ -2,6 +2,8 @@
 
 **Status:** Accepted (applies [0011](0011-simulation-stays-network-ready.md) to AI)
 
+**Applies to:** `searchlight/src/brain.rs`, `flagstone_game/src/jobs.rs`, `flagstone_game/src/crew.rs`
+
 ## Context
 
 Both lines start real AI in M2: the FPS enemy brain (an enum state machine in

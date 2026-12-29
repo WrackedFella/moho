@@ -9,6 +9,7 @@ mod contrast;
 mod corners;
 mod frame;
 mod headers;
+mod overlay;
 mod panel;
 mod roles;
 mod tooltips;
@@ -96,6 +97,7 @@ fn cell(rect: Rect, clip: Rect, color: [u8; 4], width: f32, label: Option<&str>)
         width,
         label: label.map(str::to_owned),
         corners: Corners::default(),
+        overlay: None,
     }
 }
 

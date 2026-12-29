@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-10-31); lands with the FPS-F15-01 PR, #754. Amended 2026-11-24 (Justin) to follow [0040](0040-a-loaded-save-plays-on-as-if-never-saved.md): rounds in flight are saved
 
+**Applies to:** `searchlight_rules/src/ballistics.rs`, `searchlight/src/shot.rs`, `searchlight/src/sim/**`, `searchlight/src/tracer.rs`
+
 ## Context
 
 GDD §4.14 makes every round a simulated object: it flies, falls, slows and later bounces

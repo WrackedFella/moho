@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #1091 (extends [0019](0019-navigation-is-an-engine-seam.md))
 
+**Applies to:** `moho_level/src/nav.rs`, `moho_level/src/nav/**`, `flagstone_game/src/routing.rs`
+
 ## Context
 
 FPS-F11-06 [#1057](https://github.com/WrackedFella/moho/issues/1057) sends a flanker on a route no player can see (1 now, up to 4 in co-op).

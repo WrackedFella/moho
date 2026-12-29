@@ -230,6 +230,7 @@ pub(super) fn lists_of_acts(rows: [usize; 2]) -> crate::lists::ItemLists<Act> {
                 cell: None,
                 slot: None,
                 corners: crate::lists::Corners::default(),
+                overlay: None,
             })
             .collect(),
     };

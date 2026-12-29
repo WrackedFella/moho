@@ -43,6 +43,14 @@ impl SearchlightGame {
         self
     }
 
+    /// Records `name`, a [`crate::levels::LEVELS`] name, as the level the game was launched on.
+    /// A level launched by path has no name to record.
+    #[must_use]
+    pub fn with_level_name(mut self, name: &'static str) -> Self {
+        self.level_name = Some(name);
+        self
+    }
+
     /// Scatters every level installed from now on with `rules`. Pieces resolve against the asset
     /// roots [`Self::with_level_switching`] keeps; without them a level is installed unscattered,
     /// with a warning.
@@ -114,16 +122,22 @@ impl SearchlightGame {
 
     /// Queues a switch to `choice` for the next command: hashes its file now, so the step records
     /// what was asked for. A level that cannot be found or read prints why and queues nothing.
-    pub(super) fn request_level(&mut self, choice: &LevelChoice) {
+    ///
+    /// Clears the main menu's start-play flag: a request starts play only when the main menu's
+    /// level pick sets the flag again after this call.
+    ///
+    /// Returns whether a switch was queued.
+    pub(super) fn request_level(&mut self, choice: &LevelChoice) -> bool {
+        self.switch_starts_play = false;
         let Some(keeper) = &self.keeper else {
             self.print("This game cannot switch level");
-            return;
+            return false;
         };
         let path = match choice.path(&keeper.assets) {
             Ok(path) => path,
             Err(error) => {
                 self.print(&error.to_string());
-                return;
+                return false;
             }
         };
         let name = match choice {
@@ -135,11 +149,17 @@ impl SearchlightGame {
                 "{}: the path is not UTF-8, so a switch cannot record it",
                 path.display()
             ));
-            return;
+            return false;
         };
         match moho_level::level_hash(&path) {
-            Ok(hash) => self.queued_switch = Some(LevelSwitch { name, hash }),
-            Err(error) => self.print(&error.to_string()),
+            Ok(hash) => {
+                self.queued_switch = Some(LevelSwitch { name, hash });
+                true
+            }
+            Err(error) => {
+                self.print(&error.to_string());
+                false
+            }
         }
     }
 
@@ -153,6 +173,10 @@ impl SearchlightGame {
         match self.build_level(switch, forced) {
             Ok((loaded, arena, mode)) => {
                 self.enter_level(loaded, arena, mode);
+                self.level_name = levels::LEVELS
+                    .iter()
+                    .find(|level| level.name == switch.name)
+                    .map(|level| level.name);
                 self.print(&format!("Level: {}", switch.name));
                 true
             }

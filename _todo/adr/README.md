@@ -22,7 +22,13 @@ An amendment is approved like a new ADR. A numbered ADR is never deleted or
 renumbered.
 
 Format: **Status** (Proposed | Accepted, with any amendment notes | Superseded by
-NNNN), **Context**, **Decision**, **Consequences**.
+NNNN), **Applies to**, **Context**, **Decision**, **Consequences**.
+
+**Applies to** is one line of backticked path globs, comma-separated, naming the code the
+decision governs, or `none`. A card whose Footprint overlaps them answers each Decision
+rule, one top-level list item each (devflow's `spec-check`). Keep the globs narrow: a rule
+a gate already enforces names only the files that enforce it. Correcting the line is not
+an amendment.
 
 ADRs written before ENG-F27 (2026-10-15) keep the crate names of their day. Read
 `moho_game` as `flagstone_game`, `moho_ui` as `flagstone_ui`, `moho_voxel` as
@@ -46,7 +52,7 @@ ADRs written before ENG-F27 (2026-10-15) keep the crate names of their day. Read
 | [0014](0014-characters-move-by-velocity.md) | Characters move by velocity; a movement step owns the rules and reports impacts, physics only resolves contact | Superseded by 0022 |
 | [0015](0015-fps-rules-are-a-platform-free-crate.md) | FPS rules are a platform-free crate; every shot resolves through one path | Accepted; amended by 0033 and 0045 |
 | [0016](0016-game-lines-own-their-save-kinds.md) | Game lines own their save kinds and versions; the envelope stays content-blind | Accepted |
-| [0017](0017-ui-shell-and-debug-values-are-engine-seams.md) | The UI shell and debug values are engine seams | Accepted; amended by 0026 |
+| [0017](0017-ui-shell-and-debug-values-are-engine-seams.md) | The UI shell and debug values are engine seams | Accepted; amended by 0026; amended 2026-12-29 |
 | [0018](0018-paused-commands-apply-at-the-tick-boundary.md) | While paused, a command applies at the next tick boundary without a tick; pause and speed are loop state | Accepted |
 | [0019](0019-navigation-is-an-engine-seam.md) | Navigation over static levels is engine seam 11: a navmesh from world meshes, path queries answered by engine code | Accepted; extended by 0044 |
 | [0020](0020-reflective-planes-are-an-engine-seam.md) | Reflective planes are engine seam 12: a game declares a rectangle and its kind under its own id; the engine draws it and the scene reflected in it, a fixed number per frame nearest first, one reflection level, detail a player setting | Accepted; extends 0010 and 0012; amended by 0048; amended 2026-12-21 |
