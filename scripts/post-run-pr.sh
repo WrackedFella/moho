@@ -3,7 +3,7 @@
 # token expired after an hour. It opens one only when all of these hold; otherwise it says why
 # and leaves the item to the step that pauses it:
 #
-# - the run tried `gh pr create` and it failed (`gh-record-pr.sh` recorded it): the run itself
+# - the run tried `gh pr create` and it failed (`gh-shim.sh` recorded it): the run itself
 #   declared the work ready;
 # - the run ended normally, and devflow's step-check finds no required step missing and no pause;
 # - the item is not labelled `agent-paused`, and the description closes it;
@@ -16,7 +16,7 @@
 #
 #   post-run-pr.sh <execution-file>
 #
-# Reads ISSUE, GITHUB_REPOSITORY, GH_TOKEN (the job's), PR_SPOOL, STEP_CHECK, CLAUDE_MD and the
+# Reads ISSUE, GITHUB_REPOSITORY, GH_TOKEN (the job's), GH_SPOOL, STEP_CHECK, CLAUDE_MD and the
 # runner's ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN (needs `id-token: write`). Always exits 0.
 set -euo pipefail
 
@@ -25,7 +25,7 @@ fail() { echo "::warning::post-run PR: $*"; exit 0; }
 
 execution=${1-}
 [[ -f $execution ]] || skip "no execution log"
-[[ -s ${PR_SPOOL:?}/title ]] || skip "the run made no failed \`gh pr create\`"
+[[ -s ${GH_SPOOL:?}/title ]] || skip "the run made no failed \`gh pr create\`"
 : "${ISSUE:?}" "${GITHUB_REPOSITORY:?}" "${STEP_CHECK:?}" "${CLAUDE_MD:?}"
 
 jq -e '[.[] | select(.type == "result")] | last | .subtype == "success" and (.is_error != true)' \
@@ -38,10 +38,10 @@ jq -e '.paused == false' <<<"$report" >/dev/null 2>&1 || skip "the run paused, o
 missing=$(jq -r '.missing | join(", ")' <<<"$report")
 [[ -z $missing ]] || skip "required steps are missing: $missing"
 
-grep -qE "Closes #$ISSUE([^0-9]|\$)" "$PR_SPOOL/body" || skip "the description does not close #$ISSUE"
+grep -qE "Closes #$ISSUE([^0-9]|\$)" "$GH_SPOOL/body" || skip "the description does not close #$ISSUE"
 
-branch=$(<"$PR_SPOOL/head")
-base=$(<"$PR_SPOOL/base")
+branch=$(<"$GH_SPOOL/head")
+base=$(<"$GH_SPOOL/base")
 base=${base:-dev}
 case $branch in "" | main | master | dev | "$base") skip "'$branch' is not a work branch" ;; esac
 [[ $(git symbolic-ref --short -q HEAD || true) == "$branch" ]] || skip "'$branch' is not checked out"
@@ -66,9 +66,9 @@ revoke() {
 trap revoke EXIT
 
 body=$(mktemp)
-printf '%s\n\n_Opened after the run ended: its GitHub token had expired._\n' "$(<"$PR_SPOOL/body")" >"$body"
+printf '%s\n\n_Opened after the run ended: its GitHub token had expired._\n' "$(<"$GH_SPOOL/body")" >"$body"
 create=(gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$branch"
-    --title "$(<"$PR_SPOOL/title")" --body-file "$body")
-[[ $(<"$PR_SPOOL/draft") != true ]] || create+=(--draft)
+    --title "$(<"$GH_SPOOL/title")" --body-file "$body")
+[[ $(<"$GH_SPOOL/draft") != true ]] || create+=(--draft)
 url=$(GH_TOKEN=$token "${create[@]}") || fail "\`gh pr create\` failed"
 echo "post-run PR: opened $url"
