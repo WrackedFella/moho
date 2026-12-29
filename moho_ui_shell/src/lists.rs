@@ -181,6 +181,9 @@ pub(crate) struct OpenLists<A> {
     /// The cell a held item would be placed at on the focused grid; used only while an item is
     /// held to move.
     marker: GridPos,
+    /// While a left press that picked an item up has not been let go: how far into the item, in
+    /// cells, the press landed. The release places the item by it, and so does the hover.
+    grab: Option<GridPos>,
     actions: Option<OpenActions>,
     /// The window size of the last layout, for the wheel, which knows none.
     size: Cell<[f32; 2]>,
@@ -305,6 +308,7 @@ impl<A> OpenLists<A> {
             focus: 0,
             held: None,
             marker: GridPos { column: 0, row: 0 },
+            grab: None,
             actions: None,
             size: Cell::new(DEFAULT_SIZE),
         };
@@ -423,6 +427,9 @@ impl<A> OpenLists<A> {
                 ..held
             })
         });
+        if self.held.is_none() {
+            self.grab = None;
+        }
         let open = self.actions.take();
         self.actions = open.and_then(|open| {
             let (_, before) = list_by_id(&old.lists, open.list)?;
@@ -781,7 +788,11 @@ impl<A> OpenLists<A> {
             if hit.row.is_none() {
                 self.set_focus_list(hit.list);
             }
-            self.marker = at;
+            let grab = self.grab.unwrap_or(GridPos { column: 0, row: 0 });
+            self.marker = GridPos {
+                column: at.column.saturating_sub(grab.column),
+                row: at.row.saturating_sub(grab.row),
+            };
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -814,6 +825,7 @@ impl<A> OpenLists<A> {
 
     /// Lets go of the held row; a target pick focuses its source row again.
     pub(crate) fn release(&mut self) {
+        self.grab = None;
         if let Some(held) = self.held.take()
             && matches!(held.purpose, Purpose::Action { .. })
             && let Some((index, _)) = list_by_id(&self.data.lists, held.list)
@@ -1052,9 +1064,25 @@ impl<A: Clone> OpenLists<A> {
         None
     }
 
+    /// The list and row index under `point`, if a row is.
+    pub(crate) fn row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        if self.actions.is_some() {
+            return None;
+        }
+        let hit = self.hit(point, size)?;
+        Some((self.data.lists[hit.list].id, hit.row?))
+    }
+
     /// A left press at `point`: picks up the row under it, or places the held row on the list
-    /// column under it.
-    pub(crate) fn click(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
+    /// column under it. A `double` press on the row the previous press picked up lets it go and
+    /// picks the row's first action.
+    pub(crate) fn click(
+        &mut self,
+        point: [f32; 2],
+        size: [f32; 2],
+        double: bool,
+    ) -> Option<MenuEvent<A>> {
+        self.grab = None;
         if self.actions.is_some() {
             let at = self.action_at(point, size);
             if let (Some(at), Some(open)) = (at, &mut self.actions) {
@@ -1065,19 +1093,63 @@ impl<A: Clone> OpenLists<A> {
             return None;
         }
         let hit = self.hit(point, size)?;
-        if self.held.is_none() {
+        let id = self.data.lists[hit.list].id;
+        if double
+            && let Some(row) = hit.row
+            && self.held.as_ref().is_some_and(|held| {
+                (held.list, held.row) == (id, row) && matches!(held.purpose, Purpose::Move)
+            })
+        {
+            self.held = None;
+            self.set_focus(hit.list, row);
+            self.open_actions();
+            return self.pick_action();
+        }
+        let picking_up = self.held.is_none();
+        if picking_up {
             self.set_focus(hit.list, hit.row?);
         }
-        self.press_on(hit.list, hit.row, hit.at)
+        let event = self.press_on(hit.list, hit.row, hit.at);
+        if picking_up && self.held.is_some() {
+            self.grab = Some(self.grab_offset(&hit));
+        }
+        event
     }
 
-    /// The left button let go at `point`.
-    pub(crate) fn left_release(
-        &mut self,
-        _point: [f32; 2],
-        _size: [f32; 2],
-    ) -> Option<MenuEvent<A>> {
-        None
+    /// How many cells into its item the point of `hit` is; none on a rows list.
+    fn grab_offset(&self, hit: &Hit) -> GridPos {
+        let cell = hit
+            .row
+            .and_then(|row| self.data.lists[hit.list].rows[row].cell.as_ref());
+        match (hit.at, cell) {
+            (Some(at), Some(cell)) => GridPos {
+                column: at.column.saturating_sub(cell.at.column),
+                row: at.row.saturating_sub(cell.at.row),
+            },
+            _ => GridPos { column: 0, row: 0 },
+        }
+    }
+
+    /// The left button let go at `point`. After a press that picked an item up, letting go on
+    /// another row, cell or list places it there by the cell it was grabbed by, and letting go
+    /// outside every list lets go of it; letting go on the same row keeps it held.
+    pub(crate) fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
+        let grab = self.grab.take()?;
+        let held = self.held.as_ref()?;
+        let Some(hit) = self.hit(point, size) else {
+            self.release();
+            return None;
+        };
+        if hit.row.is_some()
+            && (self.data.lists[hit.list].id, hit.row) == (held.list, Some(held.row))
+        {
+            return None;
+        }
+        let at = hit.at.map(|at| GridPos {
+            column: at.column.saturating_sub(grab.column),
+            row: at.row.saturating_sub(grab.row),
+        });
+        self.press_on(hit.list, hit.row, at)
     }
 
     /// The keys while the action list is open: Up and Down move among the actions and wrap, a

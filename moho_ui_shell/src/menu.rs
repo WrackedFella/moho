@@ -1230,8 +1230,18 @@ impl<A: Clone> MenuStack<A> {
         }
     }
 
-    /// The left button let go at `point`.
+    /// The list and row index under `point` on a lists screen; `None` on any other screen.
+    pub(crate) fn list_row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.row_at(point, size),
+            _ => None,
+        }
+    }
+
+    /// The left button let go at `point`: ends a slider drag, and on a lists screen places or
+    /// lets go of a dragged item.
     pub fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) {
+        self.dragging = None;
         if let Some(Layer::Lists(open)) = self.screens.last_mut() {
             self.events.extend(open.left_release(point, size));
         }
@@ -1266,11 +1276,11 @@ impl<A: Clone> MenuStack<A> {
     }
 
     /// A left press at `point` that is the second of a double-click when `double`.
-    pub fn click_with(&mut self, point: [f32; 2], size: [f32; 2], _double: bool) {
+    pub fn click_with(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
             Some(Layer::Lists(open)) => {
-                self.events.extend(open.click(point, size));
+                self.events.extend(open.click(point, size, double));
                 return;
             }
             None => return,
