@@ -246,10 +246,12 @@ impl PhysicsWorld {
     /// the direction it rolls, and the matching spin about its axis. Tipping is not braked.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
         let gravity = self.gravity;
-        if self.rest_slope <= 0.0 || gravity.length() <= f32::EPSILON {
+        if self.rest_slope <= 0.0 {
             return;
         }
-        let up = -gravity.normalize();
+        let Some(up) = (-gravity).try_normalize() else {
+            return;
+        };
         let min_alignment = self.rest_slope.cos();
         let cut = gravity.length() * self.rest_slope.tan() * dt;
 
@@ -296,14 +298,14 @@ impl PhysicsWorld {
                 if !pair.has_any_active_contact() {
                     continue;
                 }
-                let inward = if pair.collider2 == *collider {
-                    1.0
-                } else {
-                    -1.0
-                };
+                let is_second = pair.collider2 == *collider;
                 for manifold in pair.manifolds() {
-                    let flat = manifold.data.normal * inward;
-                    let near_flat = flat.dot(up) >= min_alignment;
+                    let inward = if is_second {
+                        manifold.data.normal
+                    } else {
+                        -manifold.data.normal
+                    };
+                    let near_flat = inward.dot(up) >= min_alignment;
                     for point in &manifold.points {
                         contacts.too_deep |= point.dist < -DEEP_CONTACT;
                         contacts.on_ground |= near_flat && point.dist <= 0.0;
@@ -371,7 +373,7 @@ impl PhysicsWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, TEST_TAG};
+    use crate::world::test_support::{ceiling_mesh, floor_mesh, slab_mesh, slope_mesh, TEST_TAG};
     use crate::world::RayQuery;
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
@@ -1854,6 +1856,71 @@ mod tests {
         }
         let state = read(&braked, braked_id);
         assert!(state.position.x > 0.1, "the box slid, {state:?}");
+    }
+
+    #[test]
+    fn gravity_switched_off_while_rolling_leaves_the_capsule_alone() {
+        let spawn = rolling_spawn(CAPSULE, -2.0, 2.0, 0.0);
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+        braked.set_rest_slope(0.0);
+        run(&mut braked, 5);
+        run(&mut free, 5);
+        braked.set_rest_slope(DEFAULT_REST_SLOPE);
+        braked.set_gravity(0.0);
+        free.set_gravity(0.0);
+
+        for tick in 1..=30 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert_finite(&a, &format!("tick {tick}"));
+            assert_eq!(bits(&a), bits(&b), "tick {tick}: {a:?} against {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_capsule_spawned_before_the_floor_still_comes_to_rest() {
+        let mut world = PhysicsWorld::new();
+        let id = world.spawn_loose(&rolling_spawn(CAPSULE, 0.0, 2.0, 0.0));
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        assert!(state.position.z < 1.5, "it stops, {state:?}");
+        assert!(state.asleep, "it sleeps, {state:?}");
+    }
+
+    #[test]
+    fn a_capsule_pressed_to_a_ceiling_is_not_braked() {
+        let ceiling = ceiling_mesh(1.0, -10.0, 10.0);
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, 0.9, 0.0),
+            linear_velocity: Vec3::new(0.0, 3.0, 2.0),
+            ..rolling_spawn(CAPSULE, 0.0, 2.0, 0.0)
+        };
+        let mut braked = world_with_floor(&ceiling);
+        let mut free = world_with_floor(&ceiling);
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        let mut peak = 0.0f32;
+        for tick in 1..=20 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert_eq!(bits(&a), bits(&b), "tick {tick}: {a:?} against {b:?}");
+            peak = peak.max(a.position.y);
+        }
+        assert!(
+            (0.95..=0.97).contains(&peak),
+            "the capsule met the ceiling at about 0.96, peak {peak}"
+        );
     }
 
     fn assert_finite(state: &LooseState, context: &str) {
