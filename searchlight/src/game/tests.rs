@@ -9944,6 +9944,63 @@ fn prone_command() -> SearchlightCommand {
     }
 }
 
+#[test]
+fn a_prone_observer_body_is_drawn_exactly_as_the_view_anchor_poses_it() {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = HeldRenderer::default();
+    settle(&mut game, &mut clock);
+    run_observer(&mut game);
+    let script = std::iter::once(crouch_command())
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 40))
+        .chain(std::iter::once(prone_command()))
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 100));
+    for command in script {
+        tick_with(&mut game, &mut clock, &command);
+    }
+    assert_eq!(game.sim().drawn_posture(), searchlight_rules::Stance::Prone);
+
+    held_frame(&mut game, &mut renderer, 1.0);
+
+    let (_, drawn) = game.frame_view(1.0);
+    let sim = game.sim();
+    let low = crate::fp_body::LowBody {
+        animator: sim
+            .player_low_animator()
+            .expect("a prone body has its pose"),
+        place: sim.low_place().expect("a prone body has its place"),
+    };
+    let pose = sim.held_pose();
+    let nodes = crate::fp_body::drawn_nodes_low_anchored(
+        &models.full_body,
+        sim.player_animator().expect("the player animates"),
+        &low,
+        &drawn,
+        (sim.held_body_tuning(), &sim.lean_view_tuning()),
+        None,
+        crate::fp_body::Hang {
+            pose: &pose,
+            anchor: crate::fp_body::Anchor::View,
+            raised: sim.held_raised(),
+        },
+    );
+    let skin = &models.full_body.skins()[0];
+    assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));
+    for draw in &renderer.skinned {
+        for ((&node, inverse_bind), rows) in skin
+            .joints
+            .iter()
+            .zip(&skin.inverse_binds)
+            .zip(&draw.palette)
+        {
+            assert!(
+                rows_to_affine(rows).abs_diff_eq(nodes[node] * *inverse_bind, 1e-4),
+                "joint node {node} is not where the first-person hold puts it"
+            );
+        }
+    }
+}
+
 /// Ticks `game` once with `command`, then draws the frames at alpha 0 and 1, checking after each
 /// that the body is drawn and that the rifle moved less than a centimetre in the view since
 /// `previous`. Returns the rifle as the last frame placed it.

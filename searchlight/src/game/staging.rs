@@ -2729,6 +2729,47 @@ mod enemy_body_tests {
     }
 
     #[test]
+    fn a_dead_body_is_drawn_joint_for_joint_from_its_death_pose_with_the_rifle_on_its_hand() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 30);
+        game.mode.sim_mut().kill_enemy(0);
+        let mut renderer = BodyRenderer::default();
+        let skin = &models.full_body.skins()[0];
+
+        for _ in 0..8 {
+            tick(&mut game, 5);
+            frame(&mut game, &mut renderer);
+
+            let body = game.sim().bodies()[&0].clone();
+            let pose = body
+                .animator
+                .as_ref()
+                .expect("the body plays its death")
+                .pose(&models.full_body);
+            assert!(!renderer.skinned.is_empty());
+            for draw in &renderer.skinned {
+                for ((&node, inverse_bind), rows) in skin
+                    .joints
+                    .iter()
+                    .zip(&skin.inverse_binds)
+                    .zip(&draw.palette)
+                {
+                    assert!(
+                        rows_to_affine(rows).abs_diff_eq(pose.nodes()[node] * *inverse_bind, 1e-4),
+                        "node {node} is not from the death pose"
+                    );
+                }
+            }
+            let rifle = rifle_placements_on(&models, &renderer, &renderer.skinned[0]);
+            assert!(
+                !rifle.is_empty(),
+                "the rifle is not on the dead body's hand"
+            );
+        }
+    }
+
+    #[test]
     fn a_firing_enemy_draws_its_rifle_struck_for_the_flash_ticks() {
         let models = models();
         let mut game = enemy_game(&models);

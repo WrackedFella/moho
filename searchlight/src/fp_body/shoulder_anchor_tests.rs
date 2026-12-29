@@ -740,3 +740,269 @@ fn steadying_the_chest_leaves_the_head_facing_as_the_clip_has_it() {
         }
     }
 }
+
+/// The shouldered pose and the shipped low-ready, `raised` of the way from low-ready to shouldered.
+fn mid_pose(raised: f32) -> HeldPose {
+    let lowered = 1.0 - raised;
+    HeldPose {
+        down: SHIPPED_LOW_READY.down * lowered,
+        back: SHIPPED_LOW_READY.back * lowered,
+        side: SHIPPED_LOW_READY.side * lowered,
+        pitch: SHIPPED_LOW_READY.pitch * lowered,
+        yaw: SHIPPED_LOW_READY.yaw * lowered,
+        roll: SHIPPED_LOW_READY.roll * lowered,
+    }
+}
+
+#[test]
+fn a_rifle_raised_part_way_keeps_both_hands_on_it_and_the_chest_between_its_ends() {
+    let rifle = rifle();
+    let model = twisted();
+    for (tick, source) in strides(model, "rifle_jog").iter().enumerate() {
+        let swing = clip_chest(source);
+        for pitch in PITCHES {
+            let mut last: Option<(f32, f32)> = None;
+            for step in 5..=15 {
+                let raised = step as f32 * 0.05;
+
+                let nodes = hung(
+                    model,
+                    source,
+                    &standing_view(pitch),
+                    &mid_pose(raised),
+                    (Anchor::Shoulder, raised),
+                );
+
+                let what = format!("tick {tick}, aiming {pitch} degrees up, raised {raised}");
+                let chest = chest_of(&nodes);
+                assert_chest(chest, (1.0 - 0.9 * raised) * swing, &what);
+                let left = point(&nodes, LEFT_HAND.hold);
+                let handguard = rifle_point(&nodes, &rifle, LEFT_HAND.grip);
+                assert!(
+                    left.distance(handguard) <= GRIP_TOLERANCE,
+                    "{what}: the left hand is {} m off the handguard",
+                    left.distance(handguard)
+                );
+                let right = point(&nodes, RIFLE_HAND.hold);
+                let grip = rifle_point(&nodes, &rifle, RIFLE_HAND.grip);
+                assert!(right.distance(grip) <= GRIP_TOLERANCE, "{what}: right hand");
+                if let Some((last_chest, last_raised)) = last {
+                    let allowed = 0.9 * TWIST_DEGREES * (raised - last_raised) + ANGLE_TOLERANCE;
+                    assert!(
+                        degrees_apart(chest, last_chest) <= allowed,
+                        "{what}: the chest jumped {} degrees from raised {last_raised}",
+                        degrees_apart(chest, last_chest)
+                    );
+                }
+                last = Some((chest, raised));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_upper_body_is_the_same_in_its_own_frame_at_every_world_yaw() {
+    let rifle = rifle();
+    let model = twisted();
+    for crouched in [false, true] {
+        for (tick, source) in strides(model, "rifle_jog").iter().enumerate().step_by(5) {
+            let at = |yaw: f32, feet: Vec3| {
+                let view = if crouched {
+                    crouched_view(20.0)
+                } else {
+                    standing_view(20.0)
+                };
+                let drawn = Drawn {
+                    yaw,
+                    feet,
+                    eye: feet + Vec3::Y * view.eye.y,
+                    ..view
+                };
+                let hang = (Anchor::Shoulder, 0.5);
+                if crouched {
+                    hung_low(model, source, &drawn, &mid_pose(0.5), hang)
+                } else {
+                    hung(model, source, &drawn, &mid_pose(0.5), hang)
+                }
+            };
+            let first = at(0.0, Vec3::ZERO);
+
+            for (yaw, feet) in [
+                (1.3, Vec3::new(5.0, 0.0, -3.0)),
+                (PI, Vec3::new(-8.0, 1.0, 2.0)),
+            ] {
+                let turned = at(yaw, feet);
+
+                let (stock, was) = (
+                    stock_from_shoulder(&turned, &rifle),
+                    stock_from_shoulder(&first, &rifle),
+                );
+                assert!(
+                    stock.distance(was) < 0.001,
+                    "crouched {crouched}, tick {tick}, yaw {yaw}: the stock is {stock:?} from the \
+                     shoulder, at yaw 0 it is {was:?}"
+                );
+                let hand = |nodes: &[Affine3A]| {
+                    point(nodes, LEFT_HAND.hold).distance(rifle_point(
+                        nodes,
+                        &rifle,
+                        LEFT_HAND.grip,
+                    ))
+                };
+                assert!(
+                    (hand(&turned) - hand(&first)).abs() < 0.001,
+                    "crouched {crouched}, tick {tick}, yaw {yaw}: the left hand is off the \
+                     handguard by {}, at yaw 0 by {}",
+                    hand(&turned),
+                    hand(&first)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_enemy_aimed_far_past_the_body_limit_keeps_the_rifle_in_the_shoulder() {
+    let rifle = rifle();
+    let model = twisted();
+    let still = CASES[0].still();
+    let (stock_place, hand_place) = (
+        stock_from_shoulder(&still, &rifle),
+        hand_from_shoulder(&still),
+    );
+    for clip in ["rifle_walk", "rifle_run"] {
+        for (tick, source) in strides(model, clip).iter().enumerate() {
+            for pitch in [-70.0_f32, 70.0] {
+                let nodes = hung(
+                    model,
+                    source,
+                    &standing_view(pitch),
+                    &HeldPose::SHOULDERED,
+                    (Anchor::Shoulder, 1.0),
+                );
+
+                let what = format!("{clip} at tick {tick}, aiming {pitch} degrees up");
+                assert!(
+                    nodes
+                        .iter()
+                        .all(|at| at.to_cols_array().iter().all(|v| v.is_finite())),
+                    "{what}: a node is not finite"
+                );
+                let turn = Quat::from_rotation_x(-pitch.to_radians());
+                let hand = hand_from_shoulder(&nodes);
+                assert!(
+                    hand.distance(turn * hand_place) <= GRIP_TOLERANCE,
+                    "{what}: the right hand is {} m from the rifle's place",
+                    hand.distance(turn * hand_place)
+                );
+                let stock = stock_from_shoulder(&nodes, &rifle);
+                assert!(
+                    stock.distance(turn * stock_place) <= STOCK_REACH,
+                    "{what}: the stock is {} m from its place in the shoulder",
+                    stock.distance(turn * stock_place)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_crouched_body_part_way_through_a_stance_change_puts_the_rifle_where_the_low_rule_does() {
+    let rifle = rifle();
+    let model = twisted();
+    let idle = animator(model);
+    let low_pose = low_animator(model, &SHIPPED_LOW_STANCE);
+    let mut places = Vec::new();
+    for blend in [0.0, 0.5, 1.0] {
+        let place = LowPlace::at(&SHIPPED_LOW_STANCE, blend);
+        let low = LowBody {
+            animator: &low_pose,
+            place,
+        };
+        let rule = drawn_nodes_low(
+            model,
+            &idle,
+            &low,
+            &crouched_view(0.0),
+            tuning(),
+            None,
+            &HeldPose::SHOULDERED,
+        );
+        let want = stock_from_shoulder(&rule, &rifle);
+        places.push(want);
+
+        for (tick, source) in strides(model, "rifle_jog").iter().enumerate() {
+            for raised in [0.5, 1.0] {
+                let pose = mid_pose(raised);
+                let nodes = drawn_nodes_low_anchored(
+                    model,
+                    source,
+                    &low,
+                    &crouched_view(0.0),
+                    tuning(),
+                    None,
+                    Hang {
+                        pose: &HeldPose::SHOULDERED,
+                        anchor: Anchor::Shoulder,
+                        raised,
+                    },
+                );
+                let what = format!("blend {blend}, tick {tick}, raised {raised}");
+                let stock = stock_from_shoulder(&nodes, &rifle);
+                assert!(
+                    stock.distance(want) <= STOCK_REACH,
+                    "{what}: the stock is {} m from where the low rule puts it",
+                    stock.distance(want)
+                );
+                let eased = drawn_nodes_low_anchored(
+                    model,
+                    source,
+                    &low,
+                    &crouched_view(0.0),
+                    tuning(),
+                    None,
+                    Hang {
+                        pose: &pose,
+                        anchor: Anchor::Shoulder,
+                        raised,
+                    },
+                );
+                let left = point(&eased, LEFT_HAND.hold);
+                let handguard = rifle_point(&eased, &rifle, LEFT_HAND.grip);
+                assert!(
+                    left.distance(handguard) <= GRIP_TOLERANCE,
+                    "{what}: the left hand is {} m off the handguard",
+                    left.distance(handguard)
+                );
+            }
+        }
+    }
+    assert!(
+        places[0].distance(places[2]) > 0.03,
+        "the stance change moves the rifle back {} m, the low rule moves it 5 cm",
+        places[0].distance(places[2])
+    );
+}
+
+#[test]
+fn the_same_animator_state_poses_the_same_nodes_every_time() {
+    let model = twisted();
+    let source = strides(model, "rifle_jog")[7].clone();
+    let other = strides(model, "rifle_walk")[3].clone();
+    let pose = mid_pose(0.4);
+    let pose_both = |source: &Animator| {
+        let hang = (Anchor::Shoulder, 0.4);
+        (
+            bits(&hung(model, source, &standing_view(15.0), &pose, hang)),
+            bits(&hung_low(model, source, &crouched_view(15.0), &pose, hang)),
+        )
+    };
+
+    let first = pose_both(&source);
+    let _in_between = pose_both(&other);
+    let again = pose_both(&source);
+    let cloned = pose_both(&source.clone());
+
+    assert_eq!(first, again, "posed twice");
+    assert_eq!(first, cloned, "posed from a clone");
+}
