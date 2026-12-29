@@ -475,6 +475,36 @@ fn exactly_65536_gameplay_rules_bake_and_exit_0() {
 }
 
 #[test]
+fn a_rule_id_with_whitespace_or_a_control_character_exits_1_with_one_line() {
+    let cases: [(&str, &str); 5] = [
+        ("", ""),
+        ("boulders\\nrule forged 999\\ntotal 999", "boulders"),
+        ("big rocks", "big"),
+        ("big\\trocks", "big"),
+        ("bell\\u0007", "bell"),
+    ];
+
+    for (escaped_id, visible) in cases {
+        let rules = format!(
+            "[\"{escaped_id}\"]\nmaterial = \"stone\"\ndensity = 0.25\n\
+             interaction = \"solid\"\npieces = [{{ model = \"boulder.glb\" }}]\n"
+        );
+        let setup = Setup::new(&rules);
+
+        let outcome = setup.run(&[]);
+
+        assert_exit(&outcome, 1);
+        assert_one_line_failure(&outcome);
+        assert!(outcome.err.contains("scatter.toml"), "{:?}", outcome.err);
+        assert!(outcome.err.contains(visible), "{:?}", outcome.err);
+        assert!(
+            !setup.bake_file().exists(),
+            "id {escaped_id:?} wrote a bake"
+        );
+    }
+}
+
+#[test]
 fn a_bake_that_cannot_be_removed_exits_1_with_one_line() {
     let setup = Setup::new(COSMETIC_ONLY);
     fs::create_dir(setup.bake_file()).expect("directory in the bake's place");
