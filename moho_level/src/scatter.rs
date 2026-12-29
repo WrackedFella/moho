@@ -5,8 +5,9 @@
 //! indexes surfaces by ground cell and places each cell's pieces as a pure function of the
 //! seed, the rule, the surface, the triangle and the cell, so a cell can be placed alone,
 //! in any order, and gives the same pieces every time on a build. Each instance draws its
-//! position, yaw, rank, piece and scale from its own stream, in that order. Placed pieces are
-//! presentation: nothing here reaches the sim, a save or a replay.
+//! position, yaw, rank, piece and scale from its own stream, in that order. Pieces placed at
+//! run time (`none` rules) are presentation: they never reach the sim, a save or a replay. Only
+//! the baked gameplay pieces of [`bake`] are stored, beside the level, and pinned by its hash.
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
@@ -265,8 +266,9 @@ pub struct PieceSet {
 
 /// Rules and surfaces indexed by cell; places pieces per cell.
 ///
-/// Placed pieces are presentation, never saved: neither [`PieceSet`] nor
-/// [`ScatterInstance`] implements `Serialize`.
+/// Pieces placed at run time are presentation, never saved: neither [`PieceSet`] nor
+/// [`ScatterInstance`] implements `Serialize`. The gameplay pieces a bake stores are
+/// [`bake::BakedPiece`]s.
 ///
 /// ```
 /// fn needs_serialize<T: serde::Serialize>() {}

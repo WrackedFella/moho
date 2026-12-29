@@ -152,10 +152,12 @@ of the last `flush`.
 
 `LevelHash` (`moho_level/src/hash.rs`) is the content identity of a level file, which a
 replayed level switch is pinned to ([ADR-0032](../../_todo/adr/0032-level-switch-is-a-pinned-command.md)):
-SHA-256 over the main file, then each URI buffer in index order, each preceded by its length
-as 8 bytes little-endian. The path is excluded; a GLB's embedded blob is part of the file;
-images are not hashed. The layout is a stored contract. `level_hash(path)` hashes without
-building meshes; `load_pinned(path, &hash)` and `LoadedLevel::open` with a pin fail with
+SHA-256 over the main file, then each URI buffer in index order, then, if it exists, the
+`<level>.scatter.bake` sidecar, each preceded by its length as 8 bytes little-endian. The path
+is excluded; a GLB's embedded blob is part of the file; images are not hashed. A level with no
+bake hashes exactly as it did before bakes existed. `geometry_hash(path)` is the same hash
+without the sidecar, and is what a bake's stamp records. The layout is a stored contract.
+`level_hash(path)` hashes without building meshes; `load_pinned(path, &hash)` and `LoadedLevel::open` with a pin fail with
 `LevelErrorKind::HashMismatch` (expected and found) before any mesh is built.
 
 ### 2.2 Model files
