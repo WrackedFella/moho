@@ -833,6 +833,11 @@ impl<A> OpenLists<A> {
         view.remainder = remainder;
     }
 
+    /// Forgets the grab; the held row stays held.
+    pub(crate) fn cancel_grab(&mut self) {
+        self.grab = None;
+    }
+
     /// Lets go of the held row; a target pick focuses its source row again.
     pub(crate) fn release(&mut self) {
         self.grab = None;
@@ -4962,6 +4967,34 @@ mod tests {
         assert!(!after_all);
         assert_eq!(stack.cells(SIZE), []);
         assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
+    fn a_release_on_another_cell_of_the_same_item_is_a_drag_one_cell_over() {
+        let mut stack = rifle_grid();
+
+        stack.click(over_cell(448.0, CELL, 2, 0), SIZE, false);
+        stack.left_release(over_cell(448.0, CELL, 3, 0), SIZE);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(1), ListId(1), Some(pos(1, 0)))]
+        );
+    }
+
+    #[test]
+    fn a_release_while_the_action_list_is_open_sends_nothing_and_changes_nothing() {
+        let mut stack = rb_stack();
+
+        stack.right_click(over(0, 2, 0), SIZE);
+        stack.left_release(over(1, 2, 0), SIZE);
+        let still_open = is_shown(&stack.texts(SIZE), LOAD_LABEL);
+        stack.click([5.0, 5.0], SIZE, false);
+        stack.left_release(over(1, 2, 1), SIZE);
+
+        assert!(still_open, "the release leaves the action list open");
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked(&stack), Vec::<String>::new());
     }
 
     #[test]

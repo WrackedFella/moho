@@ -910,6 +910,14 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// Forgets where a left press grabbed the held item, for a release that will never arrive.
+    /// The item stays held.
+    pub(crate) fn cancel_grab(&mut self) {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.cancel_grab();
+        }
+    }
+
     /// Scrolls the top screen by `rows` rows, keeping a fractional remainder.
     pub fn scroll(&mut self, rows: f32) {
         match self.screens.last_mut() {

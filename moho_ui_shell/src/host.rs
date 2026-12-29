@@ -229,6 +229,7 @@ impl<G, A: Clone> UiShell<G, A> {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
+            self.menu.cancel_grab();
         }
         if routing != Routing::Game || !self.menu.is_open() {
             return routing;
@@ -402,7 +403,10 @@ mod tests {
 
     use super::*;
     use crate::console::tests::Cmd;
-    use crate::lists::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction};
+    use crate::lists::{
+        ActionTarget, GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout, ListRow,
+        RowAction,
+    };
     use crate::menu::Chevron;
     use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
     use crate::settings::{EngineSetting, EngineSettings};
@@ -1480,6 +1484,147 @@ mod tests {
             "a second press on another item places the held one"
         );
         assert_eq!(lone.menu_mut().take_events(), [], "one press only picks up");
+    }
+
+    #[test]
+    fn a_double_click_is_300_ms_or_less_and_a_third_press_after_it_is_not_one() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        let mut at_the_limit = lists_shell();
+        let mut past_it = lists_shell();
+        let mut triple = lists_shell();
+
+        cursor_at(&mut at_the_limit, PACK_ROW);
+        at_the_limit.route_at(left, true, false, start);
+        at_the_limit.route_at(left, true, false, after(300));
+        cursor_at(&mut past_it, PACK_ROW);
+        past_it.route_at(left, true, false, start);
+        past_it.route_at(left, true, false, after(301));
+        cursor_at(&mut triple, PACK_ROW);
+        triple.route_at(left, true, false, start);
+        triple.route_at(left, true, false, after(100));
+        let doubled = triple.menu_mut().take_events();
+        triple.route_at(left, true, false, after(150));
+        cursor_at(&mut triple, CRATE_ROW);
+        triple.route_at(left, true, false, after(1000));
+
+        assert_eq!(at_the_limit.menu_mut().take_events(), [used_medkit()]);
+        assert_eq!(past_it.menu_mut().take_events(), []);
+        assert_eq!(doubled, [used_medkit()]);
+        assert_eq!(
+            triple.menu_mut().take_events(),
+            [medkit_moved_to_the_crate()],
+            "the third press picked the medkit up again instead of using it"
+        );
+    }
+
+    /// One grid 8 wide (left edge 448, 48 points a cell, top 56) with a rifle 4 cells wide at the
+    /// top left. Using the rifle (`Play`) is its only action.
+    fn rifle_shell() -> UiShell<Cmd, Choice> {
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![ItemList {
+                id: ListId(1),
+                title: "Pack".to_owned(),
+                layout: ListLayout::Grid { width: 8 },
+                rows: vec![ListRow {
+                    label: "Rifle".to_owned(),
+                    count: None,
+                    tooltip: None,
+                    item: Choice::Quit,
+                    actions: vec![RowAction {
+                        label: "Use".to_owned(),
+                        action: Choice::Play,
+                        target: ActionTarget::Itself,
+                    }],
+                    cell: Some(GridCell {
+                        at: GridPos { column: 0, row: 0 },
+                        width: 4,
+                        height: 1,
+                    }),
+                }],
+            }],
+            back: None,
+        });
+        shell
+    }
+
+    /// The middle of the cell at `column` and `row` of the rifle shell's grid.
+    fn rifle_cell(column: u16, row: u16) -> [f64; 2] {
+        [
+            448.0 + 48.0 * (f64::from(column) + 0.5),
+            56.0 + 48.0 * (f64::from(row) + 0.5),
+        ]
+    }
+
+    #[test]
+    fn presses_on_two_cells_of_one_big_item_are_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        let mut shell = rifle_shell();
+
+        cursor_at(&mut shell, rifle_cell(2, 0));
+        shell.route_at(left, true, false, start);
+        shell.route_at(left, false, false, after(50));
+        cursor_at(&mut shell, rifle_cell(3, 0));
+        shell.route_at(left, true, false, after(100));
+        shell.route_at(left, false, false, after(150));
+        let doubled = shell.menu_mut().take_events();
+        cursor_at(&mut shell, rifle_cell(6, 0));
+        shell.route_at(left, true, false, after(1000));
+
+        assert_eq!(doubled, [used_medkit()]);
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [],
+            "nothing is held to place on the empty cell"
+        );
+    }
+
+    #[test]
+    fn a_grab_does_not_outlive_a_release_the_console_swallowed() {
+        let left = Input::Mouse(MouseButton::Left);
+        let backtick = Input::Key(Key::Backtick);
+        let start = Instant::now();
+        let mut shell = rifle_shell();
+        let marker_min = |shell: &mut UiShell<Cmd, Choice>| {
+            shell
+                .menu_mut()
+                .cells([1280.0, 720.0])
+                .into_iter()
+                .find(|cell| cell.label.is_none())
+                .map(|cell| cell.rect.min)
+        };
+
+        cursor_at(&mut shell, rifle_cell(2, 0));
+        shell.route_at(left, true, false, start);
+        let opened = shell.route_at(backtick, true, false, start);
+        let swallowed = shell.route_at(left, false, false, start);
+        let closed = shell.route_at(backtick, true, false, start);
+        cursor_at(&mut shell, rifle_cell(4, 1));
+        let marker = marker_min(&mut shell);
+        shell.route_at(left, true, false, start + Duration::from_millis(1000));
+
+        assert_eq!(
+            (opened, swallowed, closed),
+            (Routing::Opened, Routing::Console, Routing::Closed)
+        );
+        assert_eq!(
+            marker,
+            Some([640.0, 104.0]),
+            "the marker is at the pointer's own cell"
+        );
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [MenuEvent::MoveRequested {
+                item: Choice::Quit,
+                from: ListId(1),
+                to: ListId(1),
+                at: Some(GridPos { column: 4, row: 1 }),
+            }]
+        );
     }
 
     #[test]
