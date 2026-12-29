@@ -20,6 +20,7 @@ use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::shape::{self, Checked, ScreenShape, ScreenShapeError};
 use crate::text::{self, ScreenText, ScreenTextError, TextWidthError};
+use crate::toast::{self, Toasts};
 
 /// Rows one notch of a line-delta wheel scrolls.
 const WHEEL_LINE_ROWS: f32 = 3.0;
@@ -74,6 +75,7 @@ pub struct UiShell<G, A> {
     state: Option<egui_winit::State>,
     console: Console<G>,
     menu: MenuStack<A>,
+    toasts: Toasts,
     /// The inputs whose current press was routed `Game`, so their release goes there too.
     to_game: HashSet<Input>,
     /// The cursor's last position, in logical points from the window's top left.
@@ -111,6 +113,7 @@ impl<G, A> UiShell<G, A> {
             state: None,
             console,
             menu: MenuStack::new(),
+            toasts: Toasts::default(),
             to_game: HashSet::new(),
             cursor: [0.0, 0.0],
             last_press: None,
@@ -125,6 +128,10 @@ impl<G, A> UiShell<G, A> {
 
     pub fn menu_mut(&mut self) -> &mut MenuStack<A> {
         &mut self.menu
+    }
+
+    pub fn toasts_mut(&mut self) -> &mut Toasts {
+        &mut self.toasts
     }
 
     /// The cursor moved to `physical` pixels from the window's top left, on a window the system
@@ -327,7 +334,7 @@ impl<G, A> UiShell<G, A> {
         self.kept_free.extend(output.textures_delta.free.drain());
     }
 
-    /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the
+    /// Paints the queued shapes, images, screen text, menu, toasts and console into `ctx`, which the
     /// caller owns because a test or probe harness has its own egui context.
     ///
     /// Queued images are uploaded to the shell's own context, so only a call with that context
@@ -335,7 +342,7 @@ impl<G, A> UiShell<G, A> {
     /// overlays' fill, name and words but no icon, and must leave the image queue empty. The queued
     /// text, shapes and images stay queued: only `ui_frame` clears them.
     pub fn paint(&mut self, ctx: &egui::Context) {
-        // Game shapes, then images, then text, then the menu, so the console paints over all.
+        // Game shapes, then images, then text, then the menu and toasts, so the console paints over all.
         shape::paint_checked(ctx, &self.shapes);
         self.images.paint(ctx);
         text::paint(ctx, &self.texts);
@@ -366,6 +373,7 @@ impl<G, A> UiShell<G, A> {
             );
             expose_rows(ctx, &self.menu.row_nodes(size));
         }
+        toast::paint::paint(ctx, self.menu.palette(), &self.toasts);
         if self.console.is_open() {
             self.console.show(ctx);
         }
@@ -613,6 +621,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
             && self.shapes.is_empty()
             && !self.images.has_work()
             && !self.menu.is_open()
+            && self.toasts.showing().next().is_none()
         {
             return None;
         }
