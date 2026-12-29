@@ -1713,4 +1713,169 @@ mod tests {
         assert_eq!(bits(&a), bits(&b));
         assert!(a.position.z < -0.5, "the box slid downhill, {a:?}");
     }
+
+    fn all_finite(state: &LooseState) -> bool {
+        state.position.is_finite()
+            && state.rotation.is_finite()
+            && state.linear_velocity.is_finite()
+            && state.angular_velocity.is_finite()
+    }
+
+    /// A capsule lying on the floor at the origin, rolling at `speed` along +z when its axis is
+    /// x, or along +x when its axis is z (negative `speed` rolls the other way).
+    fn rolling_along(axis_z: bool, speed: f32) -> LooseSpawn {
+        if axis_z {
+            let radius = shape_radius(CAPSULE);
+            LooseSpawn {
+                rotation: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                linear_velocity: Vec3::new(speed, 0.0, 0.0),
+                angular_velocity: Vec3::new(0.0, 0.0, -speed / radius),
+                ..rolling_spawn(CAPSULE, 0.0)
+            }
+        } else {
+            rolling_spawn(CAPSULE, speed)
+        }
+    }
+
+    #[test]
+    fn a_capsule_spinning_on_its_end_stops_spinning_and_sleeps_without_moving() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, 0.14, 0.0),
+            angular_velocity: Vec3::new(0.0, 6.0, 0.0),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        };
+        let id = world.spawn_loose(&spawn);
+
+        for tick in 1..=300 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(all_finite(&state), "tick {tick}: {state:?}");
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the capsule sleeps, {state:?}");
+        assert!(
+            (state.position - spawn.position).length() <= 0.002,
+            "the capsule stayed put, {state:?}"
+        );
+        assert!(
+            state.angular_velocity.length() <= 1e-3,
+            "the spin stopped, {state:?}"
+        );
+    }
+
+    #[test]
+    fn a_capsule_rolling_either_way_on_either_axis_slows_and_stops() {
+        let rows = [(false, 2.0), (false, -2.0), (true, 2.0), (true, -2.0)];
+
+        for (axis_z, speed) in rows {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&rolling_along(axis_z, speed));
+            let mut previous = read(&world, id).linear_velocity.with_y(0.0).length();
+
+            for tick in 1..=300 {
+                world.step(DT);
+                let state = read(&world, id);
+                let now = state.linear_velocity.with_y(0.0).length();
+                assert!(
+                    now <= previous + 1e-3,
+                    "axis_z {axis_z} speed {speed} tick {tick}: speed rose from {previous} to {now}"
+                );
+                previous = now;
+            }
+
+            let state = read(&world, id);
+            let travelled = state.position.with_y(0.0).length();
+            assert!(
+                travelled <= 1.5,
+                "axis_z {axis_z} speed {speed}: rolled {travelled} m"
+            );
+            assert!(
+                state.asleep,
+                "axis_z {axis_z} speed {speed}: awake, {state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sleeping_capsule_is_never_woken_by_a_neighbour_rolling_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let sleeper = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.04, 0.0),
+            rotation: across_x(),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        run(&mut world, 300);
+        let before = read(&world, sleeper);
+        assert!(before.asleep, "the first capsule sleeps, {before:?}");
+        let roller = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.04, 1.0),
+            ..rolling_spawn(CAPSULE, 2.0)
+        });
+
+        for tick in 1..=120 {
+            world.step(DT);
+            let after = read(&world, sleeper);
+            assert!(after.asleep, "tick {tick}: the sleeper woke");
+            assert_eq!(
+                bits(&before),
+                bits(&after),
+                "tick {tick}: the sleeper moved"
+            );
+        }
+
+        let speed = read(&world, roller).linear_velocity.with_y(0.0).length();
+        assert!(
+            speed < 0.1,
+            "the second capsule came to rest, speed {speed}"
+        );
+    }
+
+    #[test]
+    fn with_no_gravity_the_brake_changes_nothing() {
+        let spawn = rolling_spawn(CAPSULE, 2.0);
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        braked.set_gravity(0.0);
+        free.set_gravity(0.0);
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=30 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert!(all_finite(&a), "tick {tick}: {a:?}");
+            assert_eq!(bits(&a), bits(&b), "tick {tick}: the brake acted");
+        }
+    }
+
+    #[test]
+    fn removing_a_rolling_capsule_mid_run_leaves_the_other_one_stopping() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let removed = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(-0.5, 0.04, 0.0),
+            ..rolling_spawn(CAPSULE, 2.0)
+        });
+        let kept_spawn = LooseSpawn {
+            position: Vec3::new(0.5, 0.04, 0.0),
+            ..rolling_spawn(CAPSULE, 2.0)
+        };
+        let kept = world.spawn_loose(&kept_spawn);
+        run(&mut world, 30);
+
+        world.remove_loose(removed).expect("the capsule is alive");
+        run(&mut world, 270);
+
+        let state = read(&world, kept);
+        let travelled = (state.position - kept_spawn.position).with_y(0.0).length();
+        assert!(travelled <= 1.5, "rolled {travelled} m");
+        assert!(
+            state.asleep,
+            "the remaining capsule came to rest, {state:?}"
+        );
+        assert_eq!(world.loose_count(), 1);
+    }
 }
