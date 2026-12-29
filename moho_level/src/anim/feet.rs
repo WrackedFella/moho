@@ -142,6 +142,7 @@ fn plant_leg(
         [leg.thigh, leg.calf, leg.foot],
         ankle_goal,
         LEG,
+        None,
     );
 
     mark_subtree(model, leg.foot, mask);
@@ -649,7 +650,7 @@ mod tests {
         }
 
         #[test]
-        fn a_goal_along_the_knee_offset_bends_toward_plus_x() {
+        fn a_goal_along_the_knee_offset_takes_the_clips_side_turned_with_the_line() {
             let (hip, knee, ankle) = (
                 Vec3::new(0.1, 1.0, 0.0),
                 Vec3::new(0.4, 0.6, 0.1),
@@ -659,8 +660,14 @@ mod tests {
 
             let pole = bend_pole(hip, knee, ankle, along);
 
-            assert_near(pole, perpendicular(Vec3::X, along), "sideways fallback");
-            assert!(pole.x > 0.0, "the knee moves toward +X, got {pole}");
+            let clip_side = Vec3::new(0.3, 0.0, 0.1).normalize();
+            let turned = glam::Quat::from_rotation_arc(Vec3::NEG_Y, along) * clip_side;
+            assert_near(pole, turned, "the clip's side turned with the line");
+            assert!((pole.length() - 1.0).abs() <= 1e-5, "a unit, got {pole}");
+            assert!(
+                pole.dot(along).abs() <= 1e-5,
+                "square to the line, got {pole}"
+            );
         }
     }
 }

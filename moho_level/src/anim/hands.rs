@@ -5,7 +5,7 @@ use glam::{Affine3A, Mat3A, Quat, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
-use crate::anim::limb::{ARM, at, mark_subtree, move_marked, reach, reach_toward};
+use crate::anim::limb::{ARM, at, mark_subtree, move_marked, reach};
 
 /// One arm's node indices into [`Model::nodes`], resolved once by the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,18 +97,8 @@ fn reach_arm(
     let dropped_hand = nodes[arm.hand];
 
     let joints = [arm.upper, arm.lower, arm.hand];
-    let new_wrist = match elbow {
-        Some(toward) => reach_toward(
-            model,
-            nodes,
-            mask,
-            joints,
-            wrist_goal,
-            ARM,
-            (toward, weight),
-        ),
-        None => reach(model, nodes, mask, joints, wrist_goal, ARM),
-    };
+    let toward = elbow.map(|direction| (direction, weight));
+    let new_wrist = reach(model, nodes, mask, joints, wrist_goal, ARM, toward);
 
     mark_subtree(model, arm.hand, mask);
     let turned_hand = Affine3A {

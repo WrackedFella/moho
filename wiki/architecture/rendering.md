@@ -351,8 +351,13 @@ model, a clip and a time; it never changes the model.
   elbow direction per arm (in the model's frame, any length): the arm turns about its
   shoulder-to-hand line, the hand staying on its target, until the elbow lies on that side of
   the line, by the hand weight of the way from the clip's side. A direction nearly parallel to
-  the line gives no side and the elbow keeps the clip's. An arm without a direction poses as
-  above, bit for bit.
+  the line gives no side and the elbow keeps the clip's. One solver serves arms and legs, with
+  or without a direction: without one the joint's side is the clip's, measured against the
+  clip's own root-to-end line and turned by the shortest arc to the new line (a straight clip
+  limb falls back to down then back for an elbow, forward then sideways for a knee), and each
+  bone turns by the rotation that carries its direction and the joint's hinge axis from the
+  clip's to the new ones, so a nearly straight limb never flips its bend. A straight clip limb has no hinge axis, so its
+  bones turn by the shortest arcs, with or without a direction.
 - `Eye` (`moho_level/src/anim/eye.rs`) places a character's eye: a pivot node (the head bone
   origin) and an offset in the view's frame. `Eye::point(nodes, root, view)` is the pivot's
   posed origin placed by `root` plus the offset turned by `view`; only the pivot's translation
