@@ -398,7 +398,8 @@ eval-score-test:
     echo "eval-score: OK"
 
 # Self-test of the eval queue's plan: tiers, drafts, sets already run, intent modes, one
-# standard-weight set a night (oldest PR first), paired controls and the model-change re-baseline.
+# standard-weight set a night (oldest PR first), paired controls, the model-change re-baseline
+# and posting a report once.
 eval-queue-test:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -406,6 +407,20 @@ eval-queue-test:
     diff "$f/plan.jsonl" <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs.json" "$f/labels.txt" "$f/models-same.json")
     diff "$f/plan-model.jsonl" <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs-empty.json" "$f/labels.txt" "$f/models-new.json")
     diff /dev/null <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs-empty.json" "$f/labels.txt" "$f/models-same.json")
+    # A report is posted once per label, and finding it already posted is a success.
+    d="$(mktemp -d)"
+    trap 'rm -rf "$d"' EXIT
+    cat > "$d/gh" <<'GH'
+    #!/usr/bin/env bash
+    if [[ " $* " == *' -f '* ]]; then printf '%s\n' "${!#}" >> "$FAKE_POSTS"; else echo "$FAKE_COUNT"; fi
+    GH
+    chmod +x "$d/gh"
+    for n in 0 1; do
+        echo report | FAKE_COUNT=$n FAKE_POSTS="$d/posts$n" SKILLS=o/r PATH="$d:$PATH" scripts/eval-queue.sh post 7 q7-abc1234 \
+            || { echo "eval-queue: post failed with $n earlier comments" >&2; exit 1; }
+    done
+    diff <(printf 'body=<!-- eval-queue q7-abc1234 -->\nreport\n') "$d/posts0"
+    [[ ! -e "$d/posts1" ]] || { echo "eval-queue: posted a report twice" >&2; exit 1; }
     echo "eval-queue: OK"
 
 # Self-test of the eval branch sweep's selection rules against a fixture.

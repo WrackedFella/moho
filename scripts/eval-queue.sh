@@ -7,6 +7,9 @@
 #       labels.txt   labels of every orchestrate-eval run already dispatched, one per line
 #       models.json  {"production": [model ids], "eval": [model ids]} (optional)
 #     -> one JSON dispatch per line: {label, cards, runs, devflow_ref, intake_only, why}
+#   eval-queue.sh post <pr> <label> < report
+#       comments the report on the claude-skills PR (repository `SKILLS`, token `GH_TOKEN`),
+#       unless that label's report is already there.
 #
 # Rules:
 # - Open PRs into claude-skills `main` are releases (`release/*` from `dev`) and hotfixes
@@ -66,7 +69,19 @@ plan() {
         | .[]' "$prs"
 }
 
+post() {
+    local pr=$1 marker="<!-- eval-queue $2 -->" posted
+    # An unreadable comment list counts as posted: a missed report beats a duplicate every night.
+    posted=$(gh api "repos/${SKILLS:?}/issues/$pr/comments?per_page=100" \
+        --jq "[.[] | select(.body | contains(\"$marker\"))] | length") \
+        || { echo "::warning::eval-queue: cannot read the comments of #$pr; report not posted"; return 0; }
+    if [[ $posted == 0 ]]; then
+        gh api "repos/$SKILLS/issues/$pr/comments" -f body="$marker"$'\n'"$(cat)" > /dev/null
+    fi
+}
+
 case "${1:-}" in
     plan) plan "${2:?prs.json}" "${3:?labels.txt}" "${4:-}" ;;
-    *) sed -n '2,22p' "$0" >&2; exit 2 ;;
+    post) post "${2:?pr}" "${3:?label}" ;;
+    *) sed -n '2,28p' "$0" >&2; exit 2 ;;
 esac
