@@ -64,21 +64,21 @@ fn assert_near(actual: Vec3, expected: Vec3, tolerance: f32) {
     );
 }
 
-/// `spine_01` to `spine_03` with a third of the aim pitch each, and `neck_01` and `head` with
-/// half of the look pitch each.
+/// `spine_01` to `spine_03` with a third of the aim pitch and of the aim yaw each, and
+/// `neck_01` and `head` with half of the look pitch each.
 fn aim_and_look_chain(model: &Model) -> Vec<AimLink> {
     [
-        ("spine_01", 1.0 / 3.0, 0.0),
-        ("spine_02", 1.0 / 3.0, 0.0),
-        ("spine_03", 1.0 / 3.0, 0.0),
-        ("neck_01", 0.0, 0.5),
-        ("head", 0.0, 0.5),
+        ("spine_01", 1.0 / 3.0, 1.0 / 3.0, 0.0),
+        ("spine_02", 1.0 / 3.0, 1.0 / 3.0, 0.0),
+        ("spine_03", 1.0 / 3.0, 1.0 / 3.0, 0.0),
+        ("neck_01", 0.0, 0.0, 0.5),
+        ("head", 0.0, 0.0, 0.5),
     ]
     .iter()
-    .map(|&(name, pitch_share, look_share)| AimLink {
+    .map(|&(name, pitch_share, yaw_share, look_share)| AimLink {
         node: node_named(model, name),
         pitch_share,
-        yaw_share: 0.0,
+        yaw_share,
         look_share,
     })
     .collect()
@@ -151,8 +151,9 @@ fn crouch_clip_lowers_the_eye_with_the_posed_pivot() {
     assert_near(high - low, Vec3::new(0.0, CROUCH_DROP, 0.0), 1e-5);
 }
 
-/// The eye at tick 130 of a run that sets its aim, look and yaw on several ticks.
-fn eye_at_tick_130(model: &Model, change_look: bool) -> Vec3 {
+/// The eye at tick 130 of a run that sets its aim, look and yaw on several ticks; the look set
+/// on tick 125 is `last_look`.
+fn eye_at_tick_130(model: &Model, last_look: f32) -> Vec3 {
     let mut animator = walker(model);
     animator.set_aim_chain(aim_and_look_chain(model));
     let (mut yaw, mut pitch) = (0.0_f32, 0.0_f32);
@@ -161,17 +162,20 @@ fn eye_at_tick_130(model: &Model, change_look: bool) -> Vec3 {
         match tick {
             10 => {
                 animator.set_aim_pitch(0.1);
-                animator.set_look_pitch(if change_look { 0.4 } else { 0.2 });
+                animator.set_look_pitch(0.2);
+                animator.set_aim_yaw(0.3);
                 (yaw, pitch) = (0.3, 0.3);
             }
             60 => {
                 animator.set_aim_pitch(-0.3);
                 animator.set_look_pitch(-0.5);
+                animator.set_aim_yaw(-0.6);
                 (yaw, pitch) = (-0.6, -0.8);
             }
             125 => {
                 animator.set_aim_pitch(0.2);
-                animator.set_look_pitch(-0.1);
+                animator.set_look_pitch(last_look);
+                animator.set_aim_yaw(0.9);
                 (yaw, pitch) = (0.9, 0.1);
             }
             _ => {}
@@ -186,14 +190,14 @@ fn two_runs_with_the_same_angles_read_bit_equal_eyes_at_tick_130() {
     let (_first_dir, first) = load();
     let (_second_dir, second) = load();
 
-    let a = eye_at_tick_130(&first, false);
-    let b = eye_at_tick_130(&second, false);
+    let a = eye_at_tick_130(&first, -0.1);
+    let b = eye_at_tick_130(&second, -0.1);
 
     assert_eq!(a.x.to_bits(), b.x.to_bits());
     assert_eq!(a.y.to_bits(), b.y.to_bits());
     assert_eq!(a.z.to_bits(), b.z.to_bits());
     assert_ne!(a, Vec3::ZERO);
-    let other = eye_at_tick_130(&first, true);
+    let other = eye_at_tick_130(&first, 0.3);
     assert_ne!(a, other, "the look pitch moves the eye");
 }
 
@@ -237,6 +241,28 @@ fn root_places_the_pivot_and_view_turns_the_offset() {
     let point = eye.point(pose.nodes(), root, view(degrees(90.0), 0.0));
 
     assert_near(point, Vec3::new(5.10, 2.03, -3.0), 1e-5);
+}
+
+#[test]
+fn root_turns_an_off_axis_pivot_and_the_view_alone_turns_the_offset() {
+    let (_dir, model) = load();
+    let eye = eye_of(&model);
+    let mut looking = walker(&model);
+    looking.set_aim_chain(aim_and_look_chain(&model));
+    looking.set_aim_pitch(degrees(-45.0));
+    looking.set_look_pitch(degrees(-35.0));
+    let pose = looking.pose(&model);
+    let root = Affine3A::from_rotation_translation(
+        Quat::from_rotation_y(degrees(90.0)),
+        Vec3::new(5.0, 0.0, -3.0),
+    );
+
+    let point = eye.point(pose.nodes(), root, Quat::IDENTITY);
+
+    let head = origin(&pose, eye.pivot);
+    assert_near(head, Vec3::new(0.0, 1.735, 0.492), 2e-3);
+    assert_near(point, root.transform_point3(head) + OFFSET, 1e-5);
+    assert_near(point, Vec3::new(5.492, 1.815, -2.900), 2e-3);
 }
 
 #[test]

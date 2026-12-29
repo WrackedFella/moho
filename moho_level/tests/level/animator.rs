@@ -2047,6 +2047,40 @@ fn looking(animator: &Animator, look: f32) -> Animator {
 }
 
 #[test]
+fn look_pitch_over_a_reload_on_idle_turns_neck_and_head_and_leaves_the_rest_on_the_aim() {
+    let (_dir, model) = load_aimer();
+    let reload = Some((ticks(RELOAD_TICKS), upper_body()));
+    let reloading = simulate_over(&model, "idle", reload, START_TICK, None, 130).remove(130);
+    let idling = simulate_over(&model, "idle", None, START_TICK, None, 130).remove(130);
+    let aim_only = aiming(&reloading, looking_chain(&model, 0.0, 0.5), degrees(-45.0));
+    let looked = looking(&aim_only, degrees(-35.0));
+
+    let (aimed, pose) = (aim_only.pose(&model), looked.pose(&model));
+
+    assert_ne!(
+        reloading.pose(&model).nodes()[SPINE_01],
+        idling.pose(&model).nodes()[SPINE_01],
+        "the reload layer is playing"
+    );
+    for node in 0..model.nodes().len() {
+        if ["neck_01", "head"].contains(&model.nodes()[node].name.as_deref().unwrap_or("")) {
+            continue;
+        }
+        assert!(
+            pose.nodes()[node].abs_diff_eq(aimed.nodes()[node], 1e-6),
+            "node {node}: {:?} != {:?}",
+            pose.nodes()[node],
+            aimed.nodes()[node]
+        );
+    }
+    assert_matrix(
+        rotation_of(&model, &pose, "head"),
+        Quat::from_rotation_x(degrees(80.0)),
+        "the head is turned by the aim and the look over the reload",
+    );
+}
+
+#[test]
 fn look_pitch_turns_neck_and_head_and_leaves_the_arms_on_the_aim() {
     let (_dir, model) = load_aimer();
     let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
