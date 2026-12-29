@@ -10,7 +10,7 @@ use crate::tooltip::{BarPaint, Fill, TooltipPaint};
 
 /// Space between the outermost row or text and the panel's edge, in points.
 const PANEL_MARGIN: f32 = 16.0;
-const PANEL_ROUNDING: f32 = 8.0;
+pub(crate) const PANEL_ROUNDING: f32 = 8.0;
 /// Font size of a grid cell's label, in points.
 const LABEL_SIZE: f32 = 14.0;
 /// Font size of a grid cell's corner texts, in points.
@@ -19,7 +19,7 @@ pub(crate) const CORNER_SIZE: f32 = 12.0;
 const CORNER_INSET: f32 = 3.0;
 
 /// The colour of `role` as egui draws it.
-fn color_of(palette: &Palette, role: PaintRole) -> egui::Color32 {
+pub(crate) fn color_of(palette: &Palette, role: PaintRole) -> egui::Color32 {
     let [r, g, b, a] = palette.color(role);
     egui::Color32::from_rgba_unmultiplied(r, g, b, a)
 }

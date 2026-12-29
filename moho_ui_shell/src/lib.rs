@@ -19,6 +19,7 @@ mod paint_role;
 pub mod settings;
 pub mod shape;
 pub mod text;
+mod toast;
 mod tooltip;
 
 pub use apply::{
@@ -40,6 +41,7 @@ pub use paint_role::{GameRole, PaintRole, Palette};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 pub use shape::{Border, Dot, InsetBorder, Polygon, ScreenShape, ScreenShapeError, ShapeKind};
 pub use text::{Anchor, ScreenRect, ScreenText, ScreenTextError, TextWidthError};
+pub use toast::{ToastSettings, Toasts};
 pub use tooltip::{
     BarMark, BarSpan, Compared, Fraction, FractionError, NamedValue, StatBar, Tooltip, TooltipPart,
 };

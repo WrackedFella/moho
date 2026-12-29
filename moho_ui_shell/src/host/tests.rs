@@ -21,6 +21,7 @@ mod menu;
 mod scale;
 mod shapes;
 mod text;
+mod toasts;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
