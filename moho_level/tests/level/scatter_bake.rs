@@ -524,3 +524,20 @@ fn a_loaded_bake_is_stale_only_when_the_rules_changed() {
     assert!(!stored.is_stale(&[("rocks", &solid)], &geometry_with_bake));
     assert!(stored.is_stale(&[("rocks", &denser)], &geometry_with_bake));
 }
+
+#[test]
+fn a_bake_that_exists_but_cannot_be_read_is_an_error_not_an_unbaked_level() {
+    let (_dir, path) = written_level();
+    fs::create_dir(sidecar(&path)).expect("directory in the bake's place");
+
+    let loaded = load(&path).expect_err("refused");
+    let hashed = level_hash(&path).expect_err("refused");
+
+    for err in [loaded, hashed] {
+        assert!(
+            matches!(err.kind(), LevelErrorKind::ScatterBake { .. }),
+            "{err}"
+        );
+        assert_eq!(err.path(), path.as_path());
+    }
+}

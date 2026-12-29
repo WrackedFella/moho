@@ -416,3 +416,34 @@ fn a_level_without_meshes_bakes_nothing_and_exits_0() {
     assert_eq!(outcome.out, "rule boulders 0\nrule bushes 0\ntotal 0\n");
     assert!(outcome.err.is_empty(), "stderr: {:?}", outcome.err);
 }
+
+#[test]
+fn a_missing_level_with_no_gameplay_rule_exits_1_and_touches_nothing() {
+    let setup = Setup::new(COSMETIC_ONLY);
+    let missing = setup.level.with_file_name("absent.glb");
+    let stray = setup.level.with_file_name("absent.scatter.bake");
+    fs::write(&stray, b"left alone").expect("write");
+
+    let outcome = invoke(&[path_str(&missing), path_str(setup.content.path())]);
+
+    assert_exit(&outcome, 1);
+    assert_one_line_failure(&outcome);
+    assert_eq!(fs::read(&stray).expect("kept"), b"left alone");
+}
+
+#[test]
+fn a_bake_that_cannot_be_removed_exits_1_with_one_line() {
+    let setup = Setup::new(COSMETIC_ONLY);
+    fs::create_dir(setup.bake_file()).expect("directory in the bake's place");
+    fs::write(setup.bake_file().join("inside"), b"x").expect("make it non-empty");
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 1);
+    assert_one_line_failure(&outcome);
+    assert!(
+        outcome.err.contains("level.scatter.bake"),
+        "{:?}",
+        outcome.err
+    );
+}
