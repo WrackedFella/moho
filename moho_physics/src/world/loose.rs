@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 use std::f32::consts::FRAC_PI_2;
 
 /// Stable, engine-issued name of a loose object.
@@ -34,6 +34,11 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 /// A contact point deeper than this, m, means two bodies are being pushed apart, so the
 /// brake leaves both alone.
 const DEEP_CONTACT: f32 = 0.005;
+
+/// `value` moved `amount` toward zero, stopping at zero.
+fn toward_zero(value: f32, amount: f32) -> f32 {
+    value.signum() * (value.abs() - amount).max(0.0)
+}
 
 /// What the world keeps per loose object.
 pub(super) struct Loose {
@@ -253,14 +258,13 @@ impl PhysicsWorld {
     /// and the velocity along `axis x up` by `a * dt`, where `a = g * tan(rest slope)`.
     /// Sleeping objects are skipped and never woken.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
-        let gravity = self.gravity.length();
+        if self.rest_slope <= 0.0 {
+            return;
+        }
         let Some(up) = (-self.gravity).try_normalize() else {
             return;
         };
-        let decel = gravity * self.rest_slope.tan() * dt;
-        if decel <= 0.0 {
-            return;
-        }
+        let decel = self.gravity.length() * self.rest_slope.tan() * dt;
         let min_up = self.rest_slope.cos();
 
         for loose in self.loose.values() {
@@ -273,38 +277,18 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let mut on_ground = false;
-            let mut separating = false;
-            for &collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(collider) {
-                    let into_body = if pair.collider1 == collider {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    for manifold in pair.manifolds() {
-                        let normal = manifold.data.normal * into_body;
-                        for point in &manifold.points {
-                            separating |= point.dist < -DEEP_CONTACT;
-                            on_ground |= point.dist <= 0.0 && normal.dot(up) >= min_up;
-                        }
-                    }
-                }
-            }
-            if !on_ground || separating {
+            if !self.rests_on_near_flat_ground(body, up, min_up) {
                 continue;
             }
 
             let axis = body.rotation() * Vec3::Y;
             let (linvel, angvel) = (body.linvel(), body.angvel());
             let spin = angvel.dot(axis);
-            let new_spin = spin.signum() * (spin.abs() - decel / radius).max(0.0);
-            let new_angvel = angvel + axis * (new_spin - spin);
+            let new_angvel = angvel + axis * (toward_zero(spin, decel / radius) - spin);
             let new_linvel = match axis.cross(up).try_normalize() {
                 Some(roll) => {
                     let along = linvel.dot(roll);
-                    let new_along = along.signum() * (along.abs() - decel).max(0.0);
-                    linvel + roll * (new_along - along)
+                    linvel + roll * (toward_zero(along, decel) - along)
                 }
                 None => linvel,
             };
@@ -313,6 +297,32 @@ impl PhysicsWorld {
                 body.set_linvel(new_linvel, false);
             }
         }
+    }
+
+    /// Whether `body` touches ground within the rest slope of level (some contact point at or
+    /// inside the surface whose normal, turned into the body, has `normal . up >= min_up`) and
+    /// no contact point is deeper than [`DEEP_CONTACT`].
+    fn rests_on_near_flat_ground(&self, body: &RigidBody, up: Vec3, min_up: f32) -> bool {
+        let mut on_ground = false;
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                let into_body = if pair.collider1 == collider {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for manifold in pair.manifolds() {
+                    let normal = manifold.data.normal * into_body;
+                    for point in &manifold.points {
+                        if point.dist < -DEEP_CONTACT {
+                            return false;
+                        }
+                        on_ground |= point.dist <= 0.0 && normal.dot(up) >= min_up;
+                    }
+                }
+            }
+        }
+        on_ground
     }
 
     /// The object's current state; `None` for an id never spawned or removed.
