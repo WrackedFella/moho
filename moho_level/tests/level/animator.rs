@@ -585,6 +585,7 @@ fn links(model: &Model, shares: &[(&str, f32)]) -> Vec<AimLink> {
             node: node_named(model, name),
             pitch_share,
             yaw_share: 0.0,
+            look_share: 0.0,
         })
         .collect()
 }
@@ -1092,6 +1093,7 @@ fn posing_with_a_link_past_the_last_node_panics() {
         node: model.nodes().len(),
         pitch_share: 1.0,
         yaw_share: 0.0,
+        look_share: 0.0,
     };
     let animator = aiming(&walker(&model), vec![link], 0.5);
 
@@ -1106,6 +1108,7 @@ fn posing_with_a_yaw_link_past_the_last_node_panics() {
         node: model.nodes().len(),
         pitch_share: 0.0,
         yaw_share: 1.0,
+        look_share: 0.0,
     };
     let animator = turning(&walker(&model), vec![link], 0.5, 0.0);
 
@@ -1120,6 +1123,7 @@ fn shared_links(model: &Model, shares: &[(&str, f32, f32)]) -> Vec<AimLink> {
             node: node_named(model, name),
             pitch_share,
             yaw_share,
+            look_share: 0.0,
         })
         .collect()
 }
@@ -2019,5 +2023,191 @@ fn the_chest_lands_at_the_aim_yaw_under_a_scaled_ancestor_while_a_step_turns_the
     assert!(
         (at_yaw + 0.7).abs() <= tolerance,
         "chest twist at yaw -0.7: {at_yaw}"
+    );
+}
+
+/// The spine takes `pitch_share` of the aim pitch and `yaw_share` of the yaw each; `neck_01`
+/// and `head` take `look_share` of the look pitch each.
+fn looking_links(model: &Model, pitch_share: f32, yaw_share: f32, look_share: f32) -> Vec<AimLink> {
+    let mut chain = spine_chain(model, pitch_share, yaw_share);
+    for name in ["neck_01", "head"] {
+        chain.push(AimLink {
+            node: node_named(model, name),
+            pitch_share: 0.0,
+            yaw_share: 0.0,
+            look_share,
+        });
+    }
+    chain
+}
+
+/// `animator` with `chain`, the aim `yaw`, the aim `pitch` and the `look` pitch set.
+fn looking(animator: &Animator, chain: Vec<AimLink>, yaw: f32, pitch: f32, look: f32) -> Animator {
+    let mut looking = turning(animator, chain, yaw, pitch);
+    looking.set_look_pitch(look);
+    looking
+}
+
+#[test]
+fn look_pitch_turns_neck_and_head_and_leaves_the_arms_on_the_aim() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 30);
+    let chain = looking_links(&model, 1.0 / 3.0, 0.0, 0.5);
+    let aim_only = looking(&walking, chain.clone(), 0.0, degrees(-45.0), 0.0);
+    let both = looking(&walking, chain, 0.0, degrees(-45.0), degrees(-35.0));
+
+    let (aim_pose, pose) = (aim_only.pose(&model), both.pose(&model));
+
+    let head = node_named(&model, "head");
+    assert_matrix(
+        rotation_of(&model, &pose, "head"),
+        Quat::from_rotation_x(degrees(80.0)),
+        "the head takes the aim and the look",
+    );
+    assert_matrix(
+        rotation_of(&model, &aim_pose, "head"),
+        Quat::from_rotation_x(degrees(45.0)),
+        "the aim alone turns the head by 45",
+    );
+    for name in ["hand_r", "ik_hand_gun"] {
+        let node = node_named(&model, name);
+        assert!(
+            pose.nodes()[node].abs_diff_eq(aim_pose.nodes()[node], 1e-6),
+            "{name}: {:?} != {:?}",
+            pose.nodes()[node],
+            aim_pose.nodes()[node]
+        );
+    }
+    let neck = node_named(&model, "neck_01");
+    for node in 0..model.nodes().len() {
+        if node == neck || node == head {
+            continue;
+        }
+        assert!(
+            pose.nodes()[node].abs_diff_eq(aim_pose.nodes()[node], 1e-6),
+            "node {node} follows the aim alone"
+        );
+    }
+    let unaimed = walking.pose(&model);
+    let hand = node_named(&model, "hand_r");
+    assert!(
+        !aim_pose.nodes()[hand].abs_diff_eq(unaimed.nodes()[hand], 1e-3),
+        "the aim turns the arms"
+    );
+}
+
+#[test]
+fn zero_look_shares_or_zero_look_pitch_are_bit_equal_to_the_unlooked_pose() {
+    let (_dir, model) = load_aimer();
+    let state = advanced(&model, "walk", 45);
+    for yaw in [0.0, degrees(30.0)] {
+        let yaw_share = if yaw == 0.0 { 0.0 } else { 1.0 / 3.0 };
+        let unshared = looking_links(&model, 1.0 / 3.0, yaw_share, 0.0);
+        let shared = looking_links(&model, 1.0 / 3.0, yaw_share, 0.5);
+        let plain = looking(&state, unshared.clone(), yaw, degrees(20.0), 0.0);
+        let no_share = looking(&state, unshared, yaw, degrees(20.0), degrees(-35.0));
+        let no_look = looking(&state, shared.clone(), yaw, degrees(20.0), 0.0);
+        let turned = looking(&state, shared, yaw, degrees(20.0), degrees(-35.0));
+
+        assert_eq!(
+            bits_of(&no_share, &model),
+            bits_of(&plain, &model),
+            "yaw {yaw}: links with no look share"
+        );
+        assert_eq!(
+            bits_of(&no_look, &model),
+            bits_of(&plain, &model),
+            "yaw {yaw}: look pitch 0"
+        );
+        assert_ne!(
+            bits_of(&turned, &model),
+            bits_of(&plain, &model),
+            "yaw {yaw}: the control looks"
+        );
+    }
+}
+
+#[test]
+fn look_and_aim_yaw_stack_without_rolling_the_head() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 30);
+    let chain = looking_links(&model, 1.0 / 3.0, 1.0 / 3.0, 0.5);
+    let both = looking(&walking, chain, degrees(30.0), degrees(20.0), degrees(20.0));
+
+    let pose = both.pose(&model);
+
+    let head = pose.nodes()[node_named(&model, "head")];
+    let side = head.transform_vector3(Vec3::X);
+    assert!(
+        side.y.abs() <= 1e-5,
+        "the head's side axis rolled: {side:?}"
+    );
+    let front = head.transform_vector3(Vec3::Z);
+    assert!(
+        (front.y - degrees(40.0).sin()).abs() <= 1e-4,
+        "the aim and the look both raise the front: {front:?}"
+    );
+    assert_matrix(
+        rotation_of(&model, &pose, "head"),
+        Quat::from_rotation_y(degrees(30.0)) * Quat::from_rotation_x(-degrees(40.0)),
+        "head",
+    );
+}
+
+#[test]
+fn look_pitch_holds_across_advances_until_set_again() {
+    let (_dir, model) = load_aimer();
+    let chain = looking_links(&model, 1.0 / 3.0, 0.0, 0.5);
+    let mut held = looking(&walker(&model), chain.clone(), 0.0, 0.0, 0.4);
+    let mut plain = aiming(&walker(&model), chain.clone(), 0.0);
+
+    for _ in 0..5 {
+        held.advance(&model, TICK);
+        plain.advance(&model, TICK);
+    }
+
+    assert_eq!(held.look_pitch(), 0.4);
+    assert_eq!(plain.look_pitch(), 0.0);
+    let set_late = looking(&plain, chain, 0.0, 0.0, 0.4);
+    assert_eq!(bits_of(&held, &model), bits_of(&set_late, &model));
+    assert_ne!(bits_of(&held, &model), bits_of(&plain, &model));
+    assert_ne!(held, plain, "animators with different looks are not equal");
+    held.set_look_pitch(0.0);
+    assert_eq!(held.look_pitch(), 0.0);
+    assert_eq!(bits_of(&held, &model), bits_of(&plain, &model));
+    assert_eq!(held, plain);
+}
+
+#[test]
+fn chain_order_and_duplicate_links_do_not_change_a_looked_pose() {
+    let (_dir, model) = load_aimer();
+    let walking = walker(&model);
+    let (yaw, pitch, look) = (-degrees(35.0), degrees(25.0), degrees(-30.0));
+    let parent_first = looking_links(&model, 1.0 / 3.0, 1.0 / 3.0, 0.5);
+    let child_first: Vec<AimLink> = parent_first.iter().rev().copied().collect();
+    let link = |name: &str, look_share: f32| AimLink {
+        node: node_named(&model, name),
+        pitch_share: 0.0,
+        yaw_share: 0.0,
+        look_share,
+    };
+    let twice = vec![link("neck_01", 0.25), link("neck_01", 0.25)];
+    let once = vec![link("neck_01", 0.5)];
+
+    let a = looking(&walking, parent_first, yaw, pitch, look).pose(&model);
+    let b = looking(&walking, child_first, yaw, pitch, look).pose(&model);
+    let doubled = looking(&walking, twice, yaw, pitch, look).pose(&model);
+    let single = looking(&walking, once, yaw, pitch, look).pose(&model);
+
+    for (node, (x, y)) in a.nodes().iter().zip(b.nodes()).enumerate() {
+        assert!(x.abs_diff_eq(*y, 1e-5), "node {node}: {x:?} != {y:?}");
+    }
+    for (node, (x, y)) in doubled.nodes().iter().zip(single.nodes()).enumerate() {
+        assert!(x.abs_diff_eq(*y, 1e-6), "node {node}: {x:?} != {y:?}");
+    }
+    let head = node_named(&model, "head");
+    assert!(
+        !single.nodes()[head].abs_diff_eq(walking.pose(&model).nodes()[head], 1e-3),
+        "the control looks"
     );
 }
