@@ -44,9 +44,11 @@ impl SearchlightGame {
     }
 
     /// Records `name`, a [`crate::levels::LEVELS`] name, as the level the game was launched on.
+    /// A level launched by path has no name to record.
     #[must_use]
-    pub fn with_level_name(self, _name: &str) -> Self {
-        todo!("the name of the loaded level")
+    pub fn with_level_name(mut self, name: &str) -> Self {
+        self.level_name = Some(name.to_owned());
+        self
     }
 
     /// Scatters every level installed from now on with `rules`. Pieces resolve against the asset
@@ -159,6 +161,10 @@ impl SearchlightGame {
         match self.build_level(switch, forced) {
             Ok((loaded, arena, mode)) => {
                 self.enter_level(loaded, arena, mode);
+                self.level_name = levels::LEVELS
+                    .iter()
+                    .find(|level| level.name == switch.name)
+                    .map(|level| level.name.to_owned());
                 self.print(&format!("Level: {}", switch.name));
                 true
             }

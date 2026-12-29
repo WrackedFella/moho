@@ -385,6 +385,8 @@ pub struct SearchlightGame {
     keeper: Option<level_switch::LevelKeeper>,
     /// The level in play, when it was opened from a file.
     loaded: Option<moho_level::LoadedLevel>,
+    /// The `LEVELS` name of the level in play; `None` for a level launched by path.
+    level_name: Option<String>,
     /// The scatter rules every level is scattered with.
     scatter_rules: Option<Arc<moho_core::content::Definitions<moho_level::ScatterRule>>>,
     /// How many scatter piece meshes the level in play uploaded, from [`SCATTER_MESH_BASE`].
@@ -446,6 +448,7 @@ impl SearchlightGame {
             check_ticks_left: 0,
             keeper: None,
             loaded: None,
+            level_name: None,
             scatter_rules: None,
             scatter_meshes: 0,
             queued_switch: None,
@@ -805,7 +808,10 @@ impl Game for SearchlightGame {
 
     fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
         if let Some(switch) = &command.switch {
-            self.apply_switch(switch, command.sim.forced_grade);
+            let from_the_main_menu = self.screen == Screen::MainMenu;
+            if self.apply_switch(switch, command.sim.forced_grade) && from_the_main_menu {
+                self.enter_play();
+            }
         }
     }
 

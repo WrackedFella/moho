@@ -66,16 +66,22 @@ impl SearchlightGame {
         let events = self.stage.shell().menu_mut().take_events();
         for event in events {
             match event {
-                MenuEvent::Chosen(MenuAction::Play | MenuAction::Resume) => self.enter_play(),
-                MenuEvent::Chosen(MenuAction::Levels) => {
+                MenuEvent::Chosen(MenuAction::Resume) => self.enter_play(),
+                MenuEvent::Chosen(MenuAction::Play | MenuAction::Levels) => {
                     self.stage.shell().menu_mut().push(level_screen());
                 }
                 MenuEvent::Chosen(MenuAction::Level(index)) => {
                     let level = LEVELS
                         .get(index)
                         .expect("level_screen only offers indexes of LEVELS");
-                    self.request_level(&LevelChoice::Named(level));
-                    self.enter_play();
+                    if self.screen != Screen::MainMenu {
+                        self.request_level(&LevelChoice::Named(level));
+                        self.enter_play();
+                    } else if self.level_name.as_deref() == Some(level.name) {
+                        self.enter_play();
+                    } else {
+                        self.request_level(&LevelChoice::Named(level));
+                    }
                 }
                 MenuEvent::Chosen(MenuAction::Settings) => {
                     self.stage

@@ -72,7 +72,7 @@ fn flat_distance(a: Vec3, b: Vec3) -> f32 {
 
 /// The game's own command as a [`GameCommand`], whichever type that is.
 fn command_of(game: &mut SearchlightGame) -> GameCommand {
-    let command: GameCommand = game.command().into();
+    let command: GameCommand = game.command();
     command
 }
 
