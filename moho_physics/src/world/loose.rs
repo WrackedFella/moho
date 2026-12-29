@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -35,6 +35,14 @@ pub(super) struct Loose {
     pub(super) body: RigidBodyHandle,
     /// `None` for a box, which does not roll and is not braked.
     pub(super) roll_radius: Option<f32>,
+}
+
+/// What a body's contacts say about braking it.
+struct GroundContacts {
+    /// Some contact point is at or inside near-flat ground.
+    on_ground: bool,
+    /// Some contact point is deeper than [`DEEP_CONTACT`].
+    too_deep: bool,
 }
 
 /// A contact point deeper than this means two bodies are being pushed apart, so the brake
@@ -254,29 +262,8 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let mut on_ground = false;
-            let mut too_deep = false;
-            for collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(*collider) {
-                    if !pair.has_any_active_contact() {
-                        continue;
-                    }
-                    let inward = if pair.collider2 == *collider {
-                        1.0
-                    } else {
-                        -1.0
-                    };
-                    for manifold in pair.manifolds() {
-                        let flat = manifold.data.normal * inward;
-                        let near_flat = flat.dot(up) >= min_alignment;
-                        for point in &manifold.points {
-                            too_deep |= point.dist < -DEEP_CONTACT;
-                            on_ground |= near_flat && point.dist <= 0.0;
-                        }
-                    }
-                }
-            }
-            if !on_ground || too_deep {
+            let contacts = self.ground_contacts(body, up, min_alignment);
+            if !contacts.on_ground || contacts.too_deep {
                 continue;
             }
 
@@ -293,6 +280,38 @@ impl PhysicsWorld {
             body.set_linvel(new_linear, false);
             body.set_angvel(new_angular, false);
         }
+    }
+
+    /// What the contacts the last step computed say about `body`.
+    ///
+    /// `min_alignment` is the cosine of the rest slope: a surface counts as ground when its
+    /// normal, turned to point into the body, is at least that aligned with `up`.
+    fn ground_contacts(&self, body: &RigidBody, up: Vec3, min_alignment: f32) -> GroundContacts {
+        let mut contacts = GroundContacts {
+            on_ground: false,
+            too_deep: false,
+        };
+        for collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(*collider) {
+                if !pair.has_any_active_contact() {
+                    continue;
+                }
+                let inward = if pair.collider2 == *collider {
+                    1.0
+                } else {
+                    -1.0
+                };
+                for manifold in pair.manifolds() {
+                    let flat = manifold.data.normal * inward;
+                    let near_flat = flat.dot(up) >= min_alignment;
+                    for point in &manifold.points {
+                        contacts.too_deep |= point.dist < -DEEP_CONTACT;
+                        contacts.on_ground |= near_flat && point.dist <= 0.0;
+                    }
+                }
+            }
+        }
+        contacts
     }
 
     /// Steepest ground, radians from level against gravity, on which loose objects are
