@@ -31,6 +31,7 @@ pub(super) fn row(
         cell: None,
         slot: None,
         corners: Corners::default(),
+        overlay: None,
     }
 }
 

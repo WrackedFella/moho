@@ -808,6 +808,7 @@ mod tests {
                 width: 2.0,
                 label: None,
                 corners: Corners::default(),
+                overlay: None,
             })
         );
         assert_eq!(marked_cells(&stack), ["» Rifle"]);

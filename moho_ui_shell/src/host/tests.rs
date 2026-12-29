@@ -107,6 +107,7 @@ fn item(label: &str, item: Choice, actions: Vec<RowAction<Choice>>) -> ListRow<C
         cell: None,
         slot: None,
         corners: crate::lists::Corners::default(),
+        overlay: None,
     }
 }
 
