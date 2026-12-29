@@ -786,7 +786,8 @@ impl<A> OpenLists<A> {
     }
 
     /// Focuses the row under `point`; a point over no row keeps the focus. While an item is held
-    /// to move, a point over a grid cell also focuses that grid and moves the place marker there.
+    /// to move, a point over a grid cell also focuses that grid and moves the place marker there,
+    /// less the grabbed cell's offset while a drag is live.
     pub(crate) fn hover(&mut self, point: [f32; 2], size: [f32; 2]) {
         if self.actions.is_some() {
             if let Some(at) = self.action_at(point, size)
