@@ -5186,6 +5186,89 @@ mod tests {
     }
 
     #[test]
+    fn a_double_press_on_another_row_places_the_held_item_instead_of_picking_an_action() {
+        let acting_row = |label, item| acting(row(label, None, None, item), vec![unload()]);
+        let mut stack = stack_of(vec![
+            list(1, "Pack", vec![acting_row("Medkit", 1)]),
+            list(2, "Crate", vec![acting_row("Flask", 2)]),
+        ]);
+
+        stack.click_with(over(0, 2, 0), SIZE, false);
+        stack.click_with(over(1, 2, 0), SIZE, true);
+
+        assert_eq!(moves(&mut stack), [(1, ListId(1), ListId(2))]);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_double_press_on_the_row_of_a_target_pick_handles_it_as_a_plain_press() {
+        let mut stack = rb_stack();
+
+        stack.right_click(over(0, 2, 0), SIZE);
+        stack.click([172.0, row_y(0)], SIZE);
+        let picking = marked(&stack);
+        stack.click_with(over(0, 2, 0), SIZE, true);
+
+        assert_eq!(picking, [PICKING_LOAD_FROM_MAGAZINE]);
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(
+            marked(&stack),
+            Vec::<String>::new(),
+            "a press on the source row ends the pick, as a single press does"
+        );
+    }
+
+    #[test]
+    fn a_drag_from_a_rows_list_onto_an_empty_grid_cell_reports_that_cell() {
+        let mut stack = grid_and_slots();
+
+        drag(
+            &mut stack,
+            [736.0 + 160.0, row_y(0)],
+            over_cell(352.0, CELL, 2, 1),
+        );
+
+        assert_eq!(
+            placements(&mut stack),
+            [(2, ListId(2), ListId(1), Some(pos(2, 1)))]
+        );
+    }
+
+    #[test]
+    fn a_cancelled_drag_leaves_no_marker_and_no_grab_offset_for_the_next_pickup() {
+        let mut stack = rifle_stack();
+        let marker_at = |stack: &MenuStack<u32>| marker(stack).map(|marker| marker.rect);
+
+        drag(&mut stack, over_cell(448.0, CELL, 2, 0), [5.0, 5.0]);
+        stack.hover(over_cell(448.0, CELL, 5, 1), SIZE);
+        let after_cancel = marker_at(&stack);
+        stack.click(over_cell(448.0, CELL, 1, 0), SIZE);
+        stack.hover(over_cell(448.0, CELL, 5, 1), SIZE);
+        let after_new_pickup = marker_at(&stack);
+
+        assert_eq!(after_cancel, None);
+        assert_eq!(
+            after_new_pickup,
+            Some(box_of(448.0, CELL, &gcell(4, 1, 4, 1))),
+            "grabbed by its second cell, not the cancelled drag's third"
+        );
+    }
+
+    #[test]
+    fn a_left_release_with_the_action_list_open_sends_nothing_and_changes_nothing() {
+        let mut stack = rb_stack();
+        stack.on_key(Input::Key(Key::Space), true, false);
+        let before = (stack.texts(SIZE), stack.top_lists().cloned());
+
+        stack.left_release(over(1, 2, 0), SIZE);
+        stack.left_release([5.0, 5.0], SIZE);
+
+        assert!(is_shown(&before.0, "Unload"), "the action list is open");
+        assert_eq!(stack.take_events(), []);
+        assert_eq!((stack.texts(SIZE), stack.top_lists().cloned()), before);
+    }
+
+    #[test]
     fn set_lists_dropping_the_held_item_ends_the_grab() {
         let mut stack = placing_stack();
         let without_medkit = lists_of(vec![

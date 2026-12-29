@@ -1464,6 +1464,23 @@ mod tests {
     }
 
     #[test]
+    fn two_presses_on_one_item_more_than_300_ms_apart_are_not_a_double_click() {
+        let mut shell = lists_shell();
+        let left = Input::Mouse(MouseButton::Left);
+
+        cursor_at(&mut shell, FIRST_ROW);
+        shell.route(left, true, false);
+        shell.route(left, false, false);
+        if let Some((at, _)) = &mut shell.last_press {
+            *at -= Duration::from_millis(400);
+        }
+        shell.route(left, true, false);
+        shell.route(left, false, false);
+
+        assert_eq!(shell.menu_mut().take_events(), []);
+    }
+
+    #[test]
     fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
         let mut shell = lists_shell();
         let left = Input::Mouse(MouseButton::Left);
