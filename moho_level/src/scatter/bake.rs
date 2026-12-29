@@ -20,7 +20,7 @@
 //!
 //! A change to any of this bumps the contract number.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Display;
 use std::fs;
@@ -87,19 +87,19 @@ fn is_gameplay(rule: &ScatterRule) -> bool {
     rule.interaction() != Interaction::None
 }
 
-/// The rules that are baked, by id; a repeated id keeps its last rule.
-fn gameplay_rules<'r>(rules: &[(&'r str, &'r ScatterRule)]) -> BTreeMap<&'r str, &'r ScatterRule> {
-    rules
+/// The rules that are baked, ascending by id; a repeated id keeps its last rule.
+fn gameplay_rules<'r>(rules: &[(&'r str, &'r ScatterRule)]) -> Vec<(&'r str, &'r ScatterRule)> {
+    let by_id: BTreeMap<&str, &ScatterRule> = rules
         .iter()
         .copied()
         .filter(|(_, rule)| is_gameplay(rule))
-        .collect()
+        .collect();
+    by_id.into_iter().collect()
 }
 
 /// SHA-256 over the postcard bytes of every rule in full, in id order.
-fn rules_hash(rules: &BTreeMap<&str, &ScatterRule>) -> [u8; 32] {
-    let ordered: Vec<(&str, &ScatterRule)> = rules.iter().map(|(&id, &rule)| (id, rule)).collect();
-    let bytes = postcard::to_allocvec(&ordered)
+fn rules_hash(rules: &[(&str, &ScatterRule)]) -> [u8; 32] {
+    let bytes = postcard::to_allocvec(rules)
         .expect("a rule is plain data, which postcard always serialises");
     Sha256::digest(bytes).into()
 }
@@ -109,7 +109,7 @@ impl ScatterBake {
     /// `seed`. `geometry` is the level's hash without a bake ([`crate::geometry_hash`]).
     ///
     /// # Panics
-    /// With 65 536 or more gameplay rules or 65 536 or more meshes, which the format cannot
+    /// With more than 65 536 gameplay rules or 2^32 or more meshes, which the format cannot
     /// number.
     #[must_use]
     pub fn bake(
@@ -128,33 +128,29 @@ impl ScatterBake {
                 material,
             })
         });
-        let field = ScatterField::for_bake(
-            surfaces,
-            gameplay.iter().map(|(&id, &rule)| (id, rule)),
-            seed,
-        );
+        let field = ScatterField::for_bake(surfaces, gameplay.iter().copied(), seed);
 
+        assert!(
+            gameplay.len() <= usize::from(u16::MAX) + 1,
+            "a level has at most 65536 gameplay rules, found {}",
+            gameplay.len()
+        );
         let baked_rules: Vec<BakedRule> = gameplay
             .iter()
-            .map(|(&id, rule)| BakedRule {
+            .map(|&(id, rule)| BakedRule {
                 id: id.to_owned(),
                 interaction: rule.interaction(),
                 models: rule.pieces().iter().map(|p| p.model.clone()).collect(),
-            })
-            .collect();
-        let index_of: HashMap<&str, u16> = gameplay
-            .keys()
-            .enumerate()
-            .map(|(index, &id)| {
-                let index = u16::try_from(index).expect("a level has fewer than 65536 rules");
-                (id, index)
             })
             .collect();
 
         let mut pieces = Vec::new();
         for cell in field.cells() {
             for set in field.place_cell(cell) {
-                let rule = index_of[set.rule.as_str()];
+                let index = baked_rules
+                    .binary_search_by(|rule| rule.id.as_str().cmp(set.rule.as_str()))
+                    .expect("the field places only the baked rules");
+                let rule = u16::try_from(index).expect("checked against 65536 above");
                 let piece = u16::try_from(set.piece).expect("a rule has at most 65536 pieces");
                 pieces.extend(set.instances.iter().map(|instance| BakedPiece {
                     rule,
@@ -357,10 +353,10 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     let rules = read_rules(&content.join("scatter.toml"))?;
     let rule_refs: Vec<(&str, &ScatterRule)> =
         rules.iter().map(|(id, rule)| (id.as_str(), rule)).collect();
-    let geometry = crate::geometry_hash(&level_path).map_err(|e| Failure::level(&e))?;
     let sidecar = sidecar_path(&level_path);
 
     if !rules.values().any(is_gameplay) {
+        crate::check_readable(&level_path).map_err(|e| Failure::level(&e))?;
         return match fs::remove_file(&sidecar) {
             Ok(()) => say(out, format!("removed {}", sidecar.display())),
             Err(error) if error.kind() == ErrorKind::NotFound => say(out, "total 0"),
@@ -368,7 +364,7 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
         };
     }
 
-    let level = crate::load_unbaked(&level_path).map_err(|e| Failure::level(&e))?;
+    let (level, geometry) = crate::load_geometry(&level_path).map_err(|e| Failure::level(&e))?;
     let bake = ScatterBake::bake(&level, geometry, &rule_refs, seed);
     fs::write(&sidecar, bake.to_bytes()).map_err(|e| Failure::bake(sidecar.display(), e))?;
 

@@ -114,7 +114,10 @@ fn parse_bake(bytes: &[u8]) -> Result<ScatterBake, LevelErrorKind> {
 /// The hash covers the glTF file, its URI buffers and then the scatter bake beside it, if
 /// there is one.
 pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
-    with_sources(path, |sources, buffers| Ok(sources.hash(buffers)))
+    with_sources(path, |sources, buffers| {
+        let bake = read_bake(path)?;
+        Ok(sources.hash(buffers, bake.as_deref()))
+    })
 }
 
 /// The hash of the level's glTF file and URI buffers alone, without any scatter bake beside
@@ -123,7 +126,26 @@ pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
 /// # Errors
 /// As [`level_hash`].
 pub fn geometry_hash(path: &Path) -> Result<LevelHash, LevelError> {
-    with_sources(path, |sources, buffers| Ok(sources.geometry_hash(buffers)))
+    with_sources(path, |sources, buffers| Ok(sources.hash(buffers, None)))
+}
+
+/// Whether the level at `path` can be read and its buffers resolved; reads no bake.
+pub(crate) fn check_readable(path: &Path) -> Result<(), LevelError> {
+    with_sources(path, |_, _| Ok(()))
+}
+
+/// The level at `path` without its bake, and its [`geometry_hash`], from one read.
+pub(crate) fn load_geometry(path: &Path) -> Result<(Level, LevelHash), LevelError> {
+    with_sources(path, |sources, buffers| {
+        let geometry = sources.hash(buffers, None);
+        let (meshes, markers) = build(&sources.gltf.document, buffers)?;
+        let level = Level {
+            meshes,
+            markers,
+            scatter: None,
+        };
+        Ok((level, geometry))
+    })
 }
 
 /// Load the level at `path` only if its content hashes to `expected`.
@@ -142,12 +164,14 @@ pub(crate) fn load_hashed(
     pin: Option<&LevelHash>,
 ) -> Result<(Level, LevelHash), LevelError> {
     with_sources(path, |sources, buffers| {
-        let found = sources.hash(buffers);
+        let bake = read_bake(path)?;
+        let found = sources.hash(buffers, bake.as_deref());
         if let Some(&expected) = pin.filter(|&&expected| expected != found) {
             return Err(LevelErrorKind::HashMismatch { expected, found });
         }
+        let scatter = bake.as_deref().map(parse_bake).transpose()?;
+        drop(bake);
         let (meshes, markers) = build(&sources.gltf.document, buffers)?;
-        let scatter = sources.bake.as_deref().map(parse_bake).transpose()?;
         let level = Level {
             meshes,
             markers,
@@ -157,14 +181,12 @@ pub(crate) fn load_hashed(
     })
 }
 
-/// The bytes a level load reads: the main file, parsed, the directory its relative
-/// URIs resolve against and the scatter bake beside it, if there is one.
+/// The bytes a level load reads: the main file, parsed, and the directory its relative
+/// URIs resolve against.
 struct Sources {
     main: Vec<u8>,
     gltf: gltf::Gltf,
     dir: PathBuf,
-    /// Only read by [`with_sources`].
-    bake: Option<Vec<u8>>,
 }
 
 impl Sources {
@@ -174,40 +196,27 @@ impl Sources {
         let gltf = gltf::Gltf::from_slice(&main)
             .map_err(|e| fail(LevelErrorKind::NotGltf(Box::new(e))))?;
         let dir = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
-        Ok(Self {
-            main,
-            gltf,
-            dir,
-            bake: None,
-        })
+        Ok(Self { main, gltf, dir })
     }
 
     fn buffers(&self) -> Result<Vec<Cow<'_, [u8]>>, LevelErrorKind> {
         resolve_buffers(&self.gltf, &self.dir)
     }
 
-    /// The main file, then each URI buffer in index order, then the bake; the GLB blob is
-    /// part of the main file.
-    fn hash(&self, buffers: &[Cow<'_, [u8]>]) -> LevelHash {
-        LevelHash::of_sources(self.geometry_sources(buffers).chain(self.bake.as_deref()))
-    }
-
-    /// [`hash`](Self::hash) without the bake.
-    fn geometry_hash(&self, buffers: &[Cow<'_, [u8]>]) -> LevelHash {
-        LevelHash::of_sources(self.geometry_sources(buffers))
-    }
-
-    fn geometry_sources<'a>(
-        &'a self,
-        buffers: &'a [Cow<'_, [u8]>],
-    ) -> impl Iterator<Item = &'a [u8]> {
+    /// The main file, then each URI buffer in index order, then the bake's bytes if given; the
+    /// GLB blob is part of the main file.
+    fn hash(&self, buffers: &[Cow<'_, [u8]>], bake: Option<&[u8]>) -> LevelHash {
         let uri_buffers = self
             .gltf
             .document
             .buffers()
             .filter(|buffer| matches!(buffer.source(), gltf::buffer::Source::Uri(_)))
             .map(|buffer| &*buffers[buffer.index()]);
-        std::iter::once(self.main.as_slice()).chain(uri_buffers)
+        LevelHash::of_sources(
+            std::iter::once(self.main.as_slice())
+                .chain(uri_buffers)
+                .chain(bake),
+        )
     }
 }
 
@@ -218,8 +227,7 @@ fn with_sources<T>(
     f: impl FnOnce(&Sources, &[Cow<'_, [u8]>]) -> Result<T, LevelErrorKind>,
 ) -> Result<T, LevelError> {
     let fail = |kind| LevelError::new(path, kind);
-    let mut sources = Sources::read(path)?;
-    sources.bake = read_bake(path).map_err(fail)?;
+    let sources = Sources::read(path)?;
     let buffers = sources.buffers().map_err(fail)?;
     f(&sources, &buffers).map_err(fail)
 }
@@ -233,9 +241,7 @@ fn with_buffers<T>(
 ) -> Result<T, LevelError> {
     let fail = |kind| LevelError::new(path, kind);
     // Only hashing needs the main file's bytes; drop them before the parse result is built on.
-    let Sources {
-        main, gltf, dir, ..
-    } = Sources::read(path)?;
+    let Sources { main, gltf, dir } = Sources::read(path)?;
     drop(main);
     let buffers = resolve_buffers(&gltf, &dir).map_err(fail)?;
     f(&gltf.document, &buffers, &dir).map_err(fail)
