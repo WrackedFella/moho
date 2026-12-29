@@ -431,6 +431,49 @@ fn a_missing_level_with_no_gameplay_rule_exits_1_and_touches_nothing() {
     assert_eq!(fs::read(&stray).expect("kept"), b"left alone");
 }
 
+fn many_gameplay_rules(count: usize) -> String {
+    use std::fmt::Write as _;
+    let mut rules = String::new();
+    for index in 0..count {
+        write!(
+            rules,
+            "[r{index:05}]\nmaterial = \"stone\"\ndensity = 0.0001\ninteraction = \"solid\"\n\
+             pieces = [{{ model = \"a.glb\" }}]\n"
+        )
+        .expect("write to a string");
+    }
+    rules
+}
+
+#[test]
+fn more_than_65536_gameplay_rules_exit_1_and_write_no_bake() {
+    let setup = Setup::new(&many_gameplay_rules(65_537));
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 1);
+    assert_one_line_failure(&outcome);
+    assert_eq!(
+        outcome.err,
+        format!(
+            "bake_scatter: {}: at most 65536 gameplay rules, found 65537\n",
+            setup.content.path().join("scatter.toml").display()
+        )
+    );
+    assert!(!setup.bake_file().exists());
+}
+
+#[test]
+fn exactly_65536_gameplay_rules_bake_and_exit_0() {
+    let setup = Setup::new(&many_gameplay_rules(65_536));
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 0);
+    assert!(outcome.err.is_empty(), "stderr: {:?}", outcome.err);
+    assert!(setup.bake_file().exists());
+}
+
 #[test]
 fn a_bake_that_cannot_be_removed_exits_1_with_one_line() {
     let setup = Setup::new(COSMETIC_ONLY);
