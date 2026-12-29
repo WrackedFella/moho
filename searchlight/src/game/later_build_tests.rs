@@ -4,7 +4,7 @@
 use moho_app::{GameClock, HeadlessLoop, LoopConfig};
 
 use super::test_fixtures::{
-    game_with_a_moving_enemy, labels, menu_game, press_down_to, press_keys, title,
+    game_with_a_moving_enemy, labels, menu_game, motion, press_down_to, press_keys, title,
 };
 use super::*;
 
@@ -137,4 +137,100 @@ fn escape_on_not_in_this_build_returns_to_the_menu() {
         assert_eq!(labels(&game), menu, "{} {}", case.menu, case.label);
         assert_eq!(game.screen, screen, "{} {}", case.menu, case.label);
     }
+}
+
+/// Where row `row` of the `rows`-row screen on top is drawn on the 1280 by 720 test window.
+fn row_point(rows: usize, row: usize) -> [f64; 2] {
+    [640.0, 360.0 + (row as f64 - (rows - 1) as f64 / 2.0) * 56.0]
+}
+
+fn click_at(game: &mut SearchlightGame, ctx: &mut EventContext<'_>, at: [f64; 2]) {
+    game.event(
+        ctx,
+        Event::Window(WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(at[0], at[1]),
+        }),
+    );
+    let left = Input::Mouse(moho_input::key::MouseButton::Left);
+    game.route_input(ctx, left, true, false);
+    game.route_input(ctx, left, false, false);
+}
+
+#[test]
+fn clicking_continue_load_and_save_then_back_returns_to_the_same_menu() {
+    for case in CASES {
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        let mut game = game_on_menu_of(&case, &mut ctx);
+        let (screen, menu) = (game.screen, labels(&game));
+        let row = menu
+            .iter()
+            .position(|label| label == case.label)
+            .expect("the menu lists the row");
+
+        click_at(&mut game, &mut ctx, row_point(menu.len(), row));
+        let shown = (title(&game), labels(&game));
+        click_at(&mut game, &mut ctx, row_point(1, 0));
+
+        assert_eq!(
+            shown,
+            (Some(LATER_BUILD_TITLE.to_owned()), vec!["Back".to_owned()]),
+            "{} {}",
+            case.menu,
+            case.label
+        );
+        assert_eq!(title(&game), None, "{} {}", case.menu, case.label);
+        assert_eq!(labels(&game), menu, "{} {}", case.menu, case.label);
+        assert_eq!(game.screen, screen, "{} {}", case.menu, case.label);
+        assert!(!ctx.exit_requested(), "{} {}", case.menu, case.label);
+    }
+}
+
+#[test]
+fn choosing_and_leaving_the_stub_twice_leaves_one_menu_on_the_stack() {
+    for case in CASES {
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        let mut game = game_on_menu_of(&case, &mut ctx);
+        let (screen, menu) = (game.screen, labels(&game));
+
+        for round in 1..=2 {
+            choose(&mut game, &mut ctx, &case);
+            press_keys(&mut game, &mut ctx, &[Key::Enter]);
+
+            assert_eq!(title(&game), None, "{} round {round}", case.label);
+            assert_eq!(labels(&game), menu, "{} round {round}", case.label);
+            assert_eq!(game.screen, screen, "{} round {round}", case.label);
+        }
+        press_keys(&mut game, &mut ctx, &[Key::Escape]);
+
+        if screen == Screen::MainMenu {
+            assert_eq!(game.screen, Screen::MainMenu, "{}", case.label);
+            assert_eq!(labels(&game), menu, "{}", case.label);
+        } else {
+            assert_eq!(game.screen, Screen::Playing, "{}", case.label);
+            assert!(!game.stage.shell().menu_mut().is_open(), "{}", case.label);
+        }
+    }
+}
+
+#[test]
+fn escape_twice_from_the_pause_save_stub_resumes_play() {
+    let case = &CASES[2];
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    let mut game = game_on_menu_of(case, &mut ctx);
+    choose(&mut game, &mut ctx, case);
+
+    press_keys(&mut game, &mut ctx, &[Key::Escape]);
+    game.event(&mut ctx, motion());
+    let after_first = (game.screen, ctx.requested_paused(), title(&game));
+    press_keys(&mut game, &mut ctx, &[Key::Escape]);
+    game.event(&mut ctx, motion());
+
+    assert_eq!(after_first, (Screen::Paused, Some(true), None));
+    assert_eq!(game.screen, Screen::Playing);
+    assert_eq!(ctx.requested_paused(), Some(false));
+    assert!(!game.stage.shell().menu_mut().is_open());
 }
