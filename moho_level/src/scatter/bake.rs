@@ -393,8 +393,10 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> ExitCod
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
+            // A path may hold a line break; the contract is one line.
+            let subject = failure.subject.replace(['\n', '\r'], " ");
             // If stderr itself cannot be written, the exit code is all that is left to report.
-            let _ = writeln!(err, "bake_scatter: {}: {reason}", failure.subject);
+            let _ = writeln!(err, "bake_scatter: {subject}: {reason}");
             ExitCode::from(failure.code)
         }
     }

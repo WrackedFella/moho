@@ -293,3 +293,126 @@ fn help_documents_the_invocation_and_exits_0() {
     assert!(outcome.out.contains("bake_scatter"), "{:?}", outcome.out);
     assert!(outcome.err.is_empty(), "stderr: {:?}", outcome.err);
 }
+
+fn setup_with_scene(scene: &Scene, rules: &str) -> Setup {
+    let (level_dir, level) = write_glb(scene);
+    let setup = Setup {
+        _level_dir: level_dir,
+        content: tempfile::tempdir().expect("temp dir"),
+        level,
+    };
+    setup.set_rules(rules);
+    setup
+}
+
+const MARBLE_RULE: &str = r#"
+[statues]
+material = "marble"
+density = 1.0
+interaction = "solid"
+pieces = [{ model = "statue.glb" }]
+"#;
+
+#[test]
+fn a_newline_in_a_path_still_gives_one_stderr_line() {
+    let setup = Setup::new(TWO_RULES);
+    let content = path_str(setup.content.path());
+
+    let level = invoke(&["a\nb.glb".to_owned(), content]);
+    let root = invoke(&[
+        path_str(&setup.level),
+        format!("{}/c\nd", setup.content.path().display()),
+    ]);
+
+    for outcome in [&level, &root] {
+        assert_exit(outcome, 1);
+        assert_one_line_failure(outcome);
+    }
+}
+
+#[test]
+fn a_rules_file_with_a_multi_line_syntax_error_gives_one_stderr_line() {
+    let setup = Setup::new("[a]\nmaterial = \"stone\"\ndensity = = 3\npieces = [\n  {,\n]\n");
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 1);
+    assert_one_line_failure(&outcome);
+    assert!(outcome.err.contains("scatter.toml"), "{:?}", outcome.err);
+}
+
+#[test]
+fn a_corrupt_or_old_bake_does_not_block_a_rebake() {
+    let setup = Setup::new(TWO_RULES);
+    assert_exit(&setup.run(&[]), 0);
+    let good = fs::read(setup.bake_file()).expect("bake");
+    let mut old: ScatterBake = postcard::from_bytes(&good).expect("decodes");
+    old.version = 0;
+    let old = postcard::to_allocvec(&old).expect("serialises");
+
+    for broken in [b"garbage".to_vec(), old, good[..good.len() / 2].to_vec()] {
+        fs::write(setup.bake_file(), &broken).expect("write");
+
+        let outcome = setup.run(&[]);
+
+        assert_exit(&outcome, 0);
+        assert_eq!(fs::read(setup.bake_file()).expect("bake"), good);
+    }
+}
+
+#[test]
+fn a_corrupt_bake_does_not_block_its_removal() {
+    let setup = Setup::new(COSMETIC_ONLY);
+    fs::write(setup.bake_file(), b"garbage").expect("write");
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 0);
+    assert!(outcome.out.starts_with("removed "), "{:?}", outcome.out);
+    assert!(!setup.bake_file().exists());
+}
+
+#[test]
+fn a_rule_matching_no_surface_bakes_zero_pieces() {
+    let setup = Setup::new(MARBLE_RULE);
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 0);
+    assert_eq!(outcome.out, "rule statues 0\ntotal 0\n");
+    let baked = load(&setup.level).expect("loads").scatter.expect("bake");
+    assert_eq!(baked.rules.len(), 1);
+    assert!(baked.pieces.is_empty());
+}
+
+#[test]
+fn the_largest_seed_is_stored_and_one_more_is_refused() {
+    let setup = Setup::new(TWO_RULES);
+    let largest = u64::MAX.to_string();
+
+    let outcome = setup.run(&["--seed", &largest]);
+
+    assert_exit(&outcome, 0);
+    let bytes = fs::read(setup.bake_file()).expect("bake");
+    let baked: ScatterBake = postcard::from_bytes(&bytes).expect("decodes");
+    assert_eq!(baked.seed, u64::MAX);
+    let too_big = invoke_with(&[
+        &path_str(&setup.level),
+        &path_str(setup.content.path()),
+        "--seed",
+        "18446744073709551616",
+    ]);
+    assert_exit(&too_big, 2);
+    assert_one_line_failure(&too_big);
+}
+
+#[test]
+fn a_level_without_meshes_bakes_nothing_and_exits_0() {
+    let setup = setup_with_scene(&Scene::new(), TWO_RULES);
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 0);
+    assert_eq!(outcome.out, "rule boulders 0\nrule bushes 0\ntotal 0\n");
+    assert!(outcome.err.is_empty(), "stderr: {:?}", outcome.err);
+}
