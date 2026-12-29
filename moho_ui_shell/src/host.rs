@@ -1519,6 +1519,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_press_over_empty_space_does_not_start_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, [5.0, 5.0]);
+        shell.route_at(left, true, false, start);
+        cursor_at(&mut shell, PACK_ROW);
+        shell.route_at(left, true, false, after(100));
+        let second = shell.menu_mut().take_events();
+        shell.route_at(left, true, false, after(150));
+
+        assert_eq!(second, [], "the second press only picks the medkit up");
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [used_medkit()],
+            "two presses on the item are a double click"
+        );
+    }
+
     /// One grid 8 wide (left edge 448, 48 points a cell, top 56) with a rifle 4 cells wide at the
     /// top left. Using the rifle (`Play`) is its only action.
     fn rifle_shell() -> UiShell<Cmd, Choice> {

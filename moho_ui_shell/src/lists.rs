@@ -4998,6 +4998,81 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_from_a_rows_list_onto_a_grid_lands_on_the_released_cell() {
+        let mut stack = placing_stack();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 2, 0), SIZE, false);
+        stack.left_release([5.0, 5.0], SIZE);
+        stack.click([SLOTS_LEFT + 160.0, row_y(0)], SIZE, false);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(4, ListId(30), ListId(20), Some(pos(3, 0)))]
+        );
+    }
+
+    #[test]
+    fn escape_after_a_press_cancels_the_hold_and_the_release_does_nothing() {
+        let mut stack = placing_stack();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        stack.on_key(Input::Key(Key::Escape), true, false);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+        let after_release = (placements(&mut stack), marked_cells(&stack));
+        stack.click(over_cell(CRATE_LEFT, CELL, 0, 0), SIZE, false);
+
+        assert_eq!(after_release, (vec![], vec![]));
+        assert_eq!(
+            marked_cells(&stack),
+            ["» Bandage"],
+            "a click picks up as usual"
+        );
+    }
+
+    #[test]
+    fn a_click_to_place_after_a_kept_hold_ignores_the_grab_offset() {
+        let mut stack = placing_stack();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 2, 0), SIZE, false);
+        stack.left_release(over_cell(INVENTORY_LEFT, CELL, 2, 0), SIZE);
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 6, 1), SIZE, false);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(10), ListId(10), Some(pos(6, 1)))]
+        );
+    }
+
+    #[test]
+    fn a_drag_released_left_and_up_of_the_grab_offset_clamps_at_the_corner() {
+        let grid = || {
+            stack_of(vec![grid_list(
+                1,
+                "Pack",
+                8,
+                vec![on_grid("Crate", 1, gcell(3, 3, 2, 2))],
+            )])
+        };
+        let mut left_and_up = grid();
+        let mut just_left = grid();
+
+        left_and_up.click(over_cell(448.0, CELL, 4, 4), SIZE, false);
+        left_and_up.left_release(over_cell(448.0, CELL, 0, 0), SIZE);
+        just_left.click(over_cell(448.0, CELL, 4, 4), SIZE, false);
+        just_left.left_release(over_cell(448.0, CELL, 0, 2), SIZE);
+
+        assert_eq!(
+            placements(&mut left_and_up),
+            [(1, ListId(1), ListId(1), Some(pos(0, 0)))]
+        );
+        assert_eq!(
+            placements(&mut just_left),
+            [(1, ListId(1), ListId(1), Some(pos(0, 1)))]
+        );
+    }
+
+    #[test]
     fn a_drag_places_the_item_where_the_button_is_let_go() {
         let medkit = over_cell(INVENTORY_LEFT, CELL, 4, 0);
         let targets = [
