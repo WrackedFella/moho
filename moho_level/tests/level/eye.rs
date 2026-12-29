@@ -277,3 +277,24 @@ fn pivot_out_of_range_panics() {
 
     eye.point(pose.nodes(), Affine3A::IDENTITY, Quat::IDENTITY);
 }
+
+#[test]
+fn the_last_node_is_a_valid_pivot_and_reads_its_origin() {
+    let (_dir, model) = load_spine();
+    let pose = looping(&model, "walk").pose(&model);
+    let last = pose.nodes().len() - 1;
+    let root = Affine3A::from_rotation_translation(
+        Quat::from_rotation_y(FRAC_PI_2),
+        Vec3::new(3.0, 0.0, 5.0),
+    );
+    let turn = view(0.4, 0.2);
+    let eye = Eye {
+        pivot: last,
+        offset: OFFSET,
+    };
+
+    let point = eye.point(pose.nodes(), root, turn);
+
+    let origin = Vec3::from(pose.nodes()[last].translation);
+    assert_near(point, root.transform_point3(origin) + turn * OFFSET, 1e-6);
+}

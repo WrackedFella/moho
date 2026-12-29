@@ -2259,3 +2259,35 @@ fn chain_order_and_duplicate_links_do_not_change_a_looked_pose() {
         "the control looks"
     );
 }
+
+#[test]
+fn aim_and_look_that_cancel_exactly_turn_nothing_with_or_without_a_yaw_share() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 45);
+    let link = |yaw_share: f32| {
+        vec![AimLink {
+            node: node_named(&model, "neck_01"),
+            pitch_share: 1.0,
+            yaw_share,
+            look_share: 1.0,
+        }]
+    };
+    assert_eq!(0.2_f32 + -0.2_f32, 0.0);
+
+    for (yaw_share, yaw) in [(0.0, 0.0), (1.0, 0.3)] {
+        let cancelled = looking(&walking, link(yaw_share), yaw, 0.2, -0.2);
+        let none = looking(&walking, link(yaw_share), yaw, 0.0, 0.0);
+        let aim_only = looking(&walking, link(yaw_share), yaw, 0.2, 0.0);
+
+        assert_eq!(
+            bits_of(&cancelled, &model),
+            bits_of(&none, &model),
+            "yaw share {yaw_share}"
+        );
+        assert_ne!(
+            bits_of(&aim_only, &model),
+            bits_of(&none, &model),
+            "yaw share {yaw_share}: the control turns"
+        );
+    }
+}
