@@ -98,7 +98,8 @@ impl Toasts {
             toast.age = toast.age.saturating_add(dt);
             toast.since_repeat = toast.since_repeat.saturating_add(dt);
         }
-        self.list.retain(|toast| toast.age < toast.show_for + FADE);
+        self.list
+            .retain(|toast| toast.age < toast.show_for.saturating_add(FADE));
     }
 
     /// The messages on screen, newest first, fading ones included; none while held.

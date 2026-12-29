@@ -845,3 +845,65 @@ fn two_toasts_stack_newest_on_top_without_touching_at_every_anchor() {
         }
     }
 }
+
+#[test]
+fn a_toast_in_a_tiny_window_paints_without_panicking_or_a_non_finite_rect() {
+    for window in [[10.0, 10.0], [0.0, 0.0]] {
+        let mut shell = shell();
+        shell.toasts_mut().send(MAGAZINE);
+
+        let shapes = painted_at(&mut shell, window);
+
+        for shape in &shapes {
+            if let Some((rect, _)) = filled(shape) {
+                assert!(
+                    rect.min.is_finite() && rect.max.is_finite(),
+                    "{window:?}: {rect:?}"
+                );
+            }
+            if let egui::Shape::Text(text) = shape {
+                assert!(text.pos.is_finite(), "{window:?}: {:?}", text.pos);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_offset_far_outside_the_window_still_leaves_the_stack_inside_the_inset() {
+    use Anchor::{Bottom, BottomLeft, BottomRight, Center, Left, Right, Top, TopLeft, TopRight};
+    for anchor in [
+        TopLeft,
+        Top,
+        TopRight,
+        Left,
+        Center,
+        Right,
+        BottomLeft,
+        Bottom,
+        BottomRight,
+    ] {
+        for offset in [[i16::MAX, i16::MIN], [i16::MIN, i16::MAX]] {
+            let mut shell = shell();
+            shell.toasts_mut().set_settings(ToastSettings {
+                anchor,
+                offset,
+                ..ToastSettings::default()
+            });
+            shell.toasts_mut().send(MAGAZINE);
+            shell.toasts_mut().send(CALIBER);
+
+            let shapes = painted(&mut shell);
+
+            for message in [MAGAZINE, CALIBER] {
+                let (strip, ..) = toast_of(&shapes, message);
+                assert!(
+                    strip.min.x >= 16.0 - 0.01
+                        && strip.min.y >= 16.0 - 0.01
+                        && strip.max.x <= SCREEN[0] - 16.0 + 0.01
+                        && strip.max.y <= SCREEN[1] - 16.0 + 0.01,
+                    "{anchor:?} {offset:?}: {message:?} at {strip:?}"
+                );
+            }
+        }
+    }
+}

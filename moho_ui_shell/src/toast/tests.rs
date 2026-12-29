@@ -436,3 +436,81 @@ fn a_blank_message_does_not_refresh_the_toast_below_it() {
 
     assert_eq!(time_until_gone(&mut toasts), Some(2300));
 }
+
+fn opacities(toasts: &Toasts) -> Vec<f32> {
+    toasts.visible().map(|shown| shown.opacity).collect()
+}
+
+#[test]
+fn a_toast_that_shows_for_ever_does_not_overflow_its_time() {
+    let mut toasts = Toasts::default();
+    toasts.set_settings(ToastSettings {
+        show_for: Duration::MAX,
+        ..ToastSettings::default()
+    });
+    toasts.send("Magazine full");
+
+    toasts.advance(ms(1000));
+
+    assert_eq!(showing(&toasts), ["Magazine full"]);
+    assert_eq!(opacities(&toasts), [1.0]);
+}
+
+#[test]
+fn advancing_by_the_longest_time_removes_a_showing_toast() {
+    let mut toasts = Toasts::default();
+    toasts.send("Magazine full");
+
+    toasts.advance(Duration::MAX);
+
+    assert_eq!(toasts.showing().count(), 0);
+}
+
+#[test]
+fn a_smaller_limit_leaves_only_the_newest_after_the_next_message() {
+    let mut toasts = Toasts::default();
+    toasts.send("Magazine full");
+    toasts.send("Wrong caliber");
+    toasts.set_settings(ToastSettings {
+        limit: limit(1),
+        ..ToastSettings::default()
+    });
+
+    toasts.send("No free slot");
+
+    assert_eq!(showing(&toasts), ["No free slot"]);
+}
+
+#[test]
+fn a_repeat_of_a_fading_toast_is_fully_opaque_and_shows_three_more_seconds() {
+    let mut toasts = Toasts::default();
+    toasts.send("Magazine full");
+    toasts.advance(ms(3100));
+    let fading = opacities(&toasts);
+
+    toasts.send("Magazine full");
+
+    assert!(fading[0] < 1.0, "it was fading: {fading:?}");
+    assert_eq!(showing(&toasts), ["Magazine full"]);
+    assert_eq!(opacities(&toasts), [1.0]);
+    toasts.advance(ms(3000));
+    assert_eq!(
+        opacities(&toasts),
+        [1.0],
+        "3 s from the repeat it is still whole"
+    );
+    assert_eq!(time_until_gone(&mut toasts), Some(300));
+}
+
+#[test]
+fn a_whitespace_only_message_leaves_the_toasts_showing_as_they_were() {
+    let mut toasts = Toasts::default();
+    toasts.send("Magazine full");
+    toasts.send("Wrong caliber");
+    toasts.advance(ms(1000));
+
+    toasts.send("   \n");
+
+    assert_eq!(showing(&toasts), ["Wrong caliber", "Magazine full"]);
+    assert_eq!(time_until_gone(&mut toasts), Some(2300));
+}
