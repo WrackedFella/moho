@@ -236,6 +236,8 @@ impl<G, A: Clone> UiShell<G, A> {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
+            // The console takes the release of a button pressed before it opened.
+            self.menu.end_drag();
         }
         if routing != Routing::Game || !self.menu.is_open() {
             return routing;
@@ -404,6 +406,7 @@ mod tests {
     use super::*;
     use crate::console::tests::Cmd;
     use crate::lists::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction};
+    use crate::lists::{GridCell, GridPos};
     use crate::menu::Chevron;
     use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
     use crate::settings::{EngineSetting, EngineSettings};
@@ -1478,6 +1481,49 @@ mod tests {
         shell.route(left, false, false);
 
         assert_eq!(shell.menu_mut().take_events(), []);
+    }
+
+    #[test]
+    fn a_release_taken_by_the_console_still_ends_the_grab() {
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![ItemList {
+                id: ListId(1),
+                title: "Pack".to_owned(),
+                layout: ListLayout::Grid { width: 8 },
+                rows: vec![ListRow {
+                    cell: Some(GridCell {
+                        at: GridPos { column: 0, row: 0 },
+                        width: 3,
+                        height: 1,
+                    }),
+                    ..lists_row("Rifle", Choice::Play, vec![])
+                }],
+            }],
+            back: None,
+        });
+        let left = Input::Mouse(MouseButton::Left);
+        let backtick = Input::Key(Key::Backtick);
+
+        cursor_at(&mut shell, [448.0 + 2.5 * 48.0, 80.0]);
+        shell.route(left, true, false);
+        shell.route(backtick, true, false);
+        let released = shell.route(left, false, false);
+        shell.route(backtick, true, false);
+        cursor_at(&mut shell, [448.0 + 5.5 * 48.0, 56.0 + 1.5 * 48.0]);
+        let marker = shell
+            .menu_mut()
+            .cells([1280.0, 720.0])
+            .into_iter()
+            .find(|cell| cell.label.is_none())
+            .map(|cell| cell.rect.min);
+
+        assert_eq!(released, Routing::Console);
+        assert_eq!(
+            marker,
+            Some([448.0 + 5.0 * 48.0, 56.0 + 48.0]),
+            "the marker is under the pointer's cell: the press's grab offset is gone"
+        );
     }
 
     #[test]

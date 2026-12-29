@@ -830,6 +830,11 @@ impl<A> OpenLists<A> {
         view.remainder = remainder;
     }
 
+    /// Forgets the grab offset of a press whose release will not arrive.
+    pub(crate) fn end_grab(&mut self) {
+        self.grab = None;
+    }
+
     /// Lets go of the held row; a target pick focuses its source row again.
     pub(crate) fn release(&mut self) {
         self.grab = None;

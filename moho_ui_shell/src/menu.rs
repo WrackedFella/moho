@@ -902,6 +902,15 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// Ends a slider drag or an item drag in progress without placing anything; a held item
+    /// stays held.
+    pub(crate) fn end_drag(&mut self) {
+        self.dragging = None;
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            open.end_grab();
+        }
+    }
+
     /// Ends a capture in progress without an event.
     pub fn cancel_capture(&mut self) {
         if let Some(Layer::Menu(open)) = self.screens.last_mut() {
