@@ -103,6 +103,12 @@ impl HeldPoseEase {
         self.now
     }
 
+    /// How far the rifle is raised: 1 shouldered, 0 lowered.
+    #[must_use]
+    pub fn raised(&self) -> f32 {
+        1.0
+    }
+
     /// The pose the ease is heading for.
     #[must_use]
     pub fn goal(&self) -> HeldPose {

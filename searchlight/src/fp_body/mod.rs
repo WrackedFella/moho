@@ -31,6 +31,9 @@ mod prone_body_tests;
 mod reload_view_tests;
 #[cfg(test)]
 mod seat_check_tests;
+mod shoulder_anchor;
+#[cfg(test)]
+mod shoulder_anchor_tests;
 #[cfg(test)]
 mod test_fixtures;
 mod view_anchor;
@@ -58,6 +61,7 @@ pub use low_stance::{
     LowBody, LowPlace, frame_pose_low, low_animator, low_sole_height, observer_root,
 };
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
+pub use shoulder_anchor::{Anchor, Hang, drawn_nodes_anchored, drawn_nodes_low_anchored};
 
 #[cfg(test)]
 pub(crate) use fist::lay_fists;

@@ -2574,6 +2574,70 @@ mod enemy_body_tests {
     }
 
     #[test]
+    fn a_dying_enemy_keeps_the_death_clips_arms() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 30);
+        game.mode.sim_mut().kill_enemy(0);
+        let mut renderer = BodyRenderer::default();
+        let skin = &models.full_body.skins()[0];
+        let arms = [
+            "upperarm_l",
+            "lowerarm_l",
+            "hand_l",
+            "upperarm_r",
+            "lowerarm_r",
+            "hand_r",
+        ];
+        let mut seen = Vec::new();
+        let joint_of = |name: &str| {
+            let node = models
+                .full_body
+                .nodes()
+                .iter()
+                .position(|node| node.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("the body has no node {name}"));
+            let joint = skin
+                .joints
+                .iter()
+                .position(|&joint| joint == node)
+                .unwrap_or_else(|| panic!("{name} is not a joint"));
+            (node, joint)
+        };
+
+        for _ in 0..6 {
+            tick(&mut game, 4);
+            frame(&mut game, &mut renderer);
+
+            let body = game.sim().bodies()[&0].clone();
+            let pose = body
+                .animator
+                .as_ref()
+                .expect("the body plays its death")
+                .pose(&models.full_body);
+            assert!(!renderer.skinned.is_empty(), "the body is drawn skinned");
+            for name in arms {
+                let (node, joint) = joint_of(name);
+                let want = pose.nodes()[node] * skin.inverse_binds[joint];
+                for draw in &renderer.skinned {
+                    assert!(
+                        rows_to_affine(&draw.palette[joint]).abs_diff_eq(want, 1e-3),
+                        "{name} is not where the death clip has it"
+                    );
+                }
+            }
+            let (_, hand) = joint_of("hand_r");
+            seen.push(rows_to_affine(&renderer.skinned[0].palette[hand]));
+        }
+
+        assert!(
+            seen.windows(2)
+                .any(|pair| !pair[0].abs_diff_eq(pair[1], 1e-3)),
+            "the death clip moved the arms while the body fell"
+        );
+    }
+
+    #[test]
     fn a_firing_enemy_draws_its_rifle_struck_for_the_flash_ticks() {
         let models = models();
         let mut game = enemy_game(&models);

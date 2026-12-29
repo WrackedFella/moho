@@ -31,6 +31,25 @@ pub(crate) fn model_with_clip_stretched(name: &str, clip: &str, factor: f32) -> 
     moho_level::load_model(&path).expect("the edited body loads")
 }
 
+/// The placeholder body at `name` with `degrees` of twist about the vertical swung into the
+/// `spine_01` of each clip in `clips`, once to each side over the clip's loop: the placeholder's
+/// own clips leave the chest square.
+pub(crate) fn model_with_chest_twist(
+    name: &str,
+    clips: &[&str],
+    degrees: f32,
+) -> moho_level::Model {
+    let bytes = std::fs::read(assets_root().join(name)).expect("the placeholder body");
+    let mut gltf = Gltf::parse(&bytes);
+    for clip in clips {
+        gltf.twist_node_in_clip(clip, "spine_01", degrees);
+    }
+    let dir = tempfile::tempdir().expect("temp folder");
+    let path = dir.path().join("body.glb");
+    std::fs::write(&path, gltf.pack()).expect("temp body");
+    moho_level::load_model(&path).expect("the edited body loads")
+}
+
 /// The placeholder body at `name` with every animation called `clip` taken out, so the body lacks
 /// that clip. A body that never had it comes back unchanged.
 pub(crate) fn model_without_clip(name: &str, clips: &[&str]) -> moho_level::Model {
@@ -204,6 +223,103 @@ impl Gltf {
                 }
             }
         }
+    }
+
+    /// The floats of accessor `accessor`.
+    fn accessor_floats(&self, accessor: usize) -> Vec<f32> {
+        let description = &self.json["accessors"][accessor];
+        let count = description["count"].as_u64().expect("count") as usize;
+        let per_key = match description["type"].as_str().expect("type") {
+            "SCALAR" => 1,
+            "VEC3" => 3,
+            "VEC4" => 4,
+            other => panic!("accessor type {other}"),
+        };
+        let view = description["bufferView"].as_u64().expect("bufferView") as usize;
+        let start = self.json["bufferViews"][view]["byteOffset"]
+            .as_u64()
+            .unwrap_or(0) as usize
+            + description["byteOffset"].as_u64().unwrap_or(0) as usize;
+        self.bin[start..start + count * per_key * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| f32::from_le_bytes(*word))
+            .collect()
+    }
+
+    /// Turns the rotation keys of `node` in animation `clip` about the vertical by
+    /// `degrees × sin(2π × time / duration)`, so the node twists once to each side over the loop
+    /// and is square at both ends. The keys go into a new accessor, so a rotation accessor the
+    /// clip shares with another channel is left as it was.
+    pub(crate) fn twist_node_in_clip(&mut self, clip: &str, node: &str, degrees: f32) {
+        let target = self.node(node);
+        let animations = self.json["animations"].as_array().expect("animations");
+        let index = animations
+            .iter()
+            .position(|animation| animation["name"] == clip)
+            .unwrap_or_else(|| panic!("fixture has no clip {clip}"));
+        let animation = &animations[index];
+        let sampler = animation["channels"]
+            .as_array()
+            .expect("channels")
+            .iter()
+            .find(|channel| {
+                channel["target"]["node"].as_u64() == Some(target as u64)
+                    && channel["target"]["path"] == "rotation"
+            })
+            .unwrap_or_else(|| panic!("clip {clip} has no rotation channel on {node}"))["sampler"]
+            .as_u64()
+            .expect("sampler") as usize;
+        let times = self.accessor_floats(
+            animation["samplers"][sampler]["input"]
+                .as_u64()
+                .expect("input") as usize,
+        );
+        let keys = self.accessor_floats(
+            animation["samplers"][sampler]["output"]
+                .as_u64()
+                .expect("output") as usize,
+        );
+        let end = *times.last().expect("a clip has keys");
+
+        let mut twisted = Vec::with_capacity(keys.len());
+        let mut previous: Option<glam::Quat> = None;
+        for (time, key) in times.iter().zip(keys.chunks(4)) {
+            let angle = degrees.to_radians() * (std::f32::consts::TAU * time / end).sin();
+            let mut turned = glam::Quat::from_rotation_y(angle)
+                * glam::Quat::from_xyzw(key[0], key[1], key[2], key[3]);
+            if previous.is_some_and(|previous| previous.dot(turned) < 0.0) {
+                turned = -turned;
+            }
+            previous = Some(turned);
+            twisted.extend(turned.to_array());
+        }
+
+        let offset = self.bin.len();
+        for value in &twisted {
+            self.bin.extend(value.to_le_bytes());
+        }
+        let view = self.json["bufferViews"]
+            .as_array()
+            .expect("bufferViews")
+            .len();
+        self.json["bufferViews"]
+            .as_array_mut()
+            .expect("bufferViews")
+            .push(json!({"buffer": 0, "byteOffset": offset, "byteLength": twisted.len() * 4}));
+        let accessor = self.json["accessors"].as_array().expect("accessors").len();
+        self.json["accessors"]
+            .as_array_mut()
+            .expect("accessors")
+            .push(json!({
+                "bufferView": view,
+                "componentType": 5126,
+                "count": twisted.len() / 4,
+                "type": "VEC4",
+            }));
+        self.json["buffers"][0]["byteLength"] = json!(self.bin.len());
+        self.json["animations"][index]["samplers"][sampler]["output"] = json!(accessor);
     }
 
     /// Plays animation `clip` backwards: the keys of every channel in the opposite order.

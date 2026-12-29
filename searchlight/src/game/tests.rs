@@ -10125,3 +10125,44 @@ fn a_crouched_observer_looking_straight_up_or_down_and_leaning_keeps_a_finite_bo
         "the head is not within 5 cm of the view's height: {gaps:?}"
     );
 }
+
+#[test]
+fn the_observer_view_changes_no_round() {
+    let models = held_models();
+    let mut watched = observer_range_game(&models);
+    let mut plain = observer_range_game(&models);
+    watched.simple = false;
+    plain.simple = false;
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut plain_clock = GameClock::new(0.0, 1.0, 1.0);
+    let (mut renderer, mut plain_renderer) = (HeldRenderer::default(), HeldRenderer::default());
+    run_observer(&mut watched);
+    let mut fired = 0;
+
+    for tick in 0..60 {
+        let command = observer_script(tick);
+        tick_with(&mut watched, &mut clock, &command);
+        tick_with(&mut plain, &mut plain_clock, &command);
+        held_frame(&mut watched, &mut renderer, 1.0);
+        held_frame(&mut plain, &mut plain_renderer, 1.0);
+
+        assert_eq!(
+            watched.sim().round_traces(),
+            plain.sim().round_traces(),
+            "tick {tick}: the rounds' paths"
+        );
+        assert_eq!(
+            watched.sim().rounds_in_flight(),
+            plain.sim().rounds_in_flight(),
+            "tick {tick}: the rounds in the air"
+        );
+        fired += plain.sim().round_traces().len();
+    }
+
+    assert!(fired > 0, "the script fired no round");
+    assert!(
+        (camera_eye(&renderer).distance(camera_eye(&plain_renderer)) - 3.0).abs() < 0.05,
+        "the view really was the observer's: {:?}",
+        camera_eye(&renderer)
+    );
+}
