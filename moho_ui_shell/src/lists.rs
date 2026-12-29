@@ -59,6 +59,16 @@ pub struct GridPos {
     pub row: u16,
 }
 
+impl GridPos {
+    /// This cell moved back by `offset`, stopping at the first column and row.
+    fn back_by(self, offset: GridPos) -> GridPos {
+        GridPos {
+            column: self.column.saturating_sub(offset.column),
+            row: self.row.saturating_sub(offset.row),
+        }
+    }
+}
+
 /// Where a row sits on a grid: its top-left cell and its size in cells (0 lays out as 1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridCell {
@@ -789,10 +799,7 @@ impl<A> OpenLists<A> {
                 self.set_focus_list(hit.list);
             }
             let grab = self.grab.unwrap_or(GridPos { column: 0, row: 0 });
-            self.marker = GridPos {
-                column: at.column.saturating_sub(grab.column),
-                row: at.row.saturating_sub(grab.row),
-            };
+            self.marker = at.back_by(grab);
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -1122,10 +1129,7 @@ impl<A: Clone> OpenLists<A> {
             .row
             .and_then(|row| self.data.lists[hit.list].rows[row].cell.as_ref());
         match (hit.at, cell) {
-            (Some(at), Some(cell)) => GridPos {
-                column: at.column.saturating_sub(cell.at.column),
-                row: at.row.saturating_sub(cell.at.row),
-            },
+            (Some(at), Some(cell)) => at.back_by(cell.at),
             _ => GridPos { column: 0, row: 0 },
         }
     }
@@ -1145,10 +1149,7 @@ impl<A: Clone> OpenLists<A> {
         {
             return None;
         }
-        let at = hit.at.map(|at| GridPos {
-            column: at.column.saturating_sub(grab.column),
-            row: at.row.saturating_sub(grab.row),
-        });
+        let at = hit.at.map(|at| at.back_by(grab));
         self.press_on(hit.list, hit.row, at)
     }
 
