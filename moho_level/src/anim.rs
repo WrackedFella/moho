@@ -599,7 +599,7 @@ impl Animator {
     ///
     /// The order is: clip, upper-body layer, aim pitch, look pitch and aim yaw, feet.
     /// Wherever a link's pitch angle is used below it is `pitch × pitch_share + look ×
-    /// look_share`, the second term added only when it is non-zero; a link whose combined
+    /// look_share`, the second term adding exactly 0 without a look; a link whose combined
     /// angle is exactly 0 turns nothing, so a zero look share or look pitch is the pose without
     /// a look, bit for bit. In the cumulative form `P · pitch` below reads
     /// `pitch × Σ pitch_share + look × Σ look_share` over the links at or above the node.
@@ -654,13 +654,10 @@ impl Animator {
     }
 
     /// The turn about the side axis for a pitch `share` and a look `share`: `pitch × share`,
-    /// plus `look × look_share` only when that is non-zero. One term both pose paths use.
+    /// plus `look × look_share`, which adds exactly 0 when either is 0. One term both pose paths
+    /// use.
     fn pitch_angle(&self, share: f32, look_share: f32) -> f32 {
-        let mut angle = self.pitch * share;
-        if self.look != 0.0 && look_share != 0.0 {
-            angle += self.look * look_share;
-        }
-        -angle
+        -(self.pitch * share + self.look * look_share)
     }
 
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
