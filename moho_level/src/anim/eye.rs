@@ -18,7 +18,14 @@ impl Eye {
     ///
     /// # Panics
     /// When `pivot` is not an index into `nodes`.
-    pub fn point(&self, _nodes: &[Affine3A], _root: Affine3A, _view: Quat) -> Vec3 {
-        Vec3::ZERO
+    pub fn point(&self, nodes: &[Affine3A], root: Affine3A, view: Quat) -> Vec3 {
+        let pivot = nodes.get(self.pivot).unwrap_or_else(|| {
+            panic!(
+                "eye pivot {} is not a node of the pose (count {})",
+                self.pivot,
+                nodes.len()
+            )
+        });
+        root.transform_point3(Vec3::from(pivot.translation)) + view * self.offset
     }
 }
