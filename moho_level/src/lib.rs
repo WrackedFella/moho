@@ -36,6 +36,8 @@ pub use nav::{
     AgentProfile, CellCost, CellMesh, CellMeshError, CostMultiplier, CostMultiplierError,
     NavBuildError, NavCell, NavMesh,
 };
+pub use scatter::bake;
+pub use scatter::bake::{BakeStamp, BakedPiece, BakedRule, ScatterBake};
 pub use scatter::{
     CellCoord, Interaction, MAX_DENSITY, MAX_DENSITY_SCALE, PieceSet, SCATTER_CELL_METRES,
     ScatterField, ScatterInstance, ScatterPiece, ScatterRule, ScatterRuleError, ScatterSurface,
@@ -49,6 +51,8 @@ pub struct Level {
     pub meshes: Vec<LevelMesh>,
     /// In scene-walk order: depth-first, parents before children, siblings in file order.
     pub markers: Vec<LevelMarker>,
+    /// The baked gameplay scatter beside the level, if it has one.
+    pub scatter: Option<ScatterBake>,
 }
 
 /// One world mesh with node transforms already applied.
@@ -66,7 +70,11 @@ pub struct LevelMesh {
 /// glTF, references an unreadable buffer, or holds a malformed mesh.
 pub fn load(path: &Path) -> Result<Level, LevelError> {
     let (meshes, markers) = with_buffers(path, |document, buffers, _| build(document, buffers))?;
-    Ok(Level { meshes, markers })
+    Ok(Level {
+        meshes,
+        markers,
+        scatter: None,
+    })
 }
 
 /// The hash a replayed switch to the level at `path` is pinned to, without building any mesh.
@@ -99,7 +107,12 @@ pub(crate) fn load_hashed(
             return Err(LevelErrorKind::HashMismatch { expected, found });
         }
         let (meshes, markers) = build(&sources.gltf.document, buffers)?;
-        Ok((Level { meshes, markers }, found))
+        let level = Level {
+            meshes,
+            markers,
+            scatter: None,
+        };
+        Ok((level, found))
     })
 }
 

@@ -2085,6 +2085,7 @@ dependencies = [
  "moho_core",
  "moho_physics",
  "moho_render_api",
+ "postcard",
  "proptest",
  "rerecast",
  "serde",
@@ -2092,6 +2093,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.20",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]

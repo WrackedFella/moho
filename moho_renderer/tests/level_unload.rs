@@ -170,6 +170,7 @@ fn floor(y: f32) -> WorldMesh {
 /// `meshes` floors, mesh `i` at height `3 i`, built in memory.
 fn level(meshes: usize) -> Level {
     Level {
+        scatter: None,
         meshes: (0..meshes)
             .map(|i| LevelMesh {
                 mesh: floor(3.0 * i as f32),

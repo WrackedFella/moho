@@ -13,8 +13,10 @@ use std::f32::consts::TAU;
 
 use glam::{Affine3A, Quat, Vec3};
 use moho_render_api::WorldMesh;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+pub mod bake;
 
 /// The most pieces per m² a rule may ask for.
 pub const MAX_DENSITY: f32 = 100.0;
@@ -42,7 +44,7 @@ const STEEPEST_DEGREES: f64 = 1.0;
 const CELL_AREA_WITH_SLACK: f64 = (SCATTER_CELL_METRES * SCATTER_CELL_METRES) as f64 * 1.01;
 
 /// What a scatter piece does to the sim; only `None` is placed at run time.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Interaction {
@@ -58,7 +60,7 @@ pub enum Interaction {
 }
 
 /// One piece a rule places.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScatterPiece {
     /// Model path the game resolves.
@@ -128,7 +130,7 @@ struct RawRule {
 
 /// A scatter rule: which material, how dense, which pieces by weight, which size range and
 /// how steep a surface.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawRule")]
 pub struct ScatterRule {
     material: String,
@@ -214,7 +216,7 @@ impl ScatterRule {
 
 /// A cell of the ground grid: `floor(x / 16)`, `floor(z / 16)`. A cell covers
 /// `[16 * x, 16 * (x + 1))` on X and likewise on Z.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CellCoord {
     pub x: i32,
     pub z: i32,

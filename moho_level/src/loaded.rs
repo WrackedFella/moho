@@ -121,6 +121,7 @@ mod tests {
 
     fn level(meshes: usize) -> Level {
         Level {
+            scatter: None,
             meshes: (0..meshes)
                 .map(|i| LevelMesh {
                     mesh: floor(i as f32 * 5.0),

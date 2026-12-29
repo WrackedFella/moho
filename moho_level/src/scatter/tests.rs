@@ -773,6 +773,7 @@ fn a_ray_through_a_piece_hits_the_surface_below() {
 fn placement_leaves_the_level_unchanged() {
     let fixture = Fixture::new();
     let level = Level {
+        scatter: None,
         meshes: vec![
             LevelMesh {
                 mesh: fixture.grass.clone(),

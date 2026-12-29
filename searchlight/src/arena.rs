@@ -570,6 +570,7 @@ mod tests {
     /// A level file with `names` as markers.
     fn level_of(names: &[&str]) -> Level {
         Level {
+            scatter: None,
             meshes: Vec::new(),
             markers: names
                 .iter()
@@ -1094,6 +1095,7 @@ mod tests {
         ];
         markers.extend(waypoints.iter().map(|&(name, at)| marker(name, at)));
         Level {
+            scatter: None,
             meshes: vec![
                 solid(Vec3::new(-10.0, -1.0, -10.0), Vec3::new(10.0, 0.0, 10.0)),
                 solid(Vec3::new(4.0, 0.0, -8.0), Vec3::new(8.0, 3.0, -4.0)),
@@ -1211,6 +1213,7 @@ mod tests {
             markers.push(control);
         }
         Level {
+            scatter: None,
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-10.0, -1.0, -10.0), Vec3::new(10.0, 0.0, 10.0)),
                 material: None,
@@ -2126,6 +2129,7 @@ mod tests {
     #[test]
     fn level_meshes_become_colliders_tagged_world() {
         let level = Level {
+            scatter: None,
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-1.0, 0.0, 4.0), Vec3::new(1.0, 2.0, 5.0)),
                 material: None,
