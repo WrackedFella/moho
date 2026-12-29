@@ -613,6 +613,13 @@ impl Animator {
     /// do not matter. With every yaw share exactly 0 the pose is bit-equal to the one without
     /// a yaw. Sign and frame are as in [`Animator::set_aim_yaw`].
     ///
+    /// The look pitch ([`Animator::set_look_pitch`]) joins the pitch: wherever a link's pitch
+    /// angle is used it is `pitch × pitch_share + look × look_share`, and a node's cumulative
+    /// angle is `pitch × Σ pitch_share + look × Σ look_share` over the links at or above it. The
+    /// look term counts only when it is not exactly 0, so a zero look pitch or zero look shares
+    /// give the pose without a look, bit for bit; a combined angle of exactly 0 turns nothing.
+    /// The order is: clip, upper-body layer, aim pitch, look pitch and aim yaw, then the feet.
+    ///
     /// Then, with legs set, a weight above 0 and a target on a foot, the feet are planted on
     /// the finished globals. The pelvis and everything below it drop by `weight` times the
     /// lowest target's offset below its clip sole, at most `max_drop`, along model -Y; it never
@@ -643,16 +650,23 @@ impl Animator {
         }
     }
 
-    /// The turn about the side axis for a pitch `share`; one term both pose paths use.
-    fn pitch_angle(&self, share: f32) -> f32 {
-        -self.pitch * share
+    /// The turn about the side axis for shares of the aim and look pitch; one term both pose
+    /// paths use. The look term is added only when it is not exactly 0, so a zero look share or
+    /// look pitch leaves the angle bit-equal to the aim's alone.
+    fn pitch_angle(&self, pitch_share: f32, look_share: f32) -> f32 {
+        let mut angle = self.pitch * pitch_share;
+        let look = self.look * look_share;
+        if look != 0.0 {
+            angle += look;
+        }
+        -angle
     }
 
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
     fn aim_turns(&self) -> Vec<(usize, Quat)> {
         let mut turns = Vec::new();
         for link in &self.aim {
-            let angle = self.pitch_angle(link.pitch_share);
+            let angle = self.pitch_angle(link.pitch_share, link.look_share);
             if angle != 0.0 {
                 turns.push((link.node, Quat::from_rotation_x(angle)));
             }
@@ -666,7 +680,7 @@ impl Animator {
     fn yawed(&self, model: &Model, locals: Vec<Affine3A>) -> Pose {
         let count = model.nodes().len();
         // Per node: `None` when it has no link, else its (yaw, pitch) shares summed over duplicates.
-        let mut own: Vec<Option<Vec2>> = vec![None; count];
+        let mut own: Vec<Option<Vec3>> = vec![None; count];
         let mut last = 0;
         for link in &self.aim {
             assert!(
@@ -674,7 +688,7 @@ impl Animator {
                 "aim link node {} is not a node of the model (count {count})",
                 link.node
             );
-            let shares = Vec2::new(link.yaw_share, link.pitch_share);
+            let shares = Vec3::new(link.yaw_share, link.pitch_share, link.look_share);
             own[link.node] = Some(own[link.node].map_or(shares, |sum| sum + shares));
             last = last.max(link.node);
         }
@@ -683,16 +697,16 @@ impl Animator {
             clip.nodes()[last].to_scale_rotation_translation().1,
             model.nodes()[last].rest.to_scale_rotation_translation().1,
         );
-        let cumulative_turn = |sum: Vec2| {
+        let cumulative_turn = |sum: Vec3| {
             Quat::from_rotation_y(sum.x * self.yaw)
-                * Quat::from_rotation_x(self.pitch_angle(sum.y))
+                * Quat::from_rotation_x(self.pitch_angle(sum.y, sum.z))
                 * Quat::from_rotation_y(-sum.x * hold)
         };
-        let mut sums = vec![Vec2::ZERO; count];
+        let mut sums = vec![Vec3::ZERO; count];
         let mut turns = Vec::new();
         for (index, node) in model.nodes().iter().enumerate() {
-            let inherited = node.parent.map_or(Vec2::ZERO, |parent| sums[parent]);
-            sums[index] = inherited + own[index].unwrap_or(Vec2::ZERO);
+            let inherited = node.parent.map_or(Vec3::ZERO, |parent| sums[parent]);
+            sums[index] = inherited + own[index].unwrap_or(Vec3::ZERO);
             if own[index].is_some() {
                 let turn = cumulative_turn(sums[index]) * cumulative_turn(inherited).conjugate();
                 turns.push((index, turn));
