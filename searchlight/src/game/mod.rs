@@ -386,7 +386,7 @@ pub struct SearchlightGame {
     /// The level in play, when it was opened from a file.
     loaded: Option<moho_level::LoadedLevel>,
     /// The `LEVELS` name of the level in play; `None` for a level launched by path.
-    level_name: Option<String>,
+    level_name: Option<&'static str>,
     /// The scatter rules every level is scattered with.
     scatter_rules: Option<Arc<moho_core::content::Definitions<moho_level::ScatterRule>>>,
     /// How many scatter piece meshes the level in play uploaded, from [`SCATTER_MESH_BASE`].

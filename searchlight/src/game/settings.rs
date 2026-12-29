@@ -77,11 +77,10 @@ impl SearchlightGame {
                     if self.screen != Screen::MainMenu {
                         self.request_level(&LevelChoice::Named(level));
                         self.enter_play();
-                    } else if self.level_name.as_deref() == Some(level.name) {
+                    } else if self.level_name == Some(level.name) {
                         self.enter_play();
                     } else {
-                        self.request_level(&LevelChoice::Named(level));
-                        self.switch_starts_play = self.queued_switch.is_some();
+                        self.switch_starts_play = self.request_level(&LevelChoice::Named(level));
                     }
                 }
                 MenuEvent::Chosen(MenuAction::Settings) => {

@@ -145,7 +145,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     for warning in console_warnings {
         tracing::warn!(?warning, "console binding");
     }
-    let game = SearchlightGame::new(mode, actions)
+    let mut game = SearchlightGame::new(mode, actions)
         .with_shell(UiShell::new(console))
         .with_debug_settings(debug_settings)
         .with_level_switching(assets, config, WaveTuning::default())
@@ -154,10 +154,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .with_held_body(held)
         .with_fist(fist)
         .with_main_menu();
-    let mut game = match &choice {
-        levels::LevelChoice::Named(level) => game.with_level_name(level.name),
-        levels::LevelChoice::Path(_) => game,
-    };
+    if let levels::LevelChoice::Named(level) = &choice {
+        game = game.with_level_name(level.name);
+    }
     if let Err(error) = game.install_level(loaded, arena) {
         tracing::error!(%error, "Scatter piece refused");
         return Ok(ExitCode::FAILURE);
