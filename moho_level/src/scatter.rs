@@ -501,8 +501,9 @@ impl ScatterField {
         self.sets_of(merged)
     }
 
-    /// Ids of the rules that are not placed at run time, ascending, for the game to warn
-    /// about.
+    /// Ids of the rules this field does not place, ascending: the cosmetic rules for a field
+    /// from [`ScatterField::for_bake`], the gameplay rules otherwise (for the game to warn
+    /// about).
     pub fn skipped_rules(&self) -> impl Iterator<Item = &str> + '_ {
         self.skipped.iter().map(String::as_str)
     }

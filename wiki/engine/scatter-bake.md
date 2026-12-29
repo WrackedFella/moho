@@ -42,7 +42,8 @@ runs `cargo run --release --quiet -p moho_level --bin bake_scatter -- <args>`. T
 to `0` and is stored in the bake, so the same inputs and seed write the same file.
 
 **Inputs.** The program reads the level and `<content-root>/scatter.toml` and bakes the `solid`,
-`soft` and `loose` rules over the level's surfaces. A level can hold at most 65 536 gameplay rules.
+`soft` and `loose` rules over the level's surfaces. A level can hold at most 65 536 gameplay rules. A rule id is non-empty and holds no whitespace or control character; the
+program exits 1 on any other id.
 
 **Exit codes**
 

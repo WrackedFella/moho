@@ -327,6 +327,14 @@ fn read_rules(file: &Path) -> Result<BTreeMap<String, ScatterRule>, Failure> {
     table
         .into_iter()
         .map(|(id, value)| {
+            if id.is_empty() || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err(Failure::bake(
+                    file.display(),
+                    format!(
+                        "rule id {id:?} must be non-empty with no whitespace or control character"
+                    ),
+                ));
+            }
             let rule = value
                 .try_into::<ScatterRule>()
                 .map_err(|error| Failure::bake(file.display(), format!("{id}: {error}")))?;

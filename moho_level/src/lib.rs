@@ -109,7 +109,8 @@ fn parse_bake(bytes: &[u8]) -> Result<ScatterBake, LevelErrorKind> {
 ///
 /// # Errors
 /// Returns a [`LevelError`] naming `path` when the file or one of its buffers cannot be read
-/// or the file is not glTF.
+/// or the file is not glTF, and [`LevelErrorKind::ScatterBake`] when a scatter bake beside
+/// the level exists but cannot be read.
 ///
 /// The hash covers the glTF file, its URI buffers and then the scatter bake beside it, if
 /// there is one.
@@ -124,7 +125,8 @@ pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
 /// it: what a bake's stamp records.
 ///
 /// # Errors
-/// As [`level_hash`].
+/// Returns a [`LevelError`] naming `path` when the file or one of its buffers cannot be read
+/// or the file is not glTF.
 pub fn geometry_hash(path: &Path) -> Result<LevelHash, LevelError> {
     with_sources(path, |sources, buffers| Ok(sources.hash(buffers, None)))
 }
