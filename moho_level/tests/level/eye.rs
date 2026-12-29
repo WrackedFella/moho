@@ -281,6 +281,25 @@ fn eye_offset_is_turned_by_view_pitch_down_forward_and_down() {
 }
 
 #[test]
+fn a_scaled_root_scales_the_pivot_position_and_not_the_offset() {
+    let (_dir, model) = load();
+    let eye = eye_of(&model);
+    let pose = standing(&model);
+    let root = Affine3A::from_scale_rotation_translation(
+        Vec3::splat(2.0),
+        Quat::from_rotation_y(0.7),
+        Vec3::new(1.0, 2.0, 3.0),
+    );
+    let turn = view(0.4, degrees(-20.0));
+
+    let point = eye.point(pose.nodes(), root, turn);
+
+    let pivot = root.transform_point3(origin(&pose, eye.pivot));
+    assert_near(point, pivot + turn * OFFSET, 1e-5);
+    assert_near(point - pivot, turn * OFFSET, 1e-5);
+}
+
+#[test]
 #[should_panic(expected = "pivot")]
 fn pivot_out_of_range_panics() {
     let (_dir, model) = load();

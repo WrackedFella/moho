@@ -2245,3 +2245,87 @@ fn setting_a_non_finite_look_pitch_panics_in_debug_builds() {
 
     animator.set_look_pitch(f32::NAN);
 }
+
+fn link_of(model: &Model, name: &str, shares: [f32; 3]) -> AimLink {
+    AimLink {
+        node: node_named(model, name),
+        pitch_share: shares[0],
+        yaw_share: shares[1],
+        look_share: shares[2],
+    }
+}
+
+#[test]
+fn cancelling_aim_and_look_angles_turn_nothing_on_either_path() {
+    let (_dir, model) = load_aimer();
+    let idling = advanced(&model, "idle", 20);
+    let plain = bits_of(&idling, &model);
+    for (name, yaw_share) in [("flat", 0.0), ("yawed", 1.0 / 3.0)] {
+        let chain = vec![link_of(&model, "spine_01", [1.0, yaw_share, 1.0])];
+        let mut cancelling = aiming(&idling, chain, 0.3);
+        cancelling.set_look_pitch(-0.3);
+
+        assert_eq!(bits_of(&cancelling, &model), plain, "{name} path");
+    }
+}
+
+#[test]
+fn look_only_links_turn_the_head_by_the_look_and_ignore_the_aim_pitch() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 30);
+    let head_links = vec![
+        link_of(&model, "neck_01", [0.0, 0.0, 0.5]),
+        link_of(&model, "head", [0.0, 0.0, 0.5]),
+    ];
+
+    let mut flat = turning(&walking, head_links.clone(), 0.0, 0.4);
+    flat.set_look_pitch(0.2);
+    let pose = flat.pose(&model);
+    assert_matrix(
+        rotation_of(&model, &pose, "head"),
+        Quat::from_rotation_x(-0.2),
+        "flat: head",
+    );
+    assert_matrix(
+        rotation_of(&model, &pose, "spine_03"),
+        Quat::IDENTITY,
+        "flat: the aim pitch does not reach the spine",
+    );
+
+    let mut chain = head_links;
+    chain.push(link_of(&model, "spine_03", [0.0, 1.0 / 3.0, 0.0]));
+    let mut yawed = turning(&walking, chain, 0.3, 0.4);
+    yawed.set_look_pitch(0.2);
+    let pose = yawed.pose(&model);
+    assert_matrix(
+        rotation_of(&model, &pose, "head"),
+        Quat::from_rotation_y(0.1) * Quat::from_rotation_x(-0.2),
+        "yawed: head",
+    );
+}
+
+#[test]
+fn duplicate_pitch_only_links_match_one_link_with_a_zero_look() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 30);
+    let twice = vec![
+        link_of(&model, "spine_01", [0.25, 0.0, 0.0]),
+        link_of(&model, "spine_01", [0.25, 0.0, 0.0]),
+    ];
+    let once = vec![link_of(&model, "spine_01", [0.5, 0.0, 0.0])];
+
+    let mut doubled = aiming(&walking, twice, degrees(30.0));
+    doubled.set_look_pitch(0.0);
+    let mut single = aiming(&walking, once, degrees(30.0));
+    single.set_look_pitch(0.0);
+
+    let (a, b) = (doubled.pose(&model), single.pose(&model));
+    for (node, (x, y)) in a.nodes().iter().zip(b.nodes()).enumerate() {
+        assert!(x.abs_diff_eq(*y, 1e-6), "node {node}: {x:?} != {y:?}");
+    }
+    assert_ne!(
+        pose_bits(&a),
+        bits_of(&walking, &model),
+        "the control turns"
+    );
+}
