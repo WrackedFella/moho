@@ -17,7 +17,7 @@ use crate::{assets_root, content_root};
 const EMPTY_LEVEL: &str = r#"{"asset":{"version":"2.0"}}"#;
 
 /// The labels of the main menu's own screen.
-const MAIN: [&str; 3] = ["Play", "Settings", "Quit"];
+const MAIN: [&str; 5] = ["Play", "Continue", "Load", "Settings", "Quit"];
 
 /// The shipped level `file` opened the way the binary opens its first one.
 fn level_arena(file: &str) -> (LoadedLevel, Arc<Arena>) {

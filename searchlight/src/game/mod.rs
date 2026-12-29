@@ -88,6 +88,8 @@ mod checkpoint_tests;
 #[cfg(test)]
 mod drag_load_tests;
 #[cfg(test)]
+mod later_build_tests;
+#[cfg(test)]
 mod level_switch_tests;
 #[cfg(test)]
 mod low_ready_key_tests;

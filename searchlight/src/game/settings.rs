@@ -209,7 +209,12 @@ impl SearchlightGame {
                 | MenuEvent::PromptChosen { .. }
                 | MenuEvent::PressedEmpty { .. }
                 | MenuEvent::Chosen(
-                    MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
+                    MenuAction::Item(_)
+                    | MenuAction::ItemAction(_)
+                    | MenuAction::UseSelected
+                    | MenuAction::Continue
+                    | MenuAction::Load
+                    | MenuAction::Save,
                 ) => {}
             }
         }
@@ -814,11 +819,12 @@ mod menu_tests {
 
     use crate::game::test_fixtures::{
         game_with_a_moving_enemy, launched_on_the_default_level, pick_the_default_level,
+        press_down_to,
     };
     use crate::game::*;
 
-    const MAIN: [&str; 3] = ["Play", "Settings", "Quit"];
-    const PAUSE: [&str; 4] = ["Resume", "Settings", "Quit", "Level"];
+    const MAIN: [&str; 5] = ["Play", "Continue", "Load", "Settings", "Quit"];
+    const PAUSE: [&str; 5] = ["Resume", "Save", "Settings", "Quit", "Level"];
 
     fn menu_game() -> SearchlightGame {
         game_with_a_moving_enemy().with_main_menu()
@@ -938,7 +944,8 @@ mod menu_tests {
         let up_clock = GameClock::default();
         let mut up_ctx = EventContext::new(&up_clock, None, None);
 
-        press_keys(&mut down, &mut ctx, &[Key::ArrowDown, Key::Enter]);
+        press_down_to(&mut down, &mut ctx, MenuAction::Settings);
+        press_keys(&mut down, &mut ctx, &[Key::Enter]);
         press_keys(&mut up, &mut up_ctx, &[Key::ArrowUp, Key::Enter]);
 
         assert_eq!(title(&down).as_deref(), Some("Settings"));
@@ -953,11 +960,8 @@ mod menu_tests {
         let mut ctx = EventContext::new(&clock, None, None);
         assert_eq!(labels(&game), MAIN);
 
-        press_keys(
-            &mut game,
-            &mut ctx,
-            &[Key::ArrowDown, Key::ArrowDown, Key::Enter],
-        );
+        press_down_to(&mut game, &mut ctx, MenuAction::Quit);
+        press_keys(&mut game, &mut ctx, &[Key::Enter]);
 
         assert!(ctx.exit_requested());
         assert_eq!(game.screen, Screen::MainMenu);
@@ -973,7 +977,7 @@ mod menu_tests {
         assert!(!game.stage.cursor_captured, "the cursor is free in a menu");
         press_keys(&mut game, &mut ctx, &[Key::ArrowDown]);
 
-        move_cursor(&mut game, &mut ctx, row_point(4, 0));
+        move_cursor(&mut game, &mut ctx, row_point(5, 0));
         click(&mut game, &mut ctx);
 
         assert_eq!(game.screen, Screen::Playing);
@@ -1008,7 +1012,8 @@ mod menu_tests {
         assert_eq!(labels(&paused), PAUSE);
 
         for game in [&mut main, &mut paused] {
-            press_keys(game, &mut ctx, &[Key::ArrowDown, Key::Enter]);
+            press_down_to(game, &mut ctx, MenuAction::Settings);
+            press_keys(game, &mut ctx, &[Key::Enter]);
             let settings = (title(game), labels(game));
             press_keys(game, &mut ctx, &[Key::Escape]);
             let after_back = (title(game), labels(game));
@@ -1042,7 +1047,8 @@ mod menu_tests {
         pause(&mut game, &mut ctx);
         assert_eq!(labels(&game), PAUSE);
         let world = (game.sim().player(), game.sim().enemy_state(0));
-        press_keys(&mut game, &mut ctx, &[Key::ArrowDown, Key::Enter]);
+        press_down_to(&mut game, &mut ctx, MenuAction::Settings);
+        press_keys(&mut game, &mut ctx, &[Key::Enter]);
         assert_eq!(title(&game).as_deref(), Some("Settings"));
 
         press_keys(&mut game, &mut ctx, &[Key::Escape]);
@@ -1132,13 +1138,13 @@ mod settings_tests {
     use moho_ui_shell::{EngineSetting, MenuItem};
     use winit::event::DeviceEvent;
 
-    use crate::game::test_fixtures::game_with_a_moving_enemy;
+    use crate::game::test_fixtures::{game_with_a_moving_enemy, press_down_to};
 
     use crate::game::*;
     use crate::input::build_action_map;
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
-    const PAUSE: [&str; 4] = ["Resume", "Settings", "Quit", "Level"];
+    const PAUSE: [&str; 5] = ["Resume", "Save", "Settings", "Quit", "Level"];
 
     /// Records the engine's quality calls; the draw calls do nothing.
     #[derive(Default)]
@@ -1325,9 +1331,10 @@ mod settings_tests {
         press_keys(game, ctx, &[Key::Enter]);
     }
 
-    /// Opens Settings from the main menu, whose Settings row is its second.
+    /// Opens Settings from the main menu.
     fn open_settings_from_main_menu(game: &mut SearchlightGame, ctx: &mut EventContext<'_>) {
-        press_keys(game, ctx, &[Key::ArrowDown, Key::Enter]);
+        press_down_to(game, ctx, MenuAction::Settings);
+        press_keys(game, ctx, &[Key::Enter]);
         assert_eq!(title(game).as_deref(), Some("Settings"));
     }
 
@@ -1707,7 +1714,8 @@ mod settings_tests {
         let mut ctx = EventContext::new(&clock, None, None);
         press_keys(&mut game, &mut ctx, &[Key::Escape]);
         assert_eq!(game.screen, Screen::Paused);
-        press_keys(&mut game, &mut ctx, &[Key::ArrowDown, Key::Enter]);
+        press_down_to(&mut game, &mut ctx, MenuAction::Settings);
+        press_keys(&mut game, &mut ctx, &[Key::Enter]);
         assert_eq!(title(&game).as_deref(), Some("Settings"));
         let world = (game.sim().player(), game.sim().enemy_state(0));
 
