@@ -288,7 +288,7 @@ model, a clip and a time; it never changes the model.
   the call is dropped, so its last pose is read on the tick it is reached and the base returns
   on the next. `pose` is the base's with no action, the action's for `Whole`, else the layered
   pose, then the aim pitch and yaw applied.
-- Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`),
+- Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`, `look_share`),
   `set_aim_pitch` holds the pitch and `set_aim_yaw` the yaw, both in radians. Positive pitch
   raises the front (bodies face +Z with +Y up); positive yaw turns the front toward +X, and is
   the angle of the aim from the legs' facing in the model frame. `advance` leaves the chain and
@@ -302,6 +302,17 @@ model, a clip and a time; it never changes the model.
   shares give the unturned pose bit for bit, and with every `yaw_share` 0 the pose equals the
   pitch-only one. A link naming a node outside the model panics in `pose`: with a non-zero
   `yaw_share` set, every link; otherwise a link whose pitch turn is not exactly 0.
+- Look pitch: `set_look_pitch` holds a second pitch in radians, shared out by each link's
+  `look_share`. Wherever a link's pitch angle is used it is `pitch x pitch_share + look x
+  look_share`, and the cumulative angle is the same sum over the links at or above a node. The
+  look term counts only when it is not exactly 0, so a zero look pitch or zero look shares give
+  the pose without a look bit for bit. The order is clip, upper-body layer, aim pitch, look pitch
+  and aim yaw, then feet.
+- Eye (`moho_level/src/anim/eye.rs`): `Eye` is a pivot node (the top of the neck) and an
+  offset in the view's frame (+Z ahead, +Y up, +X the view's left). `Eye::point(nodes, root,
+  view)` is the pivot's posed origin placed by `root`, plus the offset turned by the view
+  rotation. Only the pivot's translation is read, so a clip's roll and pitch on the pivot never
+  reach the view. A pivot outside the pose panics.
 - Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
   a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
