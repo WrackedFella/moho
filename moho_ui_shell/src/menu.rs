@@ -1188,7 +1188,7 @@ impl<A: Clone> MenuStack<A> {
         };
         if !pressed {
             if input == Input::Mouse(MouseButton::Left) {
-                self.dragging = None;
+                self.end_drag();
             }
             return;
         }
@@ -1254,19 +1254,36 @@ impl<A: Clone> MenuStack<A> {
     /// The left button was let go at `point`: ends a slider drag and, on a lists screen, lets go
     /// of a dragged item (see `OpenLists::left_release`), queuing any event.
     pub fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) {
+        self.end_drag();
         if let Some(Layer::Lists(open)) = self.screens.last_mut() {
             self.events.extend(open.left_release(point, size));
         }
     }
 
+    /// The list and row index of the item under `point` on a lists screen; `None` elsewhere.
+    pub(crate) fn row_under(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.row_under(point, size),
+            _ => None,
+        }
+    }
+
+    /// Ends a slider drag.
+    fn end_drag(&mut self) {
+        self.dragging = None;
+    }
+
     /// Chooses the row under `point` (see [`MenuStack::hover`]); a point over no row chooses
     /// nothing. A press on a slider row sets it from `point` and starts a drag that
     /// [`MenuStack::drag`] follows until the left button is released.
-    pub fn click(&mut self, point: [f32; 2], size: [f32; 2], _double: bool) {
+    ///
+    /// `double` says this press follows another on the same item within the double-click window;
+    /// only a lists screen uses it (see `OpenLists::click`).
+    pub fn click(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
             Some(Layer::Lists(open)) => {
-                self.events.extend(open.click(point, size));
+                self.events.extend(open.click(point, size, double));
                 return;
             }
             None => return,

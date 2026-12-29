@@ -2,7 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -13,10 +13,13 @@ use winit::window::Window;
 use crate::backdrop;
 use crate::console::{Console, Routing};
 use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
+use crate::lists::ListId;
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::text::{self, ScreenText, ScreenTextError};
 
+/// How soon after a left press another on the same item makes a double click (egui's window).
+const DOUBLE_CLICK: Duration = Duration::from_millis(300);
 /// Rows one notch of a line-delta wheel scrolls.
 const WHEEL_LINE_ROWS: f32 = 3.0;
 /// Pixel-delta wheel distance that scrolls one row, in logical points.
@@ -32,6 +35,8 @@ pub struct UiShell<G, A> {
     menu: MenuStack<A>,
     /// The cursor's last position, in logical points from the window's top left.
     cursor: [f32; 2],
+    /// When the last left press happened and the list row under it, for double-click detection.
+    last_press: Option<(Instant, Option<(ListId, usize)>)>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
 }
@@ -53,6 +58,7 @@ impl<G, A> UiShell<G, A> {
             console,
             menu: MenuStack::new(),
             cursor: [0.0, 0.0],
+            last_press: None,
             texts: Vec::new(),
             images: ScreenImages::default(),
         }
@@ -219,7 +225,7 @@ impl<G, A: Clone> UiShell<G, A> {
 
     /// [`route`](Self::route) for an input that happened at `now`, which the double-click window
     /// of a left press is measured from.
-    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, _now: Instant) -> Routing {
+    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, now: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
@@ -229,7 +235,16 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size, false);
+            let under = self.menu.row_under(self.cursor, size);
+            let double = under.is_some()
+                && self.last_press.is_some_and(|(at, row)| {
+                    row == under && now.saturating_duration_since(at) <= DOUBLE_CLICK
+                });
+            self.last_press = if double { None } else { Some((now, under)) };
+            self.menu.click(self.cursor, size, double);
+        } else if input == Input::Mouse(MouseButton::Left) && !pressed {
+            let size = self.window_points();
+            self.menu.left_release(self.cursor, size);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
