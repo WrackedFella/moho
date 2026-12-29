@@ -38,6 +38,9 @@ use crate::{Level, LevelError, LevelHash};
 /// The sidecar format version this build reads and writes.
 pub const BAKE_VERSION: u16 = 1;
 
+/// The most gameplay rules a bake can number: a piece's rule index is a `u16`.
+const MAX_GAMEPLAY_RULES: usize = 1 << 16;
+
 /// The contract number `--version` prints.
 const CONTRACT: u32 = 1;
 
@@ -131,7 +134,7 @@ impl ScatterBake {
         let field = ScatterField::for_bake(surfaces, gameplay.iter().copied(), seed);
 
         assert!(
-            gameplay.len() <= usize::from(u16::MAX) + 1,
+            gameplay.len() <= MAX_GAMEPLAY_RULES,
             "a level has at most 65536 gameplay rules, found {}",
             gameplay.len()
         );
@@ -350,7 +353,15 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
             seed,
         } => (level, content, seed),
     };
-    let rules = read_rules(&content.join("scatter.toml"))?;
+    let rules_file = content.join("scatter.toml");
+    let rules = read_rules(&rules_file)?;
+    let gameplay_count = rules.values().filter(|rule| is_gameplay(rule)).count();
+    if gameplay_count > MAX_GAMEPLAY_RULES {
+        return Err(Failure::bake(
+            rules_file.display(),
+            format!("at most {MAX_GAMEPLAY_RULES} gameplay rules, found {gameplay_count}"),
+        ));
+    }
     let rule_refs: Vec<(&str, &ScatterRule)> =
         rules.iter().map(|(id, rule)| (id.as_str(), rule)).collect();
     let sidecar = sidecar_path(&level_path);
@@ -392,8 +403,9 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> ExitCod
             // A path may hold a line break; the contract is one line.
             let subject = failure.subject.replace(['\n', '\r'], " ");
             // If stderr itself cannot be written, the exit code is all that is left to report.
-            let _ = writeln!(err, "bake_scatter: {subject}: {reason}");
-            ExitCode::from(failure.code)
+            match writeln!(err, "bake_scatter: {subject}: {reason}") {
+                Ok(()) | Err(_) => ExitCode::from(failure.code),
+            }
         }
     }
 }
