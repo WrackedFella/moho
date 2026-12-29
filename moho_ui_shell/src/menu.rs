@@ -1230,6 +1230,13 @@ impl<A: Clone> MenuStack<A> {
         }
     }
 
+    /// The left button let go at `point`.
+    pub fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            self.events.extend(open.left_release(point, size));
+        }
+    }
+
     /// A right press at `point`: while capturing it is the binding; otherwise it clears the
     /// focused slot only when `point` is over that slot's cell.
     pub fn right_click(&mut self, point: [f32; 2], size: [f32; 2]) {
@@ -1255,6 +1262,11 @@ impl<A: Clone> MenuStack<A> {
     /// nothing. A press on a slider row sets it from `point` and starts a drag that
     /// [`MenuStack::drag`] follows until the left button is released.
     pub fn click(&mut self, point: [f32; 2], size: [f32; 2]) {
+        self.click_with(point, size, false);
+    }
+
+    /// A left press at `point` that is the second of a double-click when `double`.
+    pub fn click_with(&mut self, point: [f32; 2], size: [f32; 2], _double: bool) {
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
             Some(Layer::Lists(open)) => {
@@ -2531,6 +2543,32 @@ mod tests {
         assert!(dragging, "the press started a drag");
         assert_eq!(pressed.take_events(), applied(3.0));
         assert_eq!(dragged.take_events(), applied(8.0));
+    }
+
+    #[test]
+    fn a_left_release_still_ends_a_slider_drag() {
+        let volume = EngineSetting::SoundEffectVolume;
+        let mut stack = scrolled_settings_stack();
+        let slider_y = text_y(&stack, volume.label());
+        let apply_at = [640.0, text_y(&stack, "Apply")];
+
+        stack.click([592.0, slider_y], SIZE);
+        let dragging = stack.is_dragging();
+        stack.left_release([712.0, slider_y], SIZE);
+        let still_dragging = stack.is_dragging();
+        stack.drag([712.0, slider_y], SIZE);
+        stack.click(apply_at, SIZE);
+
+        assert!(dragging, "the press started a drag");
+        assert!(!still_dragging, "the release ended it");
+        assert_eq!(
+            stack.take_events(),
+            vec![MenuEvent::SettingsApplied(EngineSettings {
+                sound_effect_volume: 3.0,
+                ..scrolled_base()
+            })],
+            "a released button no longer drags"
+        );
     }
 
     #[test]

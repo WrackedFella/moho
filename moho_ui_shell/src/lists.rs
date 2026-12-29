@@ -1071,6 +1071,15 @@ impl<A: Clone> OpenLists<A> {
         self.press_on(hit.list, hit.row, hit.at)
     }
 
+    /// The left button let go at `point`.
+    pub(crate) fn left_release(
+        &mut self,
+        _point: [f32; 2],
+        _size: [f32; 2],
+    ) -> Option<MenuEvent<A>> {
+        None
+    }
+
     /// The keys while the action list is open: Up and Down move among the actions and wrap, a
     /// non-repeat Enter picks the focused one, and a non-repeat Escape, Space or right click
     /// closes the list. Nothing else does anything.
@@ -4857,5 +4866,281 @@ mod tests {
         assert!(!after_all);
         assert_eq!(stack.cells(SIZE), []);
         assert_eq!(stack.take_events(), []);
+    }
+
+    /// Presses at `from`, moves the pointer to `to` and lets go there.
+    fn drag(stack: &mut MenuStack<u32>, from: [f32; 2], to: [f32; 2]) {
+        stack.click(from, SIZE);
+        stack.hover(to, SIZE);
+        stack.left_release(to, SIZE);
+    }
+
+    /// The pack grid (list 1, 8 wide, left edge 448): a rifle 4 wide at 0,0 and a pin at 7,3 that
+    /// makes rows 1 to 3 exist.
+    fn rifle_stack() -> MenuStack<u32> {
+        stack_of(vec![grid_list(
+            1,
+            "Pack",
+            8,
+            vec![
+                on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                on_grid("Pin", 2, gcell(7, 3, 1, 1)),
+            ],
+        )])
+    }
+
+    #[test]
+    fn a_drag_places_the_item_where_the_button_is_let_go() {
+        let cases = [
+            (
+                "an empty cell of the crate grid",
+                over_cell(CRATE_LEFT, CELL, 3, 1),
+                (2, ListId(10), ListId(20), Some(pos(3, 1))),
+            ),
+            (
+                "another cell of the inventory grid",
+                over_cell(INVENTORY_LEFT, CELL, 6, 1),
+                (2, ListId(10), ListId(10), Some(pos(6, 1))),
+            ),
+            (
+                "the magazine slot rows",
+                [SLOTS_LEFT + 160.0, row_y(0)],
+                (2, ListId(10), ListId(30), None),
+            ),
+        ];
+
+        for (target, to, expected) in cases {
+            let mut stack = placing_stack();
+
+            drag(&mut stack, over_cell(INVENTORY_LEFT, CELL, 4, 0), to);
+
+            assert_eq!(placements(&mut stack), [expected], "{target}");
+            assert_eq!(marked_cells(&stack), Vec::<String>::new(), "{target}");
+        }
+    }
+
+    #[test]
+    fn a_drag_between_row_lists_requests_the_move() {
+        let mut stack = stack_of(vec![
+            list(1, "Player", vec![row("Bandage", None, None, 11)]),
+            list(2, "Crate", vec![row("Flask", None, None, 21)]),
+        ]);
+
+        drag(&mut stack, over(0, 2, 0), over(1, 2, 0));
+
+        assert_eq!(moves(&mut stack), [(11, ListId(1), ListId(2))]);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_drag_keeps_the_cell_the_item_was_grabbed_by() {
+        let mut stack = rifle_stack();
+        let mut near_the_edge = rifle_stack();
+
+        drag(
+            &mut stack,
+            over_cell(448.0, CELL, 2, 0),
+            over_cell(448.0, CELL, 5, 2),
+        );
+        drag(
+            &mut near_the_edge,
+            over_cell(448.0, CELL, 2, 0),
+            over_cell(448.0, CELL, 1, 1),
+        );
+
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(1), ListId(1), Some(pos(3, 2)))],
+            "grabbed by its third cell, let go over cell 5: it starts at cell 3"
+        );
+        assert_eq!(
+            placements(&mut near_the_edge),
+            [(1, ListId(1), ListId(1), Some(pos(0, 1)))],
+            "the offset never takes the item left of the grid"
+        );
+    }
+
+    #[test]
+    fn the_place_marker_follows_a_drag_with_the_grab_offset() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            8,
+            vec![on_grid("Rifle", 1, gcell(0, 0, 3, 1))],
+        )]);
+        let marker_at = |stack: &MenuStack<u32>| marker(stack).map(|marker| marker.rect);
+
+        stack.click(over_cell(448.0, CELL, 1, 0), SIZE);
+        stack.hover(over_cell(448.0, CELL, 5, 1), SIZE);
+        let over_the_spare_row = marker_at(&stack);
+        stack.hover(over_cell(448.0, CELL, 0, 1), SIZE);
+        let near_the_edge = marker_at(&stack);
+
+        assert_eq!(
+            over_the_spare_row,
+            Some(box_of(448.0, CELL, &gcell(4, 1, 3, 1))),
+            "the grabbed cell, not the item's corner, is under the pointer"
+        );
+        assert_eq!(
+            near_the_edge,
+            Some(box_of(448.0, CELL, &gcell(0, 1, 3, 1))),
+            "clamped at the grid's left edge"
+        );
+    }
+
+    #[test]
+    fn a_release_on_the_pressed_item_keeps_it_held_and_click_click_still_places() {
+        let mut stack = placing_stack();
+        let medkit = over_cell(INVENTORY_LEFT, CELL, 4, 0);
+
+        stack.click(medkit, SIZE);
+        stack.left_release(medkit, SIZE);
+        let after_release = (placements(&mut stack), marked_cells(&stack));
+        stack.click(over_cell(CRATE_LEFT, CELL, 1, 0), SIZE);
+
+        assert_eq!(after_release, (vec![], vec!["» Medkit".to_owned()]));
+        assert_eq!(
+            placements(&mut stack),
+            [(2, ListId(10), ListId(20), Some(pos(1, 0)))],
+            "a click places with no grab offset"
+        );
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_release_outside_every_list_lets_go_and_sends_nothing() {
+        let mut stack = placing_stack();
+
+        drag(
+            &mut stack,
+            over_cell(INVENTORY_LEFT, CELL, 4, 0),
+            [5.0, 5.0],
+        );
+        let after_release = (placements(&mut stack), marked_cells(&stack));
+        stack.click(over_cell(CRATE_LEFT, CELL, 1, 0), SIZE);
+
+        assert_eq!(after_release, (vec![], vec![]));
+        assert_eq!(
+            placements(&mut stack),
+            [],
+            "the medkit is no longer held, so the click places nothing"
+        );
+    }
+
+    #[test]
+    fn a_drag_onto_a_covered_cell_is_reported() {
+        let mut stack = placing_stack();
+        let before = stack.top_lists().cloned();
+
+        drag(
+            &mut stack,
+            over_cell(INVENTORY_LEFT, CELL, 4, 0),
+            over_cell(INVENTORY_LEFT, CELL, 1, 0),
+        );
+
+        assert_eq!(
+            placements(&mut stack),
+            [(2, ListId(10), ListId(10), Some(pos(1, 0)))],
+            "the rifle covers that cell and the shell still tells the game"
+        );
+        assert_eq!(
+            stack.top_lists().cloned(),
+            before,
+            "the shell moves nothing"
+        );
+    }
+
+    #[test]
+    fn a_double_click_picks_the_items_first_action_and_leaves_nothing_held() {
+        let use_then_drop = vec![
+            action("Use", 5, ActionTarget::Itself),
+            action("Drop", 6, ActionTarget::Itself),
+        ];
+        let mut stack = stack_of(vec![list(
+            1,
+            "Pack",
+            vec![acting(row("Medkit", None, None, 1), use_then_drop)],
+        )]);
+        let mut picking = rb_stack();
+
+        stack.click_with(over(0, 1, 0), SIZE, false);
+        stack.click_with(over(0, 1, 0), SIZE, true);
+        picking.click_with(over(0, 2, 0), SIZE, false);
+        picking.click_with(over(0, 2, 0), SIZE, true);
+
+        assert_eq!(stack.take_events(), [action_picked(5, 1, 1, None)]);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+        assert_eq!(picking.take_events(), []);
+        assert_eq!(
+            marked(&picking),
+            [PICKING_LOAD_FROM_MAGAZINE],
+            "an action that needs a second row starts the pick"
+        );
+    }
+
+    #[test]
+    fn a_double_click_on_an_item_without_actions_sends_nothing_and_holds_nothing() {
+        let mut stack = stack_of(vec![list(1, "Pack", vec![row("Rounds", None, None, 1)])]);
+        let mut grid = placing_stack();
+        let medkit = over_cell(INVENTORY_LEFT, CELL, 4, 0);
+
+        stack.click_with(over(0, 1, 0), SIZE, false);
+        stack.click_with(over(0, 1, 0), SIZE, true);
+        grid.click_with(medkit, SIZE, false);
+        grid.click_with(medkit, SIZE, true);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+        assert_eq!(grid.take_events(), []);
+        assert_eq!(marked_cells(&grid), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_release_with_nothing_grabbed_does_nothing() {
+        let mut stack = placing_stack();
+
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 0, 0), SIZE);
+        let with_nothing_held = (placements(&mut stack), marked_cells(&stack));
+        press(&mut stack, Key::Enter);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+        let held_by_key = (placements(&mut stack), marked_cells(&stack));
+
+        assert_eq!(with_nothing_held, (vec![], vec![]));
+        assert_eq!(
+            held_by_key,
+            (vec![], vec!["» Rifle".to_owned()]),
+            "a hold made by the keyboard is not a drag"
+        );
+    }
+
+    #[test]
+    fn set_lists_dropping_the_held_item_ends_the_grab() {
+        let mut stack = placing_stack();
+        let without_medkit = lists_of(vec![
+            grid_list(
+                10,
+                "Inventory",
+                8,
+                vec![on_grid("Rifle", 1, gcell(0, 0, 4, 1))],
+            ),
+            grid_list(
+                20,
+                "Crate",
+                8,
+                vec![on_grid("Bandage", 3, gcell(0, 0, 1, 1))],
+            ),
+            list(30, "Slots", vec![row("Mag", None, None, 4)]),
+        ]);
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE);
+        stack.set_lists(without_medkit);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 0, 0), SIZE);
+
+        assert_eq!(placements(&mut stack), []);
+        assert_eq!(
+            marked_cells(&stack),
+            Vec::<String>::new(),
+            "the release did not pick the bandage up"
+        );
     }
 }

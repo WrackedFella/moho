@@ -379,6 +379,7 @@ mod tests {
 
     use super::*;
     use crate::console::tests::Cmd;
+    use crate::lists::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction};
     use crate::menu::Chevron;
     use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
     use crate::settings::{EngineSetting, EngineSettings};
@@ -1353,5 +1354,111 @@ mod tests {
         assert!(closed.contains("UiShell"), "{closed}");
         assert!(closed.contains("console_open: false"), "{closed}");
         assert!(open.contains("console_open: true"), "{open}");
+    }
+
+    fn lists_row(label: &str, item: Choice, actions: Vec<RowAction<Choice>>) -> ListRow<Choice> {
+        ListRow {
+            label: label.to_owned(),
+            count: None,
+            tooltip: None,
+            item,
+            actions,
+            cell: None,
+        }
+    }
+
+    /// Two rows lists side by side on the 1280 by 720 window: the first from x 288 to 608, the
+    /// second from 672 to 992, rows 32 points tall under a 56 point band. The first holds the
+    /// medkit, whose actions are Use then Drop; the second holds the crate's flask.
+    fn lists_shell() -> UiShell<Cmd, Choice> {
+        let action = |label: &str, action| RowAction {
+            label: label.to_owned(),
+            action,
+            target: ActionTarget::Itself,
+        };
+        let list = |id, title: &str, rows| ItemList {
+            id: ListId(id),
+            title: title.to_owned(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(
+                    1,
+                    "Pack",
+                    vec![lists_row(
+                        "Medkit",
+                        Choice::Play,
+                        vec![
+                            action("Use", Choice::Settings),
+                            action("Drop", Choice::Quit),
+                        ],
+                    )],
+                ),
+                list(2, "Crate", vec![lists_row("Flask", Choice::Quit, vec![])]),
+            ],
+            back: None,
+        });
+        shell
+    }
+
+    const FIRST_ROW: [f64; 2] = [448.0, 72.0];
+    const CRATE_ROW: [f64; 2] = [832.0, 72.0];
+
+    #[test]
+    fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
+        let mut shell = lists_shell();
+        let left = Input::Mouse(MouseButton::Left);
+
+        cursor_at(&mut shell, FIRST_ROW);
+        shell.route(left, true, false);
+        shell.route(left, false, false);
+        shell.route(left, true, false);
+        let routing = shell.route(left, false, false);
+
+        assert_eq!(routing, Routing::Menu);
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [MenuEvent::ActionPicked {
+                action: Choice::Settings,
+                item: Choice::Play,
+                list: ListId(1),
+                target: None,
+            }],
+            "the medkit's first action, Use"
+        );
+        assert!(
+            !shell
+                .menu_mut()
+                .texts([1280.0, 720.0])
+                .iter()
+                .any(|text| text.text.starts_with("» ")),
+            "nothing is left picked up"
+        );
+    }
+
+    #[test]
+    fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
+        let mut shell = lists_shell();
+        let left = Input::Mouse(MouseButton::Left);
+
+        cursor_at(&mut shell, FIRST_ROW);
+        shell.route(left, true, false);
+        cursor_at(&mut shell, CRATE_ROW);
+        let routing = shell.route(left, false, false);
+
+        assert_eq!(routing, Routing::Menu);
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }],
+            "letting go over the crate places the medkit there"
+        );
     }
 }
