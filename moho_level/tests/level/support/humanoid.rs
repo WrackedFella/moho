@@ -136,6 +136,9 @@ pub const STEP_DURATION: f32 = 1.0;
 /// Where each sole node sits relative to its foot node.
 pub const SOLE_OFFSET: Vec3 = Vec3::new(0.0, -0.05, 0.05);
 
+/// How far the chest's front is ahead of `spine_03`'s origin, along its posed +Z.
+pub const CHEST_DEPTH: f32 = 0.12;
+
 /// How far each extra spine bone sits above its parent.
 pub const EXTRA_SPINE_STEP: f32 = 0.1;
 
