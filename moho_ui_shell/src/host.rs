@@ -2,6 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -213,6 +214,12 @@ impl<G, A: Clone> UiShell<G, A> {
     /// takes every input, releases included. `on_window_event` delegates here, so this is the
     /// platform-free part of that routing.
     pub fn route(&mut self, input: Input, pressed: bool, repeat: bool) -> Routing {
+        self.route_at(input, pressed, repeat, Instant::now())
+    }
+
+    /// [`route`](Self::route) for an input that happened at `now`, which the double-click window
+    /// of a left press is measured from.
+    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, _now: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
@@ -222,7 +229,7 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size);
+            self.menu.click(self.cursor, size, false);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -370,6 +377,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     use moho_input::bindings::Binding;
     use moho_input::bindings::{ActionMode, Modifiers, Trigger};
@@ -379,6 +387,7 @@ mod tests {
 
     use super::*;
     use crate::console::tests::Cmd;
+    use crate::lists::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction};
     use crate::menu::Chevron;
     use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
     use crate::settings::{EngineSetting, EngineSettings};
@@ -1353,5 +1362,126 @@ mod tests {
         assert!(closed.contains("UiShell"), "{closed}");
         assert!(closed.contains("console_open: false"), "{closed}");
         assert!(open.contains("console_open: true"), "{open}");
+    }
+
+    /// Two rows lists side by side, the pack (list 1) and the crate (list 2): at 1280 by 720 their
+    /// first rows centre on x 448 and 832 and y 72. The pack's medkit (item `Quit`) is used
+    /// (`Play`) or dropped (`Settings`); the crate's bandage (item `Settings`) has no actions.
+    fn lists_shell() -> UiShell<Cmd, Choice> {
+        let row = |label: &str, item, actions| ListRow {
+            label: label.to_owned(),
+            count: None,
+            tooltip: None,
+            item,
+            actions,
+            cell: None,
+        };
+        let act = |label: &str, action| RowAction {
+            label: label.to_owned(),
+            action,
+            target: ActionTarget::Itself,
+        };
+        let list = |id, title: &str, rows| ItemList {
+            id: ListId(id),
+            title: title.to_owned(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(
+                    1,
+                    "Pack",
+                    vec![row(
+                        "Medkit",
+                        Choice::Quit,
+                        vec![act("Use", Choice::Play), act("Drop", Choice::Settings)],
+                    )],
+                ),
+                list(2, "Crate", vec![row("Bandage", Choice::Settings, vec![])]),
+            ],
+            back: None,
+        });
+        shell
+    }
+
+    const PACK_ROW: [f64; 2] = [448.0, 72.0];
+    const CRATE_ROW: [f64; 2] = [832.0, 72.0];
+
+    fn used_medkit() -> MenuEvent<Choice> {
+        MenuEvent::ActionPicked {
+            action: Choice::Play,
+            item: Choice::Quit,
+            list: ListId(1),
+            target: None,
+        }
+    }
+
+    fn medkit_moved_to_the_crate() -> MenuEvent<Choice> {
+        MenuEvent::MoveRequested {
+            item: Choice::Quit,
+            from: ListId(1),
+            to: ListId(2),
+            at: None,
+        }
+    }
+
+    #[test]
+    fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        let mut quick = lists_shell();
+        let mut slow = lists_shell();
+        let mut elsewhere = lists_shell();
+        let mut lone = lists_shell();
+
+        cursor_at(&mut quick, PACK_ROW);
+        quick.route_at(left, true, false, start);
+        quick.route_at(left, false, false, after(200));
+        quick.route_at(left, true, false, after(299));
+        cursor_at(&mut slow, PACK_ROW);
+        slow.route_at(left, true, false, start);
+        slow.route_at(left, false, false, after(100));
+        slow.route_at(left, true, false, after(301));
+        cursor_at(&mut elsewhere, PACK_ROW);
+        elsewhere.route_at(left, true, false, start);
+        elsewhere.route_at(left, false, false, after(50));
+        cursor_at(&mut elsewhere, CRATE_ROW);
+        elsewhere.route_at(left, true, false, after(100));
+        cursor_at(&mut lone, PACK_ROW);
+        lone.route_at(left, true, false, start);
+
+        assert_eq!(quick.menu_mut().take_events(), [used_medkit()]);
+        assert_eq!(
+            slow.menu_mut().take_events(),
+            [],
+            "too slow: the second press places the item on its own list"
+        );
+        assert_eq!(
+            elsewhere.menu_mut().take_events(),
+            [medkit_moved_to_the_crate()],
+            "a second press on another item places the held one"
+        );
+        assert_eq!(lone.menu_mut().take_events(), [], "one press only picks up");
+    }
+
+    #[test]
+    fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
+        let mut shell = lists_shell();
+        let left = Input::Mouse(MouseButton::Left);
+
+        cursor_at(&mut shell, PACK_ROW);
+        let press = shell.route(left, true, false);
+        cursor_at(&mut shell, CRATE_ROW);
+        let release = shell.route(left, false, false);
+
+        assert_eq!((press, release), (Routing::Menu, Routing::Menu));
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [medkit_moved_to_the_crate()],
+            "the release at the cursor places the dragged item"
+        );
     }
 }
