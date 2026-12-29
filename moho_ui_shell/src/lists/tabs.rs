@@ -307,10 +307,16 @@ impl<A> OpenLists<A> {
     /// The rows of tabs on the screen with the part each belongs to, the focused list's first,
     /// then the card's, then the frame's: the order a tab key looks them up in.
     fn tab_rows(&self) -> impl Iterator<Item = (Element, &Tabs)> {
+        let covered = self
+            .covered_lists()
+            .get(self.focus)
+            .copied()
+            .unwrap_or(false);
         let focused = self
             .data
             .lists
             .get(self.focus)
+            .filter(|_| !covered)
             .and_then(|list| Some((Element::List(list.id), list.header.tabs.as_deref()?)));
         focused
             .into_iter()

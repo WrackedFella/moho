@@ -1035,3 +1035,97 @@ fn a_chord_binding_picks_only_with_its_modifier_held_and_the_modifier_is_the_scr
     assert!(stack.takes(Input::Key(Key::E)));
     assert!(!stack.takes(Input::Key(Key::Alt)), "Alt is the game's");
 }
+
+#[test]
+fn a_tab_key_turns_the_card_not_the_covered_focused_lists_row() {
+    let mut stack = open(screen_data(
+        Some(overview_and_parts()),
+        Some(overview_and_parts()),
+        None,
+    ));
+    stack.pin_tooltip(pin_on_rifle());
+    stack.take_events();
+
+    let events = pressed(&mut stack, Key::E);
+
+    assert_eq!(events, [chosen(Element::Details, 1)]);
+}
+
+#[test]
+fn clicking_a_tab_of_the_card_or_the_frame_picks_it_and_the_current_one_reports_nothing() {
+    let card = || current(tabs(&["CardA", "CardB"]), 0);
+    let frame = || current(tabs(&["FrameA", "FrameB"]), 0);
+    let cases = [
+        ("card, other", "CardB", Some(chosen(Element::Details, 1))),
+        ("card, current", "CardA", None),
+        ("frame, other", "FrameB", Some(chosen(Element::Frame, 1))),
+        ("frame, current", "FrameA", None),
+    ];
+    for (case, label, expected) in cases {
+        let mut stack = open(screen_data(None, Some(card()), Some(frame())));
+        let point = at(&tab_text(&stack, label));
+
+        click(&mut stack, point);
+        let events = quiet(stack.take_events());
+
+        assert_eq!(events, expected.into_iter().collect::<Vec<_>>(), "{case}");
+    }
+}
+
+#[test]
+fn an_open_action_list_takes_the_tab_keys_and_clicks_away() {
+    let data = || {
+        let mut data = screen_data(Some(overview_and_parts()), None, None);
+        data.lists[0].rows[0] = super::fixtures::acting(
+            row("Rifle", None, Some("Semi-auto."), 1),
+            vec![super::fixtures::unload()],
+        );
+        data
+    };
+    let mut by_key = open(data());
+    let mut by_click = open(data());
+    let parts = at(&tab_text(&by_click, "Parts"));
+    press(&mut by_key, Key::Space);
+    press(&mut by_click, Key::Space);
+    by_key.take_events();
+    by_click.take_events();
+
+    let keyed = pressed(&mut by_key, Key::E);
+    click(&mut by_click, parts);
+    let clicked = quiet(by_click.take_events());
+
+    assert_eq!(keyed, [], "the key");
+    assert_eq!(clicked, [], "the click");
+}
+
+#[test]
+fn the_short_card_at_the_foot_has_no_tab_texts_among_the_headers() {
+    let mut stack = card_screen(overview_and_parts());
+    stack.pin_tooltip(pin_on_rifle());
+    press(&mut stack, Key::ArrowRight);
+    stack.take_events();
+
+    let title = tab_text(&stack, "Details");
+    let mut cards: Vec<_> = stack
+        .tooltips(SIZE, &ten)
+        .into_iter()
+        .filter(|paint| (paint.panel.min[0] - title.offset[0]).abs() < EPSILON)
+        .collect();
+    cards.sort_by(|a, b| a.panel.min[1].total_cmp(&b.panel.min[1]));
+    let short = cards.last().expect("the short card").panel;
+    let drawn = header_texts(&stack);
+
+    assert_eq!(cards.len(), 2, "the expanded card and the short one");
+    for label in ["Overview", "Parts", "Q", "E"] {
+        let found: Vec<_> = drawn
+            .iter()
+            .filter(|text| text.text.text == label)
+            .collect();
+        assert_eq!(found.len(), 1, "{label} is drawn once");
+        let y = y_of(&found[0].text);
+        assert!(
+            y < short.min[1] || y > short.max[1],
+            "{label} at {y} lies in the short card {short:?}"
+        );
+    }
+}
