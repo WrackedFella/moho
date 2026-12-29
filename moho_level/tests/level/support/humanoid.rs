@@ -139,6 +139,9 @@ pub const SOLE_OFFSET: Vec3 = Vec3::new(0.0, -0.05, 0.05);
 /// How far each extra spine bone sits above its parent.
 pub const EXTRA_SPINE_STEP: f32 = 0.1;
 
+/// How far the chest's front is ahead of `spine_03`'s origin, along its posed +Z.
+pub const CHEST_DEPTH: f32 = 0.12;
+
 /// `reload` lasts this many seconds when the spec asks for it; `spine_01` rises and `hand_r`
 /// moves up, and `pelvis`, `thigh_l` and `calf_r` move too (an upper-body layer must ignore those),
 /// linearly from the first key to the last.

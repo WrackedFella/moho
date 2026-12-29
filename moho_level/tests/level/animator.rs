@@ -585,6 +585,7 @@ fn links(model: &Model, shares: &[(&str, f32)]) -> Vec<AimLink> {
             node: node_named(model, name),
             pitch_share,
             yaw_share: 0.0,
+            look_share: 0.0,
         })
         .collect()
 }
@@ -1092,6 +1093,7 @@ fn posing_with_a_link_past_the_last_node_panics() {
         node: model.nodes().len(),
         pitch_share: 1.0,
         yaw_share: 0.0,
+        look_share: 0.0,
     };
     let animator = aiming(&walker(&model), vec![link], 0.5);
 
@@ -1106,6 +1108,7 @@ fn posing_with_a_yaw_link_past_the_last_node_panics() {
         node: model.nodes().len(),
         pitch_share: 0.0,
         yaw_share: 1.0,
+        look_share: 0.0,
     };
     let animator = turning(&walker(&model), vec![link], 0.5, 0.0);
 
@@ -1120,6 +1123,7 @@ fn shared_links(model: &Model, shares: &[(&str, f32, f32)]) -> Vec<AimLink> {
             node: node_named(model, name),
             pitch_share,
             yaw_share,
+            look_share: 0.0,
         })
         .collect()
 }
@@ -2019,5 +2023,200 @@ fn the_chest_lands_at_the_aim_yaw_under_a_scaled_ancestor_while_a_step_turns_the
     assert!(
         (at_yaw + 0.7).abs() <= tolerance,
         "chest twist at yaw -0.7: {at_yaw}"
+    );
+}
+
+/// The aim chain `spine_01`, `spine_02`, `spine_03` sharing the pitch (a third each, and `yaw_share`
+/// of the yaw each) with `neck_01` and `head` sharing the look pitch (`look_share` each).
+fn looking_chain(model: &Model, yaw_share: f32, look_share: f32) -> Vec<AimLink> {
+    let spine = |name: &str| AimLink {
+        node: node_named(model, name),
+        pitch_share: 1.0 / 3.0,
+        yaw_share,
+        look_share: 0.0,
+    };
+    let neck = |name: &str| AimLink {
+        node: node_named(model, name),
+        pitch_share: 0.0,
+        yaw_share: 0.0,
+        look_share,
+    };
+    vec![
+        spine("spine_01"),
+        spine("spine_02"),
+        spine("spine_03"),
+        neck("neck_01"),
+        neck("head"),
+    ]
+}
+
+/// `animator` aiming `aim` and looking `look` radians over `chain`.
+fn looking(animator: &Animator, chain: Vec<AimLink>, aim: f32, look: f32) -> Animator {
+    let mut looking = aiming(animator, chain, aim);
+    looking.set_look_pitch(look);
+    looking
+}
+
+#[test]
+fn look_pitch_turns_neck_and_head_and_leaves_the_arms_on_the_aim() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
+    let chain = looking_chain(&model, 0.0, 0.5);
+    let (neck, head) = (node_named(&model, "neck_01"), node_named(&model, "head"));
+    let aim_only = looking(&walking, chain.clone(), degrees(-45.0), 0.0).pose(&model);
+
+    let looked = looking(&walking, chain, degrees(-45.0), degrees(-35.0)).pose(&model);
+
+    for node in 0..model.nodes().len() {
+        if node == neck || node == head {
+            continue;
+        }
+        let (got, want) = (looked.nodes()[node], aim_only.nodes()[node]);
+        assert!(
+            got.abs_diff_eq(want, 1e-6),
+            "node {node}: {got:?} != {want:?}"
+        );
+    }
+    for hand in [
+        node_named(&model, "hand_r"),
+        node_named(&model, "ik_hand_gun"),
+    ] {
+        assert!(
+            looked.nodes()[hand].abs_diff_eq(aim_only.nodes()[hand], 1e-6),
+            "node {hand} keeps the aim"
+        );
+    }
+    assert_matrix(
+        rotation_of(&model, &looked, "head"),
+        Quat::from_rotation_x(degrees(80.0)),
+        "the head is turned by aim and look",
+    );
+    assert_matrix(
+        rotation_of(&model, &looked, "neck_01"),
+        Quat::from_rotation_x(degrees(62.5)),
+        "the neck takes its share of the look",
+    );
+}
+
+#[test]
+fn zero_look_shares_or_zero_look_pitch_are_bit_equal_to_the_unlooked_pose() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 130).remove(130);
+
+    for yaw_share in [0.0, 1.0 / 3.0] {
+        let aim = degrees(25.0);
+        let mut plain_animator = looking(&walking, looking_chain(&model, yaw_share, 0.0), aim, 0.0);
+        plain_animator.set_aim_yaw(0.4);
+        let plain = bits_of(&plain_animator, &model);
+        let mut no_share = looking(
+            &walking,
+            looking_chain(&model, yaw_share, 0.0),
+            aim,
+            degrees(-35.0),
+        );
+        no_share.set_aim_yaw(0.4);
+        let mut no_look = looking(&walking, looking_chain(&model, yaw_share, 0.5), aim, 0.0);
+        no_look.set_aim_yaw(0.4);
+        let mut control = looking(
+            &walking,
+            looking_chain(&model, yaw_share, 0.5),
+            aim,
+            degrees(-35.0),
+        );
+        control.set_aim_yaw(0.4);
+
+        assert_eq!(bits_of(&no_share, &model), plain, "yaw share {yaw_share}");
+        assert_eq!(bits_of(&no_look, &model), plain, "yaw share {yaw_share}");
+        assert_ne!(
+            bits_of(&control, &model),
+            plain,
+            "the control looks, yaw share {yaw_share}"
+        );
+    }
+}
+
+#[test]
+fn look_and_aim_yaw_stack_without_rolling_the_head() {
+    let (_dir, model) = load_aimer();
+    let chain = looking_chain(&model, 1.0 / 3.0, 0.5);
+    let mut animator = looking(&walker(&model), chain, degrees(20.0), degrees(20.0));
+    animator.set_aim_yaw(degrees(30.0));
+
+    let pose = animator.pose(&model);
+
+    let side = rotation_of(&model, &pose, "head").x_axis;
+    assert!(side.y.abs() <= 1e-5, "the head rolled: {side:?}");
+    assert_matrix(
+        rotation_of(&model, &pose, "head"),
+        Quat::from_rotation_y(degrees(30.0)) * Quat::from_rotation_x(-degrees(40.0)),
+        "yaw, then the aim and look pitches together",
+    );
+}
+
+#[test]
+fn look_pitch_holds_across_advances_until_set_again() {
+    let (_dir, model) = load_aimer();
+    let chain = looking_chain(&model, 0.0, 0.5);
+    let mut held = looking(&walker(&model), chain.clone(), 0.0, 0.4);
+    let mut plain = aiming(&walker(&model), chain.clone(), 0.0);
+
+    for _ in 0..5 {
+        held.advance(&model, TICK);
+        plain.advance(&model, TICK);
+    }
+
+    assert_eq!(held.look_pitch(), 0.4);
+    assert_eq!(plain.look_pitch(), 0.0);
+    let set_late = looking(&plain, chain, 0.0, 0.4);
+    assert_eq!(bits_of(&held, &model), bits_of(&set_late, &model));
+    assert_ne!(bits_of(&held, &model), bits_of(&plain, &model));
+    held.set_look_pitch(0.0);
+    assert_eq!(held.look_pitch(), 0.0);
+    assert_eq!(bits_of(&held, &model), bits_of(&plain, &model));
+}
+
+#[test]
+fn chain_order_and_duplicate_links_do_not_change_a_looked_pose() {
+    let (_dir, model) = load_aimer();
+    let walking = walker(&model);
+    let in_order = looking_chain(&model, 1.0 / 3.0, 0.5);
+    let reversed: Vec<AimLink> = in_order.iter().rev().copied().collect();
+    let halves: Vec<AimLink> = in_order
+        .iter()
+        .map(|link| AimLink {
+            pitch_share: link.pitch_share * 0.5,
+            yaw_share: link.yaw_share * 0.5,
+            look_share: link.look_share * 0.5,
+            ..*link
+        })
+        .collect();
+    let twice: Vec<AimLink> = halves.iter().chain(&halves).copied().collect();
+    let turn = |chain: Vec<AimLink>, look: f32| {
+        let mut animator = looking(&walking, chain, degrees(-30.0), look);
+        animator.set_aim_yaw(0.3);
+        animator.pose(&model)
+    };
+    let look = degrees(-25.0);
+
+    let (ordered, backwards) = (turn(in_order.clone(), look), turn(reversed, look));
+    let doubled = turn(twice, look);
+    let unlooked = turn(in_order, 0.0);
+
+    for (node, (a, b)) in ordered.nodes().iter().zip(backwards.nodes()).enumerate() {
+        assert!(
+            a.abs_diff_eq(*b, 1e-5),
+            "order, node {node}: {a:?} != {b:?}"
+        );
+    }
+    for (node, (a, b)) in ordered.nodes().iter().zip(doubled.nodes()).enumerate() {
+        assert!(
+            a.abs_diff_eq(*b, 1e-5),
+            "duplicates, node {node}: {a:?} != {b:?}"
+        );
+    }
+    let head = node_named(&model, "head");
+    assert!(
+        !ordered.nodes()[head].abs_diff_eq(unlooked.nodes()[head], 1e-3),
+        "the look turns the head"
     );
 }

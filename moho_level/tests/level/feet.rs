@@ -577,6 +577,7 @@ fn feet_plant_after_the_aim_pitch() {
             node: node_named(&model, name),
             pitch_share: 1.0 / 3.0,
             yaw_share: 0.0,
+            look_share: 0.0,
         })
         .collect();
     let unplanted = standing(&model);
@@ -657,6 +658,7 @@ fn planted_soles_stay_on_their_targets_under_a_45_degree_yaw() {
             node: node_named(&model, name),
             pitch_share: 0.0,
             yaw_share: 1.0 / 3.0,
+            look_share: 0.0,
         })
         .collect();
     let unplanted = standing(&model);

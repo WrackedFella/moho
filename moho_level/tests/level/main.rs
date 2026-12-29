@@ -2,6 +2,7 @@
 
 mod animator;
 mod collide;
+mod eye;
 mod feet;
 mod hash;
 mod humanoid;
