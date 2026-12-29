@@ -73,6 +73,27 @@ pub(crate) fn model_with_chest_rest_twist(
     moho_level::load_model(&path).expect("the edited body loads")
 }
 
+/// [`model_with_chest_twist`] on a body whose `rifle_idle` and `clips` all hold `spine_01` turned
+/// `stance_degrees` about the vertical, the gait clips swinging `swing_degrees` either side of it.
+/// The bone itself rests square, so the stance is a turn past rest.
+pub(crate) fn model_with_stance_turn(
+    name: &str,
+    clips: &[&str],
+    swing_degrees: f32,
+    stance_degrees: f32,
+) -> moho_level::Model {
+    let bytes = std::fs::read(assets_root().join(name)).expect("the placeholder body");
+    let mut gltf = Gltf::parse(&bytes);
+    for clip in clips {
+        gltf.twist_node_about(clip, "spine_01", stance_degrees, swing_degrees);
+    }
+    gltf.twist_node_about("rifle_idle", "spine_01", stance_degrees, 0.0);
+    let dir = tempfile::tempdir().expect("temp folder");
+    let path = dir.path().join("body.glb");
+    std::fs::write(&path, gltf.pack()).expect("temp body");
+    moho_level::load_model(&path).expect("the edited body loads")
+}
+
 /// The placeholder body at `name` with every animation called `clip` taken out, so the body lacks
 /// that clip. A body that never had it comes back unchanged.
 pub(crate) fn model_without_clip(name: &str, clips: &[&str]) -> moho_level::Model {

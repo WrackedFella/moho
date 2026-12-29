@@ -4,7 +4,7 @@ use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::{HeldBodyTuning, Lean, VerticalHold};
 
 use crate::fp_body::{
-    Anchor, Fist, Hang, LowBody, check_magazine_place, drawn_nodes_anchored,
+    Anchor, Fist, Hang, LowBody, StillHolds, check_magazine_place, drawn_nodes_anchored_with,
     drawn_nodes_low_anchored, frame_pose_held_with, frame_pose_low, low_animator, low_sole_height,
     observer_root, posed_nodes,
 };
@@ -299,13 +299,13 @@ impl HeldStage {
             anchor: Anchor::Shoulder,
             raised: 1.0,
         };
-        let nodes = drawn_nodes_anchored(
+        let nodes = drawn_nodes_anchored_with(
             &self.enemy_body.model,
             animator,
             drawn,
             tuning,
             self.fist.as_ref(),
-            hang,
+            (hang, Some(&self.enemy_still)),
         );
         self.place_enemy_nodes(world, root, nodes, flash);
     }
@@ -456,6 +456,8 @@ pub(super) struct HeldStage {
     body: StagedModel,
     /// The full body every enemy and dead body is placed from.
     enemy_body: StagedModel,
+    /// What the full body's still pose gives the rifle and the hands, worked out once at load.
+    enemy_still: StillHolds,
     rifle: StagedModel,
     magazine: StagedModel,
     /// The models as given, for the magazine's place.
@@ -548,6 +550,7 @@ impl Stage {
             mesh: HELD_MESH_BASE,
             texture: 0,
         };
+        let enemy_still = StillHolds::load(&held.full_body);
         let body = self.stage_model(held.body, &mut next);
         let enemy_body = self.stage_model(held.full_body, &mut next);
         let rifle = self.stage_model(held.rifle, &mut next);
@@ -555,6 +558,7 @@ impl Stage {
         self.held = Some(HeldStage {
             body,
             enemy_body,
+            enemy_still,
             rifle,
             magazine,
             models,
@@ -705,7 +709,14 @@ impl Stage {
                 held.fist.as_ref(),
                 hang,
             ),
-            None => drawn_nodes_anchored(model, animator, drawn, tuning, held.fist.as_ref(), hang),
+            None => drawn_nodes_anchored_with(
+                model,
+                animator,
+                drawn,
+                tuning,
+                held.fist.as_ref(),
+                (hang, Some(&held.enemy_still)),
+            ),
         };
         let root = match &low {
             Some(_) => observer_root(drawn, sole_height),
@@ -2100,6 +2111,7 @@ mod enemy_body_tests {
     use moho_renderer::FrameError;
 
     use super::*;
+    use crate::fp_body::drawn_nodes_anchored;
     use crate::game::*;
     use crate::test_support::{arena_with, mag, rifle_from, test_config};
 

@@ -61,7 +61,10 @@ pub use low_stance::{
     LowBody, LowPlace, frame_pose_low, low_animator, low_sole_height, observer_root,
 };
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
-pub use shoulder_anchor::{Anchor, Hang, drawn_nodes_anchored, drawn_nodes_low_anchored};
+pub use shoulder_anchor::{
+    Anchor, Hang, StillHolds, drawn_nodes_anchored, drawn_nodes_anchored_with,
+    drawn_nodes_low_anchored,
+};
 
 #[cfg(test)]
 pub(crate) use fist::lay_fists;

@@ -55,10 +55,27 @@ pub fn drawn_nodes_anchored(
     fist: Option<&Fist>,
     hang: Hang,
 ) -> Vec<Affine3A> {
+    drawn_nodes_anchored_with(model, animator, drawn, tuning, fist, (hang, None))
+}
+
+/// [`drawn_nodes_anchored`] with `still`, the body's [`StillHolds`] worked out once at load, when
+/// there is one: a body with no running action takes its still pose from it instead of posing it
+/// again, and one with an action takes its stance from it. The nodes are the same either way.
+///
+/// # Panics
+/// As [`drawn_nodes_anchored`].
+pub fn drawn_nodes_anchored_with(
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    fist: Option<&Fist>,
+    (hang, still): (Hang, Option<&StillHolds>),
+) -> Vec<Affine3A> {
     match hang.anchor {
         Anchor::View => drawn_nodes_held(model, animator, drawn, tuning, fist, hang.pose),
         Anchor::Shoulder => {
-            let mut nodes = hung_from_shoulder(model, animator, None, drawn, tuning, hang);
+            let mut nodes = hung_from_shoulder(model, animator, None, drawn, tuning, (hang, still));
             lay_fists_for(model, &mut nodes, fist, animator);
             nodes
         }
@@ -83,7 +100,8 @@ pub fn drawn_nodes_low_anchored(
     match hang.anchor {
         Anchor::View => drawn_nodes_low(model, animator, low, drawn, tuning, fist, hang.pose),
         Anchor::Shoulder => {
-            let mut nodes = hung_from_shoulder(model, animator, Some(low), drawn, tuning, hang);
+            let mut nodes =
+                hung_from_shoulder(model, animator, Some(low), drawn, tuning, (hang, None));
             lay_fists_for(model, &mut nodes, fist, low.animator);
             nodes
         }
@@ -117,10 +135,35 @@ fn twist_past_rest(model: &Model, chest: usize, at: Affine3A) -> f32 {
     2.0 * y.atan2(w)
 }
 
-/// `source` pitched to `aim_pitch`, its chest turned back to the stance's angle plus
+/// The chest's twist past its rest in `rifle_idle` at time 0, level, with no action running: the
+/// turn the standing pose gives the chest, in radians, which a raised rifle keeps. 0 for a model
+/// without an aim chain.
+fn stance_of(model: &Model, source: &Animator) -> f32 {
+    let Some(chest) = aim_chain(model).iter().map(|link| link.node).max() else {
+        return 0.0;
+    };
+    let idle = clip_name(HeldClip::Idle);
+    let mut still = source.clone();
+    still.cancel_action();
+    still
+        .base_mut()
+        .play(model, idle, Playback::Loop)
+        .unwrap_or_else(|error| panic!("the body was checked for {idle}: {error}"));
+    still.set_aim_pitch(0.0);
+    still.set_aim_yaw(0.0);
+    twist_past_rest(model, chest, still.pose(model).nodes()[chest])
+}
+
+/// `source` pitched to `aim_pitch`, its chest turned back to `stance` plus
 /// `1 - (1 - chest share) × raised` of the clip's twist past it, through yaw shares on the spine
-/// bones alone, never the neck.
-fn steadied(model: &Model, source: &Animator, aim_pitch: f32, raised: f32) -> Steadied {
+/// bones alone, never the neck. Every `raised`, the lowered rifle's too, poses the body this way,
+/// so the pose does not jump as the rifle finishes lowering.
+fn steadied(
+    model: &Model,
+    source: &Animator,
+    aim_pitch: f32,
+    (raised, stance): (f32, f32),
+) -> Steadied {
     let mut plain = source.clone();
     plain.set_aim_pitch(aim_pitch);
     let plain_nodes = plain.pose(model).nodes().to_vec();
@@ -137,18 +180,9 @@ fn steadied(model: &Model, source: &Animator, aim_pitch: f32, raised: f32) -> St
     let mut alone = source.clone();
     alone.cancel_action();
     alone.set_aim_pitch(0.0);
-    let stance = source.aim_yaw();
     let swing = twist_past_rest(model, chest, alone.pose(model).nodes()[chest]) - stance;
     let rifle_yaw = (1.0 - raised) * swing;
     let share = 1.0 - (1.0 - SHIPPED_CHEST_SHARE) * raised;
-    if share >= 1.0 {
-        return Steadied {
-            body: plain,
-            nodes: plain_nodes,
-            chest_turn: None,
-            rifle_yaw,
-        };
-    }
     let mut steady = plain.clone();
     steady.set_aim_chain(chain.iter().map(|link| AimLink {
         yaw_share: link.pitch_share,
@@ -190,9 +224,7 @@ fn restore_head(model: &Model, nodes: &mut [Affine3A], chest_turn: Option<Quat>)
 fn still_holds(
     model: &Model,
     source: &Animator,
-    low: Option<&LowBody>,
-    drawn: &Drawn,
-    tuning: (&HeldBodyTuning, &LeanTuning),
+    low: Option<(&LowBody, &Drawn, (&HeldBodyTuning, &LeanTuning))>,
 ) -> (Vec3, [Affine3A; 2]) {
     let idle = clip_name(HeldClip::Idle);
     let mut still = source.clone();
@@ -204,7 +236,7 @@ fn still_holds(
     still.set_aim_yaw(0.0);
     let nodes = match low {
         None => still.pose(model).nodes().to_vec(),
-        Some(low) => {
+        Some((low, drawn, tuning)) => {
             let level = Drawn {
                 pitch: 0.0,
                 lean: Lean::default(),
@@ -231,16 +263,45 @@ fn still_holds(
     )
 }
 
+/// What a standing body's still pose gives the rifle and the hands, worked out once from the
+/// model when the body is loaded: the right shoulder, both hold points `[left, right]` at a level
+/// view with no action running, and the stance's angle. It depends on the model alone, so the
+/// body drawn from it is still a pure function of the simulation's state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StillHolds {
+    shoulder: Vec3,
+    holds: [Affine3A; 2],
+    stance: f32,
+}
+
+impl StillHolds {
+    /// The still pose of `model` standing in `rifle_idle`.
+    ///
+    /// # Panics
+    /// When `model` lacks `rifle_idle`, or the holds the player body was checked for.
+    #[must_use]
+    pub fn load(model: &Model) -> Self {
+        let idle = super::idle_animator(model);
+        let (shoulder, holds) = still_holds(model, &idle, None);
+        Self {
+            shoulder,
+            holds,
+            stance: stance_of(model, &idle),
+        }
+    }
+}
+
 /// The nodes of the body with its hold points at the posed right shoulder plus the still pose's
 /// offset, turned by the aim and moved by `hang.pose`, the arms solved to them and the lean laid
-/// over the upper body.
+/// over the upper body. A standing body with no running action takes the still pose from `still`
+/// when it is given; every other body works it out.
 fn hung_from_shoulder(
     model: &Model,
     source: &Animator,
     low: Option<&LowBody>,
     drawn: &Drawn,
     tuning @ (held, lean): (&HeldBodyTuning, &LeanTuning),
-    hang: Hang,
+    (hang, stored): (Hang, Option<&StillHolds>),
 ) -> Vec<Affine3A> {
     let Steadied {
         mut body,
@@ -248,7 +309,15 @@ fn hung_from_shoulder(
         chest_turn,
         rifle_yaw,
     } = match low {
-        None => steadied(model, source, body_pitch(drawn.pitch, held), hang.raised),
+        None => {
+            let stance = stored.map_or_else(|| stance_of(model, source), |stored| stored.stance);
+            steadied(
+                model,
+                source,
+                body_pitch(drawn.pitch, held),
+                (hang.raised, stance),
+            )
+        }
         Some(low) => Steadied {
             body: low.animator.clone(),
             nodes: low.animator.pose(model).nodes().to_vec(),
@@ -264,7 +333,10 @@ fn hung_from_shoulder(
     let laid = lay_lean(model, &mut posed, head, drawn.lean, lean, keep_height);
     let shoulder = Vec3::from(posed[bone(model, Bone::UpperArmR)].translation);
 
-    let (still_shoulder, still) = still_holds(model, source, low, drawn, tuning);
+    let (still_shoulder, still) = match (stored, low, source.action()) {
+        (Some(stored), None, None) => (stored.shoulder, stored.holds),
+        _ => still_holds(model, source, low.map(|low| (low, drawn, tuning))),
+    };
     let from_shoulder = Affine3A::from_translation(-still_shoulder);
     let aim = Quat::from_rotation_y(rifle_yaw) * Quat::from_rotation_x(-drawn.pitch);
     let aim_frame = Affine3A::from_rotation_translation(aim, shoulder);

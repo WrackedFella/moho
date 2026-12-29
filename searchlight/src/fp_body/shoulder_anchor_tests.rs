@@ -1141,3 +1141,220 @@ fn a_chest_that_rests_twisted_does_not_jump_as_the_rifle_comes_to_fully_lowered(
         );
     }
 }
+
+/// How far, in degrees, the test body's idle and gait clips all hold the chest turned.
+const STANCE_DEGREES: f32 = 13.0;
+
+/// The full body whose `rifle_idle` and gait clips all hold the chest turned [`STANCE_DEGREES`],
+/// the gaits swinging [`TWIST_DEGREES`] either side of it. The bone rests square, as a body whose
+/// standing pose is turned past its rest does.
+fn stanced() -> &'static Model {
+    static STANCED: OnceLock<Model> = OnceLock::new();
+    STANCED.get_or_init(|| {
+        crate::test_support::model_with_stance_turn(
+            crate::body::BODY,
+            &GAIT_CLIPS,
+            TWIST_DEGREES,
+            STANCE_DEGREES,
+        )
+    })
+}
+
+/// How far the left hand's hold is from the handguard, and the right hand's from where `still`
+/// has it from the shoulder after `pitch_degrees`, on `nodes` of `model`.
+fn hand_errors(
+    model: &Model,
+    nodes: &[Affine3A],
+    still: &[Affine3A],
+    pitch_degrees: f32,
+) -> (f32, f32) {
+    let rifle = rifle();
+    let at =
+        |nodes: &[Affine3A], name: &str| -> Vec3 { nodes[node(model, name)].translation.into() };
+    let pose = FramePose::from_nodes(Affine3A::IDENTITY, nodes.to_vec());
+    let placed = rifle_transform(model, &pose, &rifle).expect("the rifle has grip_r");
+    let handguard = placed.transform_point3(point_of(&rifle, LEFT_HAND.grip));
+    let left = at(nodes, LEFT_HAND.hold).distance(handguard);
+    let from_shoulder = |nodes: &[Affine3A]| at(nodes, "hold_r") - at(nodes, "upperarm_r");
+    let wanted = Quat::from_rotation_x(-pitch_degrees.to_radians()) * from_shoulder(still);
+    (left, from_shoulder(nodes).distance(wanted))
+}
+
+#[test]
+fn a_raised_rifle_keeps_the_turn_the_standing_pose_gives_the_chest() {
+    let model = stanced();
+    let still = drawn_nodes_held(
+        model,
+        &animator(model),
+        &standing_view(0.0),
+        tuning(),
+        None,
+        &HeldPose::SHOULDERED,
+    );
+    let drawn = standing_view(0.0);
+
+    let standing = hung(
+        model,
+        &animator(model),
+        &drawn,
+        &HeldPose::SHOULDERED,
+        (Anchor::Shoulder, 1.0),
+    );
+    assert_chest(
+        chest_in(model, &standing),
+        STANCE_DEGREES.to_radians(),
+        "standing still",
+    );
+    let (left, right) = hand_errors(model, &standing, &still, 0.0);
+    assert!(
+        left <= GRIP_TOLERANCE && right <= GRIP_TOLERANCE,
+        "standing still: the left hand is {left} m off the handguard, the right {right} m off its \
+         place"
+    );
+
+    let stance = STANCE_DEGREES.to_radians();
+    for clip in GAIT_CLIPS {
+        for (tick, source) in strides(model, clip).iter().enumerate() {
+            let clip_turn = chest_in(model, source.pose(model).nodes());
+            for pitch in PITCHES {
+                let nodes = hung(
+                    model,
+                    source,
+                    &standing_view(pitch),
+                    &HeldPose::SHOULDERED,
+                    (Anchor::Shoulder, 1.0),
+                );
+                let what = format!("{clip} at tick {tick}, aiming {pitch} degrees up");
+                if pitch == 0.0 {
+                    assert_chest(
+                        chest_in(model, &nodes),
+                        stance + 0.1 * wrapped(clip_turn - stance),
+                        &what,
+                    );
+                }
+                let (left, right) = hand_errors(model, &nodes, &still, pitch);
+                assert!(
+                    left <= GRIP_TOLERANCE && right <= GRIP_TOLERANCE,
+                    "{what}: the left hand is {left} m off the handguard, the right {right} m off \
+                     its place"
+                );
+            }
+        }
+    }
+}
+
+/// How far the shoulder and both hands move, in metres, between two poses of the same body.
+fn moved(a: &[Affine3A], b: &[Affine3A]) -> f32 {
+    let at = |nodes: &[Affine3A], name: &str| -> Vec3 {
+        nodes[node(twisted(), name)].translation.into()
+    };
+    ["upperarm_r", "upperarm_l", LEFT_HAND.hold, RIFLE_HAND.hold]
+        .into_iter()
+        .map(|name| at(a, name).distance(at(b, name)))
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn the_body_does_not_jump_as_the_rifle_finishes_lowering_at_any_aim() {
+    let model = twisted();
+    let rifle = rifle();
+    for clip in GAIT_CLIPS {
+        for (tick, source) in strides(model, clip).iter().enumerate() {
+            for pitch in PITCHES {
+                let pose_at = |raised: f32| {
+                    hung(
+                        model,
+                        source,
+                        &standing_view(pitch),
+                        &mid_pose(raised),
+                        (Anchor::Shoulder, raised),
+                    )
+                };
+                let (down, almost) = (pose_at(0.0), pose_at(0.001));
+                let jump = moved(&down, &almost);
+                assert!(
+                    jump <= 0.01,
+                    "{clip} at tick {tick}, aiming {pitch} degrees up: a shoulder or hand moves \
+                     {jump} m as raised leaves 0"
+                );
+                let pose = FramePose::from_nodes(Affine3A::IDENTITY, down.clone());
+                let placed = rifle_transform(model, &pose, &rifle).expect("the rifle has grip_r");
+                let handguard = placed.transform_point3(point_of(&rifle, LEFT_HAND.grip));
+                let left: Vec3 = down[node(model, LEFT_HAND.hold)].translation.into();
+                assert!(
+                    left.distance(handguard) <= GRIP_TOLERANCE,
+                    "{clip} at tick {tick}, aiming {pitch} degrees up: the left hand is {} m off \
+                     the lowered rifle",
+                    left.distance(handguard)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_still_pose_worked_out_at_load_gives_the_nodes_the_per_call_path_does() {
+    for model in [twisted(), stanced(), rested()] {
+        let stored = StillHolds::load(model);
+        for clip in GAIT_CLIPS {
+            for (tick, source) in strides(model, clip).iter().enumerate() {
+                for pitch in PITCHES {
+                    for raised in [1.0, 0.4, 0.0] {
+                        let pose = mid_pose(raised);
+                        let hang = Hang {
+                            pose: &pose,
+                            anchor: Anchor::Shoulder,
+                            raised,
+                        };
+                        let drawn = standing_view(pitch);
+                        let per_call =
+                            drawn_nodes_anchored(model, source, &drawn, tuning(), None, hang);
+                        let at_load = drawn_nodes_anchored_with(
+                            model,
+                            source,
+                            &drawn,
+                            tuning(),
+                            None,
+                            (hang, Some(&stored)),
+                        );
+                        assert_eq!(
+                            bits(&per_call),
+                            bits(&at_load),
+                            "{clip} at tick {tick}, aiming {pitch} degrees up, raised {raised}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_running_action_is_posed_per_call_even_with_the_stored_still_pose() {
+    let model = twisted();
+    let stored = StillHolds::load(model);
+    let source = reloading(
+        model,
+        gait(model, "rifle_walk"),
+        reload_clip(Stage::Remove),
+        12,
+    );
+    let hang = Hang {
+        pose: &HeldPose::SHOULDERED,
+        anchor: Anchor::Shoulder,
+        raised: 1.0,
+    };
+    let drawn = standing_view(10.0);
+
+    let per_call = drawn_nodes_anchored(model, &source, &drawn, tuning(), None, hang);
+    let with_stored = drawn_nodes_anchored_with(
+        model,
+        &source,
+        &drawn,
+        tuning(),
+        None,
+        (hang, Some(&stored)),
+    );
+
+    assert_eq!(bits(&per_call), bits(&with_stored));
+}
