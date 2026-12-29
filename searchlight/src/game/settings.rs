@@ -66,16 +66,24 @@ impl SearchlightGame {
         let events = self.stage.shell().menu_mut().take_events();
         for event in events {
             match event {
-                MenuEvent::Chosen(MenuAction::Play | MenuAction::Resume) => self.enter_play(),
-                MenuEvent::Chosen(MenuAction::Levels) => {
+                MenuEvent::Chosen(MenuAction::Resume) => self.enter_play(),
+                MenuEvent::Chosen(MenuAction::Play | MenuAction::Levels) => {
                     self.stage.shell().menu_mut().push(level_screen());
                 }
                 MenuEvent::Chosen(MenuAction::Level(index)) => {
                     let level = LEVELS
                         .get(index)
                         .expect("level_screen only offers indexes of LEVELS");
-                    self.request_level(&LevelChoice::Named(level));
-                    self.enter_play();
+                    if self.screen != Screen::MainMenu {
+                        self.request_level(&LevelChoice::Named(level));
+                        self.enter_play();
+                    } else if self.level_name == Some(level.name) {
+                        self.queued_switch = None;
+                        self.switch_starts_play = false;
+                        self.enter_play();
+                    } else {
+                        self.switch_starts_play = self.request_level(&LevelChoice::Named(level));
+                    }
                 }
                 MenuEvent::Chosen(MenuAction::Settings) => {
                     self.stage
@@ -804,7 +812,9 @@ mod menu_tests {
     use winit::dpi::PhysicalPosition;
     use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 
-    use crate::game::test_fixtures::game_with_a_moving_enemy;
+    use crate::game::test_fixtures::{
+        game_with_a_moving_enemy, launched_on_the_default_level, pick_the_default_level,
+    };
     use crate::game::*;
 
     const MAIN: [&str; 3] = ["Play", "Settings", "Quit"];
@@ -903,7 +913,7 @@ mod menu_tests {
     #[test]
     fn the_main_menu_survives_replacing_the_shell() {
         let shell = UiShell::new(console_commands::console(&BTreeMap::new()).0);
-        let mut game = game_with_a_moving_enemy()
+        let mut game = launched_on_the_default_level(game_with_a_moving_enemy())
             .with_main_menu()
             .with_shell(shell);
         let clock = GameClock::default();
@@ -913,6 +923,7 @@ mod menu_tests {
         assert!(menu_is_open(&game), "the new shell has no menu open");
         assert_eq!(labels(&game), MAIN);
         press_keys(&mut game, &mut ctx, &[Key::Enter]);
+        pick_the_default_level(&mut game, &mut ctx);
 
         assert_eq!(game.screen, Screen::Playing);
     }

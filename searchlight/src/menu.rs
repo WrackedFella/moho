@@ -157,8 +157,8 @@ impl MenuAction {
     }
 }
 
-/// The list of levels to switch to: one button per shipped level by display name, then Back;
-/// Escape is Back.
+/// The list of levels, shared by the pause menu's Level button (a switch) and the main menu's
+/// Play (a start): one button per shipped level by display name, then Back; Escape is Back.
 pub fn level_screen() -> MenuScreen<MenuAction> {
     let mut items: Vec<MenuItem<MenuAction>> = (0..LEVELS.len())
         .map(|index| MenuAction::Level(index).button())
@@ -173,7 +173,8 @@ pub fn level_screen() -> MenuScreen<MenuAction> {
     }
 }
 
-/// Play, Settings and Quit, in that order; Escape does nothing.
+/// Play, Settings and Quit, in that order; Escape does nothing. Play opens [`level_screen`]
+/// rather than starting play.
 pub fn main_screen() -> MenuScreen<MenuAction> {
     MenuScreen {
         title: None,

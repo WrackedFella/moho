@@ -92,6 +92,8 @@ mod level_switch_tests;
 #[cfg(test)]
 mod low_ready_key_tests;
 #[cfg(test)]
+mod main_menu_level_tests;
+#[cfg(test)]
 mod read_checks;
 #[cfg(test)]
 mod scatter_detail_tests;
@@ -383,12 +385,17 @@ pub struct SearchlightGame {
     keeper: Option<level_switch::LevelKeeper>,
     /// The level in play, when it was opened from a file.
     loaded: Option<moho_level::LoadedLevel>,
+    /// The `LEVELS` name of the level in play; `None` for a level launched by path.
+    level_name: Option<&'static str>,
     /// The scatter rules every level is scattered with.
     scatter_rules: Option<Arc<moho_core::content::Definitions<moho_level::ScatterRule>>>,
     /// How many scatter piece meshes the level in play uploaded, from [`SCATTER_MESH_BASE`].
     scatter_meshes: u32,
     /// The switch asked for since the last command, sent with the next one.
     queued_switch: Option<levels::LevelSwitch>,
+    /// Whether `queued_switch` is a level picked on the main menu, which starts play once it
+    /// applies; any other request, such as the console's, clears it.
+    switch_starts_play: bool,
 }
 
 impl SearchlightGame {
@@ -444,9 +451,11 @@ impl SearchlightGame {
             check_ticks_left: 0,
             keeper: None,
             loaded: None,
+            level_name: None,
             scatter_rules: None,
             scatter_meshes: 0,
             queued_switch: None,
+            switch_starts_play: false,
         }
     }
 
@@ -803,7 +812,10 @@ impl Game for SearchlightGame {
 
     fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
         if let Some(switch) = &command.switch {
-            self.apply_switch(switch, command.sim.forced_grade);
+            let starts_play = std::mem::take(&mut self.switch_starts_play);
+            if self.apply_switch(switch, command.sim.forced_grade) && starts_play {
+                self.enter_play();
+            }
         }
     }
 

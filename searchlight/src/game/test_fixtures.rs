@@ -699,6 +699,18 @@ pub(super) fn press_item(
     press_keys(game, ctx, &[Key::Enter]);
 }
 
+/// `game` told it was launched on the first of the shipped levels, the one a plain fixture
+/// stands for.
+pub(super) fn launched_on_the_default_level(game: SearchlightGame) -> SearchlightGame {
+    game.with_level_name(crate::levels::LEVELS[0].name)
+}
+
+/// On the level list a main-menu Play opened, picks the level the fixture game was launched on.
+pub(super) fn pick_the_default_level(game: &mut SearchlightGame, ctx: &mut EventContext<'_>) {
+    let display = crate::levels::LEVELS[0].display;
+    press_item(game, ctx, display, is_button(display));
+}
+
 pub(super) fn focus_control(game: &SearchlightGame, action: SearchlightAction) {
     focus_row(
         game,
