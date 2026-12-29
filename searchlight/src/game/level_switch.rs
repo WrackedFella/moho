@@ -123,6 +123,9 @@ impl SearchlightGame {
     /// Queues a switch to `choice` for the next command: hashes its file now, so the step records
     /// what was asked for. A level that cannot be found or read prints why and queues nothing.
     ///
+    /// Clears the main menu's start-play flag: a request starts play only when the main menu's
+    /// level pick sets the flag again after this call.
+    ///
     /// Returns whether a switch was queued.
     pub(super) fn request_level(&mut self, choice: &LevelChoice) -> bool {
         self.switch_starts_play = false;

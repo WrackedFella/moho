@@ -319,3 +319,64 @@ fn a_console_level_after_a_failed_main_menu_pick_does_not_start_play() {
     assert_eq!(game.screen, Screen::MainMenu, "the console started play");
     assert!(headless.paused(), "the loop left the main menu's pause");
 }
+
+#[test]
+fn picking_the_launch_level_after_a_console_switch_switches_back_to_it() {
+    let mut game = menu_game_on("arena.glb").with_level_name("arena");
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    headless.advance(&mut game, Duration::ZERO);
+    type_into_console(&game, "level proving_ground");
+    headless.advance(&mut game, Duration::ZERO);
+    assert!(!game.mode.has_waves(), "the console switch did not apply");
+    assert_eq!(game.screen, Screen::MainMenu);
+    open_the_level_list(&mut game, &mut ctx);
+
+    press_item(
+        &mut game,
+        &mut ctx,
+        display_of("arena"),
+        is_button(display_of("arena")),
+    );
+    headless.advance(&mut game, Duration::ZERO);
+
+    assert!(game.mode.has_waves(), "play started on the proving ground");
+    assert_eq!(game.screen, Screen::Playing);
+}
+
+#[test]
+fn picking_the_loaded_level_after_another_cancels_the_queued_switch() {
+    let mut game = menu_game_on("arena.glb").with_level_name("arena");
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    headless.advance(&mut game, Duration::ZERO);
+    open_the_level_list(&mut game, &mut ctx);
+    press_item(
+        &mut game,
+        &mut ctx,
+        "Proving ground",
+        is_button("Proving ground"),
+    );
+
+    press_item(
+        &mut game,
+        &mut ctx,
+        display_of("arena"),
+        is_button(display_of("arena")),
+    );
+    headless.advance(&mut game, Duration::ZERO);
+    headless.advance(&mut game, Duration::ZERO);
+
+    assert_eq!(game.screen, Screen::Playing, "the pick did not start play");
+    assert!(
+        game.mode.has_waves(),
+        "the abandoned pick switched the level"
+    );
+    assert!(
+        !printed_anywhere(&game, "Level:"),
+        "a switch applied: {:?}",
+        console_lines(&game)
+    );
+}

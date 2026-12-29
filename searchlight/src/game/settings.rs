@@ -78,6 +78,8 @@ impl SearchlightGame {
                         self.request_level(&LevelChoice::Named(level));
                         self.enter_play();
                     } else if self.level_name == Some(level.name) {
+                        self.queued_switch = None;
+                        self.switch_starts_play = false;
                         self.enter_play();
                     } else {
                         self.switch_starts_play = self.request_level(&LevelChoice::Named(level));
