@@ -81,6 +81,7 @@ impl SearchlightGame {
                         self.enter_play();
                     } else {
                         self.request_level(&LevelChoice::Named(level));
+                        self.switch_starts_play = self.queued_switch.is_some();
                     }
                 }
                 MenuEvent::Chosen(MenuAction::Settings) => {

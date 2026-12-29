@@ -5,7 +5,7 @@ use moho_app::{GameClock, HeadlessLoop, LoopConfig};
 use moho_input::bindings::ActionBindings;
 use moho_level::LoadedLevel;
 
-use super::test_fixtures::{is_button, labels, press_item};
+use super::test_fixtures::{is_button, labels, press_item, type_into_console};
 use super::*;
 use crate::arena::{Arena, ArenaMarkers, arena_mesh_id};
 use crate::levels::LEVELS;
@@ -270,4 +270,52 @@ fn a_level_that_fails_to_load_keeps_the_main_menu_open() {
         None,
         "the refusal was retried"
     );
+}
+
+#[test]
+fn a_level_command_on_the_main_menu_switches_but_does_not_start_play() {
+    let mut game = menu_game_on("arena.glb");
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    headless.advance(&mut game, Duration::ZERO);
+    type_into_console(&game, "level proving_ground");
+
+    headless.advance(&mut game, Duration::ZERO);
+
+    assert!(!game.mode.has_waves(), "the switch did not apply");
+    assert_eq!(game.screen, Screen::MainMenu, "the console started play");
+    assert!(!menu_is_empty(&game), "the menu was closed");
+    assert!(headless.paused(), "the loop left the main menu's pause");
+    assert!(!game.stage.cursor_captured, "the cursor was captured");
+}
+
+#[test]
+fn a_console_level_after_a_failed_main_menu_pick_does_not_start_play() {
+    let dir = tempfile::tempdir().expect("temp folder");
+    std::fs::write(dir.path().join("parkour.glb"), EMPTY_LEVEL)
+        .expect("the broken level is written");
+    let assets = placeholder_assets()
+        .with_folder(dir.path())
+        .expect("the override folder exists");
+    let mut game = menu_game_with_assets("arena.glb", assets);
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+    headless.advance(&mut game, Duration::ZERO);
+    open_the_level_list(&mut game, &mut ctx);
+    press_item(
+        &mut game,
+        &mut ctx,
+        display_of("parkour"),
+        is_button(display_of("parkour")),
+    );
+    headless.advance(&mut game, Duration::ZERO);
+    assert!(game.mode.has_waves(), "the broken level loaded");
+    assert_eq!(game.screen, Screen::MainMenu);
+    type_into_console(&game, "level proving_ground");
+
+    headless.advance(&mut game, Duration::ZERO);
+
+    assert!(!game.mode.has_waves(), "the console switch did not apply");
+    assert_eq!(game.screen, Screen::MainMenu, "the console started play");
+    assert!(headless.paused(), "the loop left the main menu's pause");
 }

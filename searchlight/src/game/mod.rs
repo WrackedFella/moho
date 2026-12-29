@@ -393,6 +393,9 @@ pub struct SearchlightGame {
     scatter_meshes: u32,
     /// The switch asked for since the last command, sent with the next one.
     queued_switch: Option<levels::LevelSwitch>,
+    /// Whether `queued_switch` is a level picked on the main menu, which starts play once it
+    /// applies; any other request, such as the console's, clears it.
+    switch_starts_play: bool,
 }
 
 impl SearchlightGame {
@@ -452,6 +455,7 @@ impl SearchlightGame {
             scatter_rules: None,
             scatter_meshes: 0,
             queued_switch: None,
+            switch_starts_play: false,
         }
     }
 
@@ -808,8 +812,8 @@ impl Game for SearchlightGame {
 
     fn apply_while_paused(&mut self, _next_tick: u64, command: &GameCommand) {
         if let Some(switch) = &command.switch {
-            let from_the_main_menu = self.screen == Screen::MainMenu;
-            if self.apply_switch(switch, command.sim.forced_grade) && from_the_main_menu {
+            let starts_play = std::mem::take(&mut self.switch_starts_play);
+            if self.apply_switch(switch, command.sim.forced_grade) && starts_play {
                 self.enter_play();
             }
         }

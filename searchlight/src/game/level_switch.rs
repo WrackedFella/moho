@@ -123,6 +123,7 @@ impl SearchlightGame {
     /// Queues a switch to `choice` for the next command: hashes its file now, so the step records
     /// what was asked for. A level that cannot be found or read prints why and queues nothing.
     pub(super) fn request_level(&mut self, choice: &LevelChoice) {
+        self.switch_starts_play = false;
         let Some(keeper) = &self.keeper else {
             self.print("This game cannot switch level");
             return;
