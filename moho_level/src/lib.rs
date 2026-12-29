@@ -121,7 +121,7 @@ pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
 }
 
 /// The hash of the level's glTF file and URI buffers alone, without any scatter bake beside
-/// it: what [`level_hash`] returned before bakes existed, and what a bake's stamp records.
+/// it: what a bake's stamp records.
 ///
 /// # Errors
 /// As [`level_hash`].
