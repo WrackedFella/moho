@@ -265,6 +265,18 @@ impl HeldStage {
         flash: Option<u32>,
     ) {
         let nodes = posed_nodes(&self.enemy_body.model, animator, self.fist.as_ref());
+        self.place_enemy_nodes(world, root, nodes, flash);
+    }
+
+    /// Places the full body standing at `root` in posed `nodes`, and the rifle and magazine on its
+    /// hand, both in `flash` when it is set.
+    fn place_enemy_nodes(
+        &mut self,
+        world: &mut WorldMeshes,
+        root: Affine3A,
+        nodes: Vec<Affine3A>,
+        flash: Option<u32>,
+    ) {
         let frame = FramePose::from_nodes(root, nodes);
         place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
         self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);
@@ -295,9 +307,7 @@ impl HeldStage {
             self.fist.as_ref(),
             hang,
         );
-        let frame = FramePose::from_nodes(root, nodes);
-        place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
-        self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);
+        self.place_enemy_nodes(world, root, nodes, flash);
     }
 
     /// Places the rifle on the hand of `body` as `frame` poses it, and the magazine in the rifle,
