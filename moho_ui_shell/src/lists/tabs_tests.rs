@@ -859,3 +859,180 @@ fn tabs_that_do_not_fit_are_cut_to_equal_shares() {
         "each gets an equal share: {texts:?}"
     );
 }
+
+#[test]
+fn the_tab_focus_starts_on_the_current_tab_each_time_the_header_is_entered() {
+    let labels = ["Overview", "Parts", "Upgrades"];
+    let mut stack = open(screen_data(Some(current(tabs(&labels), 0)), None, None));
+
+    press(&mut stack, Key::ArrowUp);
+    press(&mut stack, Key::ArrowRight);
+    press(&mut stack, Key::ArrowRight);
+    let moved = focused_tabs(&stack, &labels);
+    press(&mut stack, Key::ArrowDown);
+    let on_rows = focused_tabs(&stack, &labels);
+    press(&mut stack, Key::ArrowUp);
+    let again = focused_tabs(&stack, &labels);
+
+    assert_eq!(moved, ["Upgrades"]);
+    assert_eq!(on_rows, Vec::<String>::new());
+    assert_eq!(again, ["Overview"], "back on the current tab");
+}
+
+#[test]
+fn a_click_and_enter_after_the_game_shortened_the_row_report_nothing() {
+    let labels = ["Overview", "Parts", "Upgrades"];
+    let shorter = [
+        ("one tab", Some(current(tabs(&["Overview"]), 0))),
+        ("no tabs", None),
+        ("an empty row", Some(Tabs::default())),
+    ];
+    for (case, replacement) in shorter {
+        let mut stack = open(screen_data(Some(current(tabs(&labels), 0)), None, None));
+        let upgrades = at(&tab_text(&stack, "Upgrades"));
+        press(&mut stack, Key::ArrowUp);
+        press(&mut stack, Key::ArrowRight);
+        press(&mut stack, Key::ArrowRight);
+        stack.take_events();
+
+        stack.set_lists(screen_data(replacement, None, None));
+        click(&mut stack, upgrades);
+        let clicked = quiet(stack.take_events());
+        press(&mut stack, Key::Enter);
+        let entered = quiet(stack.take_events());
+
+        assert_eq!(clicked, [], "{case}: click");
+        assert_eq!(entered, [], "{case}: Enter");
+    }
+}
+
+#[test]
+fn a_greyed_current_tab_draws_greyed_and_the_keys_step_from_it() {
+    let labels = ["First", "Current", "Last"];
+    let row_of = || grey(current(tabs(&labels), 1), 1);
+    let mut by_next = open(screen_data(Some(row_of()), None, None));
+    let mut by_previous = open(screen_data(Some(row_of()), None, None));
+
+    let drawn = colours(&by_next, &labels);
+    let next = pressed(&mut by_next, Key::E);
+    let previous = pressed(&mut by_previous, Key::Q);
+
+    assert_eq!(drawn, [TAB, GREYED, TAB]);
+    assert_eq!(next, [chosen(on_list(), 2)]);
+    assert_eq!(previous, [chosen(on_list(), 0)]);
+}
+
+#[test]
+fn a_header_with_nothing_to_pick_takes_no_focus_but_its_keys_stay_the_screens() {
+    let cases = [
+        (
+            "all greyed",
+            grey(grey(current(tabs(&["Overview", "Parts"]), 0), 0), 1),
+        ),
+        (
+            "only the current one selectable",
+            grey(current(tabs(&["Overview", "Parts"]), 0), 1),
+        ),
+    ];
+    for (case, row_of) in cases {
+        let mut stack = open(ItemLists {
+            input: InputPassing::PassUnused,
+            ..screen_data(Some(row_of), None, None)
+        });
+
+        press(&mut stack, Key::ArrowUp);
+        let focused = focused_tabs(&stack, &["Overview", "Parts"]);
+        let next = pressed(&mut stack, Key::E);
+        let previous = pressed(&mut stack, Key::Q);
+
+        assert_eq!(focused, Vec::<String>::new(), "{case}: no tab focus");
+        assert_eq!(next, [], "{case}: next");
+        assert_eq!(previous, [], "{case}: previous");
+        assert!(stack.takes(Input::Key(Key::E)), "{case}: E is the screen's");
+        assert!(stack.takes(Input::Key(Key::Q)), "{case}: Q is the screen's");
+    }
+}
+
+/// A text measure.
+type Measure<'a> = &'a dyn Fn(&str, f32) -> f32;
+
+#[test]
+fn a_row_wider_than_its_line_stays_finite_and_its_texts_never_overlap() {
+    let measures: [(&str, Measure<'_>); 3] = [
+        ("400 a text", &|_, _| 400.0),
+        ("0 a text", &|_, _| 0.0),
+        ("1e6 a text", &|_, _| 1.0e6),
+    ];
+    let names = ["Q", "Overview", "Parts", "Upgrades", "E"];
+    for (case, measure) in measures {
+        let stack = open(screen_data(
+            Some(current(tabs(&["Overview", "Parts", "Upgrades"]), 1)),
+            None,
+            None,
+        ));
+        let mut texts: Vec<HeaderText> = stack
+            .headers(SIZE, measure)
+            .into_iter()
+            .flat_map(|paint| paint.texts)
+            .filter(|text| names.contains(&text.text.text.as_str()))
+            .collect();
+        texts.sort_by(|a, b| a.text.offset[0].total_cmp(&b.text.offset[0]));
+
+        assert_eq!(texts.len(), 5, "{case}: every label is drawn");
+        for text in &texts {
+            let clip = text.text.clip.expect("clipped to its box");
+            let numbers = [
+                text.text.offset[0],
+                text.text.offset[1],
+                text.widest,
+                clip.min[0],
+                clip.min[1],
+                clip.max[0],
+                clip.max[1],
+            ];
+            assert!(numbers.iter().all(|n| n.is_finite()), "{case}: {text:?}");
+            assert!(text.widest >= 0.0, "{case}: {text:?}");
+            assert!(clip.max[0] >= clip.min[0], "{case}: {text:?}");
+        }
+        for pair in texts.windows(2) {
+            let clip = pair[0].text.clip.expect("clipped to its box");
+            assert!(
+                clip.max[0] <= pair[1].text.offset[0] + 0.01,
+                "{case}: {:?} overlaps {:?}",
+                pair[0].text.text,
+                pair[1].text.text
+            );
+        }
+    }
+    let stack = open(screen_data(Some(overview_and_parts()), None, None));
+    for size in [[0.0, 0.0], [10.0, 10.0]] {
+        stack.headers(size, &ten);
+    }
+}
+
+#[test]
+fn a_chord_binding_picks_only_with_its_modifier_held_and_the_modifier_is_the_screens() {
+    let chord = |key, modifiers| Binding::key(key).with(modifiers);
+    let row_of = Tabs {
+        previous: vec![chord(Key::Q, moho_input::bindings::Modifiers::SHIFT)],
+        next: vec![chord(Key::E, moho_input::bindings::Modifiers::CTRL)],
+        ..overview_and_parts()
+    };
+    let mut stack = open(ItemLists {
+        input: InputPassing::PassUnused,
+        ..screen_data(Some(row_of), None, None)
+    });
+
+    let alone = pressed(&mut stack, Key::E);
+    press(&mut stack, Key::Ctrl);
+    let held = pressed(&mut stack, Key::E);
+    let other_modifier = pressed(&mut stack, Key::Q);
+
+    assert_eq!(alone, [], "the plain key does not pick");
+    assert_eq!(held, [chosen(on_list(), 1)], "the chord picks");
+    assert_eq!(other_modifier, [], "Q needs Shift, not Ctrl");
+    assert!(stack.takes(Input::Key(Key::Ctrl)), "Ctrl is the screen's");
+    assert!(stack.takes(Input::Key(Key::Shift)), "Shift is the screen's");
+    assert!(stack.takes(Input::Key(Key::E)));
+    assert!(!stack.takes(Input::Key(Key::Alt)), "Alt is the game's");
+}
