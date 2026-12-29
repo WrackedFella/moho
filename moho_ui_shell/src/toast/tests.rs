@@ -441,6 +441,48 @@ fn opacities(toasts: &Toasts) -> Vec<f32> {
     toasts.visible().map(|shown| shown.opacity).collect()
 }
 
+fn top_pulse(toasts: &Toasts) -> f32 {
+    toasts.visible().next().expect("a toast shows").pulse
+}
+
+#[test]
+fn a_repeat_pulses_from_full_to_none_in_300_ms_in_every_state_and_a_first_message_does_not() {
+    let mut showing_one = Toasts::default();
+    showing_one.send("Magazine full");
+    showing_one.advance(ms(1000));
+    let mut fading = Toasts::default();
+    fading.send("Magazine full");
+    fading.advance(ms(3100));
+    let mut under_another = Toasts::default();
+    under_another.send("Magazine full");
+    under_another.send("Wrong caliber");
+    under_another.advance(ms(1000));
+    let mut first = Toasts::default();
+    first.send("Magazine full");
+    let first_pulse = top_pulse(&first);
+
+    for toasts in [&mut showing_one, &mut fading, &mut under_another] {
+        toasts.send("Magazine full");
+    }
+
+    assert_eq!(first_pulse, 0.0, "a first message does not pulse");
+    for (name, toasts) in [
+        ("showing", &mut showing_one),
+        ("fading", &mut fading),
+        ("under another", &mut under_another),
+    ] {
+        assert_eq!(top_pulse(toasts), 1.0, "{name}: the pulse starts full");
+        toasts.advance(ms(150));
+        let middle = top_pulse(toasts);
+        assert!(
+            (middle - 0.5).abs() < 0.01,
+            "{name}: halfway it is {middle}"
+        );
+        toasts.advance(ms(150));
+        assert_eq!(top_pulse(toasts), 0.0, "{name}: 300 ms on it is over");
+    }
+}
+
 #[test]
 fn a_toast_that_shows_for_ever_does_not_overflow_its_time() {
     let mut toasts = Toasts::default();

@@ -334,7 +334,7 @@ impl<G, A> UiShell<G, A> {
         self.kept_free.extend(output.textures_delta.free.drain());
     }
 
-    /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the
+    /// Paints the queued shapes, images, screen text, menu, toasts and console into `ctx`, which the
     /// caller owns because a test or probe harness has its own egui context.
     ///
     /// Queued images are uploaded to the shell's own context, so only a call with that context
@@ -342,7 +342,7 @@ impl<G, A> UiShell<G, A> {
     /// overlays' fill, name and words but no icon, and must leave the image queue empty. The queued
     /// text, shapes and images stay queued: only `ui_frame` clears them.
     pub fn paint(&mut self, ctx: &egui::Context) {
-        // Game shapes, then images, then text, then the menu, so the console paints over all.
+        // Game shapes, then images, then text, then the menu and toasts, so the console paints over all.
         shape::paint_checked(ctx, &self.shapes);
         self.images.paint(ctx);
         text::paint(ctx, &self.texts);
