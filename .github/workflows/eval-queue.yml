@@ -116,9 +116,6 @@ jobs:
             )
             echo "$report" >> "$GITHUB_STEP_SUMMARY"
             if [ -n "$COMMENT_TOKEN" ]; then
-              marker="<!-- eval-queue $label -->"
-              posted=$(GH_TOKEN=$COMMENT_TOKEN gh api "repos/$SKILLS/issues/$pr/comments?per_page=100" --jq "[.[] | select(.body | contains(\"$marker\"))] | length" || echo 1)
-              [ "$posted" = 0 ] && GH_TOKEN=$COMMENT_TOKEN gh api "repos/$SKILLS/issues/$pr/comments" -f body="$marker
-          $report" >/dev/null
+              GH_TOKEN=$COMMENT_TOKEN scripts/eval-queue.sh post "$pr" "$label" <<<"$report"
             fi
           done
