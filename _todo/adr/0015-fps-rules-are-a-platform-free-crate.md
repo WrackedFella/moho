@@ -2,6 +2,8 @@
 
 **Status:** Accepted; amended by [0033](0033-rounds-fly-as-stepped-segments.md) and [0045](0045-fps-rules-take-transcendentals-from-sim-math.md)
 
+**Applies to:** `searchlight_rules/**`, `searchlight/src/shot.rs`
+
 ## Context
 
 The FPS line starts with its first crates ([ADR-0005](0005-crate-lines-and-dependency-direction.md)).

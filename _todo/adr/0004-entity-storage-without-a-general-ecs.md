@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Applies to:** `flagstone_game/src/actors.rs`, `flagstone_voxel/src/chunk_store.rs`
+
 ## Context
 
 `legion` 0.4.0 (last release February 2021) is used only as a typed entity

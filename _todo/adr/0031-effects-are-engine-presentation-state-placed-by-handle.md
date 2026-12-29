@@ -2,6 +2,8 @@
 
 **Status:** Accepted; amends [0012](0012-engine-crate-map-for-m2.md): the seam list gains `Effects` beside seam 2
 
+**Applies to:** `moho_renderer/src/effects.rs`
+
 ## Context
 
 [ADR-0025](0025-world-meshes-are-placed-per-frame.md) places meshes per frame and holds

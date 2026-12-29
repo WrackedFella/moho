@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-11-24); amends [0028](0028-terrain-is-material-plus-density.md)
 
+**Applies to:** `flagstone_voxel/src/mesh.rs`, `flagstone_voxel/src/mesh/**`, `flagstone_game/src/raycast.rs`
+
 ## Context
 
 A block is terrain (material < 100, drawn as a smooth surface) or a structure (material ≥ 100,

@@ -22,7 +22,13 @@ An amendment is approved like a new ADR. A numbered ADR is never deleted or
 renumbered.
 
 Format: **Status** (Proposed | Accepted, with any amendment notes | Superseded by
-NNNN), **Context**, **Decision**, **Consequences**.
+NNNN), **Applies to**, **Context**, **Decision**, **Consequences**.
+
+**Applies to** is one line of backticked path globs, comma-separated, naming the code the
+decision governs, or `none`. A card whose Footprint overlaps them answers each Decision
+rule, one top-level list item each (devflow's `spec-check`). Keep the globs narrow: a rule
+a gate already enforces names only the files that enforce it. Correcting the line is not
+an amendment.
 
 ADRs written before ENG-F27 (2026-10-15) keep the crate names of their day. Read
 `moho_game` as `flagstone_game`, `moho_ui` as `flagstone_ui`, `moho_voxel` as

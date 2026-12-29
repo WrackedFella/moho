@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-16; extends [0012](0012-engine-crate-map-for-m2.md))
 
+**Applies to:** `moho_ui_shell/src/console/**`, `moho_ui_shell/src/host.rs`, `moho_ui_shell/src/layers.rs`, `moho_core/src/prefs/**`
+
 ## Context
 
 [ADR-0012](0012-engine-crate-map-for-m2.md) lists the engine's public seams and makes adding

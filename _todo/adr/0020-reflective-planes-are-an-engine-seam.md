@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-11-30; extends [0010](0010-world-geometry-is-a-mesh-contract.md) and [0012](0012-engine-crate-map-for-m2.md)); amended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md): reflection passes skip scatter. Amended 2026-12-21 (Justin): ENG-F31-03 adds `ReflectiveKind::Water(WaterLook)` and the three seam changes in Consequences; the Decision is unchanged.
 
+**Applies to:** `moho_render_api/src/reflective_plane.rs`, `moho_renderer/src/reflective_planes.rs`, `moho_renderer/src/planar/**`, `shaders/mirror_surface.wgsl`, `shaders/water_surface.wgsl`, `shaders/reflection.wgsl`
+
 ## Context
 
 ENG-F31 gives both games mirrors and water. A planar reflection needs the plane, its

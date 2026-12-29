@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-27); amended by [0037](0037-structure-blocks-stay-out-of-the-terrain-surface.md)
 
+**Applies to:** `flagstone_voxel/src/chunk.rs`, `flagstone_voxel/src/materials.rs`, `flagstone_voxel/src/mesh.rs`, `flagstone_voxel/src/mesh/**`, `flagstone_game/src/raycast.rs`
+
 ## Context
 
 [SG-F6](https://github.com/WrackedFella/moho/issues/707) needs slopes that are the

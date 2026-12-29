@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #1000
 
+**Applies to:** `moho_core/src/sim_math.rs`, `scripts/sim-math.txt`
+
 ## Context
 
 The sim must stay replayable and network-ready ([0011](0011-simulation-stays-network-ready.md)).

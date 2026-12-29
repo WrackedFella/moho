@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Applies to:** `moho_app/src/clock.rs`, `moho_app/src/fixed_step.rs`, `moho_app/src/runner.rs`, `moho_app/src/headless.rs`, `moho_app/src/pacing.rs`
+
 ## Context
 
 ENG-F6 asks for a fixed timestep and for logic to read time from an injected

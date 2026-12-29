@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-11-24); extends [0011](0011-simulation-stays-network-ready.md) and [0016](0016-game-lines-own-their-save-kinds.md)
 
+**Applies to:** `moho_core/src/persist.rs`, `flagstone/src/save.rs`, `flagstone_game/src/scene_persistence.rs`, `flagstone_game/src/simulation.rs`
+
 ## Context
 
 [ADR-0011](0011-simulation-stays-network-ready.md) rule 2 makes simulation state plain and

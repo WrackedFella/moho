@@ -233,8 +233,12 @@ be asserted, so those go under Verification instead.
 ### 8.2 Tech spec (Tech Lead)
 
 - Crates/modules and public interfaces touched; anything out of scope.
-- Footprint: the files and modules the implementation edits, one line each, tests
-  included. Where the test map splits into groups whose footprints do not overlap, mark
+- `### Changes`: each existing function, variant, field or type the card reshapes,
+  removes, changes or keeps, or `none`. `### ADRs`: one line per Decision rule of each
+  ADR that applies, or `none`. devflow's `spec-check` checks both before the card is
+  filed; its header gives the format.
+- `### Footprint`: the files and modules the implementation edits, one path in backticks
+  per line, tests included. Where the test map splits into groups whose footprints do not overlap, mark
   them as parts (`A`, `B`, ...) and tag each test-map entry with its part; the
   orchestrator implements parts in parallel. Overlap in one file means one part. Cards
   of one feature are sliced along files and modules so their footprints are disjoint;

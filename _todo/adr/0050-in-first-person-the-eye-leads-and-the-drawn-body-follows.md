@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-12-27); amends [0046](0046-a-characters-view-is-read-from-its-posed-body.md): rules 1 and 2 gain an exception
 
+**Applies to:** `searchlight/src/fp_body/**`, `searchlight/src/game/staging.rs`, `searchlight/src/player.rs`, `searchlight/src/lean.rs`
+
 ## Context
 
 [ADR-0046](0046-a-characters-view-is-read-from-its-posed-body.md) reads a character's eye from its posed body, for the view and for the sim. Searchlight has since been designed the other way round, for control: the capsule, the eye and the weapon are the anchors and the limbs are solved to them (GDD §3.4), and the rifle hangs from the view ([#1592](https://github.com/WrackedFella/moho/issues/1592)). Its code never applied rules 1 and 2. The sim's eye is the stance's eye height plus the lean, and the first-person body is moved under it.

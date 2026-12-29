@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-12-27; ENG-F57 [#1602](https://github.com/WrackedFella/moho/issues/1602)); extends [0012](0012-engine-crate-map-for-m2.md) (scene import carries paint; seam 14, ground looks) and [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (scatter rules match painted grounds)
 
+**Applies to:** `moho_level/src/image.rs`, `moho_level/src/mesh.rs`, `moho_level/src/scatter/**`, `moho_level/src/loaded.rs`
+
 ## Context
 
 One material per face gives ground hard edges and a single scatter density per ground

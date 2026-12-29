@@ -2,6 +2,8 @@
 
 **Status:** Proposed; accepted on merge of #712
 
+**Applies to:** `moho_physics/src/ids.rs`, `moho_physics/src/lib.rs`, `moho_physics/src/world.rs`, `moho_audio/src/lib.rs`
+
 ## Context
 
 The quality baseline found backend types in engine public APIs: wgpu types across

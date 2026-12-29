@@ -2,6 +2,8 @@
 
 **Status:** Accepted; narrowed by [0010](0010-world-geometry-is-a-mesh-contract.md): `moho_core` owns engine-wide events, and line-specific events live with their line's crate
 
+**Applies to:** `moho_core/src/events/**`, `moho_audio/src/audio_events.rs`, `flagstone_voxel/src/events.rs`, `flagstone_game/src/events.rs`
+
 ## Context
 
 `AudioEvent` was once defined in both `moho_core` and `moho_audio` with

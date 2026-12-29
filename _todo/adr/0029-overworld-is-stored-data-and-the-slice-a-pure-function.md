@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-27)
 
+**Applies to:** `flagstone_game/src/biome.rs`, `flagstone_game/src/perlin.rs`, `flagstone_game/src/scene_builders.rs`
+
 ## Context
 
 [SG-F6](https://github.com/WrackedFella/moho/issues/707) gives each world a large map with

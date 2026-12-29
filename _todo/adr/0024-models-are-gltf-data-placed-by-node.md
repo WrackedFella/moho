@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #651; amended by #654; extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (detail levels and impostors). Amended 2026-12-21 (Justin): detail-level node names, impostor files and the collision node of a piece model. Amended 2026-12-27 (Justin): default switch sizes and which detail-level nodes are refused
 
+**Applies to:** `moho_level/src/model.rs`, `moho_level/src/rig.rs`, `moho_level/src/socket.rs`, `moho_level/src/buffers.rs`
+
 ## Context
 
 ENG-F39 ([#635](https://github.com/WrackedFella/moho/issues/635)) brings models, sockets and

@@ -2,6 +2,8 @@
 
 **Status:** Accepted; narrows [0011](0011-simulation-stays-network-ready.md)
 
+**Applies to:** `searchlight/src/levels.rs`, `searchlight/src/game/level_switch.rs`, `moho_level/src/hash.rs`
+
 ## Context
 
 Searchlight loads test levels, including a borrowed map that exists on one machine, and

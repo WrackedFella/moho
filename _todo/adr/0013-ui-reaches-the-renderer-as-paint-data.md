@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-10); amended by [0036](0036-crates-may-test-against-the-gpu-stack.md)
 
+**Applies to:** `moho_render_api/src/ui_paint.rs`, `moho_renderer/src/ui_pass.rs`, `moho_renderer/src/ui_pass/**`, `moho_ui_shell/src/paint_map.rs`, `shaders/ui.wgsl`
+
 ## Context
 
 [ENG-F20](https://github.com/WrackedFella/moho/issues/104) wants a wgpu upgrade
