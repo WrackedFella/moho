@@ -23,6 +23,8 @@ pub struct Header {
     /// What the title is inside, outermost first; drawn dimmer on a line above it.
     pub within: Vec<String>,
     pub value: Option<HeaderValue>,
+    /// A row of tabs under the title.
+    pub tabs: Option<super::Tabs>,
 }
 
 impl Header {

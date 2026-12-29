@@ -79,6 +79,12 @@ pub enum PaintRole {
     ToastStrip,
     /// A toast's text.
     ToastText,
+    /// A header's tab that is not current.
+    Tab,
+    /// A header's current tab, and the line under it.
+    TabCurrent,
+    /// A header's greyed tab.
+    TabGreyed,
     /// A role the game names itself.
     Game(GameRole),
 }
@@ -99,6 +105,9 @@ impl PaintRole {
             | Self::TooltipText
             | Self::StatFill
             | Self::ToastText
+            | Self::Tab
+            | Self::TabCurrent
+            | Self::TabGreyed
             | Self::Game(_) => [220, 220, 220, 255],
             Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
                 [255, 220, 80, 255]

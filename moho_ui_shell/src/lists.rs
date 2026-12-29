@@ -51,7 +51,11 @@ mod prompts;
 mod prompts_tests;
 mod replace;
 mod slots;
+mod tabs;
+#[cfg(test)]
+mod tabs_tests;
 mod tooltips;
+pub use tabs::{Tab, Tabs};
 
 /// The name of a list on a lists screen. The game picks it (normally its container id) and keeps
 /// it for as long as that container is shown; ids are unique on a screen.
@@ -103,6 +107,8 @@ pub struct Prompt<A> {
 pub enum Element {
     List(ListId),
     Details,
+    /// The frame's header.
+    Frame,
 }
 
 /// The size of a framed item screen. Its width follows from its lists.

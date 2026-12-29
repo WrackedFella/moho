@@ -74,6 +74,7 @@ impl<A> OpenLists<A> {
         match element {
             Element::List(id) => list_by_id(&self.data.lists, id).is_some(),
             Element::Details => self.card_header().is_some(),
+            Element::Frame => false,
         }
     }
 
@@ -337,6 +338,7 @@ impl<A: Clone> OpenLists<A> {
                 Element::Details,
                 foot_line(self.card_prompt_target(&columns)?),
             ),
+            Element::Frame => return None,
         };
         let under = self
             .placed(element, line)

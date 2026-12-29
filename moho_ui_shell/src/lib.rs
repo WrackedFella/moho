@@ -35,6 +35,7 @@ pub use lists::{
     ActionTarget, Caption, CellIcon, Column, ColumnPart, CornerText, Corners, Element, Frame,
     GridCell, GridPos, Header, HeaderValue, InputPassing, ItemList, ItemLists, ListId, ListLayout,
     ListRow, Overlay, PanelPart, Pin, Place, Popup, Prompt, RowAction, RowRef, SlotId, SlotPlace,
+    Tab, Tabs,
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
 pub use paint_role::{GameRole, PaintRole, Palette};
