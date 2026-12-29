@@ -953,7 +953,6 @@ fn a_header_with_nothing_to_pick_takes_no_focus_but_its_keys_stay_the_screens() 
     }
 }
 
-/// A text measure.
 type Measure<'a> = &'a dyn Fn(&str, f32) -> f32;
 
 #[test]

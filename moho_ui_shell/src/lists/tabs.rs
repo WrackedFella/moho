@@ -427,7 +427,6 @@ impl<A> OpenLists<A> {
             .copied()
     }
 
-    /// Points the tab focus at `tab`.
     pub(super) fn set_tab_focus(&mut self, tab: usize) {
         self.tab_focus = Some(tab);
     }
