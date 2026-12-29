@@ -801,7 +801,7 @@ fn two_toasts_stack_newest_on_top_without_touching_at_every_anchor() {
         (BottomRight, 1, 1),
     ];
     for (anchor, across, down) in anchors {
-        let offset = [across * 40, down * 24];
+        let offset = [-across * 40, -down * 24];
         let mut shell = shell();
         shell.toasts_mut().set_settings(ToastSettings {
             anchor,
@@ -813,8 +813,8 @@ fn two_toasts_stack_newest_on_top_without_touching_at_every_anchor() {
 
         let shapes = painted(&mut shell);
 
-        let (new, _, ..) = toast_of(&shapes, CALIBER);
-        let (old, _, ..) = toast_of(&shapes, MAGAZINE);
+        let (new, ..) = toast_of(&shapes, CALIBER);
+        let (old, ..) = toast_of(&shapes, MAGAZINE);
         let what = |part: &str| format!("{anchor:?}: {part}");
         near(
             old.min.y - new.max.y,
