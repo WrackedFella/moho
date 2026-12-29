@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use super::columns::{self, Extent, Need, Part};
+use super::tabs;
 use super::{
     Area, BAND, CardArea, Columns, GridCell, Hit, ItemList, LIST_WIDTH, ListId, OpenLists,
     ROW_HEIGHT, Rect, crosses, fitting, grid, grid_height, header, inside, max_scroll, rect_of,
@@ -187,15 +188,10 @@ impl<A> OpenLists<A> {
         placed.sort_by_key(|(index, _)| *index);
         let areas = placed.into_iter().map(|(_, area)| area).collect();
         let frame_header = (frame_height > 0.0).then(|| {
+            let foot = outline.min[1] + frame_height - tabs::row_height(&frame.header);
             rect_of(
-                [
-                    outline.min[0] + grid::FRAME_INSET,
-                    outline.min[1] + frame_height - grid::FRAME_LINE,
-                ],
-                [
-                    outline.max[0] - grid::FRAME_INSET,
-                    outline.min[1] + frame_height,
-                ],
+                [outline.min[0] + grid::FRAME_INSET, foot - grid::FRAME_LINE],
+                [outline.max[0] - grid::FRAME_INSET, foot],
             )
         });
         Columns {

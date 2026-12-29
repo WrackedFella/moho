@@ -105,10 +105,9 @@ impl PaintRole {
             | Self::TooltipText
             | Self::StatFill
             | Self::ToastText
-            | Self::Tab
-            | Self::TabCurrent
-            | Self::TabGreyed
             | Self::Game(_) => [220, 220, 220, 255],
+            Self::TabCurrent => [235, 235, 235, 255],
+            Self::TabGreyed => [90, 90, 90, 255],
             Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
                 [255, 220, 80, 255]
             }
@@ -124,7 +123,8 @@ impl PaintRole {
             Self::KeyBarEntryGreyed
             | Self::SlotEmptyText
             | Self::TooltipValueName
-            | Self::HeaderWithin => [150, 150, 150, 255],
+            | Self::HeaderWithin
+            | Self::Tab => [150, 150, 150, 255],
             Self::GridLine => [44, 46, 58, 255],
             Self::CellFill | Self::ScrollTrack => [26, 27, 36, 255],
             Self::ScrollThumb => [90, 92, 104, 255],

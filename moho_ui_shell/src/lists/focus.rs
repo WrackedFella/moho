@@ -126,11 +126,21 @@ impl<A> OpenLists<A> {
     /// Pointing at the header of a list that can take the focus focuses it; pointing at the
     /// Details card gives the focus back to the rows. Whether `point` did either.
     fn hover_header(&mut self, point: [f32; 2], size: [f32; 2]) -> bool {
-        if self.data.prompts.is_empty() || self.under_floating_pin(point) {
+        if (self.data.prompts.is_empty() && self.tab_boxes.borrow().is_empty())
+            || self.under_floating_pin(point)
+        {
             return false;
         }
         self.settle_all(size);
         let columns = self.columns(size);
+        if let Some((index, tab)) = self.tab_under(point)
+            && !columns.covered[index]
+            && self.header_can_focus(index)
+        {
+            self.enter_header(index);
+            self.set_tab_focus(tab);
+            return true;
+        }
         let over = (0..self.data.lists.len()).find(|&index| {
             !columns.covered[index]
                 && inside(columns.areas[index].title, point)
@@ -150,6 +160,7 @@ impl<A> OpenLists<A> {
     /// Focuses list `index`, keeping its focused row.
     pub(super) fn set_focus_list(&mut self, index: usize) {
         self.focus = index;
+        self.reset_tab_focus();
         self.views[index].reveal.set(true);
         self.note_focus();
     }
@@ -198,6 +209,10 @@ impl<A: Clone> OpenLists<A> {
             Input::Key(Key::ArrowLeft) => return self.arrow_selecting(Direction::Left),
             Input::Key(Key::ArrowRight) => return self.arrow_selecting(Direction::Right),
             Input::Key(Key::Enter) if !repeat => {
+                let entered = self.enter_tab();
+                if entered.is_taken() {
+                    return entered.event();
+                }
                 let row = self.focus_row(self.focus);
                 let at = if !self.holding_to_move() {
                     None
@@ -440,7 +455,20 @@ impl<A: Clone> OpenLists<A> {
     /// column, or on a rows list alone in its column wraps to its last row.
     fn arrow_from_header(&mut self, direction: Direction) {
         match direction {
-            Direction::Left | Direction::Right => self.step_list(direction == Direction::Right),
+            Direction::Left | Direction::Right => {
+                let forward = direction == Direction::Right;
+                if self.has_tab_focus() {
+                    if !self.step_tab_focus(forward) {
+                        let was = self.focus;
+                        self.step_list(forward);
+                        if self.focus == was {
+                            self.leave_header();
+                        }
+                    }
+                } else {
+                    self.step_list(forward);
+                }
+            }
             Direction::Down => {
                 if self.data.lists[self.focus].layout.is_rows() {
                     self.views[self.focus].focus = 0;

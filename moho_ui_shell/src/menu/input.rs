@@ -76,6 +76,13 @@ impl<A: Clone> MenuStack<A> {
                 self.events.push(event);
                 return;
             }
+            if let Some(Layer::Lists(open)) = self.screens.last() {
+                let taken = open.tab_event(input, self.modifiers);
+                if taken.is_taken() {
+                    self.events.extend(taken.event());
+                    return;
+                }
+            }
             if let Some(at) = chosen(self.bar(), input, self.modifiers) {
                 self.events.extend(self.bar_event(at));
                 return;
@@ -173,6 +180,14 @@ impl<A: Clone> MenuStack<A> {
             self.dragging = None;
             self.events.push(event);
             return;
+        }
+        if let Some(Layer::Lists(open)) = self.screens.last() {
+            let taken = open.click_tab(point);
+            if taken.is_taken() {
+                self.dragging = None;
+                self.events.extend(taken.event());
+                return;
+            }
         }
         if let Some(at) = self.bar_entry_at(point, size) {
             self.dragging = None;

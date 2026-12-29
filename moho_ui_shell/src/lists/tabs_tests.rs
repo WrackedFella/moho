@@ -64,7 +64,7 @@ fn overview_and_parts() -> Tabs {
 fn header(title: &str, tabs: Option<Tabs>) -> Header {
     Header {
         title: title.to_owned(),
-        tabs,
+        tabs: tabs.map(Box::new),
         ..Header::default()
     }
 }
@@ -349,7 +349,11 @@ fn tabs_head_the_expanded_card_and_not_the_short_one() {
             "the short card has no tab: {short:?}"
         );
     }
-    assert_eq!(overview.offset[0], title.offset[0], "left of the card");
+    assert_eq!(
+        tab_text(&stack, "Q").offset[0],
+        title.offset[0],
+        "left of the card"
+    );
     let caption = &expanded.texts[0];
     assert_eq!(caption.text, "Rifle");
     assert!(
@@ -582,8 +586,8 @@ fn a_prompt_beats_a_tab_key_and_a_tab_key_beats_the_bar() {
         ..KeyBarEntry::new(label, action)
     };
     let data = |prompts: Vec<Prompt<u32>>, bar: Vec<KeyBarEntry<u32>>| ItemLists {
-        prompts,
         bar,
+        prompts,
         ..screen_data(Some(overview_and_parts()), None, None)
     };
     let more = || Prompt {

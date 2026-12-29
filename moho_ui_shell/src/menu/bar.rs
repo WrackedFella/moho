@@ -130,6 +130,12 @@ impl<A: Clone> MenuStack<A> {
             || matches!(input, Input::Mouse(_))
             || bar_uses(self.bar(), input)
             || self.prompts_use(input)
+            || self.tabs_use(input)
+    }
+
+    /// Whether some header of the top lists screen has a tab key on `input`.
+    fn tabs_use(&self, input: Input) -> bool {
+        matches!(self.screens.last(), Some(Layer::Lists(open)) if open.tabs_use(input))
     }
 
     /// Whether some prompt of the top lists screen uses `input`.

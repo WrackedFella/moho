@@ -1,7 +1,8 @@
 use super::grid;
 use super::header::{self, HeaderBox, HeaderPaint, HeaderText, screen_rect};
+use super::tabs;
 use super::{
-    ACTION_WIDTH, Anchor, Caption, CellPaint, ColumnPart, Columns, Corners, FOCUS_STROKE,
+    ACTION_WIDTH, Anchor, Caption, CellPaint, ColumnPart, Columns, Corners, Element, FOCUS_STROKE,
     FillPaint, GridCell, HELD_MARK, Header, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette,
     PanelPart, Purpose, ROW_HEIGHT, ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace,
     crosses, fitting, list_by_id, rect_of, row_in_slot,
@@ -144,12 +145,52 @@ impl<A> OpenLists<A> {
         measure: &dyn Fn(&str, f32) -> f32,
     ) -> Vec<HeaderPaint> {
         let columns = self.columns(size);
-        let frame = self.frame_header(&columns, palette, size, measure);
-        frame
+        let with = tabs::Context {
+            window: size,
+            measure,
+            palette,
+        };
+        let mut boxes = Vec::new();
+        let mut paints = Vec::new();
+        if let Some(mut paint) = self.frame_header(&columns, palette, size, measure) {
+            if let (Some(frame), Some(line)) = (&self.data.frame, columns.frame_header)
+                && let Some(row) = &frame.header.tabs
+            {
+                let laid = tabs::layout(row, Element::Frame, tabs::under(line), None, &with);
+                tabs::merge(&mut paint, laid, &mut boxes);
+            }
+            paints.push(paint);
+        }
+        let focused_tab = self.focused_tab();
+        for (index, mut paint) in self
+            .list_headers(&columns, palette, size, measure)
             .into_iter()
-            .chain(self.list_headers(&columns, palette, size, measure))
-            .chain(self.card_header_paint(&columns, palette, size, measure))
-            .collect()
+            .enumerate()
+        {
+            let list = &self.data.lists[index];
+            if let Some(row) = &list.header.tabs
+                && !columns.covered[index]
+            {
+                let line = tabs::tab_line(columns.areas[index].title);
+                let focus = focused_tab.filter(|_| index == self.focus);
+                let laid = tabs::layout(row, Element::List(list.id), line, focus, &with);
+                tabs::merge(&mut paint, laid, &mut boxes);
+            }
+            paints.push(paint);
+        }
+        if let Some(mut paint) = self.card_header_paint(&columns, palette, size, measure) {
+            if let (Some(card), Some(row)) = (
+                columns.card,
+                self.card_header().and_then(|header| header.tabs.as_ref()),
+            ) {
+                let line = tabs::tab_line(card.title);
+                let laid = tabs::layout(row, Element::Details, line, None, &with);
+                tabs::merge(&mut paint, laid, &mut boxes);
+            }
+            paints.push(paint);
+        }
+        self.set_tab_boxes(boxes);
+        paints
     }
 
     /// The Details card's header laid out; `None` when the screen has no card.
@@ -162,7 +203,7 @@ impl<A> OpenLists<A> {
     ) -> Option<HeaderPaint> {
         let band = columns.card?.title;
         let shown = self.card_header()?;
-        let line = grid::title_line(band);
+        let line = tabs::title_line(band, shown);
         let at = HeaderBox {
             line,
             window: size,
@@ -232,7 +273,7 @@ impl<A> OpenLists<A> {
                 }
                 let shown = &list.header;
                 let band = area.title;
-                let line = grid::title_line(band);
+                let line = tabs::title_line(band, shown);
                 let at = HeaderBox {
                     line,
                     window: size,
