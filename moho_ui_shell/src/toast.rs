@@ -40,7 +40,6 @@ pub(crate) struct Shown<'a> {
 pub struct Toasts {
     settings: ToastSettings,
     held: bool,
-    /// Ordered by when each message last arrived, newest first.
     list: Vec<Toast>,
 }
 
@@ -123,7 +122,6 @@ impl Toasts {
         })
     }
 
-    /// Where the stack is placed.
     pub(crate) fn place(&self) -> (Anchor, [i16; 2]) {
         (self.settings.anchor, self.settings.offset)
     }
