@@ -652,7 +652,8 @@ impl Animator {
 
     /// The turn about the side axis for shares of the aim and look pitch; one term both pose
     /// paths use. The look term is added only when it is not exactly 0, so a zero look share or
-    /// look pitch leaves the angle bit-equal to the aim's alone.
+    /// look pitch leaves the angle bit-equal to the aim's alone (adding a zero look would turn
+    /// a `-0.0` aim term into `+0.0`, and a non-finite share times a zero look into NaN).
     fn pitch_angle(&self, pitch_share: f32, look_share: f32) -> f32 {
         let mut angle = self.pitch * pitch_share;
         let look = self.look * look_share;
@@ -679,7 +680,7 @@ impl Animator {
     /// [`Animator::pose`].
     fn yawed(&self, model: &Model, locals: Vec<Affine3A>) -> Pose {
         let count = model.nodes().len();
-        // Per node: `None` when it has no link, else its (yaw, pitch) shares summed over duplicates.
+        // Per node: `None` when it has no link, else its (yaw, pitch, look) shares summed over duplicates.
         let mut own: Vec<Option<Vec3>> = vec![None; count];
         let mut last = 0;
         for link in &self.aim {
