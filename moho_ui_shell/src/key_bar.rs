@@ -103,14 +103,36 @@ pub(crate) fn bar_uses<'a, A: 'a>(
     entries: impl IntoIterator<Item = &'a KeyBarEntry<A>>,
     input: Input,
 ) -> bool {
-    let modifier = modifier_of(input);
     entries
         .into_iter()
-        .flat_map(|entry| &entry.bindings)
-        .any(|binding| {
-            binding.input == input
-                || (modifier != Modifiers::NONE && binding.modifiers.contains(modifier))
+        .any(|entry| bindings_use(&entry.bindings, input))
+}
+
+/// Whether some of `bindings`, whatever its trigger, is on `input` or needs `input` as a held
+/// modifier.
+pub(crate) fn bindings_use(bindings: &[Binding], input: Input) -> bool {
+    let modifier = modifier_of(input);
+    bindings.iter().any(|binding| {
+        binding.input == input
+            || (modifier != Modifiers::NONE && binding.modifiers.contains(modifier))
+    })
+}
+
+/// How many modifiers the best of `bindings` that `input` presses needs while `held` are down:
+/// among the press bindings on `input` whose modifiers are all held, the most; `None` when no
+/// binding is pressed.
+pub(crate) fn pressed_by(bindings: &[Binding], input: Input, held: Modifiers) -> Option<usize> {
+    bindings
+        .iter()
+        .filter(|b| b.trigger == Trigger::Press && b.input == input)
+        .filter(|b| held.contains(b.modifiers))
+        .map(|b| {
+            MODIFIERS
+                .iter()
+                .filter(|m| b.modifiers.contains(**m))
+                .count()
         })
+        .max()
 }
 
 /// The index of the entry `input` chooses while `held` modifiers are down, if any: among the
@@ -123,19 +145,7 @@ pub(crate) fn chosen<'a, A: 'a>(
 ) -> Option<usize> {
     let mut best: Option<(usize, usize)> = None;
     for (at, entry) in entries.into_iter().enumerate().filter(|(_, e)| !e.greyed) {
-        let most = entry
-            .bindings
-            .iter()
-            .filter(|b| b.trigger == Trigger::Press && b.input == input)
-            .filter(|b| held.contains(b.modifiers))
-            .map(|b| {
-                MODIFIERS
-                    .iter()
-                    .filter(|m| b.modifiers.contains(**m))
-                    .count()
-            })
-            .max();
-        if let Some(most) = most
+        if let Some(most) = pressed_by(&entry.bindings, input, held)
             && best.is_none_or(|(_, so_far)| most > so_far)
         {
             best = Some((at, most));

@@ -6,8 +6,9 @@ use moho_input::bindings::{Binding, Input, Modifiers};
 use super::header::{Header, HeaderPaint, HeaderText, screen_rect};
 use super::{
     Anchor, Element, MenuEvent, OpenLists, PaintRole, Palette, Rect, ScreenText, inside, rect_of,
+    wrap,
 };
-use crate::key_bar::{KeyBarEntry, bar_uses, chosen};
+use crate::key_bar::{bindings_use, pressed_by};
 use crate::tooltip::{BarPaint, Fill};
 
 /// The height of the line a row of tabs takes under a header's title line, in points.
@@ -95,14 +96,9 @@ impl Tabs {
                 all.rev().find(|at| self.selectable(*at))
             };
         };
-        (1..len)
-            .map(|by| {
-                if forward {
-                    (current + by) % len
-                } else {
-                    (current + len - by) % len
-                }
-            })
+        let step = |at: &usize| Some(wrap(*at, len, forward));
+        std::iter::successors(step(&current), step)
+            .take(len - 1)
             .find(|at| self.selectable(*at))
     }
 
@@ -120,27 +116,16 @@ impl Tabs {
     /// Whether a key of the row is `input`, with `held` modifiers down: `Some(true)` for next,
     /// `Some(false)` for previous.
     fn key(&self, input: Input, held: Modifiers) -> Option<bool> {
-        let of = |bindings: &[Binding]| {
-            let entry = KeyBarEntry {
-                bindings: bindings.to_vec(),
-                ..KeyBarEntry::new(String::new(), ())
-            };
-            chosen([&entry], input, held).is_some()
-        };
-        if of(&self.next) {
+        if pressed_by(&self.next, input, held).is_some() {
             Some(true)
         } else {
-            of(&self.previous).then_some(false)
+            pressed_by(&self.previous, input, held).map(|_| false)
         }
     }
 
     /// Whether some key of the row, or a modifier one of them needs, is `input`.
     fn uses(&self, input: Input) -> bool {
-        let entries = [&self.previous, &self.next].map(|bindings| KeyBarEntry {
-            bindings: bindings.clone(),
-            ..KeyBarEntry::new(String::new(), ())
-        });
-        bar_uses(&entries, input)
+        bindings_use(&self.previous, input) || bindings_use(&self.next, input)
     }
 }
 
@@ -222,12 +207,21 @@ pub(super) fn layout(
         return row;
     }
     let measure = |text: &str| (with.measure)(text, TAB_SIZE);
-    let keys = [key_label(&tabs.previous), key_label(&tabs.next)];
-    let key_widths: Vec<Option<f32>> = keys.iter().map(|key| key.as_deref().map(measure)).collect();
+    let key = |bindings: &[Binding]| {
+        key_label(bindings).map(|label| {
+            let width = measure(&label);
+            (label, width)
+        })
+    };
+    let (previous, next) = (key(&tabs.previous), key(&tabs.next));
     let wholes: Vec<f32> = tabs.tabs.iter().map(|tab| measure(&tab.label)).collect();
-    let count = tabs.tabs.len() + keys.iter().flatten().count();
+    let count = tabs.tabs.len() + usize::from(previous.is_some()) + usize::from(next.is_some());
     let gaps = TAB_GAP * (count - 1) as f32;
-    let ends: f32 = key_widths.iter().flatten().sum();
+    let ends: f32 = [&previous, &next]
+        .into_iter()
+        .flatten()
+        .map(|(_, width)| width)
+        .sum();
     let width = line.max[0] - line.min[0];
     let room = width - ends - gaps;
     let share =
@@ -252,7 +246,7 @@ pub(super) fn layout(
     let palette = with.palette;
     let key_color = palette.color(PaintRole::KeyBarEntry);
     let mut x = line.min[0];
-    if let (Some(label), Some(Some(whole))) = (&keys[0], key_widths.first()) {
+    if let Some((label, whole)) = &previous {
         row.texts
             .push(text(label, x, *whole, *whole, key_color, *whole));
         x += whole + TAB_GAP;
@@ -294,7 +288,7 @@ pub(super) fn layout(
         }
         x += drawn + TAB_GAP;
     }
-    if let (Some(label), Some(Some(whole))) = (&keys[1], key_widths.get(1)) {
+    if let Some((label, whole)) = &next {
         row.texts
             .push(text(label, x, *whole, *whole, key_color, *whole));
     }
@@ -312,21 +306,26 @@ pub(super) fn merge(paint: &mut HeaderPaint, row: Row, boxes: &mut Vec<TabBox>) 
 impl<A> OpenLists<A> {
     /// The rows of tabs on the screen with the part each belongs to, the focused list's first,
     /// then the card's, then the frame's: the order a tab key looks them up in.
-    fn tab_rows(&self) -> Vec<(Element, &Tabs)> {
+    fn tab_rows(&self) -> impl Iterator<Item = (Element, &Tabs)> {
         let focused = self
             .data
             .lists
             .get(self.focus)
             .and_then(|list| Some((Element::List(list.id), list.header.tabs.as_deref()?)));
-        let card = self
-            .card_header()
-            .and_then(|header| Some((Element::Details, header.tabs.as_deref()?)));
-        let frame = self
-            .data
-            .frame
-            .as_ref()
-            .and_then(|frame| Some((Element::Frame, frame.header.tabs.as_deref()?)));
-        focused.into_iter().chain(card).chain(frame).collect()
+        focused
+            .into_iter()
+            .chain(self.card_tabs().map(|tabs| (Element::Details, tabs)))
+            .chain(self.frame_tabs().map(|tabs| (Element::Frame, tabs)))
+    }
+
+    /// The row of tabs of the Details card's header.
+    fn card_tabs(&self) -> Option<&Tabs> {
+        self.card_header()?.tabs.as_deref()
+    }
+
+    /// The row of tabs of the frame's header.
+    fn frame_tabs(&self) -> Option<&Tabs> {
+        self.data.frame.as_ref()?.header.tabs.as_deref()
     }
 
     /// The row of tabs of the part `on`.
@@ -337,8 +336,8 @@ impl<A> OpenLists<A> {
                 .header
                 .tabs
                 .as_deref(),
-            Element::Details => self.card_header()?.tabs.as_deref(),
-            Element::Frame => self.data.frame.as_ref()?.header.tabs.as_deref(),
+            Element::Details => self.card_tabs(),
+            Element::Frame => self.frame_tabs(),
         }
     }
 
@@ -350,13 +349,10 @@ impl<A> OpenLists<A> {
             .lists
             .iter()
             .filter_map(|list| list.header.tabs.as_deref());
-        let card = self.card_header().and_then(|header| header.tabs.as_deref());
-        let frame = self
-            .data
-            .frame
-            .as_ref()
-            .and_then(|frame| frame.header.tabs.as_deref());
-        lists.chain(card).chain(frame).any(|tabs| tabs.uses(input))
+        lists
+            .chain(self.card_tabs())
+            .chain(self.frame_tabs())
+            .any(|tabs| tabs.uses(input))
     }
 
     /// Whether list `index`'s header has a tab the player could pick.
@@ -413,17 +409,22 @@ impl<A> OpenLists<A> {
         if self.under_floating_pin(point) {
             return None;
         }
-        let found = self
-            .tab_boxes
-            .borrow()
-            .iter()
-            .find(|found| found.selectable && inside(found.rect, point))
-            .copied()?;
+        let found = self.tab_box_at(point, true)?;
         let Element::List(id) = found.on else {
             return None;
         };
         let (index, _) = super::list_by_id(&self.data.lists, id)?;
         Some((index, found.tab))
+    }
+
+    /// The tab of the last paint under `point`; only those the focus can stand on when
+    /// `selectable_only`.
+    fn tab_box_at(&self, point: [f32; 2], selectable_only: bool) -> Option<TabBox> {
+        self.tab_boxes
+            .borrow()
+            .iter()
+            .find(|found| (found.selectable || !selectable_only) && inside(found.rect, point))
+            .copied()
     }
 
     /// Points the tab focus at `tab`.
@@ -460,13 +461,7 @@ impl<A> OpenLists<A> {
         if self.actions.is_some() || self.under_floating_pin(point) {
             return Taken::Off;
         }
-        let found = self
-            .tab_boxes
-            .borrow()
-            .iter()
-            .find(|found| inside(found.rect, point))
-            .copied();
-        found.map_or(Taken::Off, |found| {
+        self.tab_box_at(point, false).map_or(Taken::Off, |found| {
             Taken::of(self.pick(found.on, found.tab))
         })
     }
@@ -475,7 +470,6 @@ impl<A> OpenLists<A> {
     /// the focused list's, the card's, then the frame's, decides.
     pub(crate) fn tab_event(&self, input: Input, held: Modifiers) -> Taken<A> {
         self.tab_rows()
-            .into_iter()
             .find_map(|(on, tabs)| {
                 let forward = tabs.key(input, held)?;
                 Some(Taken::of(
