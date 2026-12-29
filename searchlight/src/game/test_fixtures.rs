@@ -551,9 +551,37 @@ pub(super) fn walk_command() -> SearchlightCommand {
     }
 }
 
-/// Opens Settings from the main menu, whose Settings row is its second.
+/// Presses Down until the row of `wanted` has the focus on the top menu screen, so a row added
+/// or moved later breaks no test that counts presses.
+///
+/// # Panics
+/// If a full turn of the screen's rows never focuses `wanted`.
+pub(super) fn press_down_to(
+    game: &mut SearchlightGame,
+    ctx: &mut EventContext<'_>,
+    wanted: MenuAction,
+) {
+    let rows = game
+        .stage
+        .shell()
+        .menu_mut()
+        .top()
+        .expect("a menu screen is open")
+        .items
+        .len();
+    for _ in 0..=rows {
+        if focused(game) == Some(wanted) {
+            return;
+        }
+        press_keys(game, ctx, &[Key::ArrowDown]);
+    }
+    panic!("a full turn of {rows} rows never focused {wanted:?}");
+}
+
+/// Opens Settings from the main menu.
 pub(super) fn open_settings(game: &mut SearchlightGame, ctx: &mut EventContext<'_>) {
-    press_keys(game, ctx, &[Key::ArrowDown, Key::Enter]);
+    press_down_to(game, ctx, MenuAction::Settings);
+    press_keys(game, ctx, &[Key::Enter]);
     assert_eq!(title(game).as_deref(), Some("Settings"));
 }
 

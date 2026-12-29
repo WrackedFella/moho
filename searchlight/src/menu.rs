@@ -52,6 +52,12 @@ pub enum MenuAction {
     Level(usize),
     /// Opens the list of levels.
     Levels,
+    /// Continues a saved game; opens the not-in-this-build screen.
+    Continue,
+    /// Loads a saved game; opens the not-in-this-build screen.
+    Load,
+    /// Saves the game; opens the not-in-this-build screen.
+    Save,
 }
 
 /// The row at `index` of an item list: `label` and `count`, with no tooltip or actions.
@@ -153,7 +159,22 @@ impl MenuAction {
                     .display
             }
             MenuAction::Levels => "Level",
+            MenuAction::Continue => "Continue",
+            MenuAction::Load => "Load",
+            MenuAction::Save => "Save",
         }
+    }
+}
+
+/// The screen Continue, Load and Save open: it says the feature comes in a later build, with a
+/// Back item; Escape is Back.
+pub fn not_in_this_build_screen() -> MenuScreen<MenuAction> {
+    MenuScreen {
+        title: Some("Comes in a later build".to_owned()),
+        items: vec![MenuAction::Back.button()],
+        back: Some(MenuAction::Back),
+        settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -173,13 +194,15 @@ pub fn level_screen() -> MenuScreen<MenuAction> {
     }
 }
 
-/// Play, Settings and Quit, in that order; Escape does nothing. Play opens [`level_screen`]
-/// rather than starting play.
+/// Play, Continue, Load, Settings and Quit, in that order; Escape does nothing. Play opens
+/// [`level_screen`] rather than starting play.
 pub fn main_screen() -> MenuScreen<MenuAction> {
     MenuScreen {
         title: None,
         items: vec![
             MenuAction::Play.button(),
+            MenuAction::Continue.button(),
+            MenuAction::Load.button(),
             MenuAction::Settings.button(),
             MenuAction::Quit.button(),
         ],
@@ -189,12 +212,13 @@ pub fn main_screen() -> MenuScreen<MenuAction> {
     }
 }
 
-/// Resume, Settings, Quit and Level, in that order; Escape resumes.
+/// Resume, Save, Settings, Quit and Level, in that order; Escape resumes.
 pub fn pause_screen() -> MenuScreen<MenuAction> {
     MenuScreen {
         title: None,
         items: vec![
             MenuAction::Resume.button(),
+            MenuAction::Save.button(),
             MenuAction::Settings.button(),
             MenuAction::Quit.button(),
             MenuAction::Levels.button(),
@@ -1218,6 +1242,42 @@ mod tests {
         for wanted in ["Resume", "Settings", "Quit", "Level"] {
             assert!(labels.iter().any(|label| label == wanted), "{labels:?}");
         }
+    }
+
+    #[test]
+    fn main_screen_lists_play_continue_load_settings_quit() {
+        let screen = main_screen();
+
+        assert_eq!(
+            buttons(&screen),
+            [
+                ("Play".to_owned(), MenuAction::Play),
+                ("Continue".to_owned(), MenuAction::Continue),
+                ("Load".to_owned(), MenuAction::Load),
+                ("Settings".to_owned(), MenuAction::Settings),
+                ("Quit".to_owned(), MenuAction::Quit),
+            ]
+        );
+        assert_eq!(screen.items.len(), 5, "only buttons");
+        assert_eq!(screen.back, None, "Escape does nothing on the main menu");
+    }
+
+    #[test]
+    fn pause_screen_lists_save_directly_after_resume() {
+        let screen = pause_screen();
+
+        assert_eq!(
+            buttons(&screen),
+            [
+                ("Resume".to_owned(), MenuAction::Resume),
+                ("Save".to_owned(), MenuAction::Save),
+                ("Settings".to_owned(), MenuAction::Settings),
+                ("Quit".to_owned(), MenuAction::Quit),
+                ("Level".to_owned(), MenuAction::Levels),
+            ]
+        );
+        assert_eq!(screen.items.len(), 5, "only buttons");
+        assert_eq!(screen.back, Some(MenuAction::Resume), "Escape resumes");
     }
 
     #[test]

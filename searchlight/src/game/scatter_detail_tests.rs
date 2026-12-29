@@ -9,7 +9,9 @@ use moho_level::ScatterRule;
 use moho_physics::CharacterCommand;
 use moho_ui_shell::EngineSetting;
 
-use super::test_fixtures::{choose_page, focus_apply, focus_engine_row, press_keys, tick_with};
+use super::test_fixtures::{
+    choose_page, focus_apply, focus_engine_row, press_down_to, press_keys, tick_with,
+};
 use super::*;
 use crate::arena::Arena;
 use crate::test_support::{mag, placeholder_assets, rifle_from, test_config};
@@ -164,7 +166,8 @@ fn through_the_graphics_page(arena: &Arc<Arena>, keys: &[Key]) -> Outcome {
     let (mut game, clock) = game_looking_at_the_grass(arena, &dir, Prefs::default());
     let mut ctx = EventContext::new(&clock, None, None);
     press_keys(&mut game, &mut ctx, &[Key::Escape]);
-    press_keys(&mut game, &mut ctx, &[Key::ArrowDown, Key::Enter]);
+    press_down_to(&mut game, &mut ctx, MenuAction::Settings);
+    press_keys(&mut game, &mut ctx, &[Key::Enter]);
     choose_page(&mut game, &mut ctx, "Graphics");
     if !keys.is_empty() {
         focus_engine_row(&game, EngineSetting::ScatterDetail);

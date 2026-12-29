@@ -151,7 +151,10 @@ mod tests {
         assert!(!ctx.exit_requested());
         assert_eq!(ctx.requested_paused(), Some(true));
         assert_eq!(focused(&game), Some(MenuAction::Resume));
-        assert_eq!(labels(&game), ["Resume", "Settings", "Quit", "Level"]);
+        assert_eq!(
+            labels(&game),
+            ["Resume", "Save", "Settings", "Quit", "Level"]
+        );
     }
 
     #[test]
