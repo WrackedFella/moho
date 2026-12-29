@@ -8,18 +8,18 @@ use moho_level::{ScatterBake, level_hash, load};
 use tempfile::TempDir;
 
 const TWO_RULES: &str = r#"
+[bushes]
+material = "stone"
+density = 0.1
+interaction = "soft"
+pieces = [{ model = "bush.glb" }]
+
 [boulders]
 material = "stone"
 density = 0.25
 size = [0.8, 1.2]
 interaction = "solid"
 pieces = [{ model = "boulder_a.glb" }, { model = "boulder_b.glb", weight = 2.0 }]
-
-[bushes]
-material = "stone"
-density = 0.1
-interaction = "soft"
-pieces = [{ model = "bush.glb" }]
 
 [grass]
 material = "stone"
@@ -224,6 +224,21 @@ fn a_missing_level_exits_1_with_one_line() {
     assert_exit(&outcome, 1);
     assert_one_line_failure(&outcome);
     assert!(outcome.err.contains("absent.glb"), "{:?}", outcome.err);
+}
+
+#[test]
+fn a_missing_rules_file_exits_1_and_keeps_the_bake() {
+    let setup = Setup::new(TWO_RULES);
+    assert_exit(&setup.run(&[]), 0);
+    let before = fs::read(setup.bake_file()).expect("the first run wrote the bake");
+    fs::remove_file(setup.content.path().join("scatter.toml")).expect("remove rules");
+
+    let outcome = setup.run(&[]);
+
+    assert_exit(&outcome, 1);
+    assert_one_line_failure(&outcome);
+    assert!(outcome.err.contains("scatter.toml"), "{:?}", outcome.err);
+    assert_eq!(fs::read(setup.bake_file()).expect("bake kept"), before);
 }
 
 #[test]

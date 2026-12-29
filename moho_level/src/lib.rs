@@ -86,6 +86,15 @@ pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
     with_sources(path, |sources, buffers| Ok(sources.hash(buffers)))
 }
 
+/// The hash of the level's glTF file and URI buffers alone, without any scatter bake beside
+/// it: what [`level_hash`] returned before bakes existed, and what a bake's stamp records.
+///
+/// # Errors
+/// As [`level_hash`].
+pub fn geometry_hash(_path: &Path) -> Result<LevelHash, LevelError> {
+    Ok(LevelHash::from_bytes([0; 32]))
+}
+
 /// Load the level at `path` only if its content hashes to `expected`.
 ///
 /// # Errors

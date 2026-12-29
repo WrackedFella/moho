@@ -2,10 +2,10 @@ use std::f32::consts::TAU;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::support::{Scene, cube_prim, floor_prim, write_glb};
+use crate::support::{Scene, cube_prim, floor_prim, write_glb, write_gltf};
 use moho_level::{
-    BakedRule, CellCoord, Interaction, LevelErrorKind, LevelHash, ScatterBake, ScatterField,
-    ScatterRule, ScatterSurface, level_hash, load, load_pinned,
+    BakedRule, CellCoord, Interaction, Level, LevelErrorKind, ScatterBake, ScatterField,
+    ScatterRule, ScatterSurface, geometry_hash, level_hash, load, load_pinned,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -70,6 +70,56 @@ fn store(path: &Path, bake: &ScatterBake) {
     fs::write(sidecar(path), bytes_of(bake)).expect("write bake");
 }
 
+/// Piece index, cell, position, yaw and scale as bits.
+type Placed = (u16, CellCoord, [u32; 3], u32, u32);
+
+/// What the sampler places for `rule` (a cosmetic twin of the baked one) on the level's first
+/// mesh: cells ascending, each cell's sets in order.
+fn sampled(level: &Level, id: &str, rule: &ScatterRule) -> Vec<Placed> {
+    let field = ScatterField::new(
+        [ScatterSurface {
+            key: 0,
+            mesh: &level.meshes[0].mesh,
+            material: "stone",
+        }],
+        [(id, rule)],
+        SEED,
+        1.0,
+    );
+    field
+        .cells()
+        .flat_map(|cell| {
+            field.place_cell(cell).into_iter().flat_map(move |set| {
+                set.instances.into_iter().map(move |instance| {
+                    (
+                        set.piece as u16,
+                        cell,
+                        instance.position.to_array().map(f32::to_bits),
+                        instance.yaw.to_bits(),
+                        instance.scale.to_bits(),
+                    )
+                })
+            })
+        })
+        .collect()
+}
+
+fn baked_of(bake: &ScatterBake, rule: u16) -> Vec<Placed> {
+    bake.pieces
+        .iter()
+        .filter(|piece| piece.rule == rule)
+        .map(|piece| {
+            (
+                piece.piece,
+                piece.cell,
+                piece.position.to_array().map(f32::to_bits),
+                piece.yaw.to_bits(),
+                piece.scale.to_bits(),
+            )
+        })
+        .collect()
+}
+
 fn digest_of(sources: &[&[u8]]) -> [u8; 32] {
     let mut framed = Vec::new();
     for source in sources {
@@ -83,6 +133,7 @@ fn digest_of(sources: &[&[u8]]) -> [u8; 32] {
 fn baking_stores_the_solid_rules_pieces() {
     let (_dir, path) = written_level();
     let solid = rocks("solid");
+    let geometry = level_hash(&path).expect("hashes");
     let bake = bake_of(&path, &[("rocks", &solid)], SEED);
     store(&path, &bake);
 
@@ -90,7 +141,10 @@ fn baking_stores_the_solid_rules_pieces() {
 
     let stored = level.scatter.expect("the level holds its bake");
     assert_eq!(stored, bake);
+    assert_eq!(stored.version, 1);
     assert_eq!(stored.seed, SEED);
+    assert_eq!(stored.stamp.geometry, geometry);
+    assert_ne!(stored.stamp.rules, [0; 32]);
     assert_eq!(
         stored.rules,
         vec![BakedRule {
@@ -124,39 +178,9 @@ fn baked_pieces_are_the_samplers_pieces_for_the_rule() {
     let bake = bake_of(&path, &[("rocks", &solid)], SEED);
 
     let level = load(&path).expect("loads");
-    let field = ScatterField::new(
-        [ScatterSurface {
-            key: 0,
-            mesh: &level.meshes[0].mesh,
-            material: "stone",
-        }],
-        [("rocks", &cosmetic)],
-        SEED,
-        1.0,
-    );
-    let mut expected: Vec<(usize, [u32; 3])> = field
-        .place_all()
-        .iter()
-        .flat_map(|set| {
-            set.instances
-                .iter()
-                .map(|i| (set.piece, i.position.to_array().map(f32::to_bits)))
-        })
-        .collect();
-    let mut baked: Vec<(usize, [u32; 3])> = bake
-        .pieces
-        .iter()
-        .map(|p| {
-            (
-                usize::from(p.piece),
-                p.position.to_array().map(f32::to_bits),
-            )
-        })
-        .collect();
-    expected.sort_unstable();
-    baked.sort_unstable();
+    let expected = sampled(&level, "rocks", &cosmetic);
     assert!(!expected.is_empty());
-    assert_eq!(baked, expected);
+    assert_eq!(baked_of(&bake, 0), expected);
 }
 
 #[test]
@@ -247,9 +271,19 @@ fn none_rules_are_not_baked() {
 #[test]
 fn soft_and_loose_rules_are_baked_in_id_order() {
     let (_dir, path) = written_level();
-    let soft = rocks("soft");
-    let loose = rocks("loose");
+    let soft = rule_of(rule_json("soft", 0.25, &["moss.glb"]));
+    let loose = rule_of(rule_json(
+        "loose",
+        0.25,
+        &["log_a.glb", "log_b.glb", "log_c.glb"],
+    ));
     let cosmetic = rocks("none");
+    let soft_twin = rule_of(rule_json("none", 0.25, &["moss.glb"]));
+    let loose_twin = rule_of(rule_json(
+        "none",
+        0.25,
+        &["log_a.glb", "log_b.glb", "log_c.glb"],
+    ));
 
     let bake = bake_of(
         &path,
@@ -260,6 +294,7 @@ fn soft_and_loose_rules_are_baked_in_id_order() {
         ],
         SEED,
     );
+    let level = load(&path).expect("loads");
 
     let rules: Vec<(&str, Interaction)> = bake
         .rules
@@ -273,11 +308,19 @@ fn soft_and_loose_rules_are_baked_in_id_order() {
             ("b_soft", Interaction::Soft)
         ]
     );
-    for rule in 0..2u16 {
-        assert!(
-            bake.pieces.iter().any(|piece| piece.rule == rule),
-            "rule {rule} placed nothing"
-        );
+    let counts: Vec<usize> = bake.rules.iter().map(|rule| rule.models.len()).collect();
+    assert_eq!(counts, [3, 1]);
+    for piece in &bake.pieces {
+        let models = bake.rules[usize::from(piece.rule)].models.len();
+        assert!(usize::from(piece.piece) < models, "{piece:?}");
+    }
+    for (index, twin) in [("a_loose", &loose_twin), ("b_soft", &soft_twin)]
+        .into_iter()
+        .enumerate()
+    {
+        let expected = sampled(&level, twin.0, twin.1);
+        assert!(!expected.is_empty(), "{} placed nothing", twin.0);
+        assert_eq!(baked_of(&bake, index as u16), expected, "{}", twin.0);
     }
 }
 
@@ -310,8 +353,12 @@ fn piece_order_is_cell_then_rule_then_piece() {
 fn a_changed_rule_or_level_makes_the_bake_stale() {
     let (_dir, path) = written_level();
     let solid = rocks("solid");
+    let soft = rocks("soft");
     let denser = rule_of(rule_json("solid", 0.5, &["rock_a.glb", "rock_b.glb"]));
-    let bake = bake_of(&path, &[("rocks", &solid)], SEED);
+    let mut heavy = rule_json("solid", 0.25, &["rock_a.glb", "rock_b.glb"]);
+    heavy["pieces"][1]["weight"] = json!(3.0);
+    let heavy = rule_of(heavy);
+    let bake = bake_of(&path, &[("rocks", &solid), ("pebbles", &soft)], SEED);
     let geometry = level_hash(&path).expect("hashes");
     let (_other_dir, other_path) = write_glb(&Scene::with_meshes(vec![
         vec![floor_prim(0.0)],
@@ -319,25 +366,19 @@ fn a_changed_rule_or_level_makes_the_bake_stale() {
     ]));
     let other_geometry = level_hash(&other_path).expect("hashes");
 
-    assert!(!bake.is_stale(&[("rocks", &solid)], &geometry));
-    assert!(bake.is_stale(&[("rocks", &denser)], &geometry));
-    assert!(bake.is_stale(&[("rocks", &solid)], &other_geometry));
-    assert!(bake.is_stale(&[("renamed", &solid)], &geometry));
-    assert!(bake.is_stale(&[], &geometry));
-}
-
-#[test]
-fn a_changed_piece_weight_makes_the_bake_stale() {
-    let (_dir, path) = written_level();
-    let even = rocks("solid");
-    let mut heavy = rule_json("solid", 0.25, &["rock_a.glb", "rock_b.glb"]);
-    heavy["pieces"][1]["weight"] = json!(3.0);
-    let heavy = rule_of(heavy);
-    let bake = bake_of(&path, &[("rocks", &even)], SEED);
-    let geometry = level_hash(&path).expect("hashes");
-
-    assert!(!bake.is_stale(&[("rocks", &even)], &geometry));
-    assert!(bake.is_stale(&[("rocks", &heavy)], &geometry));
+    assert!(!bake.is_stale(&[("pebbles", &soft), ("rocks", &solid)], &geometry));
+    assert!(
+        !bake.is_stale(&[("rocks", &solid), ("pebbles", &soft)], &geometry),
+        "the order the rules are passed in does not matter"
+    );
+    assert!(bake.is_stale(&[("rocks", &denser), ("pebbles", &soft)], &geometry));
+    assert!(
+        bake.is_stale(&[("rocks", &heavy), ("pebbles", &soft)], &geometry),
+        "a weight is not in the baked rule but is in the stamp"
+    );
+    assert!(bake.is_stale(&[("rocks", &solid), ("pebbles", &soft)], &other_geometry));
+    assert!(bake.is_stale(&[("renamed", &solid), ("pebbles", &soft)], &geometry));
+    assert!(bake.is_stale(&[("rocks", &solid)], &geometry));
 }
 
 #[test]
@@ -420,17 +461,66 @@ fn a_truncated_bake_is_refused() {
 }
 
 #[test]
-fn a_loaded_bake_carries_the_stamp_it_was_made_with() {
+fn a_bake_with_a_trailing_byte_is_refused() {
     let (_dir, path) = written_level();
     let solid = rocks("solid");
-    let geometry: LevelHash = level_hash(&path).expect("hashes");
     let bake = bake_of(&path, &[("rocks", &solid)], SEED);
-    store(&path, &bake);
+    assert!(!bake.pieces.is_empty());
+    let mut bytes = bytes_of(&bake);
+    bytes.push(0);
+    fs::write(sidecar(&path), bytes).expect("write bake");
+
+    let err = load(&path).expect_err("refused");
+
+    assert!(
+        matches!(err.kind(), LevelErrorKind::ScatterBake { .. }),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_hash_covers_the_glb_buffers_then_the_bake() {
+    let (dir, path) = write_gltf(&stone_scene());
+    let gltf = fs::read(&path).expect("read gltf");
+    let buffer = fs::read(dir.path().join("level.bin")).expect("read bin");
+    fs::write(sidecar(&path), b"bake bytes").expect("write bake");
+
+    let hash = level_hash(&path).expect("hashes");
+
+    assert_eq!(
+        hash.as_bytes(),
+        &digest_of(&[&gltf, &buffer, b"bake bytes"])
+    );
+    assert_ne!(
+        hash.as_bytes(),
+        &digest_of(&[&gltf, b"bake bytes", &buffer])
+    );
+}
+
+#[test]
+fn a_loaded_bake_is_stale_only_when_the_rules_changed() {
+    let (_dir, path) = written_level();
+    let solid = rocks("solid");
+    let denser = rule_of(rule_json("solid", 0.5, &["rock_a.glb", "rock_b.glb"]));
+    let geometry = geometry_hash(&path).expect("hashes");
+    assert_eq!(
+        geometry.to_string(),
+        UNBAKED_HASH,
+        "the geometry hash is the level hash without a bake"
+    );
+    let baked = ScatterBake::bake(
+        &load(&path).expect("loads"),
+        geometry,
+        &[("rocks", &solid)],
+        SEED,
+    );
+    store(&path, &baked);
 
     let level = load(&path).expect("loads");
 
-    let stored = level.scatter.expect("bake");
-    assert_eq!(stored.stamp.geometry, geometry);
-    assert_ne!(stored.stamp.rules, [0; 32]);
-    assert_eq!(stored.version, 1);
+    let stored = level.scatter.expect("the level holds its bake");
+    let geometry_with_bake = geometry_hash(&path).expect("hashes");
+    assert_eq!(geometry_with_bake, geometry, "the bake is not geometry");
+    assert!(!stored.is_stale(&[("rocks", &solid)], &geometry_with_bake));
+    assert!(stored.is_stale(&[("rocks", &denser)], &geometry_with_bake));
 }
