@@ -1,10 +1,14 @@
 # Scatter bake
 
+**Source:** `moho_level/src/scatter/bake.rs`, `moho_level/src/bin/bake_scatter.rs`,
+`moho_level/src/hash.rs`, the `bake-scatter` recipe in the `justfile`.
+**Decisions:** [ADR-0048](../../_todo/adr/0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md).
+
 Gameplay scatter (the `solid`, `soft` and `loose` rules of `scatter.toml`) is placed once, ahead of
 time, and stored beside its level. Cosmetic rules are not baked; they are placed at run time. The
 code is `moho_level/src/scatter/bake.rs`; the decision is ADR-0048.
 
-## What a bake is
+## 1 What a bake is
 
 `<level>.scatter.bake` sits next to `<level>.glb`, in postcard. It holds the format version, a stamp
 (a SHA-256 of the baked rules, and the level's `geometry_hash`), the seed, the baked rules in id
@@ -15,7 +19,7 @@ a bake that is unreadable, of an unknown version or malformed is a `LevelErrorKi
 a level pins its gameplay pieces too. `geometry_hash` is the same hash without the bake; the stamp
 holds it so a stale bake (changed geometry, or a changed rule) is detectable.
 
-## Bake program
+## 2 Bake program
 
 The `bake_scatter` program writes the bake. This is **CLI contract v1**; the Blender add-on lane and
 any other tool that calls it depend on exactly this.
