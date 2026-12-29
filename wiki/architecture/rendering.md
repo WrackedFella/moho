@@ -295,13 +295,21 @@ model, a clip and a time; it never changes the model.
   both angles alone, so the sim sets them each tick. `pose` turns each link's node by
   `pitch_share x pitch` about the model's X axis, pivoting on the node's own origin, and the
   turn carries to its whole subtree; the body above the chain turns by
-  `pitch x sum(pitch_share)`. With any non-zero `yaw_share` the chain turns by cumulative
+  `pitch x sum(pitch_share)`. Look pitch: `set_look_pitch` holds a second pitch in radians
+  (same sign, left alone by `advance`) that each link's `look_share` turns by on top of the aim
+  pitch, so the neck and head can pitch past what the spine takes; a link's turn is
+  `pitch x pitch_share + look x look_share`, and 0 look or 0 look shares give the pose without
+  it bit for bit. Links naming the same node add their shares. With any non-zero `yaw_share` the chain turns by cumulative
   angles instead: the clip's twist about +Y at the chain's last node is taken out first, then
   the pitch is applied about the legs' side axis, then the yaw, so yaw shares summing to 1 make
   the chest hold the aim whatever the clip does to the hips. An empty chain, zero angles or zero
   shares give the unturned pose bit for bit, and with every `yaw_share` 0 the pose equals the
   pitch-only one. A link naming a node outside the model panics in `pose`: with a non-zero
   `yaw_share` set, every link; otherwise a link whose pitch turn is not exactly 0.
+- Eye (`moho_level/src/anim/eye.rs`): `Eye` is a pivot node (the top of the neck) and an offset
+  in the view's frame (+Z ahead, +Y up, +X left). `Eye::point(nodes, root, view)` is the
+  pivot's posed origin placed by `root`, plus the offset turned by `view`, so the eye follows
+  the animated body rather than a fixed height. A pivot outside the pose panics.
 - Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
   a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
