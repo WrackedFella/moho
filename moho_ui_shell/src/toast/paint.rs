@@ -40,15 +40,10 @@ pub(crate) fn paint(ctx: &egui::Context, palette: &Palette, toasts: &Toasts) {
     let lines: Vec<_> = shown
         .iter()
         .map(|toast| {
-            let colour = if toast.opacity < 1.0 {
-                ink.gamma_multiply(toast.opacity)
-            } else {
-                ink
-            };
             let mut job = egui::text::LayoutJob::simple_singleline(
                 toast.text.to_owned(),
                 egui::FontId::proportional(TEXT_SIZE),
-                colour,
+                ink.gamma_multiply(toast.opacity),
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(widest_text);
             painter.layout_job(job)
@@ -75,14 +70,7 @@ pub(crate) fn paint(ctx: &egui::Context, palette: &Palette, toasts: &Toasts) {
             egui::Align::Max => stack.max.x - size.x,
         };
         let strip = egui::Rect::from_min_size(egui::pos2(left, top), size);
-        let mut fill = if toast.pulse > 0.0 {
-            blend(backing, ink, PULSE_SHARE * toast.pulse)
-        } else {
-            backing
-        };
-        if toast.opacity < 1.0 {
-            fill = fill.gamma_multiply(toast.opacity);
-        }
+        let fill = blend(backing, ink, PULSE_SHARE * toast.pulse).gamma_multiply(toast.opacity);
         painter.rect_filled(strip, PANEL_ROUNDING, fill);
         painter.galley(strip.min + PAD, line, ink);
         top += size.y + GAP;
