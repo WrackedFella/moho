@@ -19,9 +19,10 @@ use crate::head_bob::{Bob, HeadBobLevel};
 use crate::held_pose::HeldPose;
 use crate::lean::lean_offset;
 use crate::tuning::{
-    SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_LOW_STANCE,
+    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, low_stance_for,
 };
 use searchlight_rules::Stage;
+use searchlight_rules::Stance as Posture;
 
 /// The scripted run of the head bob check.
 #[derive(Clone, Debug)]
@@ -660,10 +661,12 @@ const LOW_SKIN_PITCHES: std::ops::RangeInclusive<i32> = -89..=89;
 pub enum LowStanceFault {
     /// Skin the view can see is nearer the eye than [`SKIN_CLEARANCE`].
     #[error(
-        "crouched, looking {pitch} degrees up: skin on {bone} is {distance:.3} m in front of the \
+        "{stance}, looking {pitch} degrees up: skin on {bone} is {distance:.3} m in front of the \
          eye, under {SKIN_CLEARANCE} m"
     )]
     TooClose {
+        /// The stance checked: `crouched` or `prone`.
+        stance: &'static str,
         /// The view's pitch, in degrees up.
         pitch: i32,
         /// The node the skin moves with.
@@ -673,9 +676,11 @@ pub enum LowStanceFault {
     },
     /// The lower foot is not within 1 cm of the floor.
     #[error(
-        "crouched {body}: the lowest skin is {gap:.3} m off the floor, over {FOOT_TOLERANCE} m"
+        "{stance} {body}: the lowest skin is {gap:.3} m off the floor, over {FOOT_TOLERANCE} m"
     )]
     FootOffFloor {
+        /// The stance checked: `crouched` or `prone`.
+        stance: &'static str,
         /// Which body: the first-person body or the full body.
         body: &'static str,
         /// How far the lowest skin is above the floor, in metres, negative under it.
@@ -683,21 +688,25 @@ pub enum LowStanceFault {
     },
     /// The full body, standing crouched on the floor, has its head too far from the eye's height.
     #[error(
-        "crouched full body: the head bone is {gap:.3} m above the eye, over \
+        "{stance} full body: the head bone is {gap:.3} m above the eye, over \
          {LOW_HEAD_TOLERANCE} m from it"
     )]
     HeadOffEye {
+        /// The stance checked: `crouched` or `prone`.
+        stance: &'static str,
         /// How far the head bone is above the eye, in metres, negative under it.
         gap: f32,
     },
     /// The left hand is more than [`GRIP_TOLERANCE`] off the rifle's `grip_l`.
     #[error(
-        "crouched {body}, looking {pitch} degrees up: the left hand is {:.1} cm off its grip on \
+        "{stance} {body}, looking {pitch} degrees up: the left hand is {:.1} cm off its grip on \
          the rifle, over {} cm",
         distance * 100.0,
         GRIP_TOLERANCE * 100.0
     )]
     HandOffGrip {
+        /// The stance checked: `crouched` or `prone`.
+        stance: &'static str,
         /// Which body: the first-person body or the full body.
         body: &'static str,
         /// The view's pitch, in degrees up.
@@ -707,9 +716,10 @@ pub enum LowStanceFault {
     },
 }
 
-/// Poses both bodies of `held` crouched, as the sim and the observer draw them (the low stance's
-/// clip held still and the back raised, the first-person body pinned under the crouched eye and the
-/// full body standing on the floor), and checks that the lower foot is within 1 cm of the floor,
+/// Poses both bodies of `held` crouched and then prone, as the sim and the observer draw them (the
+/// low stance's clip held still and the back raised, the first-person body pinned under the eye and
+/// the full body at the drawn feet), and checks that, where the stance puts the body on its sole
+/// (the crouch), the lower foot is within 1 cm of the floor,
 /// that the full body's head is within 5 cm of the eye's height, that the left hand is within
 /// [`GRIP_TOLERANCE`] of the rifle's `grip_l` at every 5 degrees from 75 down to 75 up, and that on
 /// the first-person body no skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`]
@@ -722,20 +732,66 @@ pub enum LowStanceFault {
 /// When a body lacks the low stance's clip, `rifle_idle` or a humanoid bone, or a model lacks a
 /// point; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
 pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
-    let eye = SHIPPED_BODY
+    let crouched_eye = SHIPPED_BODY
         .crouched
         .map_or(SHIPPED_BODY.standing.eye_height, |stature| {
             stature.eye_height
         });
+    let prone_eye = SHIPPED_BODY
+        .prone
+        .map_or(crouched_eye, |stature| stature.eye_height);
+    for (name, posture, eye, lift) in [
+        (
+            "crouched",
+            Posture::Crouched,
+            crouched_eye,
+            SHIPPED_HELD_BODY.crouch_lift,
+        ),
+        (
+            "prone",
+            Posture::Prone,
+            prone_eye,
+            SHIPPED_HELD_BODY.prone_lift,
+        ),
+    ] {
+        let stance = low_stance_for(posture).expect("the shipped stances draw a low body");
+        check_stance(
+            held,
+            &CheckedStance {
+                name,
+                stance,
+                eye,
+                lift,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// A low stance as the check poses it: its name for messages, its pose, the eye's height above the
+/// floor in it and the lift of the rifle's hold.
+struct CheckedStance {
+    name: &'static str,
+    stance: &'static LowStance,
+    eye: f32,
+    lift: f32,
+}
+
+/// [`low_stance_check`] of one stance, on both bodies.
+fn check_stance(held: &HeldModels, checked: &CheckedStance) -> Result<(), LowStanceFault> {
+    let CheckedStance {
+        name: stance_name,
+        stance,
+        eye,
+        lift,
+    } = *checked;
     let at = |degrees: i32| Drawn {
         yaw: 0.0,
         pitch: (degrees as f32).to_radians(),
         eye: Vec3::Y * eye,
         feet: Vec3::ZERO,
         lean: Lean::default(),
-        hold: VerticalHold::Eye {
-            lift: SHIPPED_HELD_BODY.crouch_lift,
-        },
+        hold: VerticalHold::Eye { lift },
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     let grip_l = held
@@ -749,11 +805,15 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
         ("full body", &*held.full_body, false),
     ] {
         let rifle_clip = idle_animator(body);
-        let low = low_animator(body, &SHIPPED_LOW_STANCE);
-        let sole_height = super::low_sole_height(body, &low);
+        let low = low_animator(body, stance);
+        let sole_height = if stance.on_sole {
+            super::low_sole_height(body, &low)
+        } else {
+            0.0
+        };
         let low_body = LowBody {
             animator: &low,
-            place: LowPlace::at(&SHIPPED_LOW_STANCE, 1.0),
+            place: LowPlace::at(stance, 1.0),
         };
         let pose_at = |drawn: &Drawn| {
             if pinned {
@@ -781,9 +841,11 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
             }
         };
         let level = pose_at(&at(0));
-        check_low_foot(name, body, &level, &mut palette)?;
+        if stance.on_sole {
+            check_low_foot(stance_name, name, body, &level, &mut palette)?;
+        }
         if !pinned {
-            check_low_head(body, &level, eye)?;
+            check_low_head(stance_name, body, &level, eye)?;
         }
         let hold_l = node_index(body, LEFT_HAND.hold)
             .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.hold));
@@ -796,6 +858,7 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
                 .distance(Vec3::from((placed * grip_l).translation));
             if distance > GRIP_TOLERANCE {
                 return Err(LowStanceFault::HandOffGrip {
+                    stance: stance_name,
                     body: name,
                     pitch,
                     distance,
@@ -805,17 +868,32 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
         if !pinned {
             continue;
         }
-        for pitch in LOW_SKIN_PITCHES {
-            let drawn = at(pitch);
-            let pose = pose_at(&drawn);
-            let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), 0.0);
-            if let Some((bone, distance)) = skin_in_view(body, &pose, &view, &mut palette) {
-                return Err(LowStanceFault::TooClose {
-                    pitch,
-                    bone,
-                    distance,
-                });
-            }
+        check_low_skin(stance_name, body, &at, &pose_at, &mut palette)?;
+    }
+    Ok(())
+}
+
+/// Checks that on `body` no skin the widest view can see is nearer the eye than
+/// [`SKIN_CLEARANCE`] at any whole degree of pitch short of 90. `at` gives the view at a pitch in
+/// degrees and `pose_at` the body in it.
+fn check_low_skin(
+    stance: &'static str,
+    body: &Model,
+    at: &impl Fn(i32) -> Drawn,
+    pose_at: &impl Fn(&Drawn) -> FramePose,
+    palette: &mut Vec<Affine3A>,
+) -> Result<(), LowStanceFault> {
+    for pitch in LOW_SKIN_PITCHES {
+        let drawn = at(pitch);
+        let pose = pose_at(&drawn);
+        let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), 0.0);
+        if let Some((bone, distance)) = skin_in_view(body, &pose, &view, palette) {
+            return Err(LowStanceFault::TooClose {
+                stance,
+                pitch,
+                bone,
+                distance,
+            });
         }
     }
     Ok(())
@@ -823,6 +901,7 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
 
 /// Checks that the lowest skin of `body` in `pose` is within [`FOOT_TOLERANCE`] of a floor at 0.
 fn check_low_foot(
+    stance: &'static str,
     name: &'static str,
     body: &Model,
     pose: &FramePose,
@@ -830,17 +909,26 @@ fn check_low_foot(
 ) -> Result<(), LowStanceFault> {
     let gap = lowest_skin(body, pose, palette);
     if gap.abs() > FOOT_TOLERANCE {
-        return Err(LowStanceFault::FootOffFloor { body: name, gap });
+        return Err(LowStanceFault::FootOffFloor {
+            stance,
+            body: name,
+            gap,
+        });
     }
     Ok(())
 }
 
 /// Checks that the head bone of `body` in `pose` is within [`LOW_HEAD_TOLERANCE`] of the height
 /// `eye`.
-fn check_low_head(body: &Model, pose: &FramePose, eye: f32) -> Result<(), LowStanceFault> {
+fn check_low_head(
+    stance: &'static str,
+    body: &Model,
+    pose: &FramePose,
+    eye: f32,
+) -> Result<(), LowStanceFault> {
     let gap = pose.world(bone(body, Bone::Head)).translation.y - eye;
     if gap.abs() > LOW_HEAD_TOLERANCE {
-        return Err(LowStanceFault::HeadOffEye { gap });
+        return Err(LowStanceFault::HeadOffEye { stance, gap });
     }
     Ok(())
 }

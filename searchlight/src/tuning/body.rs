@@ -85,6 +85,12 @@ pub struct LowStance {
     pub head_under_eye: f32,
     /// How far further back than its standing place the rifle sits, in metres, in the view's frame.
     pub rifle_back: f32,
+    /// Whether the observer lowers the body until its lowest skin is on the floor. When not, the
+    /// body takes the drawn yaw and feet with nothing added.
+    pub on_sole: bool,
+    /// The least height above the feet, in metres, the left hand's target is held at; `None` for no
+    /// floor clamp.
+    pub hand_floor: Option<f32>,
 }
 
 /// The body drawn crouched: `crouch_idle` with the back raised 35 degrees and the chest turned
@@ -96,15 +102,52 @@ pub const SHIPPED_LOW_STANCE: LowStance = LowStance {
     chest_turn: -31.0_f32.to_radians(),
     head_under_eye: 0.032,
     rifle_back: 0.05,
+    on_sole: true,
+    hand_floor: None,
 };
 
-/// The low stance a body drawn in `posture` is posed in; `None` for the standing body. The prone
-/// body is posed as the crouched one until it has a stance of its own.
+/// The body drawn lying prone: `prone_idle` with the back raised 6 degrees and the chest turned
+/// 25 degrees, the head bone 2.0 cm under the eye and the rifle 6 cm further back. The left hand's
+/// target is never lower than 5 cm above the feet's level.
+pub const SHIPPED_PRONE_STANCE: LowStance = LowStance {
+    clip: "prone_idle",
+    back_tilt: 6.0_f32.to_radians(),
+    chest_turn: -25.0_f32.to_radians(),
+    head_under_eye: 0.02,
+    rifle_back: 0.06,
+    on_sole: false,
+    hand_floor: Some(0.05),
+};
+
+/// The low stance a body drawn in `posture` is posed in; `None` for the standing body.
 #[must_use]
 pub const fn low_stance_for(posture: Posture) -> Option<&'static LowStance> {
     match posture {
         Posture::Standing => None,
-        Posture::Crouched | Posture::Prone => Some(&SHIPPED_LOW_STANCE),
+        Posture::Crouched => Some(&SHIPPED_LOW_STANCE),
+        Posture::Prone => Some(&SHIPPED_PRONE_STANCE),
+    }
+}
+
+/// Where the prone player's rifle sits at low-ready: 6.5 cm lower and 2 cm back (8 cm with the
+/// stance's 6 cm), turned 1 degree muzzle down and 12 degrees muzzle left, and canted 42 degrees,
+/// which keeps the magazine off the floor.
+pub const SHIPPED_PRONE_LOW_READY: HeldPose = HeldPose {
+    down: 0.065,
+    back: 0.02,
+    side: 0.0,
+    pitch: 1.0_f32.to_radians(),
+    yaw: 12.0_f32.to_radians(),
+    roll: 42.0_f32.to_radians(),
+};
+
+/// The low-ready pose of the rifle for a body drawn in `posture`: the prone one lying down, the
+/// shipped one standing and crouched.
+#[must_use]
+pub const fn low_ready_for(posture: Posture) -> HeldPose {
+    match posture {
+        Posture::Standing | Posture::Crouched => SHIPPED_LOW_READY,
+        Posture::Prone => SHIPPED_PRONE_LOW_READY,
     }
 }
 

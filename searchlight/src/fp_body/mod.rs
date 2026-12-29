@@ -26,6 +26,8 @@ mod low_stance;
 mod low_stance_tests;
 mod magazine_check;
 #[cfg(test)]
+mod prone_body_tests;
+#[cfg(test)]
 mod reload_view_tests;
 #[cfg(test)]
 mod seat_check_tests;

@@ -82,7 +82,7 @@ GUNS = {
 
 # name -> (box centre, box size, mass_kg), hanging below `attach` at the origin.
 MAGAZINES = {
-    "rifle": ((0.0, -0.10, 0.0), (0.04, 0.20, 0.08), 0.4),
+    "rifle": ((0.0, -0.08, 0.0), (0.04, 0.16, 0.08), 0.4),
     "smg": ((0.0, -0.09, 0.0), (0.03, 0.18, 0.06), 0.3),
     "pistol": ((0.0, -0.04, 0.0), (0.02, 0.08, 0.04), 0.1),
 }

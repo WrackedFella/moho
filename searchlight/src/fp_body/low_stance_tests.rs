@@ -622,10 +622,12 @@ fn a_place_blends_both_its_head_drop_and_its_rifle_back_across_a_stance_change()
     let standing = LowPlace {
         head_under_eye: 0.1,
         rifle_back: 0.0,
+        hand_floor: None,
     };
     let low = LowPlace {
         head_under_eye: 0.02,
         rifle_back: 0.06,
+        hand_floor: None,
     };
 
     let half = standing.lerp(low, 0.5);

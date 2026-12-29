@@ -21,7 +21,7 @@ use crate::held_pose::{HeldPose, HeldPoseEase};
 use crate::input::SearchlightCommand;
 use crate::round::RoundInFlight;
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, SHIPPED_LOW_READY};
+use crate::tuning::{SHIPPED_BODY, low_ready_for};
 
 mod body;
 mod check;
@@ -640,8 +640,14 @@ impl SearchlightSim {
         let timed = matches!(self.weapon, Weapon::Reloading { .. } | Weapon::Checking(_));
         let lowered = matches!(self.carry.phase(), Phase::Lowering { .. } | Phase::Down);
         if lowered && !timed {
-            self.held_ease
-                .aim(SHIPPED_LOW_READY, self.carry_tuning.lower_ticks);
+            let goal = low_ready_for(self.drawn_posture());
+            let held = self.held_ease.goal();
+            let ticks = if held != HeldPose::SHOULDERED && held != goal {
+                u32::from(self.move_settings.prone_ticks)
+            } else {
+                self.carry_tuning.lower_ticks
+            };
+            self.held_ease.aim(goal, ticks);
         } else {
             self.held_ease
                 .aim(HeldPose::SHOULDERED, self.carry_tuning.raise_ticks);

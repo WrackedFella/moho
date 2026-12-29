@@ -23,6 +23,8 @@ pub struct LowPlace {
     pub head_under_eye: f32,
     /// How far further back than its standing place the rifle sits, in metres, in the view's frame.
     pub rifle_back: f32,
+    /// The lowest height the left hand may sit over the floor, in metres; `None` for no clamp.
+    pub hand_floor: Option<f32>,
 }
 
 impl LowPlace {
@@ -33,6 +35,7 @@ impl LowPlace {
         Self {
             head_under_eye: tuning.head_under_eye,
             rifle_back: tuning.rifle_back * blend.clamp(0.0, 1.0),
+            hand_floor: tuning.hand_floor,
         }
     }
 
@@ -44,6 +47,7 @@ impl LowPlace {
             head_under_eye: self.head_under_eye
                 + (other.head_under_eye - self.head_under_eye) * fraction,
             rifle_back: self.rifle_back + (other.rifle_back - self.rifle_back) * fraction,
+            hand_floor: self.hand_floor.or(other.hand_floor),
         }
     }
 }
@@ -58,10 +62,12 @@ pub struct LowBody<'a> {
 }
 
 impl LowBody<'_> {
+    /// The hold of this body.
     fn hold(&self) -> LowHold {
         LowHold {
             drop: self.place.head_under_eye,
             back: self.place.rifle_back,
+            hand_floor: self.place.hand_floor,
         }
     }
 }
