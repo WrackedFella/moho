@@ -75,7 +75,7 @@ fn arm(model: &Model, (upper, lower, hand): (Bone, Bone, Bone), grip: &str) -> A
 }
 
 /// Both arms of `model`, each ending at its hold point.
-fn arms(model: &Model) -> Arms {
+pub(super) fn arms(model: &Model) -> Arms {
     Arms {
         left: arm(
             model,
@@ -160,7 +160,7 @@ fn level_holds(
 /// `holds` moved by `pose` in the view's frame: turned about the right hand's hold point, then
 /// moved by the pose's offsets, so the right hand stays on the rifle's grip and the left hand moves
 /// with the rifle.
-fn posed_holds([left, right]: [Affine3A; 2], pose: &HeldPose) -> [Affine3A; 2] {
+pub(super) fn posed_holds([left, right]: [Affine3A; 2], pose: &HeldPose) -> [Affine3A; 2] {
     let grip = Vec3::from(right.translation);
     let turn = Quat::from_rotation_y(pose.yaw)
         * Quat::from_rotation_x(pose.pitch)

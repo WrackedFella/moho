@@ -7775,6 +7775,30 @@ fn shots_and_sim_state_match_with_the_observer_view_on_and_off() {
     );
 }
 
+/// Whether every joint of `draw` that is not under `spine_01` is where `animator` poses it: the
+/// pelvis and legs, which the rifle's hang never moves.
+fn legs_are_pose_of(
+    model: &moho_level::Model,
+    draw: &HeldSkinned,
+    animator: &moho_level::anim::Animator,
+) -> bool {
+    let pose = animator.pose(model);
+    let skin = &model.skins()[0];
+    let spine = model
+        .nodes()
+        .iter()
+        .position(|node| node.name.as_deref() == Some("spine_01"))
+        .expect("the body has spine_01");
+    skin.joints
+        .iter()
+        .zip(&skin.inverse_binds)
+        .zip(&draw.palette)
+        .filter(|((node, _), _)| !crate::body::is_under(model, **node, spine))
+        .all(|((node, inverse_bind), rows)| {
+            rows_to_affine(rows).abs_diff_eq(pose.nodes()[*node] * *inverse_bind, 1e-3)
+        })
+}
+
 #[test]
 fn the_observer_body_plays_the_player_animators_clip() {
     let (mut game, models) = observer_game(&[]);
@@ -7805,8 +7829,8 @@ fn the_observer_body_plays_the_player_animators_clip() {
             "the observer's full body stands at the drawn yaw and the feet"
         );
         assert!(
-            palette_is_pose_of(&models.full_body, draw, animator),
-            "the palette is not the player animator's pose"
+            legs_are_pose_of(&models.full_body, draw, animator),
+            "the pelvis and legs are not the player animator's pose"
         );
         assert!(
             !palette_is_pose_of(&models.full_body, draw, &idle),
@@ -8044,12 +8068,18 @@ fn the_observer_body_is_pitched_and_leaned_like_the_first_person_body() {
     };
     assert!(drawn.pitch < -0.3, "the player looks down: {}", drawn.pitch);
     let animator = sim.player_animator().expect("the player animates");
-    let nodes = crate::fp_body::drawn_nodes(
+    let pose = sim.held_pose();
+    let nodes = crate::fp_body::drawn_nodes_anchored(
         &models.full_body,
         animator,
         &drawn,
-        sim.held_body_tuning(),
-        &sim.lean_view_tuning(),
+        (sim.held_body_tuning(), &sim.lean_view_tuning()),
+        None,
+        crate::fp_body::Hang {
+            pose: &pose,
+            anchor: crate::fp_body::Anchor::Shoulder,
+            raised: sim.held_raised(),
+        },
     );
     let skin = &models.full_body.skins()[0];
     assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));
