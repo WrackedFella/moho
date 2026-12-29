@@ -40,6 +40,12 @@ lint-exemptions base=base:
 lint-exemptions-test:
     scripts/check-lint-exemptions-test.sh
 
+# Bake a level's gameplay scatter pieces (the solid, soft and loose rules of <content root>/scatter.toml)
+# into <level>.scatter.bake beside it. Usage: just bake-scatter <level> [content root] [--seed N]
+[positional-arguments]
+bake-scatter level content="searchlight/content" *args:
+    cargo run --release --quiet -p moho_level --bin bake_scatter -- "$@"
+
 # Licenses, advisories, banned and duplicate crates, crate sources.
 deny:
     #!/usr/bin/env bash

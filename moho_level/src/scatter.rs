@@ -369,11 +369,33 @@ impl ScatterField {
         seed: u64,
         density_scale: f32,
     ) -> Self {
+        Self::build(surfaces, rules, seed, density_scale, false)
+    }
+
+    /// The field a bake places: [`new`](Self::new) with the interaction filter inverted. Only
+    /// rules that are not [`Interaction::None`] are placed, at density scale 1; the cosmetic
+    /// rules are listed by [`skipped_rules`](Self::skipped_rules).
+    pub fn for_bake<'a>(
+        surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
+        rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
+        seed: u64,
+    ) -> Self {
+        Self::build(surfaces, rules, seed, 1.0, true)
+    }
+
+    /// Places the rules whose interaction is not `None` when `gameplay`, else those whose is.
+    fn build<'a>(
+        surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
+        rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
+        seed: u64,
+        density_scale: f32,
+        gameplay: bool,
+    ) -> Self {
         let by_id: BTreeMap<&str, &ScatterRule> = rules.into_iter().collect();
         let mut active = Vec::new();
         let mut skipped = Vec::new();
         for (id, rule) in by_id {
-            if rule.interaction() == Interaction::None {
+            if (rule.interaction() != Interaction::None) == gameplay {
                 active.push(ActiveRule::of(id, rule));
             } else {
                 skipped.push(id.to_owned());

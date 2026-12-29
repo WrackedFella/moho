@@ -68,7 +68,19 @@ pub struct LevelMesh {
 /// # Errors
 /// Returns a [`LevelError`] naming `path` when the file cannot be read, is not
 /// glTF, references an unreadable buffer, or holds a malformed mesh.
+///
+/// A scatter bake beside the level (`<level>.scatter.bake`) is loaded with it; one that is
+/// unreadable, of an unknown version or malformed is a [`LevelErrorKind::ScatterBake`].
 pub fn load(path: &Path) -> Result<Level, LevelError> {
+    let mut level = load_unbaked(path)?;
+    if let Some(bytes) = read_bake(path).map_err(|kind| LevelError::new(path, kind))? {
+        level.scatter = Some(parse_bake(&bytes).map_err(|kind| LevelError::new(path, kind))?);
+    }
+    Ok(level)
+}
+
+/// [`load`] without looking at the bake beside the level.
+pub(crate) fn load_unbaked(path: &Path) -> Result<Level, LevelError> {
     let (meshes, markers) = with_buffers(path, |document, buffers, _| build(document, buffers))?;
     Ok(Level {
         meshes,
@@ -77,11 +89,30 @@ pub fn load(path: &Path) -> Result<Level, LevelError> {
     })
 }
 
+/// The bytes of the bake beside the level at `path`; `None` when there is none.
+fn read_bake(path: &Path) -> Result<Option<Vec<u8>>, LevelErrorKind> {
+    let sidecar = scatter::bake::sidecar_path(path);
+    match std::fs::read(&sidecar) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(LevelErrorKind::ScatterBake {
+            reason: format!("{}: {error}", sidecar.display()),
+        }),
+    }
+}
+
+fn parse_bake(bytes: &[u8]) -> Result<ScatterBake, LevelErrorKind> {
+    ScatterBake::from_bytes(bytes).map_err(|reason| LevelErrorKind::ScatterBake { reason })
+}
+
 /// The hash a replayed switch to the level at `path` is pinned to, without building any mesh.
 ///
 /// # Errors
 /// Returns a [`LevelError`] naming `path` when the file or one of its buffers cannot be read
 /// or the file is not glTF.
+///
+/// The hash covers the glTF file, its URI buffers and then the scatter bake beside it, if
+/// there is one.
 pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
     with_sources(path, |sources, buffers| Ok(sources.hash(buffers)))
 }
@@ -91,8 +122,8 @@ pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
 ///
 /// # Errors
 /// As [`level_hash`].
-pub fn geometry_hash(_path: &Path) -> Result<LevelHash, LevelError> {
-    Ok(LevelHash::from_bytes([0; 32]))
+pub fn geometry_hash(path: &Path) -> Result<LevelHash, LevelError> {
+    with_sources(path, |sources, buffers| Ok(sources.geometry_hash(buffers)))
 }
 
 /// Load the level at `path` only if its content hashes to `expected`.
@@ -116,21 +147,24 @@ pub(crate) fn load_hashed(
             return Err(LevelErrorKind::HashMismatch { expected, found });
         }
         let (meshes, markers) = build(&sources.gltf.document, buffers)?;
+        let scatter = sources.bake.as_deref().map(parse_bake).transpose()?;
         let level = Level {
             meshes,
             markers,
-            scatter: None,
+            scatter,
         };
         Ok((level, found))
     })
 }
 
-/// The bytes a level load reads: the main file, parsed, and the directory its relative
-/// URIs resolve against.
+/// The bytes a level load reads: the main file, parsed, the directory its relative
+/// URIs resolve against and the scatter bake beside it, if there is one.
 struct Sources {
     main: Vec<u8>,
     gltf: gltf::Gltf,
     dir: PathBuf,
+    /// Only read by [`with_sources`].
+    bake: Option<Vec<u8>>,
 }
 
 impl Sources {
@@ -140,23 +174,40 @@ impl Sources {
         let gltf = gltf::Gltf::from_slice(&main)
             .map_err(|e| fail(LevelErrorKind::NotGltf(Box::new(e))))?;
         let dir = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
-        Ok(Self { main, gltf, dir })
+        Ok(Self {
+            main,
+            gltf,
+            dir,
+            bake: None,
+        })
     }
 
     fn buffers(&self) -> Result<Vec<Cow<'_, [u8]>>, LevelErrorKind> {
         resolve_buffers(&self.gltf, &self.dir)
     }
 
-    /// The main file, then each URI buffer in index order; the GLB blob is part of the
-    /// main file.
+    /// The main file, then each URI buffer in index order, then the bake; the GLB blob is
+    /// part of the main file.
     fn hash(&self, buffers: &[Cow<'_, [u8]>]) -> LevelHash {
+        LevelHash::of_sources(self.geometry_sources(buffers).chain(self.bake.as_deref()))
+    }
+
+    /// [`hash`](Self::hash) without the bake.
+    fn geometry_hash(&self, buffers: &[Cow<'_, [u8]>]) -> LevelHash {
+        LevelHash::of_sources(self.geometry_sources(buffers))
+    }
+
+    fn geometry_sources<'a>(
+        &'a self,
+        buffers: &'a [Cow<'_, [u8]>],
+    ) -> impl Iterator<Item = &'a [u8]> {
         let uri_buffers = self
             .gltf
             .document
             .buffers()
             .filter(|buffer| matches!(buffer.source(), gltf::buffer::Source::Uri(_)))
             .map(|buffer| &*buffers[buffer.index()]);
-        LevelHash::of_sources(std::iter::once(self.main.as_slice()).chain(uri_buffers))
+        std::iter::once(self.main.as_slice()).chain(uri_buffers)
     }
 }
 
@@ -166,8 +217,9 @@ fn with_sources<T>(
     path: &Path,
     f: impl FnOnce(&Sources, &[Cow<'_, [u8]>]) -> Result<T, LevelErrorKind>,
 ) -> Result<T, LevelError> {
-    let sources = Sources::read(path)?;
     let fail = |kind| LevelError::new(path, kind);
+    let mut sources = Sources::read(path)?;
+    sources.bake = read_bake(path).map_err(fail)?;
     let buffers = sources.buffers().map_err(fail)?;
     f(&sources, &buffers).map_err(fail)
 }
@@ -181,7 +233,9 @@ fn with_buffers<T>(
 ) -> Result<T, LevelError> {
     let fail = |kind| LevelError::new(path, kind);
     // Only hashing needs the main file's bytes; drop them before the parse result is built on.
-    let Sources { main, gltf, dir } = Sources::read(path)?;
+    let Sources {
+        main, gltf, dir, ..
+    } = Sources::read(path)?;
     drop(main);
     let buffers = resolve_buffers(&gltf, &dir).map_err(fail)?;
     f(&gltf.document, &buffers, &dir).map_err(fail)
