@@ -194,8 +194,8 @@ pub fn level_screen() -> MenuScreen<MenuAction> {
     }
 }
 
-/// Play, Continue, Load, Settings and Quit, in that order; Escape does nothing. Play opens [`level_screen`]
-/// rather than starting play.
+/// Play, Continue, Load, Settings and Quit, in that order; Escape does nothing. Play opens
+/// [`level_screen`] rather than starting play.
 pub fn main_screen() -> MenuScreen<MenuAction> {
     MenuScreen {
         title: None,
