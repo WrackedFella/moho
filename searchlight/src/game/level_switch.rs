@@ -43,6 +43,12 @@ impl SearchlightGame {
         self
     }
 
+    /// Records `name`, a [`crate::levels::LEVELS`] name, as the level the game was launched on.
+    #[must_use]
+    pub fn with_level_name(self, _name: &str) -> Self {
+        todo!("the name of the loaded level")
+    }
+
     /// Scatters every level installed from now on with `rules`. Pieces resolve against the asset
     /// roots [`Self::with_level_switching`] keeps; without them a level is installed unscattered,
     /// with a warning.

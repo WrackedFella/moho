@@ -92,6 +92,8 @@ mod level_switch_tests;
 #[cfg(test)]
 mod low_ready_key_tests;
 #[cfg(test)]
+mod main_menu_level_tests;
+#[cfg(test)]
 mod read_checks;
 #[cfg(test)]
 mod scatter_detail_tests;
