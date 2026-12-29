@@ -237,6 +237,23 @@ fn root_places_the_pivot_and_view_turns_the_offset() {
 }
 
 #[test]
+fn root_yaw_places_the_pivot_and_does_not_turn_the_offset() {
+    let (_dir, model) = load_spine();
+    let pose = looping(&model, "walk").pose(&model);
+    let root = Affine3A::from_rotation_translation(
+        Quat::from_rotation_y(FRAC_PI_2),
+        Vec3::new(3.0, 0.0, 5.0),
+    );
+    let pivot = root.transform_point3(Vec3::new(0.0, 1.95, 0.0));
+
+    let level = eye_of(&model).point(pose.nodes(), root, Quat::IDENTITY);
+    let opposite = eye_of(&model).point(pose.nodes(), root, view(-FRAC_PI_2, 0.0));
+
+    assert_near(level, pivot + Vec3::new(0.0, 0.08, 0.10), 1e-5);
+    assert_near(opposite, pivot + Vec3::new(-0.10, 0.08, 0.0), 1e-5);
+}
+
+#[test]
 fn eye_offset_is_turned_by_view_pitch_down_forward_and_down() {
     let (_dir, model) = load_spine();
     let animator = looping(&model, "walk");

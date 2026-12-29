@@ -2152,6 +2152,54 @@ fn look_and_aim_yaw_stack_without_rolling_the_head() {
         Quat::from_rotation_y(degrees(30.0)) * Quat::from_rotation_x(-degrees(40.0)),
         "head",
     );
+    let unlooked = looking(
+        &walking,
+        looking_links(&model, 1.0 / 3.0, 1.0 / 3.0, 0.5),
+        degrees(30.0),
+        degrees(20.0),
+        0.0,
+    )
+    .pose(&model);
+    for name in ["hand_r", "ik_hand_gun"] {
+        let node = node_named(&model, name);
+        assert!(
+            pose.nodes()[node].abs_diff_eq(unlooked.nodes()[node], 1e-6),
+            "{name} holds the yawed aim: {:?} != {:?}",
+            pose.nodes()[node],
+            unlooked.nodes()[node]
+        );
+    }
+}
+
+#[test]
+fn a_link_with_both_a_pitch_share_and_a_look_share_turns_by_the_sum_of_both() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 30);
+    let (pitch, look) = (degrees(-45.0), degrees(-35.0));
+    let neck = node_named(&model, "neck_01");
+    let link = |yaw_share: f32| {
+        vec![AimLink {
+            node: neck,
+            pitch_share: 1.0 / 3.0,
+            yaw_share,
+            look_share: 0.5,
+        }]
+    };
+
+    let flat = looking(&walking, link(0.0), 0.0, pitch, look).pose(&model);
+    let yawed = looking(&walking, link(1.0 / 3.0), degrees(30.0), pitch, look).pose(&model);
+
+    let combined = degrees(32.5);
+    assert_matrix(
+        rotation_of(&model, &flat, "neck_01"),
+        Quat::from_rotation_x(combined),
+        "neck_01 turns by -15 and -17.5 degrees together",
+    );
+    assert_matrix(
+        rotation_of(&model, &yawed, "neck_01"),
+        Quat::from_rotation_y(degrees(10.0)) * Quat::from_rotation_x(combined),
+        "neck_01 with a yaw share",
+    );
 }
 
 #[test]

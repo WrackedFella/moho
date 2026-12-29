@@ -17,7 +17,8 @@ impl Eye {
     /// by `view`.
     ///
     /// # Panics
-    /// When `pivot` is not an index into `nodes`.
+    /// When `pivot` is not an index into `nodes`. The message names the pivot, as in
+    /// "pivot 40 is not a node of a 20-node pose".
     pub fn point(&self, nodes: &[Affine3A], root: Affine3A, view: Quat) -> Vec3 {
         let _ = (nodes, root, view);
         todo!("Eye::point")
