@@ -666,21 +666,22 @@ impl Animator {
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
     fn aim_turns(&self) -> Vec<(usize, Quat)> {
         // Shares of a node listed twice add, so the duplicates turn it once.
-        let mut shares: Vec<(usize, f32, f32)> = Vec::new();
-        for link in &self.aim {
-            match shares.iter_mut().find(|(node, ..)| *node == link.node) {
-                Some((_, pitch, look)) => {
-                    *pitch += link.pitch_share;
-                    *look += link.look_share;
-                }
-                None => shares.push((link.node, link.pitch_share, link.look_share)),
+        let mut turns = Vec::with_capacity(self.aim.len());
+        for (index, link) in self.aim.iter().enumerate() {
+            if self.aim[..index].iter().any(|seen| seen.node == link.node) {
+                continue;
             }
-        }
-        let mut turns = Vec::new();
-        for (node, pitch_share, look_share) in shares {
+            let (mut pitch_share, mut look_share) = (link.pitch_share, link.look_share);
+            for later in self.aim[index + 1..]
+                .iter()
+                .filter(|later| later.node == link.node)
+            {
+                pitch_share += later.pitch_share;
+                look_share += later.look_share;
+            }
             let angle = self.pitch_angle(pitch_share, look_share);
             if angle != 0.0 {
-                turns.push((node, Quat::from_rotation_x(angle)));
+                turns.push((link.node, Quat::from_rotation_x(angle)));
             }
         }
         turns
