@@ -1836,4 +1836,105 @@ mod tests {
         let state = read(&braked, braked_id);
         assert!(state.position.x > 0.1, "the box slid, {state:?}");
     }
+
+    fn assert_finite(state: &LooseState, context: &str) {
+        assert!(
+            state.position.is_finite()
+                && state.rotation.is_finite()
+                && state.linear_velocity.is_finite()
+                && state.angular_velocity.is_finite(),
+            "{context}: not finite, {state:?}"
+        );
+    }
+
+    #[test]
+    fn an_upright_cylinder_loses_its_spin_and_sleeps() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.08, 0.0),
+            angular_velocity: Vec3::new(0.0, 3.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+
+        for tick in 1..=300 {
+            world.step(DT);
+            assert_finite(&read(&world, id), &format!("tick {tick}"));
+        }
+
+        let state = read(&world, id);
+        assert!(
+            state.angular_velocity.y.abs() < 0.01,
+            "the spin is gone, {state:?}"
+        );
+        assert!(state.asleep, "it sleeps, {state:?}");
+    }
+
+    #[test]
+    fn an_extreme_rest_slope_stops_a_rolling_capsule_without_blowing_up() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(1.55);
+        let id = world.spawn_loose(&rolling_spawn(CAPSULE, 0.0, 2.0, 0.0));
+
+        for tick in 1..=300 {
+            world.step(DT);
+            assert_finite(&read(&world, id), &format!("tick {tick}"));
+        }
+
+        let state = read(&world, id);
+        assert!(state.position.z < 0.5, "it stops within 0.5 m, {state:?}");
+        assert!(state.asleep, "it sleeps, {state:?}");
+    }
+
+    #[test]
+    fn removing_objects_mid_pile_leaves_the_rest_finite() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let ids: Vec<_> = pile(11)
+            .iter()
+            .take(10)
+            .map(|spawn| world.spawn_loose(spawn))
+            .collect();
+        run(&mut world, 60);
+        let asleep = ids.iter().copied().find(|id| read(&world, *id).asleep);
+        let awake = ids.iter().copied().find(|id| !read(&world, *id).asleep);
+        let first = asleep.or(awake).expect("the pile has objects");
+        let second = awake
+            .filter(|id| *id != first)
+            .or_else(|| ids.iter().copied().find(|id| *id != first))
+            .expect("the pile has two objects");
+
+        world.remove_loose(first).expect("the first is alive");
+        world.remove_loose(second).expect("the second is alive");
+        run(&mut world, 300);
+
+        assert_eq!(world.loose_count(), 8);
+        for id in ids.iter().filter(|id| **id != first && **id != second) {
+            assert_finite(&read(&world, *id), &format!("{id:?}"));
+        }
+    }
+
+    #[test]
+    fn a_capsule_rolling_up_a_slope_is_braked_and_stays_put() {
+        let degrees = 4.9f32;
+        let tilt = degrees.to_radians();
+        let uphill = Vec3::new(0.0, tilt.sin(), tilt.cos());
+        let mut world = slope_world(degrees);
+        let start = slope_spawn(CAPSULE, degrees);
+        let id = world.spawn_loose(&LooseSpawn {
+            linear_velocity: uphill * 2.0,
+            angular_velocity: Vec3::new(2.0 / roll_radius(CAPSULE), 0.0, 0.0),
+            ..start
+        });
+
+        let mut farthest_up = 0.0f32;
+        for _ in 0..300 {
+            world.step(DT);
+            farthest_up = farthest_up.max((read(&world, id).position - start.position).dot(uphill));
+        }
+
+        let state = read(&world, id);
+        let back = farthest_up - (state.position - start.position).dot(uphill);
+        assert!(farthest_up < 1.5, "it rolled {farthest_up} m up");
+        assert!(back < 0.02, "it slid {back} m back down, {state:?}");
+        assert!(state.asleep, "it sleeps, {state:?}");
+    }
 }
