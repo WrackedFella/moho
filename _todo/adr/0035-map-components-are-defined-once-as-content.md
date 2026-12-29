@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #824
 
+**Applies to:** `searchlight/content/map_components.toml`, `searchlight/tools/**`, `moho_level/src/marker.rs`
+
 ## Context
 
 The Searchlight Blender add-on places map components (spawns, waypoints, cover and so on) as

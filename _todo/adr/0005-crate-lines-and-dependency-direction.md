@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Applies to:** `scripts/layering.txt`
+
 ## Context
 
 The end state is three repos: engine, strategy and FPS ([ENG-F5](https://github.com/WrackedFella/moho/issues/232)). Until the

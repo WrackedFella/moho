@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-06; supersedes [0002](0002-voxel-and-materials-stay-in-core.md) and narrows [0003](0003-core-owns-event-types.md); amended by [0025](0025-world-meshes-are-placed-per-frame.md): a mesh may be placed at per-frame transforms instead of drawing only at the identity)
 
+**Applies to:** `moho_render_api/src/world_geometry.rs`, `moho_renderer/src/world_meshes.rs`, `moho_physics/src/world.rs`, `flagstone_voxel/src/mesh.rs`, `flagstone_voxel/src/mesh/**`
+
 ## Context
 
 The engine should not care where a game's world comes from. The strategy game

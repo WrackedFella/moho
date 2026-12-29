@@ -2,6 +2,8 @@
 
 **Status:** Accepted (narrows [0011](0011-simulation-stays-network-ready.md) rule 1)
 
+**Applies to:** `moho_app/src/runner.rs`, `moho_app/src/fixed_step.rs`, `moho_app/src/loop_requests.rs`
+
 ## Context
 
 [ADR-0011](0011-simulation-stays-network-ready.md) lets simulation state change only inside a tick. A strategy game must

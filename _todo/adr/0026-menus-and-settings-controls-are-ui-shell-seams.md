@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #695; amends [0017](0017-ui-shell-and-debug-values-are-engine-seams.md): seam 9 also covers menu screens and settings controls, seam 10 also covers a game's player settings; amended by [0047](0047-a-screen-over-a-running-game-passes-on-the-inputs-it-does-not-use.md): a screen its game marks passes on the inputs it does not use
 
+**Applies to:** `moho_ui_shell/src/menu.rs`, `moho_ui_shell/src/menu/**`, `moho_ui_shell/src/settings.rs`
+
 ## Context
 
 Engine request [#444](https://github.com/WrackedFella/moho/issues/444) asks that a game show

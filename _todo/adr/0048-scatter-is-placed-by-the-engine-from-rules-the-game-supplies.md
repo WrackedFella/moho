@@ -2,6 +2,8 @@
 
 **Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame; extended by [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (rules match painted grounds). Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level. Amended 2026-12-26 (Justin): cosmetic scatter keeps full density through a zoomed view.
 
+**Applies to:** `moho_level/src/scatter.rs`, `moho_level/src/scatter/**`, `moho_renderer/src/scatter.rs`, `moho_renderer/src/scatter/**`, `searchlight/content/scatter.toml`
+
 ## Context
 
 ENG-F52 covers level surfaces in small repeated pieces for both games. Justin (2026-12-21): in the

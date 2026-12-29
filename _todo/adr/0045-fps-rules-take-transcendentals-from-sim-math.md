@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of the FPS-F22-01 [#1024](https://github.com/WrackedFella/moho/issues/1024) PR (amends [0015](0015-fps-rules-are-a-platform-free-crate.md))
 
+**Applies to:** `searchlight_rules/**`
+
 ## Context
 
 [ADR-0015](0015-fps-rules-are-a-platform-free-crate.md) Decision 1 says `searchlight_rules`

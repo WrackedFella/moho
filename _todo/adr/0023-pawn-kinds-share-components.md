@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-31); extends [0004](0004-entity-storage-without-a-general-ecs.md) for the flagstone line
 
+**Applies to:** `flagstone_game/src/pawn.rs`, `flagstone_game/src/controller.rs`, `flagstone_game/src/crew.rs`, `flagstone_game/src/actors.rs`
+
 ## Context
 
 The flagstone colony will hold more than one kind of pawn: colonists first, then

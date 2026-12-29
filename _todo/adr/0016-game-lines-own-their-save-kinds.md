@@ -2,6 +2,8 @@
 
 **Status:** Accepted (2026-10-14; extends [0006](0006-save-format-contract.md))
 
+**Applies to:** `moho_core/src/persist.rs`, `flagstone/src/save.rs`, `flagstone_game/src/scene_persistence.rs`
+
 ## Context
 
 [ADR-0006](0006-save-format-contract.md)'s envelope (`moho_core::persist`) frames every

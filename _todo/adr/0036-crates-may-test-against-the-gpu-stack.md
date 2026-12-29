@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #843; amends [0013](0013-ui-reaches-the-renderer-as-paint-data.md)
 
+**Applies to:** `scripts/layering.txt`
+
 ## Context
 
 [0013](0013-ui-reaches-the-renderer-as-paint-data.md) keeps GPU code in `moho_renderer` so that

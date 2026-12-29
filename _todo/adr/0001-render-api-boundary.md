@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Applies to:** `moho_render_api/**`
+
 ## Context
 
 `moho_renderer` once imported game types directly (actors, materials), so the

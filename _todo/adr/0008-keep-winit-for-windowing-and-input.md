@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Applies to:** `moho_input/src/key.rs`, `moho_input/src/gamepad.rs`, `moho_app/src/runner.rs`
+
 ## Context
 
 Concrete friction with the windowing and input stack, 2026-10:

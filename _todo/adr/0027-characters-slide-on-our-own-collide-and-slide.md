@@ -2,6 +2,8 @@
 
 **Status:** Accepted on merge of #700. Amended 2026-12-21 (Justin): characters push loose objects through capped impulses from the step's impacts, not rapier's `solve_character_collision_impulses`
 
+**Applies to:** `moho_physics/src/movement.rs`, `moho_physics/src/world.rs`, `moho_physics/src/world/**`
+
 ## Context
 
 [ADR-0022](0022-character-changes-are-tick-input.md) puts the movement rules in the step and
