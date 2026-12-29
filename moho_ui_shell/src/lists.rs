@@ -159,6 +159,16 @@ struct Grab {
     offset: (u16, u16),
 }
 
+impl Grab {
+    /// The top-left cell of the item when the pointer is over `at`, clamped at the grid's edge.
+    fn origin(&self, at: GridPos) -> GridPos {
+        GridPos {
+            column: at.column.saturating_sub(self.offset.0),
+            row: at.row.saturating_sub(self.offset.1),
+        }
+    }
+}
+
 /// What a held row is for.
 #[derive(Clone, Debug)]
 enum Purpose<A> {
@@ -798,11 +808,7 @@ impl<A> OpenLists<A> {
             if hit.row.is_none() {
                 self.set_focus_list(hit.list);
             }
-            let (columns, rows) = self.grab.as_ref().map_or((0, 0), |grab| grab.offset);
-            self.marker = GridPos {
-                column: at.column.saturating_sub(columns),
-                row: at.row.saturating_sub(rows),
-            };
+            self.marker = self.grab.as_ref().map_or(at, |grab| grab.origin(at));
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -1172,12 +1178,7 @@ impl<A: Clone> OpenLists<A> {
         if same {
             return None;
         }
-        let at = hit.at.map(|at| GridPos {
-            column: at.column.saturating_sub(grab.offset.0),
-            row: at.row.saturating_sub(grab.offset.1),
-        });
-        let (row, list) = (hit.row, hit.list);
-        self.press_on(list, row, at)
+        self.press_on(hit.list, hit.row, hit.at.map(|at| grab.origin(at)))
     }
 
     /// The keys while the action list is open: Up and Down move among the actions and wrap, a
