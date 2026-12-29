@@ -8,8 +8,10 @@ use glam::{Affine3A, Quat, Vec2, Vec3};
 
 use crate::{Model, ModelNode};
 
+mod eye;
 mod feet;
 
+pub use eye::Eye;
 pub use feet::{Feet, FootTarget, Leg};
 
 /// How a channel blends between neighbouring keys.
@@ -224,6 +226,8 @@ pub struct AimLink {
     pub pitch_share: f32,
     /// The fraction of the yaw this node turns by, relative to its parent.
     pub yaw_share: f32,
+    /// The fraction of the look pitch this node turns by, relative to its parent.
+    pub look_share: f32,
 }
 
 /// A running action: its player and the nodes it poses.
@@ -542,6 +546,14 @@ impl Animator {
     /// The held aim yaw in radians; 0 until set.
     pub fn aim_yaw(&self) -> f32 {
         self.yaw
+    }
+
+    /// Hold the look pitch, in radians, until it is set again. Not yet implemented.
+    pub fn set_look_pitch(&mut self, _radians: f32) {}
+
+    /// The held look pitch in radians. Not yet implemented.
+    pub fn look_pitch(&self) -> f32 {
+        0.0
     }
 
     /// Drop the action; the pose is the base's from now on.
