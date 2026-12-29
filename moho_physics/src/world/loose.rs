@@ -306,13 +306,12 @@ impl PhysicsWorld {
         let mut on_ground = false;
         for &collider in body.colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
                 for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * into_body;
+                    let normal = if pair.collider1 == collider {
+                        -manifold.data.normal
+                    } else {
+                        manifold.data.normal
+                    };
                     for point in &manifold.points {
                         if point.dist < -DEEP_CONTACT {
                             return false;
@@ -1887,5 +1886,90 @@ mod tests {
             "the remaining capsule came to rest, {state:?}"
         );
         assert_eq!(world.loose_count(), 1);
+    }
+
+    #[test]
+    fn a_contact_exactly_as_deep_as_the_guard_still_brakes() {
+        // A standing 1 cm capsule whose bottom sits exactly DEEP_CONTACT inside the floor:
+        // y - (half height + radius) = 0.005 - 0.01 is exact in f32, so the contact reports
+        // dist == -DEEP_CONTACT bit for bit.
+        let tiny = LooseShape::Capsule {
+            half_height: 0.005,
+            radius: 0.005,
+        };
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, DEEP_CONTACT, 0.0),
+            angular_velocity: Vec3::new(0.0, 6.0, 0.0),
+            ..LooseSpawn::new(tiny, 0.2)
+        };
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        braked.step(DT);
+        free.step(DT);
+
+        let collider = braked.rigid_body_set[braked.loose[&braked_id].body].colliders()[0];
+        let deepest = braked
+            .narrow_phase
+            .contact_pairs_with(collider)
+            .flat_map(rapier3d::prelude::ContactPair::manifolds)
+            .flat_map(|manifold| &manifold.points)
+            .map(|point| point.dist)
+            .fold(0.0f32, f32::min);
+        assert_eq!(
+            deepest, -DEEP_CONTACT,
+            "the contact is not at the guard depth"
+        );
+        let spin = |world: &PhysicsWorld, id| read(world, id).angular_velocity.y;
+        assert!(
+            spin(&braked, braked_id) < spin(&free, free_id) - 1.0,
+            "braked spin {}, free spin {}",
+            spin(&braked, braked_id),
+            spin(&free, free_id)
+        );
+    }
+
+    /// Whether the narrow phase lists the loose object's collider first in a pair.
+    fn is_first_in_a_pair(world: &PhysicsWorld, id: LooseId) -> bool {
+        let body = &world.rigid_body_set[world.loose[&id].body];
+        let collider = body.colliders()[0];
+        world
+            .narrow_phase
+            .contact_pairs_with(collider)
+            .any(|pair| pair.collider1 == collider)
+    }
+
+    #[test]
+    fn a_rolling_capsule_stops_whichever_order_the_floor_and_capsule_were_added() {
+        for floor_first in [true, false] {
+            let mut world = PhysicsWorld::new();
+            let floor = floor_mesh(0.0);
+            if floor_first {
+                world.set_world_mesh(WorldMeshId(0), &floor, TEST_TAG);
+            }
+            let id = world.spawn_loose(&rolling_spawn(CAPSULE, 2.0));
+            if !floor_first {
+                world.set_world_mesh(WorldMeshId(0), &floor, TEST_TAG);
+            }
+            run(&mut world, 5);
+            assert_eq!(
+                is_first_in_a_pair(&world, id),
+                !floor_first,
+                "floor_first {floor_first}: the pair order is not the one under test"
+            );
+
+            run(&mut world, 295);
+
+            let state = read(&world, id);
+            let travelled = state.position.with_y(0.0).length();
+            assert!(
+                travelled <= 1.5,
+                "floor_first {floor_first}: rolled {travelled} m"
+            );
+            assert!(state.asleep, "floor_first {floor_first}: awake, {state:?}");
+        }
     }
 }
