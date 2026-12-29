@@ -9,7 +9,7 @@ use super::{
     look_from, settings_categories_screen, settings_page,
 };
 use crate::levels::{LEVELS, LevelChoice};
-use crate::menu::level_screen;
+use crate::menu::{level_screen, not_in_this_build_screen};
 
 /// The note on a Controls row whose edit was refused as reserved.
 const REFUSED_NOTE: &str = "That input can't be bound";
@@ -84,6 +84,12 @@ impl SearchlightGame {
                     } else {
                         self.switch_starts_play = self.request_level(&LevelChoice::Named(level));
                     }
+                }
+                MenuEvent::Chosen(MenuAction::Continue | MenuAction::Load | MenuAction::Save) => {
+                    self.stage
+                        .shell()
+                        .menu_mut()
+                        .push(not_in_this_build_screen());
                 }
                 MenuEvent::Chosen(MenuAction::Settings) => {
                     self.stage
@@ -209,12 +215,7 @@ impl SearchlightGame {
                 | MenuEvent::PromptChosen { .. }
                 | MenuEvent::PressedEmpty { .. }
                 | MenuEvent::Chosen(
-                    MenuAction::Item(_)
-                    | MenuAction::ItemAction(_)
-                    | MenuAction::UseSelected
-                    | MenuAction::Continue
-                    | MenuAction::Load
-                    | MenuAction::Save,
+                    MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
                 ) => {}
             }
         }
