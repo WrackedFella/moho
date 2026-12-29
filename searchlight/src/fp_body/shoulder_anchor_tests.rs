@@ -1,6 +1,6 @@
 //! A body seen from outside hangs the rifle from its right shoulder: the stock follows every step,
 //! the chest is steady while the rifle is raised, and the hands stay on the rifle. First person
-//! hangs it from the view, as before.
+//! hangs it from the view.
 //!
 //! The placeholder's own clips leave the chest square, so these run on a body whose gait clips
 //! twist `spine_01` by 30 degrees to each side.
