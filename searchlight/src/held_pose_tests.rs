@@ -757,3 +757,106 @@ fn a_reload_started_mid_lowering_raises_the_rifle_from_where_it_is_without_overs
         "the rifle was up before the raise ticks"
     );
 }
+
+/// The ease's curve at `done` of `ticks` ticks.
+fn smoothstep(done: u32, ticks: u32) -> f32 {
+    let t = done as f32 / ticks as f32;
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A lowered pose that is not the shipped low-ready: its own numbers, as a sprint pose would have.
+fn other_low_pose() -> HeldPose {
+    HeldPose {
+        down: 0.1,
+        back: 0.02,
+        side: 0.03,
+        pitch: 0.5,
+        yaw: -0.2,
+        roll: 0.1,
+    }
+}
+
+#[test]
+fn the_rifle_is_raised_only_in_the_shouldered_pose_whatever_a_lowered_poses_numbers() {
+    for pose in [SHIPPED_LOW_READY, other_low_pose()] {
+        let ease = HeldPoseEase::new(pose);
+
+        assert_eq!(ease.raised(), 0.0, "{pose:?}");
+    }
+    assert_eq!(HeldPoseEase::new(HeldPose::SHOULDERED).raised(), 1.0);
+}
+
+#[test]
+fn how_far_raised_eases_over_the_poses_ticks_on_the_poses_curve() {
+    for (from, to, goal) in [
+        (SHIPPED_LOW_READY, HeldPose::SHOULDERED, 1.0_f32),
+        (HeldPose::SHOULDERED, SHIPPED_LOW_READY, 0.0),
+        (HeldPose::SHOULDERED, other_low_pose(), 0.0),
+    ] {
+        let start = 1.0 - goal;
+        let ticks = 9;
+        let mut ease = HeldPoseEase::new(from);
+        ease.aim(to, ticks);
+
+        for done in 1..=ticks {
+            ease.step();
+
+            let expected = start + (goal - start) * smoothstep(done, ticks);
+            assert!(
+                (ease.raised() - expected).abs() < 1e-6,
+                "{from:?} to {to:?}, tick {done}: raised {} expected {expected}",
+                ease.raised()
+            );
+        }
+        assert_eq!(ease.raised(), goal, "the last tick lands on the goal");
+    }
+}
+
+#[test]
+fn a_goal_turned_back_part_way_leaves_how_far_raised_where_it_was() {
+    let mut ease = HeldPoseEase::new(HeldPose::SHOULDERED);
+    ease.aim(SHIPPED_LOW_READY, 10);
+    for _ in 0..4 {
+        ease.step();
+    }
+    let before = ease.raised();
+    assert!(before > 0.0 && before < 1.0, "part way: {before}");
+
+    ease.aim(HeldPose::SHOULDERED, 10);
+
+    assert_eq!(ease.raised(), before, "turning the goal back moves nothing");
+    let mut last = before;
+    for _ in 0..10 {
+        ease.step();
+        assert!(
+            ease.raised() >= last && ease.raised() - last <= 0.2,
+            "raised went {last} to {}",
+            ease.raised()
+        );
+        last = ease.raised();
+    }
+    assert_eq!(last, 1.0);
+}
+
+#[test]
+fn switching_between_two_lowered_poses_keeps_the_rifle_lowered() {
+    let mut ease = HeldPoseEase::new(SHIPPED_LOW_READY);
+
+    ease.aim(other_low_pose(), 6);
+
+    for _ in 0..6 {
+        assert_eq!(ease.raised(), 0.0);
+        ease.step();
+    }
+    assert_eq!(ease.raised(), 0.0);
+}
+
+#[test]
+fn an_ease_of_no_ticks_has_the_rifle_raised_or_lowered_at_once() {
+    let mut ease = HeldPoseEase::new(HeldPose::SHOULDERED);
+
+    ease.aim(SHIPPED_LOW_READY, 0);
+    assert_eq!(ease.raised(), 0.0);
+    ease.aim(HeldPose::SHOULDERED, 0);
+    assert_eq!(ease.raised(), 1.0);
+}

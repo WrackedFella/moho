@@ -94,17 +94,27 @@ pub fn drawn_nodes_low_anchored(
 struct Steadied {
     /// The animator to pose the body with.
     body: Animator,
+    /// `body` posed, before the arms and the lean.
+    nodes: Vec<Affine3A>,
     /// The turn the chest got from the clip's pose, which the head gives back.
     chest_turn: Option<Quat>,
     /// How far, about the vertical, the lowered rifle turns with the chest, in radians.
     rifle_yaw: f32,
 }
 
-/// The twist about the vertical of `at`, in radians.
-fn twist_of(at: Affine3A) -> f32 {
-    let turn = at.to_scale_rotation_translation().1;
-    let turn = if turn.w < 0.0 { -turn } else { turn };
-    2.0 * turn.y.atan2(turn.w)
+/// The twist about the vertical, in radians, of the chest bone `chest` posed at `at` past its rest
+/// rotation: how `Animator::set_aim_yaw` measures the clip's own twist, so a chest bone that
+/// rests twisted is held out the same way.
+fn twist_past_rest(model: &Model, chest: usize, at: Affine3A) -> f32 {
+    let clip = at.to_scale_rotation_translation().1;
+    let rest = model.nodes()[chest].rest.to_scale_rotation_translation().1;
+    let delta = clip * rest.conjugate();
+    let (w, y) = if delta.w < 0.0 {
+        (-delta.w, -delta.y)
+    } else {
+        (delta.w, delta.y)
+    };
+    2.0 * y.atan2(w)
 }
 
 /// `source` pitched to `aim_pitch`, its chest turned back to the stance's angle plus
@@ -113,10 +123,12 @@ fn twist_of(at: Affine3A) -> f32 {
 fn steadied(model: &Model, source: &Animator, aim_pitch: f32, raised: f32) -> Steadied {
     let mut plain = source.clone();
     plain.set_aim_pitch(aim_pitch);
+    let plain_nodes = plain.pose(model).nodes().to_vec();
     let chain = aim_chain(model);
     let Some(chest) = chain.iter().map(|link| link.node).max() else {
         return Steadied {
             body: plain,
+            nodes: plain_nodes,
             chest_turn: None,
             rifle_yaw: 0.0,
         };
@@ -126,12 +138,13 @@ fn steadied(model: &Model, source: &Animator, aim_pitch: f32, raised: f32) -> St
     alone.cancel_action();
     alone.set_aim_pitch(0.0);
     let stance = source.aim_yaw();
-    let swing = twist_of(alone.pose(model).nodes()[chest]) - stance;
+    let swing = twist_past_rest(model, chest, alone.pose(model).nodes()[chest]) - stance;
     let rifle_yaw = (1.0 - raised) * swing;
     let share = 1.0 - (1.0 - SHIPPED_CHEST_SHARE) * raised;
     if share >= 1.0 {
         return Steadied {
             body: plain,
+            nodes: plain_nodes,
             chest_turn: None,
             rifle_yaw,
         };
@@ -142,14 +155,12 @@ fn steadied(model: &Model, source: &Animator, aim_pitch: f32, raised: f32) -> St
         ..*link
     }));
     steady.set_aim_yaw(stance + share * swing);
-    let turn_of = |animator: &Animator| {
-        animator.pose(model).nodes()[chest]
-            .to_scale_rotation_translation()
-            .1
-    };
+    let steady_nodes = steady.pose(model).nodes().to_vec();
+    let turn_of = |nodes: &[Affine3A]| nodes[chest].to_scale_rotation_translation().1;
     Steadied {
-        chest_turn: Some(turn_of(&steady) * turn_of(&plain).inverse()),
+        chest_turn: Some(turn_of(&steady_nodes) * turn_of(&plain_nodes).inverse()),
         body: steady,
+        nodes: steady_nodes,
         rifle_yaw,
     }
 }
@@ -233,12 +244,14 @@ fn hung_from_shoulder(
 ) -> Vec<Affine3A> {
     let Steadied {
         mut body,
+        nodes: mut posed,
         chest_turn,
         rifle_yaw,
     } = match low {
         None => steadied(model, source, body_pitch(drawn.pitch, held), hang.raised),
         Some(low) => Steadied {
             body: low.animator.clone(),
+            nodes: low.animator.pose(model).nodes().to_vec(),
             chest_turn: None,
             rifle_yaw: 0.0,
         },
@@ -246,7 +259,6 @@ fn hung_from_shoulder(
     let (head, pelvis) = (bone(model, Bone::Head), bone(model, Bone::Pelvis));
     let keep_height = low.is_some();
 
-    let mut posed = body.pose(model).nodes().to_vec();
     restore_head(model, &mut posed, chest_turn);
     let pelvis_posed = posed[pelvis];
     let laid = lay_lean(model, &mut posed, head, drawn.lean, lean, keep_height);

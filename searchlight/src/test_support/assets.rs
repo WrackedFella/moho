@@ -50,6 +50,29 @@ pub(crate) fn model_with_chest_twist(
     moho_level::load_model(&path).expect("the edited body loads")
 }
 
+/// [`model_with_chest_twist`] on a body whose `spine_01` also rests turned `rest_degrees` about the
+/// vertical, as a rig exported with a twisted chest bone would be.
+pub(crate) fn model_with_chest_rest_twist(
+    name: &str,
+    clips: &[&str],
+    degrees: f32,
+    rest_degrees: f32,
+) -> moho_level::Model {
+    let bytes = std::fs::read(assets_root().join(name)).expect("the placeholder body");
+    let mut gltf = Gltf::parse(&bytes);
+    for clip in clips {
+        gltf.twist_node_about(clip, "spine_01", rest_degrees, degrees);
+    }
+    gltf.twist_node_about("rifle_idle", "spine_01", rest_degrees, 0.0);
+    let spine = gltf.node("spine_01");
+    gltf.json["nodes"][spine]["rotation"] =
+        json!(glam::Quat::from_rotation_y(rest_degrees.to_radians()).to_array());
+    let dir = tempfile::tempdir().expect("temp folder");
+    let path = dir.path().join("body.glb");
+    std::fs::write(&path, gltf.pack()).expect("temp body");
+    moho_level::load_model(&path).expect("the edited body loads")
+}
+
 /// The placeholder body at `name` with every animation called `clip` taken out, so the body lacks
 /// that clip. A body that never had it comes back unchanged.
 pub(crate) fn model_without_clip(name: &str, clips: &[&str]) -> moho_level::Model {
@@ -253,6 +276,18 @@ impl Gltf {
     /// and is square at both ends. The keys go into a new accessor, so a rotation accessor the
     /// clip shares with another channel is left as it was.
     pub(crate) fn twist_node_in_clip(&mut self, clip: &str, node: &str, degrees: f32) {
+        self.twist_node_about(clip, node, 0.0, degrees);
+    }
+
+    /// [`Self::twist_node_in_clip`] about `about_degrees` instead of square: the node is turned
+    /// `about_degrees + degrees × sin(2π × time / duration)` about the vertical.
+    pub(crate) fn twist_node_about(
+        &mut self,
+        clip: &str,
+        node: &str,
+        about_degrees: f32,
+        degrees: f32,
+    ) {
         let target = self.node(node);
         let animations = self.json["animations"].as_array().expect("animations");
         let index = animations
@@ -286,7 +321,8 @@ impl Gltf {
         let mut twisted = Vec::with_capacity(keys.len());
         let mut previous: Option<glam::Quat> = None;
         for (time, key) in times.iter().zip(keys.chunks(4)) {
-            let angle = degrees.to_radians() * (std::f32::consts::TAU * time / end).sin();
+            let angle = about_degrees.to_radians()
+                + degrees.to_radians() * (std::f32::consts::TAU * time / end).sin();
             let mut turned = glam::Quat::from_rotation_y(angle)
                 * glam::Quat::from_xyzw(key[0], key[1], key[2], key[3]);
             if previous.is_some_and(|previous| previous.dot(turned) < 0.0) {

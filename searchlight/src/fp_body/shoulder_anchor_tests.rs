@@ -270,8 +270,22 @@ fn twist_of(at: Affine3A) -> f32 {
     2.0 * turn.y.atan2(turn.w)
 }
 
+/// The chest of `model`: the last bone of its aim chain, the one the rule steadies. The
+/// placeholder has the one spine bone, `spine_01`.
+fn chest_node(model: &Model) -> usize {
+    aim_chain(model)
+        .iter()
+        .map(|link| link.node)
+        .max()
+        .expect("the body has spine bones")
+}
+
+fn chest_in(model: &Model, nodes: &[Affine3A]) -> f32 {
+    twist_of(nodes[chest_node(model)])
+}
+
 fn chest_of(nodes: &[Affine3A]) -> f32 {
-    twist_of(nodes[node(twisted(), "spine_01")])
+    chest_in(twisted(), nodes)
 }
 
 /// The chest's twist in the clip `source` plays, with no aim on it.
@@ -1005,4 +1019,125 @@ fn the_same_animator_state_poses_the_same_nodes_every_time() {
 
     assert_eq!(first, again, "posed twice");
     assert_eq!(first, cloned, "posed from a clone");
+}
+
+/// How far the test body's chest bone rests turned about the vertical, in degrees.
+const REST_TWIST_DEGREES: f32 = 20.0;
+
+/// The full body whose chest bone rests twisted, its idle and gait clips turning it about that
+/// rest.
+fn rested() -> &'static Model {
+    static RESTED: OnceLock<Model> = OnceLock::new();
+    RESTED.get_or_init(|| {
+        crate::test_support::model_with_chest_rest_twist(
+            crate::body::BODY,
+            &GAIT_CLIPS,
+            TWIST_DEGREES,
+            REST_TWIST_DEGREES,
+        )
+    })
+}
+
+/// `angle` wrapped to `[-PI, PI)`.
+fn wrapped(angle: f32) -> f32 {
+    (angle + PI).rem_euclid(TAU) - PI
+}
+
+/// How far the chest of `nodes` is turned past its rest, in radians.
+fn chest_past_rest(model: &Model, nodes: &[Affine3A]) -> f32 {
+    wrapped(chest_in(model, nodes) - REST_TWIST_DEGREES.to_radians())
+}
+
+#[test]
+fn a_chest_that_rests_twisted_keeps_a_tenth_of_its_swing_from_its_rest() {
+    let model = rested();
+    for (tick, source) in strides(model, "rifle_jog").iter().enumerate() {
+        let swing = chest_past_rest(model, source.pose(model).nodes());
+
+        let nodes = hung(
+            model,
+            source,
+            &standing_view(0.0),
+            &HeldPose::SHOULDERED,
+            (Anchor::Shoulder, 1.0),
+        );
+
+        assert_chest(
+            chest_past_rest(model, &nodes),
+            0.1 * swing,
+            &format!("tick {tick}, past its rest"),
+        );
+    }
+}
+
+#[test]
+fn a_lowered_rifle_turns_by_the_chests_swing_past_its_rest_only() {
+    let rifle = rifle();
+    let model = rested();
+    let first_person = drawn_nodes_held(
+        model,
+        &animator(model),
+        &standing_view(0.0),
+        tuning(),
+        None,
+        &SHIPPED_LOW_READY,
+    );
+    let level_bore = bore_heading(&first_person, &rifle);
+    for (tick, source) in strides(model, "rifle_jog").iter().enumerate() {
+        let swing = chest_past_rest(model, source.pose(model).nodes());
+
+        let nodes = hung(
+            model,
+            source,
+            &standing_view(0.0),
+            &SHIPPED_LOW_READY,
+            (Anchor::Shoulder, 0.0),
+        );
+
+        let turned = bore_heading(&nodes, &rifle);
+        assert!(
+            degrees_apart(turned, level_bore + swing) <= 2.0,
+            "tick {tick}: the lowered rifle points {} degrees, expected {}",
+            turned.to_degrees(),
+            (level_bore + swing).to_degrees()
+        );
+        let left = point(&nodes, LEFT_HAND.hold);
+        let handguard = rifle_point(&nodes, &rifle, LEFT_HAND.grip);
+        assert!(
+            left.distance(handguard) <= GRIP_TOLERANCE,
+            "tick {tick}: the left hand is {} m off the handguard",
+            left.distance(handguard)
+        );
+    }
+}
+
+#[test]
+fn a_chest_that_rests_twisted_does_not_jump_as_the_rifle_comes_to_fully_lowered() {
+    let model = rested();
+    for (tick, source) in strides(model, "rifle_jog").iter().enumerate() {
+        let chest = |raised: f32| {
+            let nodes = hung(
+                model,
+                source,
+                &standing_view(0.0),
+                &mid_pose(raised),
+                (Anchor::Shoulder, raised),
+            );
+            chest_in(model, &nodes)
+        };
+
+        let (down, almost) = (chest(0.0), chest(0.01));
+
+        assert!(
+            degrees_apart(down, almost) <= 0.9 * 0.01 * TWIST_DEGREES + ANGLE_TOLERANCE,
+            "tick {tick}: the chest jumps from {} to {} degrees as raised leaves 0",
+            down.to_degrees(),
+            almost.to_degrees()
+        );
+        assert_chest(
+            down,
+            chest_in(model, source.pose(model).nodes()),
+            &format!("tick {tick}, lowered"),
+        );
+    }
 }

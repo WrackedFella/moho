@@ -8028,7 +8028,7 @@ fn the_rifle_stays_under_the_eye_on_every_tick_of_a_crouch_a_prone_leg_and_a_ris
 }
 
 #[test]
-fn the_observer_body_is_pitched_and_leaned_like_the_first_person_body() {
+fn the_observer_body_is_drawn_by_the_shoulder_rule_at_the_players_pitch_and_lean() {
     let (mut game, models) = observer_game(&[]);
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     settle(&mut game, &mut clock);

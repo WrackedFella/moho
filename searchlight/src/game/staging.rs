@@ -2734,7 +2734,7 @@ mod enemy_body_tests {
         assert!(
             seen.windows(2)
                 .any(|pair| !pair[0].abs_diff_eq(pair[1], 1e-3)),
-            "the death clip moved the arms while the body fell"
+            "the death clip's arms never moved while the body fell"
         );
     }
 
