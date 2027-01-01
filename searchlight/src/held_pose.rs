@@ -28,7 +28,7 @@ impl HeldPose {
     };
 
     /// This pose moved `amount` of the way to `goal`: this at 0 and `goal` at 1.
-    fn toward(self, goal: Self, amount: f32) -> Self {
+    pub(crate) fn toward(self, goal: Self, amount: f32) -> Self {
         let mix = |from: f32, to: f32| from + (to - from) * amount;
         Self {
             down: mix(self.down, goal.down),

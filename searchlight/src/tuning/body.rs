@@ -1,6 +1,7 @@
 //! The shipped bodies: the character capsule, where rounds converge, the held body and the
 //! player's attribute sheet.
 
+use glam::Vec3;
 use moho_physics::{CharacterBody, Hull, HullShape, Stature};
 use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
@@ -75,6 +76,61 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
 /// rifle hangs steady from the shoulder while the legs and hips carry the movement.
 pub const SHIPPED_CHEST_SHARE: f32 = 0.1;
 
+/// The fastest the surface height an elbow rests on may drop, in metres per second: a fall of 5 cm
+/// takes a tenth of a second, a rise is followed at once.
+pub const SHIPPED_ELBOW_DROP_SPEED: f32 = 0.5;
+
+/// The direction an elbow closes toward, in the character's frame (+Y up, +Z ahead), as parts of
+/// an unnormalised vector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElbowRest {
+    /// The part away from the body's middle.
+    pub outward: f32,
+    /// The part toward the floor.
+    pub down: f32,
+    /// The part ahead.
+    pub forward: f32,
+}
+
+impl ElbowRest {
+    /// The direction for an arm whose outward side is `side` along X (+1 or -1).
+    #[must_use]
+    pub fn direction(self, side: f32) -> Vec3 {
+        Vec3::new(side * self.outward, -self.down, self.forward)
+    }
+
+    /// This direction `fraction` of the way to `other`, part by part.
+    #[must_use]
+    pub fn lerp(self, other: Self, fraction: f32) -> Self {
+        let part = |from: f32, to: f32| from + (to - from) * fraction;
+        Self {
+            outward: part(self.outward, other.outward),
+            down: part(self.down, other.down),
+            forward: part(self.forward, other.forward),
+        }
+    }
+}
+
+/// Where the elbows close to: outward 0.05, down 1, forward 0.25. It does not turn with the view.
+/// More outward brings the right arm into a crouched player's camera when they lean left and look
+/// steeply down, an inward part flips a prone elbow to the other side of the arm as the view turns,
+/// and with no forward part the left elbow flips over most of the pitch range. The standing and the
+/// prone body ship this one; the crouched body ships [`SHIPPED_CROUCHED_ELBOW_REST`].
+pub const SHIPPED_ELBOW_REST: ElbowRest = ElbowRest {
+    outward: 0.05,
+    down: 1.0,
+    forward: 0.25,
+};
+
+/// Where a crouched player's elbows close to: outward -0.1, down 1, forward -0.1. With the shared
+/// value the right arm comes into the camera when the player leans left by 70 % or more with the
+/// rifle half lowered or lower and looks 81 to 88 degrees down.
+pub const SHIPPED_CROUCHED_ELBOW_REST: ElbowRest = ElbowRest {
+    outward: -0.1,
+    down: 1.0,
+    forward: -0.1,
+};
+
 /// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
 /// the head bone reaches the eye.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +151,8 @@ pub struct LowStance {
     /// The least height above the feet, in metres, the left hand's target is held at; `None` for no
     /// floor clamp.
     pub hand_floor: Option<f32>,
+    /// The direction the elbows close toward in this stance.
+    pub elbow_rest: ElbowRest,
 }
 
 /// The body drawn crouched: `crouch_idle` with the back raised 35 degrees and the chest turned
@@ -108,6 +166,7 @@ pub const SHIPPED_LOW_STANCE: LowStance = LowStance {
     rifle_back: 0.05,
     on_sole: true,
     hand_floor: None,
+    elbow_rest: SHIPPED_CROUCHED_ELBOW_REST,
 };
 
 /// The body drawn lying prone: `prone_idle` with the back raised 6 degrees and the chest turned
@@ -121,6 +180,7 @@ pub const SHIPPED_PRONE_STANCE: LowStance = LowStance {
     rifle_back: 0.06,
     on_sole: false,
     hand_floor: Some(0.05),
+    elbow_rest: SHIPPED_ELBOW_REST,
 };
 
 /// The low stance a body drawn in `posture` is posed in; `None` for the standing body.

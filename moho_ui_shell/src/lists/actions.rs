@@ -3,8 +3,8 @@ use moho_input::key::{Key, MouseButton};
 
 use super::{
     ACTION_WIDTH, ActionTarget, Anchor, BAND, Columns, Held, Hit, MenuEvent, OpenActions,
-    OpenLists, PaintRole, Palette, Purpose, ROW_HEIGHT, Rect, SETTING_SIZE, ScreenText,
-    TOOLTIP_GAP, TooltipPaint, inside, list_by_id, rect_of, wrap,
+    OpenLists, PaintRole, Palette, Purpose, ROW_HEIGHT, Rect, RowRef, SETTING_SIZE, ScreenText,
+    TOOLTIP_GAP, TooltipPaint, find_row, inside, list_by_id, rect_of, row_shown, wrap,
 };
 
 /// How far an action list's panel reaches past its actions, in points.
@@ -260,6 +260,30 @@ impl<A: Clone> OpenLists<A> {
                 None
             }
         }
+    }
+}
+
+impl<A: Clone + PartialEq> OpenLists<A> {
+    /// Starts `action` on the row `on` as a pick from that row's action list would: lets go of
+    /// what is held or dragged, focuses the row, opens its action list on the action and picks
+    /// it. `None` when nothing started: the row or the action is not there, or the screen does
+    /// not show the row. Otherwise the events the pick gives.
+    pub(crate) fn start_action(&mut self, on: &RowRef<A>, action: &A) -> Option<Vec<MenuEvent<A>>> {
+        let (list, row) = find_row(&self.data.lists, on)?;
+        let item = &self.data.lists[list].rows[row];
+        if !row_shown(&self.data.lists[list], item) {
+            return None;
+        }
+        let focus = item.actions.iter().position(|a| a.action == *action)?;
+        self.grab = None;
+        self.held = None;
+        self.set_focus(list, row);
+        self.actions = Some(OpenActions {
+            list: on.list,
+            row,
+            focus,
+        });
+        Some(self.pick_action().into_iter().collect())
     }
 }
 

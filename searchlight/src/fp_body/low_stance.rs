@@ -7,10 +7,11 @@ use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use searchlight_rules::prelude::*;
 
 use super::checks::lowest_skin;
+use super::elbow_rest::Ground;
 use super::view_anchor::{self, LowHold};
 use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
-use crate::tuning::LowStance;
+use crate::tuning::{ElbowRest, LowStance};
 
 /// The bone that takes back the spine's aim, so the head stays level.
 const NECK: &str = "neck_01";
@@ -25,6 +26,8 @@ pub struct LowPlace {
     pub rifle_back: f32,
     /// The lowest height the left hand may sit over the floor, in metres; `None` for no clamp.
     pub hand_floor: Option<f32>,
+    /// The direction the elbows close toward.
+    pub elbow_rest: ElbowRest,
 }
 
 impl LowPlace {
@@ -36,6 +39,7 @@ impl LowPlace {
             head_under_eye: tuning.head_under_eye,
             rifle_back: tuning.rifle_back * blend.clamp(0.0, 1.0),
             hand_floor: tuning.hand_floor,
+            elbow_rest: tuning.elbow_rest,
         }
     }
 
@@ -44,10 +48,10 @@ impl LowPlace {
     pub fn lerp(self, other: Self, fraction: f32) -> Self {
         let fraction = fraction.clamp(0.0, 1.0);
         Self {
-            head_under_eye: self.head_under_eye
-                + (other.head_under_eye - self.head_under_eye) * fraction,
-            rifle_back: self.rifle_back + (other.rifle_back - self.rifle_back) * fraction,
+            head_under_eye: blend(self.head_under_eye, other.head_under_eye, fraction),
+            rifle_back: blend(self.rifle_back, other.rifle_back, fraction),
             hand_floor: self.hand_floor.or(other.hand_floor),
+            elbow_rest: self.elbow_rest.lerp(other.elbow_rest, fraction),
         }
     }
 }
@@ -70,6 +74,16 @@ impl LowBody<'_> {
             hand_floor: self.place.hand_floor,
         }
     }
+
+    /// Where this body's elbows close to.
+    pub(super) fn elbow_rest(&self) -> ElbowRest {
+        self.place.elbow_rest
+    }
+}
+
+/// `from` `fraction` of the way to `to`.
+fn blend(from: f32, to: f32, fraction: f32) -> f32 {
+    from + (to - from) * fraction
 }
 
 /// `model` in the clip of `tuning`, held at time 0, its back raised and its chest turned.
@@ -126,7 +140,32 @@ pub fn frame_pose_low(
     fist: Option<&Fist>,
     pose: &HeldPose,
 ) -> FramePose {
-    let nodes = drawn_nodes_low(model, animator, low, drawn, tuning, fist, pose);
+    frame_pose_low_on(
+        model,
+        animator,
+        low,
+        drawn,
+        tuning,
+        fist,
+        (pose, &Ground::NONE),
+    )
+}
+
+/// [`frame_pose_low`] with the elbows resting on `ground`.
+///
+/// # Panics
+/// As [`frame_pose_low`].
+#[must_use]
+pub(crate) fn frame_pose_low_on(
+    model: &Model,
+    animator: &Animator,
+    low: &LowBody,
+    drawn: &Drawn,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    fist: Option<&Fist>,
+    (pose, ground): (&HeldPose, &Ground),
+) -> FramePose {
+    let nodes = drawn_nodes_low_on(model, animator, low, drawn, tuning, fist, (pose, ground));
     let root = view_anchor::low_root(model, &nodes, drawn, tuning.0, low.hold());
     FramePose { root, nodes }
 }
@@ -164,13 +203,37 @@ pub(crate) fn drawn_nodes_low(
     fist: Option<&Fist>,
     pose: &HeldPose,
 ) -> Vec<Affine3A> {
+    drawn_nodes_low_on(
+        model,
+        animator,
+        low,
+        drawn,
+        tuning,
+        fist,
+        (pose, &Ground::NONE),
+    )
+}
+
+/// [`drawn_nodes_low`] with the elbows resting on `ground`.
+///
+/// # Panics
+/// As [`frame_pose_low`].
+pub(crate) fn drawn_nodes_low_on(
+    model: &Model,
+    animator: &Animator,
+    low: &LowBody,
+    drawn: &Drawn,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    fist: Option<&Fist>,
+    (pose, ground): (&HeldPose, &Ground),
+) -> Vec<Affine3A> {
     let mut nodes = view_anchor::anchored_nodes(
         model,
         low.animator,
         animator,
         drawn,
         tuning,
-        pose,
+        (pose, ground, low.elbow_rest()),
         Some(low.hold()),
     );
     lay_fists_for(model, &mut nodes, fist, low.animator);
