@@ -795,13 +795,13 @@ struct CheckedStance {
 }
 
 /// The leans the skin is checked at: none, then [`LOW_SKIN_LEANS`] to each side.
-fn skin_leans() -> Vec<Lean> {
+fn skin_leans(lean_tuning: &LeanTuning) -> Vec<Lean> {
     let toward = |side, share: f32| {
         Lean::default().step(
             Some(side),
             LeanReach::FULL,
-            share * SHIPPED_LEAN.blend_seconds,
-            &SHIPPED_LEAN,
+            share * lean_tuning.blend_seconds,
+            lean_tuning,
         )
     };
     let mut leans = vec![Lean::default()];
@@ -838,7 +838,9 @@ fn check_stance(held: &HeldModels, checked: &CheckedStance) -> Result<(), LowSta
     // never near it.
     let floor = (posture == Posture::Prone).then_some(ELBOW_BALL_RADIUS);
     let ready = low_ready_for(posture);
-    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+    // The lean of the stance the body is settled in, as the game draws it.
+    let lean_tuning = SHIPPED_LEAN.view_in(posture, posture, 1.0);
+    let tuning = (&SHIPPED_HELD_BODY, &lean_tuning);
     let grip_l = held
         .rifle
         .node(LEFT_HAND.grip)
@@ -908,7 +910,13 @@ fn check_stance(held: &HeldModels, checked: &CheckedStance) -> Result<(), LowSta
         if !pinned {
             continue;
         }
-        check_low_skin(stance_name, body, &ready, &at, &pose_at, &mut palette)?;
+        check_low_skin(
+            (stance_name, &lean_tuning),
+            body,
+            &ready,
+            (&at, &pose_at),
+            &mut palette,
+        )?;
     }
     Ok(())
 }
@@ -946,14 +954,16 @@ fn check_low_grip(
 /// [`skin_leans`] and each of [`LOW_SKIN_RIFLES`] of the way from shouldered to the low-ready
 /// `ready`. `at` gives the view at a pitch in degrees and a lean, and `pose_at` the body in it.
 fn check_low_skin(
-    stance: &'static str,
+    (stance, lean_tuning): (&'static str, &LeanTuning),
     body: &Model,
     ready: &HeldPose,
-    at: &impl Fn(i32, Lean) -> Drawn,
-    pose_at: &impl Fn(&Drawn, &HeldPose) -> FramePose,
+    (at, pose_at): (
+        &impl Fn(i32, Lean) -> Drawn,
+        &impl Fn(&Drawn, &HeldPose) -> FramePose,
+    ),
     palette: &mut Vec<Affine3A>,
 ) -> Result<(), LowStanceFault> {
-    for (lean, rifle) in skin_leans()
+    for (lean, rifle) in skin_leans(lean_tuning)
         .into_iter()
         .flat_map(|lean| LOW_SKIN_RIFLES.into_iter().map(move |rifle| (lean, rifle)))
     {
@@ -961,7 +971,7 @@ fn check_low_skin(
         for pitch in LOW_SKIN_PITCHES {
             let drawn = at(pitch, lean);
             let pose = pose_at(&drawn, &held);
-            let roll = drawn.lean.roll(&SHIPPED_LEAN);
+            let roll = drawn.lean.roll(lean_tuning);
             let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), roll);
             if let Some((bone, distance)) = skin_in_view(body, &pose, &view, palette) {
                 return Err(LowStanceFault::TooClose {

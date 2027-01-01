@@ -229,6 +229,8 @@ pub(super) fn direct_elbows(
         target.map(|target| {
             let (shoulder, elbow, hand) = (at(arm.upper), at(arm.lower), at(arm.hand));
             let wrist = laid.transform_point3(wrist_on_target(unsolved, arm, &target));
+            #[cfg(test)]
+            worked::record(arm.hand, wrist);
             let leaned = elbow_rest(
                 shoulder,
                 wrist,
@@ -245,4 +247,32 @@ pub(super) fn direct_elbows(
         direction(&arms.right, targets[1], -outward, floor[1]),
     );
     animator.set_elbow_directions(left, right);
+}
+
+/// The wrists [`direct_elbows`] worked the rule from, kept so a test can compare them with the
+/// wrists a pose is drawn with.
+#[cfg(test)]
+pub(super) mod worked {
+    use std::cell::RefCell;
+
+    use glam::Vec3;
+
+    thread_local! {
+        static WRISTS: RefCell<Vec<(usize, Vec3)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(in crate::fp_body) fn record(hand: usize, wrist: Vec3) {
+        WRISTS.with(|wrists| wrists.borrow_mut().push((hand, wrist)));
+    }
+
+    /// The wrist, in the leaned frame, the latest call worked out for the hand node `hand`.
+    pub(in crate::fp_body) fn latest(hand: usize) -> Option<Vec3> {
+        WRISTS.with(|wrists| {
+            wrists
+                .borrow()
+                .iter()
+                .rev()
+                .find_map(|(node, wrist)| (*node == hand).then_some(*wrist))
+        })
+    }
 }

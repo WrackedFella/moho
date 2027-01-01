@@ -103,12 +103,21 @@ impl ElbowRest {
 /// Where the elbows close to: outward 0.05, down 1, forward 0.25. It does not turn with the view.
 /// More outward brings the right arm into a crouched player's camera when they lean left and look
 /// steeply down, an inward part flips a prone elbow to the other side of the arm as the view turns,
-/// and with no forward part the left elbow flips over most of the pitch range. The standing body
-/// and both low stances ship this one.
+/// and with no forward part the left elbow flips over most of the pitch range. The standing and the
+/// prone body ship this one; the crouched body ships [`SHIPPED_CROUCHED_ELBOW_REST`].
 pub const SHIPPED_ELBOW_REST: ElbowRest = ElbowRest {
     outward: 0.05,
     down: 1.0,
     forward: 0.25,
+};
+
+/// Where a crouched player's elbows close to: outward -0.1, down 1, forward -0.1. With the shared
+/// value the right arm comes into the camera when the player leans left by 70 % or more with the
+/// rifle half lowered or lower and looks 81 to 88 degrees down.
+pub const SHIPPED_CROUCHED_ELBOW_REST: ElbowRest = ElbowRest {
+    outward: -0.1,
+    down: 1.0,
+    forward: -0.1,
 };
 
 /// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
@@ -146,7 +155,7 @@ pub const SHIPPED_LOW_STANCE: LowStance = LowStance {
     rifle_back: 0.05,
     on_sole: true,
     hand_floor: None,
-    elbow_rest: SHIPPED_ELBOW_REST,
+    elbow_rest: SHIPPED_CROUCHED_ELBOW_REST,
 };
 
 /// The body drawn lying prone: `prone_idle` with the back raised 6 degrees and the chest turned

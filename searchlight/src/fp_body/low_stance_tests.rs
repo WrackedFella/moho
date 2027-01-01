@@ -658,16 +658,25 @@ fn a_place_takes_the_rest_direction_of_its_own_stance() {
         ..SHIPPED_LOW_STANCE
     };
 
-    let shipped = LowPlace::at(&SHIPPED_LOW_STANCE, 1.0);
+    let crouched = LowPlace::at(&SHIPPED_LOW_STANCE, 1.0);
     let splayed = LowPlace::at(&splayed_stance, 0.0);
 
-    assert_eq!(shipped.elbow_rest, crate::tuning::SHIPPED_ELBOW_REST);
+    assert_eq!(
+        crouched.elbow_rest,
+        crate::tuning::SHIPPED_CROUCHED_ELBOW_REST
+    );
     assert_eq!(splayed.elbow_rest, SPLAYED_REST);
 }
 
 #[test]
 fn a_place_blends_each_part_of_the_rest_direction_across_a_stance_change() {
-    let from = LowPlace::at(&SHIPPED_LOW_STANCE, 1.0);
+    let from = LowPlace::at(
+        &LowStance {
+            elbow_rest: crate::tuning::SHIPPED_ELBOW_REST,
+            ..SHIPPED_LOW_STANCE
+        },
+        1.0,
+    );
     let to = LowPlace::at(
         &LowStance {
             elbow_rest: SPLAYED_REST,

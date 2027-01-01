@@ -13,7 +13,7 @@ use crate::fp_body::LowPlace;
 use crate::input::SearchlightCommand;
 use crate::lean::lean_offset;
 use crate::shot::{ShotRay, resolve_shot};
-use crate::tuning::{LowStance, SHIPPED_BODY, low_stance_for};
+use crate::tuning::{LowStance, SHIPPED_BODY, SHIPPED_ELBOW_REST, low_stance_for};
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
 /// off a wall.
@@ -187,8 +187,13 @@ impl SearchlightSim {
         let stance = self.low_stance()?;
         let (from, to, fraction) = self.stance_leg();
         let end = |posture| {
-            low_stance_for(posture)
-                .map_or_else(|| LowPlace::at(stance, 0.0), |own| LowPlace::at(own, 1.0))
+            low_stance_for(posture).map_or_else(
+                || LowPlace {
+                    elbow_rest: SHIPPED_ELBOW_REST,
+                    ..LowPlace::at(stance, 0.0)
+                },
+                |own| LowPlace::at(own, 1.0),
+            )
         };
         Some(end(from).lerp(end(to), fraction))
     }

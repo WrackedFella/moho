@@ -434,6 +434,12 @@ impl Stand {
         }
     }
 
+    /// The rest direction this body's elbows close toward.
+    fn elbow_rest(self) -> crate::tuning::ElbowRest {
+        self.low_stance()
+            .map_or(SHIPPED_ELBOW_REST, |stance| stance.elbow_rest)
+    }
+
     /// The ground under the body: a prone body's elbows find the floor, the others' never do.
     fn ground(self) -> Ground {
         match self {
@@ -540,6 +546,8 @@ struct DrawnArm {
     shoulder: Vec3,
     elbow: Vec3,
     wrist: Vec3,
+    /// The rest direction the arm closes toward.
+    rest: crate::tuning::ElbowRest,
 }
 
 impl DrawnArm {
@@ -554,7 +562,7 @@ impl DrawnArm {
         }
         Some(
             offset
-                .angle_between(square(rest_for(self.side), along))
+                .angle_between(square(self.rest.direction(self.side), along))
                 .to_degrees(),
         )
     }
@@ -567,7 +575,7 @@ impl DrawnArm {
 }
 
 /// Both arms of `model` in `nodes`, `[left, right]`.
-fn drawn_arms(model: &Model, nodes: &[Affine3A]) -> [DrawnArm; 2] {
+fn drawn_arms(model: &Model, nodes: &[Affine3A], rest: crate::tuning::ElbowRest) -> [DrawnArm; 2] {
     let at = |which: Bone| Vec3::from(nodes[bone(model, which)].translation);
     let pelvis = at(Bone::Pelvis);
     let make = |(upper, lower, hand): (Bone, Bone, Bone)| {
@@ -577,6 +585,7 @@ fn drawn_arms(model: &Model, nodes: &[Affine3A]) -> [DrawnArm; 2] {
             shoulder,
             elbow: at(lower),
             wrist: at(hand),
+            rest,
         }
     };
     [
@@ -656,7 +665,7 @@ fn the_drawn_elbows_of_a_standing_and_a_crouched_body_close_to_the_rest_directio
                 let nodes = drawn_nodes_of(&full, &held, setup, degrees);
 
                 assert_arms_hang_at_the_limit(
-                    drawn_arms(&full, &nodes),
+                    drawn_arms(&full, &nodes, stand.elbow_rest()),
                     &format!("{stand:?}, {anchor:?}, looking {degrees} degrees up"),
                 );
             }
@@ -726,7 +735,8 @@ fn both_arms_have_an_elbow_direction_whenever_the_hands_have_targets() {
     for (what, animator, setup) in cases {
         let nodes = drawn_nodes_of(&full, &animator, setup, 10.0);
 
-        assert_arms_settle(drawn_arms(&full, &nodes), setup, &what);
+        let arms = drawn_arms(&full, &nodes, setup.stand.elbow_rest());
+        assert_arms_settle(arms, setup, &what);
     }
 
     let drawn = looking(0.0, Lean::default());
@@ -739,7 +749,10 @@ fn both_arms_have_an_elbow_direction_whenever_the_hands_have_targets() {
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     let enemy =
         drawn_nodes_anchored_with(&full, &walking, &drawn, tuning, None, (hang, Some(&still)));
-    assert_arms_hang_at_the_limit(drawn_arms(&full, &enemy), "an enemy walking");
+    assert_arms_hang_at_the_limit(
+        drawn_arms(&full, &enemy, SHIPPED_ELBOW_REST),
+        "an enemy walking",
+    );
 }
 
 #[test]
@@ -764,7 +777,7 @@ fn no_elbow_jumps_as_the_view_sweeps_from_88_down_to_88_up() {
                 for half_degrees in -176..=176 {
                     let degrees = half_degrees as f32 / 2.0;
                     let nodes = drawn_nodes_of(&full, &held, setup, degrees);
-                    let arms = drawn_arms(&full, &nodes);
+                    let arms = drawn_arms(&full, &nodes, stand.elbow_rest());
 
                     let what = format!("{setup:?}, looking {degrees} degrees up");
                     let floor = if stand == Stand::Prone {
@@ -1224,7 +1237,7 @@ fn a_drawn_low_body_closes_its_elbows_toward_the_rest_direction_its_place_carrie
             tuning,
             (None, hang, &Ground::NONE),
         );
-        drawn_arms(&full, &nodes)
+        drawn_arms(&full, &nodes, elbow_rest)
     };
 
     let shipped = draw(SHIPPED_ELBOW_REST);
@@ -1352,6 +1365,124 @@ fn the_wrist_worked_from_a_target_is_the_solved_arms_wrist_wherever_the_target_i
 
     assert!(in_reach > 1000, "only {in_reach} targets were in reach");
     assert!(out_of_reach > 0, "no target was out of reach");
+}
+
+/// The nodes of `model` as `setup` draws them looking `degrees` up and leaning `lean`.
+fn drawn_nodes_leaning(
+    model: &Model,
+    animator: &Animator,
+    setup: Setup,
+    (degrees, lean): (f32, Lean),
+) -> Vec<Affine3A> {
+    let drawn = looking(degrees, lean);
+    let pose = setup.stand.rifle_at(setup.blend);
+    let hang = Hang {
+        pose: &pose,
+        anchor: setup.anchor,
+        raised: 1.0 - setup.blend,
+    };
+    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+    match setup.stand.low_stance() {
+        None => drawn_nodes_anchored(model, animator, &drawn, tuning, None, hang),
+        Some(stance) => {
+            let low = low_animator(model, stance);
+            let body = LowBody {
+                animator: &low,
+                place: LowPlace::at(stance, setup.back),
+            };
+            let ground = setup.stand.ground();
+            drawn_nodes_low_anchored_on(
+                model,
+                animator,
+                &body,
+                &drawn,
+                tuning,
+                (None, hang, &ground),
+            )
+        }
+    }
+}
+
+#[test]
+fn the_wrist_the_callers_work_the_rule_from_is_the_drawn_wrist_wherever_the_target_is_in_reach() {
+    let full = load(BODY);
+    let mut sources = vec![("idle".to_string(), animator(&full))];
+    for stage in [Stage::Remove, Stage::Seat, Stage::Charge] {
+        for tick in [12, 36] {
+            sources.push((
+                format!("{} at tick {tick}", reload_clip(stage)),
+                reloading_at(&full, stage, tick),
+            ));
+        }
+    }
+    let leans = [
+        Lean::default(),
+        Lean::full(LeanSide::Left),
+        Lean::full(LeanSide::Right),
+    ];
+    let hands = [bone(&full, Bone::HandL), bone(&full, Bone::HandR)];
+    let mut compared_level = 0;
+    let mut compared_leaned = 0;
+
+    for (source, animator) in &sources {
+        for stand in [Stand::Standing, Stand::Crouched, Stand::Prone] {
+            let anchors = if stand == Stand::Prone {
+                vec![Anchor::View]
+            } else {
+                vec![Anchor::View, Anchor::Shoulder]
+            };
+            for anchor in anchors {
+                for blend in [0.0, 0.5, 1.0] {
+                    for lean in leans {
+                        for degrees in [-60.0, 0.0, 60.0] {
+                            let setup = Setup::new(stand, anchor, blend);
+                            let what = format!(
+                                "{source}, {setup:?}, {lean:?}, looking {degrees} degrees up"
+                            );
+
+                            let nodes =
+                                drawn_nodes_leaning(&full, animator, setup, (degrees, lean));
+
+                            let arms = drawn_arms(&full, &nodes, stand.elbow_rest());
+                            for (arm, hand) in arms.into_iter().zip(hands) {
+                                let worked = super::elbow_rest::worked::latest(hand)
+                                    .expect("the draw worked a wrist out");
+                                let span = worked.distance(arm.shoulder);
+                                let (upper, fore) = (
+                                    arm.shoulder.distance(arm.elbow),
+                                    arm.elbow.distance(arm.wrist),
+                                );
+                                if span > upper + fore - 2e-3 || span < (upper - fore).abs() + 2e-3
+                                {
+                                    continue;
+                                }
+                                assert!(
+                                    worked.distance(arm.wrist) < 1e-3,
+                                    "{what}: the wrist worked out is {worked:?} but the drawn \
+                                     one is {:?}",
+                                    arm.wrist
+                                );
+                                if lean == Lean::default() {
+                                    compared_level += 1;
+                                } else {
+                                    compared_leaned += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        compared_level > 100,
+        "only {compared_level} level arms compared"
+    );
+    assert!(
+        compared_leaned > 200,
+        "only {compared_leaned} leaned arms compared"
+    );
 }
 
 #[test]
