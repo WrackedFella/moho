@@ -12,7 +12,7 @@ use glam::{Mat4, Vec3};
 use thiserror::Error;
 
 use super::bake::{BakedPiece, gameplay_rules};
-use super::{CellCoord, SCATTER_CELL_METRES, ScatterRule};
+use super::{CellCoord, MAX_COORDINATE, SCATTER_CELL_METRES, ScatterRule};
 use crate::LevelMarker;
 
 const PLACE_KEY: &str = "moho_scatter";
@@ -39,8 +39,13 @@ pub enum HandMarkerReason {
     BadClear(String),
     #[error("it has both moho_scatter and moho_scatter_clear")]
     PlacesAndClears,
-    #[error("its scale must be finite and above zero")]
+    #[error("its scale must be finite and above zero, with a finite rotation and position")]
     BadScale,
+    #[error(
+        "it lies outside the scatter range of -{limit} m up to {limit} m on X and Z",
+        limit = MAX_COORDINATE
+    )]
+    OutOfBounds,
 }
 
 /// A marker that cannot be read as a place or clear marker.
@@ -94,6 +99,9 @@ impl HandMarkers {
                     if value != "true" {
                         return Err(fail(HandMarkerReason::BadClear(value.clone())));
                     }
+                    if !(marker.scale.min_element() > 0.0 && is_finite_transform(marker)) {
+                        return Err(fail(HandMarkerReason::BadScale));
+                    }
                     hand.clears.push(
                         Mat4::from_scale_rotation_translation(
                             marker.scale,
@@ -123,6 +131,11 @@ impl HandMarkers {
     pub fn pieces(&self) -> &[BakedPiece] {
         &self.pieces
     }
+}
+
+/// Whether the marker's position, rotation and scale are all finite.
+fn is_finite_transform(marker: &LevelMarker) -> bool {
+    marker.position.is_finite() && marker.rotation.is_finite() && marker.scale.is_finite()
 }
 
 fn place_piece(
@@ -157,12 +170,12 @@ fn place_piece(
         });
     }
     let scale = marker.scale.max_element();
-    if !(scale.is_finite()
-        && scale > 0.0
-        && marker.rotation.is_finite()
-        && marker.position.is_finite())
-    {
+    if !(scale > 0.0 && is_finite_transform(marker)) {
         return Err(HandMarkerReason::BadScale);
+    }
+    let within = |value: f32| (-MAX_COORDINATE..MAX_COORDINATE).contains(&value);
+    if !(within(marker.position.x) && within(marker.position.z)) {
+        return Err(HandMarkerReason::OutOfBounds);
     }
     let heading = marker.rotation * Vec3::Z;
     let mut yaw = heading.x.atan2(heading.z).rem_euclid(TAU);

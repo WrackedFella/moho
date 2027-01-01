@@ -833,3 +833,122 @@ fn rule_counts_include_hand_pieces() {
     let stored = load(&placed.level).expect("loads").scatter.expect("bake");
     assert_eq!(stored.pieces.len(), generated_count + 2);
 }
+
+fn clear_marker_reading(
+    position: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+) -> Result<HandMarkers, HandMarkerError> {
+    HandMarkers::from_markers(
+        &[level_marker(
+            "odd_box",
+            position,
+            rotation,
+            scale,
+            &[("moho_scatter_clear", "true")],
+        )],
+        &[],
+    )
+}
+
+fn assert_bad_scale(result: Result<HandMarkers, HandMarkerError>) {
+    let error = result.expect_err("refused");
+    assert_eq!(error.marker, "odd_box");
+    assert_eq!(error.reason, moho_level::HandMarkerReason::BadScale);
+}
+
+macro_rules! refused_clear_size {
+    ($($name:ident: ($position:expr, $rotation:expr, $scale:expr),)*) => {$(
+        #[test]
+        fn $name() {
+            assert_bad_scale(clear_marker_reading($position, $rotation, $scale));
+        }
+    )*};
+}
+
+refused_clear_size! {
+    a_clear_box_with_a_flat_axis_is_refused: (Vec3::ZERO, Quat::IDENTITY, Vec3::new(0.0, 1.0, 1.0)),
+    a_clear_box_with_a_flat_last_axis_is_refused: (Vec3::ZERO, Quat::IDENTITY, Vec3::new(1.0, 1.0, 0.0)),
+    a_clear_box_with_a_nan_scale_is_refused: (Vec3::ZERO, Quat::IDENTITY, Vec3::new(1.0, f32::NAN, 1.0)),
+    a_clear_box_with_an_infinite_scale_is_refused: (Vec3::ZERO, Quat::IDENTITY, Vec3::new(1.0, 1.0, f32::INFINITY)),
+    a_clear_box_with_a_nan_rotation_is_refused: (Vec3::ZERO, Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0), Vec3::ONE),
+    a_clear_box_with_an_infinite_position_is_refused: (Vec3::new(f32::INFINITY, 0.0, 0.0), Quat::IDENTITY, Vec3::ONE),
+}
+
+#[test]
+fn a_zero_scale_clear_marker_fails_the_bake_with_one_line() {
+    let node = clear_box("flat_box", [0.0; 3], Quat::IDENTITY, [0.0, 1.0, 1.0]);
+    let program = Program::new(vec![node], ROCK_RULES);
+
+    assert_marker_failure(&program, "flat_box");
+}
+
+#[test]
+fn a_zero_scale_clear_marker_fails_with_no_gameplay_rule_too() {
+    let node = clear_box("flat_box", [0.0; 3], Quat::IDENTITY, [1.0, 1.0, 0.0]);
+    let program = Program::new(vec![node], COSMETIC_ONLY);
+
+    assert_marker_failure(&program, "flat_box");
+}
+
+fn place_reading(position: Vec3) -> Result<HandMarkers, HandMarkerError> {
+    let solid = rule_of("solid", 0.25);
+    HandMarkers::from_markers(
+        &[level_marker(
+            "far_rock",
+            position,
+            Quat::IDENTITY,
+            Vec3::ONE,
+            &[("moho_scatter", "rock")],
+        )],
+        &[("rock", &solid)],
+    )
+}
+
+macro_rules! refused_place_position {
+    ($($name:ident: $position:expr,)*) => {$(
+        #[test]
+        fn $name() {
+            let error = place_reading($position).expect_err("refused");
+
+            assert_eq!(error.marker, "far_rock");
+            assert_eq!(error.reason, moho_level::HandMarkerReason::OutOfBounds);
+            assert!(error.to_string().contains("8192"), "{error}");
+        }
+    )*};
+}
+
+refused_place_position! {
+    a_place_marker_a_billion_metres_east_is_refused: Vec3::new(1.0e9, 0.0, 0.0),
+    a_place_marker_a_billion_metres_south_is_refused: Vec3::new(0.0, 0.0, -1.0e9),
+    a_place_marker_at_the_far_edge_is_refused: Vec3::new(8192.0, 0.0, 0.0),
+    a_place_marker_past_the_far_z_edge_is_refused: Vec3::new(0.0, 0.0, 8192.0),
+    a_place_marker_before_the_near_edge_is_refused: Vec3::new(-8192.5, 0.0, 0.0),
+}
+
+#[test]
+fn a_place_marker_at_a_nan_position_is_refused_as_a_bad_transform() {
+    let error = place_reading(Vec3::new(f32::NAN, 0.0, 0.0)).expect_err("refused");
+
+    assert_eq!(error.marker, "far_rock");
+    assert_eq!(error.reason, moho_level::HandMarkerReason::BadScale);
+}
+
+#[test]
+fn a_place_marker_just_inside_the_range_is_kept_in_its_end_cell() {
+    let near = place_reading(Vec3::new(-8192.0, 0.0, 8191.5)).expect("reads");
+    let far = place_reading(Vec3::new(8191.5, 0.0, -8192.0)).expect("reads");
+
+    assert_eq!(near.pieces()[0].cell, CellCoord { x: -512, z: 511 });
+    assert_eq!(far.pieces()[0].cell, CellCoord { x: 511, z: -512 });
+}
+
+#[test]
+fn a_place_marker_out_of_range_fails_the_bake_with_one_line() {
+    let program = Program::new(
+        vec![place_at("far_rock", "rock", [1.0e9, 0.0, 0.0], 0.0)],
+        ROCK_RULES,
+    );
+
+    assert_marker_failure(&program, "far_rock");
+}

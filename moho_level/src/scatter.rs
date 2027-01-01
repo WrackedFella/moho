@@ -28,7 +28,7 @@ pub const SCATTER_CELL_METRES: f32 = 16.0;
 
 /// Pieces land only within this distance of the origin on X and Z, which bounds the cells one
 /// triangle can span; the part of a triangle beyond it is cut off.
-const MAX_COORDINATE: f32 = 8_192.0;
+pub(super) const MAX_COORDINATE: f32 = 8_192.0;
 
 /// The largest `density_scale` a field applies; a larger one is treated as this, which keeps
 /// a rule's density at or under `MAX_DENSITY * MAX_DENSITY_SCALE` pieces per m².
