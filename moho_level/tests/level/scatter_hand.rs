@@ -352,6 +352,15 @@ fn every_turn_round_the_circle_keeps_its_heading() {
 }
 
 #[test]
+fn a_marker_keeps_its_turn_until_it_is_within_a_tenth_of_a_degree_of_upside_down() {
+    let turn = Quat::from_rotation_y(1.0);
+    let short_of_flat = |gap: f32| turn * Quat::from_rotation_x(std::f32::consts::PI - gap);
+
+    assert!((yaw_of(short_of_flat(0.005)) - 1.0).abs() < 1e-2);
+    near(yaw_of(short_of_flat(0.0005)), 0.0);
+}
+
+#[test]
 fn a_marker_flipped_upside_down_has_yaw_zero() {
     near(yaw_of(Quat::from_rotation_x(std::f32::consts::PI)), 0.0);
     near(
