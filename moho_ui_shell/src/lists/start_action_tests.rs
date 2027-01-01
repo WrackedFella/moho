@@ -145,6 +145,7 @@ fn escape_from_a_started_pick_focuses_its_row_and_keeps_the_screen_open() {
     press(&mut stack, Key::ArrowRight);
     press(&mut stack, Key::ArrowDown);
     let focus_before = focused_labels(&stack);
+    let _ = stack.take_events();
 
     let started = stack.start_action(&at(10, 7), &LOAD);
     let asking = (marked(&stack), focused_labels(&stack));
@@ -163,7 +164,7 @@ fn escape_from_a_started_pick_focuses_its_row_and_keeps_the_screen_open() {
         asking,
         (
             vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()],
-            "Magazine,2".to_owned()
+            "» Load from stack: Magazine,2".to_owned()
         ),
         "the start focused the row it started on"
     );
