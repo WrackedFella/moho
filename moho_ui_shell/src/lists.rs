@@ -56,6 +56,8 @@ mod start_action_tests;
 mod tabs;
 #[cfg(test)]
 mod tabs_tests;
+#[cfg(test)]
+mod target_tests;
 mod tooltips;
 pub use tabs::{Tab, Tabs};
 
@@ -497,6 +499,27 @@ struct Grab {
     point: [f32; 2],
 }
 
+/// Where a held item would land on a grid. In a drag by another cell than the item's corner, and
+/// at the grid's edge where the corner stops, the corner is not the cell pointed at, so both are
+/// kept; the marker is always replaced whole so that they cannot drift apart.
+#[derive(Clone, Copy, Debug)]
+struct Marker {
+    /// Where the item's top-left cell would go.
+    at: GridPos,
+    /// The cell pointed at, which names the item the move lands on.
+    aim: GridPos,
+}
+
+impl Marker {
+    /// A marker whose corner is the cell pointed at, as by the keys.
+    fn on(cell: GridPos) -> Self {
+        Self {
+            at: cell,
+            aim: cell,
+        }
+    }
+}
+
 /// Width of the action list.
 const ACTION_WIDTH: f32 = 200.0;
 
@@ -522,9 +545,9 @@ pub(crate) struct OpenLists<A> {
     /// Set by a left press on an item; ends at the next release.
     grab: Option<Grab>,
     selected: Option<Selected>,
-    /// The cell a held item would be placed at on the focused grid; used only while an item is
-    /// held to move.
-    marker: GridPos,
+    /// Where a held item would be placed on the focused grid; used only while an item is held to
+    /// move.
+    marker: Marker,
     actions: Option<OpenActions>,
     /// The tooltip the game pinned, if any.
     pinned: Option<Pinned>,
@@ -663,6 +686,18 @@ impl ListLayout {
 /// The row of `list` that sits in slot `id`: the last one naming it, which is drawn on top.
 fn row_in_slot<A>(list: &ItemList<A>, id: SlotId) -> Option<usize> {
     list.rows.iter().rposition(|row| row.slot == Some(id))
+}
+
+/// The row of grid `list` on top at cell `at`: the last one whose box covers it, leaving out row
+/// `except`.
+fn top_item_at<A>(list: &ItemList<A>, at: GridPos, except: Option<usize>) -> Option<usize> {
+    (0..list.rows.len()).rev().find(|&row| {
+        Some(row) != except
+            && list.rows[row]
+                .cell
+                .as_ref()
+                .is_some_and(|cell| grid::covers(cell, at))
+    })
 }
 
 /// The columns of a lists screen on a window of some size: the cell size every grid shares and
@@ -821,7 +856,7 @@ impl<A> OpenLists<A> {
             held: None,
             grab: None,
             selected: None,
-            marker: GridPos { column: 0, row: 0 },
+            marker: Marker::on(GridPos { column: 0, row: 0 }),
             actions: None,
             pinned: None,
             tips_hidden: None,

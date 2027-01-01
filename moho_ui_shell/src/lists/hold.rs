@@ -1,6 +1,7 @@
 use super::grid;
 use super::{
-    Grab, GridPos, Held, Hit, ListId, MenuEvent, OpenLists, Place, Purpose, RowRef, list_by_id,
+    Grab, GridPos, Held, Hit, ListId, Marker, MenuEvent, OpenLists, Place, Purpose, RowRef,
+    list_by_id, top_item_at,
 };
 
 /// How far the pointer travels from a press, in logical points, before the press is a drag. It is
@@ -29,7 +30,7 @@ impl<A> OpenLists<A> {
             return;
         };
         if let Some(cell) = &item.cell {
-            self.marker = cell.at;
+            self.marker = Marker::on(cell.at);
         }
         self.held = Some(Held {
             list,
@@ -65,6 +66,41 @@ impl<A> OpenLists<A> {
         self.held
             .as_ref()
             .is_some_and(|held| matches!(held.purpose, Purpose::Move))
+    }
+
+    /// The row of the focused grid the held item is over, the one to outline and to name in the
+    /// move: the top item covering the marker's aim, except the held one. Worked out on each ask,
+    /// so an item the game removed is no longer the target.
+    pub(super) fn target_row(&self) -> Option<usize> {
+        if !self.holding_to_move() {
+            return None;
+        }
+        let held = self.held.as_ref()?;
+        let list = self.data.lists.get(self.focus)?;
+        if !list.layout.is_grid() {
+            return None;
+        }
+        self.seen_item_at(
+            self.focus,
+            self.marker.aim,
+            (held.list == list.id).then_some(held.row),
+        )
+    }
+
+    /// The row of grid `index` on top at cell `aim`, leaving out row `except`, when it is in view:
+    /// an item scrolled out of view is not outlined, so it is not named either.
+    pub(super) fn seen_item_at(
+        &self,
+        index: usize,
+        aim: GridPos,
+        except: Option<usize>,
+    ) -> Option<usize> {
+        let row = top_item_at(self.data.lists.get(index)?, aim, except)?;
+        let columns = self.columns(self.size.get());
+        let band = self.grid_band(index, &columns);
+        self.grid_rows_in_view(index, band, &columns)
+            .contains(&row)
+            .then_some(row)
     }
 
     /// Whether a row is held.
@@ -131,7 +167,7 @@ impl<A: Clone> OpenLists<A> {
         };
         if let Some(held) = &self.held {
             let picking = matches!(held.purpose, Purpose::Action { .. });
-            let placed = self.press_on(hit.list, hit.row, Self::place_of(&hit, None));
+            let placed = self.press_on(hit.list, hit.row, Self::place_of(&hit, None), hit.at);
             let waiting = picking && hit.row.is_none();
             return placed.into_iter().chain(waiting.then_some(empty)).collect();
         }
@@ -192,7 +228,12 @@ impl<A: Clone> OpenLists<A> {
             self.release();
             return None;
         }
-        self.press_on(hit.list, hit.row, Self::place_of(&hit, Some(grab.offset)))
+        self.press_on(
+            hit.list,
+            hit.row,
+            Self::place_of(&hit, Some(grab.offset)),
+            hit.at,
+        )
     }
 
     /// Where a press on `hit` puts a held item: the cell under it, less `offset` columns and
@@ -203,14 +244,17 @@ impl<A: Clone> OpenLists<A> {
             .or(hit.slot.map(|(_, id)| Place::Slot(id)))
     }
 
-    /// Enter or a click on list `index`, over `row` if any and, on a grid, the cell `at`: picks
-    /// `row` up with nothing held, lets go on the held row's own list or cell, and otherwise asks
-    /// to move the held row here.
+    /// Enter or a click on list `index`, over `row` if any and, on a grid, the cell `aim` pointed
+    /// at, with the held item's corner going to `at`: picks `row` up with nothing held, lets go
+    /// on the held row's own list or cell, and otherwise asks to move the held row here, naming
+    /// the item it lands on: on a grid the top one covering `aim`, else the one in `row`; never
+    /// the held item.
     pub(super) fn press_on(
         &mut self,
         index: usize,
         row: Option<usize>,
         at: Option<Place>,
+        aim: Option<GridPos>,
     ) -> Option<MenuEvent<A>> {
         let id = self.data.lists.get(index)?.id;
         let Some(held) = self.held.take() else {
@@ -265,11 +309,19 @@ impl<A: Clone> OpenLists<A> {
         if held.list == id && (!placed || own == target) {
             return None;
         }
+        let list = &self.data.lists[index];
+        let except = (held.list == id).then_some(held.row);
+        let onto = if layout.is_grid() {
+            aim.and_then(|aim| self.seen_item_at(index, aim, except))
+        } else {
+            row.filter(|&row| Some(row) != except)
+        };
         Some(MenuEvent::MoveRequested {
             item: moved.item.clone(),
             from: held.list,
             to: id,
             at: target,
+            onto: onto.map(|row| list.rows[row].item.clone()),
         })
     }
 }
@@ -963,7 +1015,7 @@ mod tests {
 
         assert_eq!(top, at(416.0, 0, 0));
         assert_eq!(bottom, at(416.0, 0, 2), "the spare row is the last");
-        assert_eq!(entered, at(672.0, 1, 1), "on the neighbour's focused item");
+        assert_eq!(entered, None, "X is outlined instead of a marker");
         assert_eq!(focused_cells(&stack), ["X"]);
     }
 
@@ -2039,6 +2091,7 @@ mod tests {
                     from: ListId(7),
                     to: ListId(8),
                     at: None,
+                    onto: Some(20),
                 }
             ]
         );
@@ -2249,6 +2302,7 @@ mod tests {
                     from: ListId(7),
                     to: ListId(8),
                     at: None,
+                    onto: Some(20),
                 }
             ]
         );
@@ -2331,6 +2385,7 @@ mod tests {
                     from: ListId(1),
                     to: ListId(2),
                     at: None,
+                    onto: Some(20),
                 }
             ],
             "the medkit is dragged, not the bandage that now sits at its old index"
@@ -2468,6 +2523,7 @@ mod tests {
                     from: ListId(7),
                     to: ListId(8),
                     at: None,
+                    onto: Some(20),
                 }
             ],
             "the press placed the row and selected nothing"
@@ -2722,6 +2778,7 @@ mod tests {
                 from: ListId(7),
                 to: ListId(8),
                 at: None,
+                onto: None,
             }],
             "the press placed the row there"
         );

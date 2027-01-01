@@ -459,11 +459,18 @@ impl<A> OpenLists<A> {
                 continue;
             }
             let band = self.grid_band(index, &columns);
+            let placing = index == self.focus && self.holding_to_move();
+            // A target scrolled out of view is none, so the marker stands in for it.
+            let target = if placing { self.target_row() } else { None };
             for row in self.grid_rows_in_view(index, band, &columns) {
                 let Some(cell) = &list.rows[row].cell else {
                     continue;
                 };
-                let focused = self.rows_have_focus(index) && row == self.views[index].focus;
+                let focused = if placing {
+                    target == Some(row)
+                } else {
+                    self.rows_have_focus(index) && row == self.views[index].focus
+                };
                 let color = palette.color(if focused {
                     PaintRole::CellFocused
                 } else {
@@ -480,10 +487,10 @@ impl<A> OpenLists<A> {
                     overlay: list.rows[row].overlay.clone(),
                 });
             }
-            if index == self.focus && self.holding_to_move() {
+            if placing && target.is_none() {
                 let (width, height) = self.held_size();
                 let marker = GridCell {
-                    at: self.marker,
+                    at: self.marker.at,
                     width: width as u16,
                     height: height as u16,
                 };

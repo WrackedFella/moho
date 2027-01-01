@@ -1,8 +1,8 @@
 use std::cell::Cell;
 
 use super::{
-    Grab, GridPos, Held, ItemList, ItemLists, ListId, MenuEvent, OpenActions, OpenLists, Pinned,
-    Purpose, Selected, View, ids_are_unique, last_index, list_by_id,
+    Grab, GridPos, Held, ItemList, ItemLists, ListId, Marker, MenuEvent, OpenActions, OpenLists,
+    Pinned, Purpose, Selected, View, ids_are_unique, last_index, list_by_id,
 };
 
 /// Where row `row` of list `list` in `old` sits in `new`: the first row of the same list holding
@@ -44,11 +44,12 @@ impl<A> OpenLists<A> {
             return;
         };
         if list.layout.is_grid() {
-            self.marker = list
-                .rows
-                .get(self.views[self.focus].focus)
-                .and_then(|row| row.cell.as_ref())
-                .map_or(GridPos { column: 0, row: 0 }, |cell| cell.at);
+            self.marker = Marker::on(
+                list.rows
+                    .get(self.views[self.focus].focus)
+                    .and_then(|row| row.cell.as_ref())
+                    .map_or(GridPos { column: 0, row: 0 }, |cell| cell.at),
+            );
         }
     }
 
@@ -185,9 +186,13 @@ impl<A> OpenLists<A> {
                 .is_some_and(|list| list.id == id)
         }) && self.header_can_focus(self.focus);
         if let Some((width, height)) = self.focused_grid_extent() {
-            self.marker = GridPos {
-                column: self.marker.column.min(last_index(width)),
-                row: self.marker.row.min(last_index(height)),
+            let keep = |cell: GridPos| GridPos {
+                column: cell.column.min(last_index(width)),
+                row: cell.row.min(last_index(height)),
+            };
+            self.marker = Marker {
+                at: keep(self.marker.at),
+                aim: keep(self.marker.aim),
             };
         }
         (was_selected.is_some() && self.selected.is_none())

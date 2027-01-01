@@ -141,6 +141,7 @@ fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
                 from: ListId(1),
                 to: ListId(2),
                 at: None,
+                onto: Some(Choice::Quit),
             }
         ]
     );
@@ -191,6 +192,7 @@ fn a_double_click_does_not_span_a_move_that_changed_the_row_under_the_cursor() {
                 from: ListId(1),
                 to: ListId(2),
                 at: None,
+                onto: Some(Choice::Quit),
             }
         ]
     );
@@ -280,6 +282,7 @@ fn a_press_that_placed_a_held_item_does_not_start_a_double_click() {
                 from: ListId(1),
                 to: ListId(2),
                 at: None,
+                onto: Some(Choice::Quit),
             },
             selected(Choice::Quit, 2)
         ],
