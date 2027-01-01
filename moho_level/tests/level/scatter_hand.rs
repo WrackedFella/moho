@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use glam::{Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -796,6 +796,7 @@ fn level_marker(
         position,
         rotation,
         scale,
+        world: Mat4::from_scale_rotation_translation(scale, rotation, position),
         properties: extras
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))

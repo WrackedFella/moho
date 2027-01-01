@@ -1,6 +1,6 @@
 use std::f32::consts::FRAC_PI_2;
 
-use glam::{Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use serde_json::{Value, json};
 
 use crate::support::{Node, Scene, Xform, cube_prim, write_gltf};
@@ -182,6 +182,42 @@ fn mirrored_node_reports_positive_scale() {
     let level = load_nodes(vec![node], vec![0]);
 
     assert_at(level.markers[0].scale, Vec3::new(4.0, 2.0, 6.0));
+}
+
+#[test]
+fn a_marker_under_a_stretched_parent_keeps_its_whole_transform() {
+    let stretch = Vec3::new(8.0, 1.0, 1.0);
+    let (turn, size) = (Quat::from_rotation_y(0.6), Vec3::new(2.0, 4.0, 3.0));
+    let offset = Vec3::new(1.0, 2.0, 3.0);
+    let mut parent = empty(
+        "parent",
+        Xform::Trs {
+            t: [5.0, 0.0, 0.0],
+            r: Quat::IDENTITY.to_array(),
+            s: stretch.to_array(),
+        },
+    );
+    parent.children = vec![1];
+    let child = empty(
+        "box",
+        Xform::Trs {
+            t: offset.to_array(),
+            r: turn.to_array(),
+            s: size.to_array(),
+        },
+    );
+
+    let level = load_nodes(vec![parent, child], vec![0]);
+
+    let expected = Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0))
+        * Mat4::from_scale(stretch)
+        * Mat4::from_scale_rotation_translation(size, turn, offset);
+    let marker = level.markers.iter().find(|m| m.name == "box").expect("box");
+    assert!(
+        marker.world.abs_diff_eq(expected, EPS),
+        "{} != {expected}",
+        marker.world
+    );
 }
 
 #[test]

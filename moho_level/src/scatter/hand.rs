@@ -102,14 +102,7 @@ impl HandMarkers {
                         return Err(fail(HandMarkerReason::BadClear(value.clone())));
                     }
                     check_scale(marker, marker.scale.min_element()).map_err(fail)?;
-                    hand.clears.push(
-                        Mat4::from_scale_rotation_translation(
-                            marker.scale,
-                            marker.rotation,
-                            marker.position,
-                        )
-                        .inverse(),
-                    );
+                    hand.clears.push(marker.world.inverse());
                 }
                 (None, None) => {}
             }
