@@ -6,7 +6,7 @@
 
 use glam::{Affine3A, Vec3};
 use moho_level::Model;
-use moho_level::anim::{Animator, Arm, HandTarget};
+use moho_level::anim::{Animator, Arm, Arms, HandTarget};
 
 use super::FramePose;
 use super::view_anchor::arms;
@@ -199,6 +199,16 @@ pub(super) fn wrist_on_target(unsolved: &[Affine3A], arm: &Arm, target: &HandTar
     Vec3::from(goal.translation) - turn * (place(arm.grip) - place(arm.hand))
 }
 
+/// The side of the body the left arm's elbow closes toward along X, +1 or -1, as the shoulders
+/// lie in the frame `at` reads nodes in.
+pub(super) fn outward_side(arms: &Arms, at: &impl Fn(usize) -> Vec3) -> f32 {
+    if at(arms.left.upper).x >= at(arms.right.upper).x {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
 /// Gives `animator`, whose arms and hand targets are set, an elbow direction for each arm.
 ///
 /// `unsolved` is the pose of `animator` before the arms reach their targets: the shoulders and bone
@@ -219,11 +229,7 @@ pub(super) fn direct_elbows(
     let targets = animator.hand_targets();
     let at = |node: usize| laid.transform_point3(Vec3::from(unsolved[node].translation));
     let arms = arms(model);
-    let outward = if at(arms.left.upper).x >= at(arms.right.upper).x {
-        1.0
-    } else {
-        -1.0
-    };
+    let outward = outward_side(&arms, &at);
     let unlean = laid.to_scale_rotation_translation().1.inverse();
     let direction = |arm: &Arm, target: Option<HandTarget>, side: f32, surface: Option<f32>| {
         target.map(|target| {

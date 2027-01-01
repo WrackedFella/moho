@@ -131,6 +131,38 @@ pub const SHIPPED_CROUCHED_ELBOW_REST: ElbowRest = ElbowRest {
     forward: -0.1,
 };
 
+/// How far a wrist bends to fit the rifle. Presentation only (ADR-0011): nothing in the sim reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WristBend {
+    /// The share of the angle between the forearm and the grip the wrist keeps; the forearm swings
+    /// for the rest.
+    pub share: f32,
+    /// The most, in degrees, the wrist keeps.
+    pub limit_degrees: f32,
+    /// How far, in metres, a grip is from its shoulder at and beyond which the rule is in full.
+    pub full_from: f32,
+    /// How far, in metres, a grip is from its shoulder at and under which the rule is gone; the
+    /// rule fades in between.
+    pub gone_at: f32,
+    /// The nearest, in metres, a hold point is to its wrist for the rule to act on that hand.
+    pub hold_least: f32,
+    /// The furthest, in metres, a hold point is from its wrist for the rule to act on that hand.
+    pub hold_most: f32,
+}
+
+/// A third of the angle and at most 15 degrees, in full with the grip 16 cm or more from the
+/// shoulder and gone at 10 cm, on a hand that holds between 1 mm and 10 cm from its wrist. Closer
+/// than 10 cm the hand is at the armpit and no arm can meet the limit; a hold point further than
+/// 10 cm from the wrist is not a hand's own length, and swinging it would put the wrist in the floor.
+pub const SHIPPED_WRIST_BEND: WristBend = WristBend {
+    share: 1.0 / 3.0,
+    limit_degrees: 15.0,
+    full_from: 0.16,
+    gone_at: 0.10,
+    hold_least: 0.001,
+    hold_most: 0.10,
+};
+
 /// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
 /// the head bone reaches the eye.
 #[derive(Clone, Copy, Debug, PartialEq)]

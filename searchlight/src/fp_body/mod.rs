@@ -597,12 +597,15 @@ fn hand_and_well(
     Ok((hand, well))
 }
 
-/// The off hand's node in `pose`, in the world.
+/// The off hand's hold point in `pose`, in the world: the magazine hangs from it, not from the
+/// hand, whose turn to fit the rifle the hold point does not take.
 ///
 /// # Panics
-/// When `body` has no off hand; [`crate::body::check`] refuses such a body at launch.
+/// When `body` has no off hand hold point; [`HeldModels::check`] refuses such a body at launch.
 fn off_hand(body: &Model, pose: &FramePose) -> Affine3A {
-    pose.world(bone(body, Bone::HandL))
+    let hold = node_index(body, LEFT_HAND.hold)
+        .unwrap_or_else(|| panic!("the player body was checked for {}", LEFT_HAND.hold));
+    pose.world(hold)
 }
 
 /// Where the magazine is drawn in `pose`, with the rifle at `rifle_root`, or `None` when none is.

@@ -581,7 +581,10 @@ fn bending_wrists_change_no_round() {
     }
 
     assert_the_rule_acts(worst_with, worst_without, "the drawn rounds");
-    assert_eq!(bore_check(&held, &BobRun::shipped()), Ok(()));
+    assert_eq!(
+        bore_check(&super::test_fixtures::held_models(), &BobRun::shipped()),
+        Ok(())
+    );
 }
 
 /// A way to draw a body looking `degrees` up: its pose and the model it is of.
