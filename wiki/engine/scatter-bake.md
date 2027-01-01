@@ -22,13 +22,12 @@ holds it so a stale bake (changed geometry, or a changed rule) is detectable.
 ## 2 Hand markers
 
 Marker nodes in the level adjust the bake (`moho_level/src/scatter/hand.rs`, `HandMarkers`;
-`ScatterBake::try_bake` applies them, and `bake_scatter` always does). Markers without these extras
-are ignored.
+`ScatterBake::bake` applies them). Markers without these extras are ignored.
 
 | Marker | Extras | Effect |
 |---|---|---|
 | Place | `moho_scatter` = rule id; optional `moho_piece` = piece index (default 0) | Adds one piece at the node's position, with its yaw about Y and its largest scale axis |
-| Clear | `moho_scatter_clear` = `true` | The unit box, scaled and placed by the node's transform, keeps generated pieces out; its faces count as inside |
+| Clear | `moho_scatter_clear` = `true` | The unit box, placed by the node's whole transform (a stretched parent slants it), keeps generated pieces out; its faces count as inside |
 
 A piece always stands upright: tipping a marker never tips the piece, and its heading is the
 marker's once stood upright by the shortest turn (the twist about +Y; a marker within about 0.1° of

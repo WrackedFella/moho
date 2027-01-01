@@ -113,47 +113,24 @@ fn rules_hash(rules: &[(&str, &ScatterRule)]) -> [u8; 32] {
 
 impl ScatterBake {
     /// Places the rules of `rules` that are not cosmetic over `level`'s surfaces, once, with
-    /// `seed`. `geometry` is the level's hash without a bake ([`crate::geometry_hash`]).
-    ///
-    /// # Panics
-    /// With more than 65 536 gameplay rules or 2^32 or more meshes, which the format cannot
-    /// number.
-    #[must_use]
-    pub fn bake(
-        level: &Level,
-        geometry: LevelHash,
-        rules: &[(&str, &ScatterRule)],
-        seed: u64,
-    ) -> Self {
-        Self::build(level, geometry, rules, seed, None)
-    }
-
-    /// Like [`bake`](Self::bake), then applies the level's markers: no generated piece lies in
-    /// a clear marker's box, and each place marker adds one piece after the generated ones, in
-    /// marker order (see [`HandMarkers`]).
+    /// `seed`, then applies the level's markers: no generated piece lies in a clear marker's
+    /// box, and each place marker adds one piece after the generated ones, in marker order (see
+    /// [`HandMarkers`]). `geometry` is the level's hash without a bake
+    /// ([`crate::geometry_hash`]).
     ///
     /// # Errors
     /// [`HandMarkerError`] naming the first marker that is malformed or cannot be placed.
     ///
     /// # Panics
-    /// As [`bake`](Self::bake).
-    pub fn try_bake(
+    /// With more than 65 536 gameplay rules or 2^32 or more meshes, which the format cannot
+    /// number.
+    pub fn bake(
         level: &Level,
         geometry: LevelHash,
         rules: &[(&str, &ScatterRule)],
         seed: u64,
     ) -> Result<Self, HandMarkerError> {
         let hand = HandMarkers::from_markers(&level.markers, rules)?;
-        Ok(Self::build(level, geometry, rules, seed, Some(&hand)))
-    }
-
-    fn build(
-        level: &Level,
-        geometry: LevelHash,
-        rules: &[(&str, &ScatterRule)],
-        seed: u64,
-        hand: Option<&HandMarkers>,
-    ) -> Self {
         let gameplay = gameplay_rules(rules);
         let surfaces = level.meshes.iter().enumerate().filter_map(|(index, mesh)| {
             let material = mesh.material.as_deref()?;
@@ -191,7 +168,7 @@ impl ScatterBake {
                 pieces.extend(
                     set.instances
                         .iter()
-                        .filter(|instance| hand.is_none_or(|h| !h.is_cleared(instance.position)))
+                        .filter(|instance| !hand.is_cleared(instance.position))
                         .map(|instance| BakedPiece {
                             rule,
                             piece,
@@ -203,11 +180,9 @@ impl ScatterBake {
                 );
             }
         }
-        if let Some(hand) = hand {
-            pieces.extend_from_slice(hand.pieces());
-        }
+        pieces.extend_from_slice(hand.pieces());
 
-        Self {
+        Ok(Self {
             version: BAKE_VERSION,
             stamp: BakeStamp {
                 rules: rules_hash(&gameplay),
@@ -216,7 +191,7 @@ impl ScatterBake {
             seed,
             rules: baked_rules,
             pieces,
-        }
+        })
     }
 
     /// Whether the gameplay rules of `rules` (in any order) or `geometry` differ from what this
@@ -426,7 +401,7 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
         };
     }
 
-    let bake = ScatterBake::try_bake(&level, geometry, &rule_refs, seed)
+    let bake = ScatterBake::bake(&level, geometry, &rule_refs, seed)
         .map_err(|e| Failure::bake(level_path.display(), e))?;
     fs::write(&sidecar, bake.to_bytes()).map_err(|e| Failure::bake(sidecar.display(), e))?;
 

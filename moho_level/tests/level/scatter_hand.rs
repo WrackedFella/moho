@@ -86,7 +86,7 @@ fn try_bake_of(
 ) -> Result<ScatterBake, HandMarkerError> {
     let geometry = level_hash(path).expect("hashes");
     let level = load(path).expect("loads");
-    ScatterBake::try_bake(&level, geometry, rules, seed)
+    ScatterBake::bake(&level, geometry, rules, seed)
 }
 
 fn baked(markers: Vec<Node>, rules: &[(&str, &ScatterRule)]) -> ScatterBake {
@@ -143,23 +143,6 @@ fn a_place_marker_adds_one_piece_after_the_generated_ones() {
     assert_piece(hand, 0, 0, Vec3::new(10.0, 0.0, 4.0), FRAC_PI_2, 1.0);
     assert_eq!(hand.cell, CellCoord { x: 0, z: 0 });
     assert_eq!(level.scatter, Some(bake));
-}
-
-#[test]
-fn bake_places_generated_pieces_only() {
-    let solid = rule_of("solid", 0.25);
-    let rules = [("rock", &solid)];
-    let before = generated(&rules);
-    let (_dir, path) = written(vec![
-        place_at("hand", "rock", [1.0, 0.0, 1.0], 0.0),
-        clear_box("keep_out", [0.0; 3], Quat::IDENTITY, [8.0; 3]),
-    ]);
-    let geometry = level_hash(&path).expect("hashes");
-    let level = load(&path).expect("loads");
-
-    let bake = ScatterBake::bake(&level, geometry, &rules, SEED);
-
-    assert_eq!(bake.pieces, before);
 }
 
 #[test]
