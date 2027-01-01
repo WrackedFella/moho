@@ -150,6 +150,13 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// The fills over the items of the top lists screen that do not fit the action waiting for a
+    /// second item, on a window `size` points across; empty on any other screen and while no such
+    /// action waits.
+    pub(crate) fn greyed_paint(&self, _size: [f32; 2]) -> Vec<FillPaint> {
+        Vec::new()
+    }
+
     /// What a framed lists screen paints in place of the panel, in paint order: the frame, then
     /// each list's well, in the palette's colours, on a window `size` points across. `None` on any
     /// other screen and on a lists screen with no frame.

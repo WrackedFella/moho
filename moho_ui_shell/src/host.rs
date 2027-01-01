@@ -10,7 +10,7 @@ use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 use moho_render_api::{Rgba8Image, UiFrame, UiFrameSource};
 use winit::event::{KeyEvent, MouseScrollDelta, WindowEvent};
-use winit::window::Window;
+use winit::window::{CursorIcon, Window};
 
 use crate::backdrop;
 use crate::console::{Console, Routing};
@@ -92,6 +92,8 @@ pub struct UiShell<G, A> {
     kept_free: Vec<egui::TextureId>,
     /// The screen size in points the UI is laid out for; `None` follows the system's scaling.
     design: Option<[NonZeroU16; 2]>,
+    /// The pointer last handed to the window by `pointer_change`.
+    pointer: CursorIcon,
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -123,7 +125,23 @@ impl<G, A> UiShell<G, A> {
             kept_set: Vec::new(),
             kept_free: Vec::new(),
             design: None,
+            pointer: CursorIcon::Default,
         }
+    }
+
+    /// The pointer the window should show now.
+    fn wanted_pointer(&self) -> CursorIcon {
+        CursorIcon::Default
+    }
+
+    /// The pointer to give the window this frame: `Some` only when it differs from the one last
+    /// given, so the window is told on a change and not on every frame.
+    pub(crate) fn pointer_change(&mut self) -> Option<CursorIcon> {
+        let wanted = self.wanted_pointer();
+        (wanted != self.pointer).then(|| {
+            self.pointer = wanted;
+            wanted
+        })
     }
 
     pub fn menu_mut(&mut self) -> &mut MenuStack<A> {
@@ -366,6 +384,7 @@ impl<G, A> UiShell<G, A> {
                     backing: self.menu.backing_and_look(size).as_deref(),
                     headers: &self.menu.headers(size, &measure),
                     cells: &self.menu.cells(size),
+                    greyed: &self.menu.greyed_paint(size),
                     tooltips: &self.menu.tooltips(size, &measure),
                     bar: &self.menu.bar_cells(size),
                 },
@@ -616,6 +635,9 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
         let pixels = self.window_pixels(size_in_pixels);
         let scale = self.apply_scale(pixels);
         let input = self.take_input(size_in_pixels, scale);
+        if let (Some(icon), Some(window)) = (self.pointer_change(), &self.window) {
+            window.set_cursor(icon);
+        }
         if !self.console.is_open()
             && self.texts.is_empty()
             && self.shapes.is_empty()

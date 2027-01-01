@@ -25,6 +25,8 @@ mod columns_tests;
 #[cfg(test)]
 mod expanded_tests;
 #[cfg(test)]
+mod fitting_tests;
+#[cfg(test)]
 mod fixtures;
 mod focus;
 #[cfg(test)]
@@ -388,16 +390,18 @@ impl<A> ListRow<A> {
 pub struct RowAction<A> {
     pub label: String,
     pub action: A,
-    pub target: ActionTarget,
+    pub target: ActionTarget<A>,
 }
 
 /// What an action needs besides its own row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActionTarget {
+#[derive(Clone, Debug, PartialEq)]
+pub enum ActionTarget<A> {
     /// Nothing: picking the action is enough.
     Itself,
     /// A second row, picked after the action.
     AnotherRow,
+    /// A second row, as `AnotherRow`, and the rows that fit.
+    FittingRow(Vec<RowRef<A>>),
 }
 
 /// A row named by its item and the list it is in.
