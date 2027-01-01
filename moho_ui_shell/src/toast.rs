@@ -18,6 +18,8 @@ const PULSE: Duration = Duration::from_millis(300);
 /// One message and how far its time has run.
 #[derive(Debug)]
 struct Toast {
+    /// The game's name for this toast, never shown; `None` for a toast matched by its text.
+    name: Option<String>,
     text: String,
     /// Unheld time since the message last arrived.
     age: Duration,
@@ -52,18 +54,43 @@ impl Toasts {
     /// Shows `text` on top. A message equal to one showing replaces it, with its full time and a
     /// pulse; one past the limit drops the bottom toast at once. A blank message is not shown.
     pub fn send(&mut self, text: impl Into<String>) {
-        let text = text.into();
+        self.put(None, text.into());
+    }
+
+    /// Shows `text` on top as the toast called `name`. It replaces the toast of that name if one
+    /// is up, whatever either says, with its full time and a pulse; otherwise it is a new toast.
+    /// A blank message is not shown and leaves the toast of that name as it was.
+    pub fn send_named(&mut self, name: impl Into<String>, text: impl Into<String>) {
+        self.put(Some(name.into()), text.into());
+    }
+
+    /// Whether the toast called `name` is not gone yet: showing, fading out or held. Toasts run
+    /// on frame time, so the simulation must not read this.
+    #[must_use]
+    pub fn is_up(&self, name: &str) -> bool {
+        self.list
+            .iter()
+            .any(|toast| toast.name.as_deref() == Some(name))
+    }
+
+    /// The shared replace step: a toast with an equal name replaces one with that name, an unnamed
+    /// one replaces an unnamed toast with equal text, and the two kinds never match.
+    fn put(&mut self, name: Option<String>, text: String) {
         if text.trim().is_empty() {
             tracing::warn!("a blank toast message was not shown");
             return;
         }
-        let repeated = self.list.iter().position(|toast| toast.text == text);
+        let repeated = self.list.iter().position(|toast| match &name {
+            Some(_) => toast.name == name,
+            None => toast.name.is_none() && toast.text == text,
+        });
         if let Some(at) = repeated {
             self.list.remove(at);
         }
         self.list.insert(
             0,
             Toast {
+                name,
                 text,
                 age: Duration::ZERO,
                 since_repeat: if repeated.is_some() {
@@ -75,19 +102,6 @@ impl Toasts {
             },
         );
         self.list.truncate(usize::from(self.settings.limit.get()));
-    }
-
-    /// Shows `text` on top as the toast called `name`. It replaces the toast of that name if one
-    /// is up, whatever either says, with its full time and a pulse; otherwise it is a new toast.
-    pub fn send_named(&mut self, _name: impl Into<String>, text: impl Into<String>) {
-        self.send(text);
-    }
-
-    /// Whether the toast called `name` is not gone yet: showing, fading out or held. Toasts run
-    /// on frame time, so the simulation must not read this.
-    #[must_use]
-    pub fn is_up(&self, _name: &str) -> bool {
-        false
     }
 
     /// While held, no toast shows and none loses time.

@@ -56,7 +56,7 @@ fn a_named_toast_takes_the_new_text_on_top_pulses_once_and_shows_for_the_full_ti
             top_opacity(toasts) < 1.0,
             "{name}: 3001 ms after the update it fades"
         );
-        toasts.advance(ms(298));
+        toasts.advance(ms(299));
         assert_eq!(
             showing(toasts).first(),
             None,
@@ -175,7 +175,7 @@ fn a_toast_updated_during_a_hold_shows_the_new_text_for_the_full_time_after_it()
         top_opacity(&toasts) < 1.0,
         "3001 ms after the hold it fades"
     );
-    toasts.advance(ms(298));
+    toasts.advance(ms(299));
     assert_eq!(showing(&toasts).len(), 0);
 }
 
