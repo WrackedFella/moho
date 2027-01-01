@@ -37,7 +37,10 @@ impl LowReadyKey {
     /// The window lost focus or changed mode: a press still down was the system's, not the
     /// player's, so its carry is put back on the next command.
     pub(super) fn window_left(&mut self) {
-        self.restore = self.before.take();
+        // A second event before the next command must not drop a restore the first one made.
+        if let Some(before) = self.before.take() {
+            self.restore = Some(before);
+        }
         self.down = false;
     }
 

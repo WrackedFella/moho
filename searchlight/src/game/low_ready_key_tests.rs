@@ -591,6 +591,56 @@ fn a_synthetic_press_of_another_key_still_acts() {
 }
 
 #[test]
+fn two_window_events_with_the_key_down_still_put_the_carry_back() {
+    for lowered in [false, true] {
+        for second_is_a_mode_change in [false, true] {
+            let leaving = |game: &mut SearchlightGame, clock: &GameClock| {
+                focus(game, clock, false);
+                if second_is_a_mode_change {
+                    game.window_mode_applied(WindowMode::Borderless);
+                } else {
+                    focus(game, clock, false);
+                }
+            };
+
+            let (restored, carry, after) = after_leaving_with_alt_down(lowered, leaving);
+
+            let (request, expected) = put_back(lowered);
+            let case = format!("lowered {lowered}, mode change second {second_is_a_mode_change}");
+            assert_eq!(restored, request, "{case}");
+            assert_eq!(carry, expected, "{case}");
+            assert_eq!(after, None, "{case}");
+        }
+    }
+}
+
+#[test]
+fn pressing_and_leaving_the_window_within_one_tick_leaves_the_carry_alone() {
+    for lowered in [false, true] {
+        for by_mode_change in [false, true] {
+            let (mut game, mut clock) = game_with_the_weapon(lowered);
+            let start = game.sim().chosen_carry();
+
+            alt(&mut game, &clock, true);
+            if by_mode_change {
+                game.window_mode_applied(WindowMode::Borderless);
+            } else {
+                focus(&mut game, &clock, false);
+            }
+            let next = play_tick(&mut game, &mut clock);
+            let after = play_tick(&mut game, &mut clock);
+
+            let case = format!("lowered {lowered}, mode change {by_mode_change}");
+            assert_eq!(game.sim().chosen_carry(), start, "{case}");
+            assert_eq!(
+                [next, after].map(|r| r != Some(CarryRequest::Toggle)),
+                [true; 2]
+            );
+        }
+    }
+}
+
+#[test]
 fn opening_a_screen_with_the_key_down_keeps_the_new_carry() {
     let (mut game, mut clock) = game_with_the_weapon(false);
     alt(&mut game, &clock, true);
