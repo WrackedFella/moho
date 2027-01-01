@@ -666,8 +666,9 @@ pub trait CharacterQueries {
 /// Each leg moves one step along stand, crouch, prone, so a wanted stance two steps away takes
 /// the next leg toward it once the one running has settled. A leg starts, or a running one
 /// reverses, only where the target hull fits at the anchored centre. A fresh leg anchors by
-/// `grounded`: a grounded character keeps the bottom of its hull, an airborne one its top. A
-/// reversal keeps the running leg's anchor, so the eye stays continuous. A leg into or out of
+/// `grounded`: a grounded character keeps the bottom of its hull, an airborne one its top; a
+/// `carried` one keeps the bottom too, so a game's path of the feet holds. A reversal keeps the
+/// running leg's anchor, so the eye stays continuous. A leg into or out of
 /// prone starts or reverses only on the ground, and keeps the feet; once running it runs on in
 /// the air. A refused leg leaves the running one untouched, so it retries every tick. A body
 /// with no crouched stature always stands. `progress` then advances, clamped at the leg's
@@ -678,6 +679,7 @@ fn change_stance(
     body: &CharacterBody,
     settings: &MoveSettings,
     queries: &impl CharacterQueries,
+    carried: bool,
 ) {
     let wanted = body.reachable(wanted);
     if wanted != state.stance {
@@ -694,7 +696,7 @@ fn change_stance(
             let duration = settings.leg_ticks(state.stance, target);
             let anchor = if !settled {
                 state.anchor
-            } else if state.grounded {
+            } else if state.grounded || carried {
                 Anchor::Feet
             } else {
                 Anchor::Head
@@ -845,6 +847,10 @@ fn eye_offset(state: &CharacterState, body: &CharacterBody, settings: &MoveSetti
 /// 1. the look turns; a lying hull turns only as far as it fits (see `clamp_lying_turn`);
 /// 2. the stance leg starts, reverses or advances (see `change_stance`), so the slide of this
 ///    tick sees the new hull;
+///    2a. on a carried tick (`command.carry`) the carried velocity replaces the character's and
+///    the character counts as airborne, so nothing pulls it back to the floor or steps it up;
+///    a stance leg that starts on it keeps the feet; 2b, 3 and 4 below are skipped, and 5 to
+///    9 run as for any airborne character;
 ///    2b. a jump adds `jump_speed` to the vertical velocity: a grounded character jumps when
 ///    jump is down and was up last tick, or held with `autohop`, never while prone
 ///    or rising out of prone;
@@ -893,7 +899,19 @@ pub fn step(
         state.yaw = clamp_lying_turn(pose, state.position, old_yaw, state.yaw, queries);
     }
 
-    change_stance(state, command.stance, &body, settings, queries);
+    change_stance(
+        state,
+        command.stance,
+        &body,
+        settings,
+        queries,
+        command.carry.is_some(),
+    );
+
+    if let Some(velocity) = command.carry {
+        state.velocity = velocity;
+        state.grounded = false;
+    }
 
     let (sin, cos) = sim_math::sin_cos(state.yaw);
     let wish_vector =
@@ -919,7 +937,7 @@ pub fn step(
     let half_gravity = gravity * dt / 2.0;
     if walking {
         ground_move(&mut state.velocity, wish, magnitude, settings, dt);
-    } else {
+    } else if command.carry.is_none() {
         state.velocity.y -= half_gravity;
         accelerate(
             &mut state.velocity,
@@ -937,7 +955,7 @@ pub fn step(
     state.position += slid.translation;
 
     let impacts = clip(&mut state.velocity, asked, &slid, walking, airborne_before);
-    if !walking {
+    if !walking && command.carry.is_none() {
         state.velocity.y -= half_gravity;
     }
 
