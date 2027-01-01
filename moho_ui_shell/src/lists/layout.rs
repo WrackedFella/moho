@@ -5,7 +5,7 @@ use super::tabs;
 use super::{
     Area, BAND, CardArea, Columns, GridCell, Hit, ItemList, LIST_WIDTH, ListId, OpenLists,
     ROW_HEIGHT, Rect, crosses, fitting, grid, grid_height, header, inside, max_scroll, rect_of,
-    row_in_slot, slots, step_of,
+    row_in_slot, slots, step_of, top_item_at,
 };
 
 /// What a column holding `parts` needs across.
@@ -326,7 +326,7 @@ impl<A> OpenLists<A> {
     /// place marker while an item is held to move on the focused list, otherwise the focused item.
     fn reveal_target(&self, index: usize) -> Option<(u32, u32)> {
         if index == self.focus && self.holding_to_move() {
-            return Some((u32::from(self.marker.row), self.held_size().1));
+            return Some((u32::from(self.marker.at.row), self.held_size().1));
         }
         let cell = self.data.lists[index]
             .rows
@@ -406,11 +406,7 @@ impl<A> OpenLists<A> {
                 [point[0] - area.left(), point[1] - area.top() + scrolled],
                 columns.pitch,
             );
-            let row = list.rows.iter().rposition(|row| {
-                row.cell
-                    .as_ref()
-                    .is_some_and(|cell| inside(self.cell_box(index, cell, &columns), point))
-            });
+            let row = at.and_then(|at| top_item_at(list, at, None));
             let at = at.filter(|at| row.is_some() || u32::from(at.column) < width);
             return Some(Hit {
                 list: index,
