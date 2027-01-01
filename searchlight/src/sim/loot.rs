@@ -13,6 +13,11 @@ use crate::input::{InventoryCommand, SearchlightCommand};
 use crate::shot::{Strike, passes_within};
 use crate::tag::SurfaceTag;
 
+mod body_shape;
+
+#[cfg(test)]
+mod search_area_tests;
+
 /// How far from the eye a control can be used, in metres.
 pub const USE_REACH: f32 = 2.0;
 
