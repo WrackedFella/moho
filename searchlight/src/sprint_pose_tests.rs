@@ -7,6 +7,7 @@ use std::sync::Arc;
 use glam::{Affine3A, Quat, Vec3};
 use moho_level::anim::{Animator, ClipPlayer, Playback};
 use moho_level::{Model, load_model};
+use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
 
 use crate::body::{PLAYER_BODY, RIFLE};
@@ -359,4 +360,133 @@ fn a_sprint_mid_reload_stops_it_and_lowers_the_rifle() {
         SHIPPED_SPRINT_POSE,
         "the rifle is not lowered to the sprint pose"
     );
+}
+
+/// The most each field moves in one tick of a whole ease of `ticks` ticks, either way between
+/// shouldered and the sprint pose.
+fn steepest_fields_from_shouldered(ticks: u32) -> [f32; 6] {
+    let mut steepest = [0.0_f32; 6];
+    for (from, to) in [
+        (HeldPose::SHOULDERED, SHIPPED_SPRINT_POSE),
+        (SHIPPED_SPRINT_POSE, HeldPose::SHOULDERED),
+    ] {
+        let mut ease = HeldPoseEase::new(from);
+        ease.aim(to, ticks);
+        for _ in 0..ticks {
+            let before = fields(&ease.pose());
+            ease.step();
+            for (most, (b, a)) in steepest
+                .iter_mut()
+                .zip(before.iter().zip(fields(&ease.pose())))
+            {
+                *most = most.max((a - b).abs());
+            }
+        }
+    }
+    steepest
+}
+
+#[test]
+fn a_sprint_started_again_part_way_through_the_raise_lowers_the_rifle_without_a_jump() {
+    const LOWER: u32 = 4;
+    const RAISE: u32 = 6;
+    let model = player_body();
+    let mut sim = settled(&model, config(LOWER, RAISE, 30, vec![]));
+    let bound: [f32; 6] = std::array::from_fn(|i| {
+        steepest_fields_from_shouldered(LOWER)[i].max(steepest_fields_from_shouldered(RAISE)[i])
+    });
+    let mut script = vec![sprint(); 10];
+    script.extend([idle(); 2]);
+    let again = script.len();
+    script.extend([sprint(); 10]);
+    let mut before = sim.held_pose();
+    let mut poses = Vec::new();
+
+    for (index, command) in script.iter().enumerate() {
+        sim.tick(command, DT);
+
+        let now = sim.held_pose();
+        for (field, ((b, a), limit)) in fields(&before)
+            .iter()
+            .zip(fields(&now))
+            .zip(bound)
+            .enumerate()
+        {
+            assert!(
+                (a - b).abs() <= limit * 1.001 + 1e-6,
+                "tick {index}: field {field} moved {} in a tick, a whole ease moves it {limit} at most",
+                (a - b).abs()
+            );
+        }
+        poses.push(now);
+        before = now;
+    }
+
+    assert_eq!(
+        poses[again - 3],
+        SHIPPED_SPRINT_POSE,
+        "the first sprint settled"
+    );
+    for (index, pose) in poses.iter().enumerate().skip(again - 2) {
+        assert!(
+            *pose != HeldPose::SHOULDERED,
+            "tick {index}: the rifle came all the way up between the sprints"
+        );
+    }
+    assert!(
+        poses[again - 1] != SHIPPED_SPRINT_POSE,
+        "the rifle was still on the sprint pose after two idle ticks"
+    );
+    let settled_on = poses[again..]
+        .iter()
+        .position(|pose| *pose == SHIPPED_SPRINT_POSE)
+        .expect("the rifle returns to the sprint pose");
+    assert!(
+        settled_on <= LOWER as usize + 1,
+        "the rifle took {settled_on} ticks to return to the sprint pose, not the lowering's {LOWER}"
+    );
+}
+
+#[test]
+fn a_prone_player_cannot_sprint_so_the_rifle_keeps_the_prone_low_ready() {
+    const LOWER: u32 = 4;
+    const PRONE: u16 = 40;
+    let mut config = config(LOWER, 3, 30, vec![]);
+    config.move_settings.crouch_ticks = 18;
+    config.move_settings.prone_ticks = PRONE;
+    let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config);
+    for _ in 0..SETTLE_TICKS {
+        sim.tick(&idle(), DT);
+    }
+    sim.tick(
+        &SearchlightCommand {
+            prone: true,
+            ..idle()
+        },
+        DT,
+    );
+    for _ in 0..(18 + usize::from(PRONE) + SETTLE_TICKS) {
+        sim.tick(&idle(), DT);
+    }
+    sim.tick(&requesting(CarryRequest::Lower), DT);
+    for _ in 0..(2 * usize::from(PRONE)) {
+        sim.tick(&idle(), DT);
+    }
+    assert_eq!(sim.drawn_posture(), Posture::Prone);
+    assert_eq!(sim.carry_pose(), CarryPose::LowReady);
+    let prone_ready = sim.held_pose();
+    assert!(
+        prone_ready != SHIPPED_LOW_READY && prone_ready != SHIPPED_SPRINT_POSE,
+        "the prone low-ready is {prone_ready:?}"
+    );
+
+    for index in 0..20 {
+        sim.tick(&sprint(), DT);
+
+        assert_eq!(
+            sim.held_pose(),
+            prone_ready,
+            "tick {index}: a prone player's rifle left the prone low-ready"
+        );
+    }
 }
