@@ -16,6 +16,7 @@ use crate::tuning::{SHIPPED_ELBOW_DROP_SPEED, SHIPPED_LOW_STANCE};
 /// in metres.
 const ELBOW_DROP: f32 = 1.0;
 
+use super::grounds::LevelGround;
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
     FOV_DEGREES, Feedback, FramePose, GrabOffset, HeldModels, HitVolume, InstanceGpu, LeanTuning,
@@ -841,8 +842,8 @@ impl Stage {
 
     /// Draws `meshes` as the arena, the one named `floor` in the glossy [`Paint::ArenaFloor`],
     /// those named `mark` in [`Paint::ArenaMark`], those named `mark_run` in
-    /// [`Paint::ArenaMarkRun`] and the rest, or any past the end of `material_names`, in
-    /// [`Paint::Arena`]. The `mirrors` are declared under ids from 0 and the `water` under the
+    /// [`Paint::ArenaMarkRun`], those named after a [`LevelGround`] as that ground and the rest,
+    /// or any past the end of `material_names`, in [`Paint::Arena`]. The `mirrors` are declared under ids from 0 and the `water` under the
     /// ids after them.
     pub(super) fn add_named_arena(
         &mut self,
@@ -862,11 +863,15 @@ impl Stage {
         let mark_material = self.scene.material_table.find_or_push(&Paint::ArenaMark);
         let mark_run_material = self.scene.material_table.find_or_push(&Paint::ArenaMarkRun);
         for (index, mesh) in meshes.into_iter().enumerate() {
-            let material = match material_names.get(index).and_then(Option::as_deref) {
+            let name = material_names.get(index).and_then(Option::as_deref);
+            let ground = name.and_then(LevelGround::of);
+            let material = match name {
                 Some(FLOOR_MATERIAL) => floor_material,
                 Some(MARK_MATERIAL) => mark_material,
                 Some(MARK_RUN_MATERIAL) => mark_run_material,
-                _ => arena_material,
+                _ => ground.map_or(arena_material, |ground| {
+                    self.scene.material_table.find_or_push(&ground)
+                }),
             };
             self.scene.world_meshes_mut().upsert(
                 crate::arena::arena_mesh_id(index),
@@ -1884,6 +1889,30 @@ mod mutation_tests {
         assert_material(drawn[2], Paint::Arena);
         let (mark, plain) = (Paint::ArenaMark.to_gpu(), Paint::Arena.to_gpu());
         assert_ne!((mark.albedo, mark.params), (plain.albedo, plain.params));
+    }
+
+    #[test]
+    fn each_ground_draws_in_a_colour_of_its_own() {
+        let names = ["grass", "dirt", "stone", "reeds", "rock", "wall"];
+        let mut stage = Stage::new();
+        let meshes = (0..names.len())
+            .map(|i| box_mesh(Vec3::X * 5.0 * i as f32, Vec3::ONE))
+            .collect();
+        let names = names.map(|name| Some(name.to_owned()));
+        stage.add_named_arena(meshes, &names, &[], &[], &[]);
+        let mut renderer = FakeRenderer::default();
+
+        draw_once(&mut stage, &mut renderer);
+
+        let drawn = renderer.drawn_materials();
+        assert_eq!(drawn.len(), names.len());
+        assert_material(drawn[5], Paint::Arena);
+        for (i, one) in drawn.iter().enumerate() {
+            for other in &drawn[..i] {
+                assert_ne!(one.albedo, other.albedo, "flat");
+                assert_ne!(one.params, other.params, "steep");
+            }
+        }
     }
 
     #[test]

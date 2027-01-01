@@ -75,6 +75,7 @@ use crate::{TICK_HZ, hud};
 
 mod audio;
 mod console;
+mod grounds;
 mod hud_draw;
 mod inventory_screens;
 mod level_switch;
