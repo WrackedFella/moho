@@ -253,6 +253,7 @@ fn the_game_puts_an_item_back_and_the_screen_stays_open() {
 
 #[test]
 fn every_start_of_a_carry_is_told_once() {
+    type Start<'a> = (&'a str, &'a dyn Fn(&mut MenuStack<u32>));
     let by_game = |stack: &mut MenuStack<u32>| {
         assert!(stack.pick_up(&at(MAGAZINE, INV)));
     };
@@ -263,7 +264,6 @@ fn every_start_of_a_carry_is_told_once() {
         stack.hover(inv(6, 0), SIZE);
         stack.hover(inv(7, 0), SIZE);
     };
-    type Start<'a> = (&'a str, &'a dyn Fn(&mut MenuStack<u32>));
     let starts: [Start; 3] = [
         ("a pick-up by the game", &by_game),
         ("Enter", &by_enter),
