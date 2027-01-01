@@ -629,9 +629,7 @@ impl SearchlightGame {
         }
     }
 
-    /// Where one key or button press or release goes: the console sees it first, so a game
-    /// action bound to the console key never shadows it. The window-event path calls this once
-    /// it has an `Input`, so it is testable without a winit `KeyEvent`.
+    /// [`Self::route_key_event`] for a real (not made-up) event: the shorthand the tests use.
     #[cfg(test)]
     fn route_input(
         &mut self,
@@ -643,10 +641,12 @@ impl SearchlightGame {
         self.route_key_event(ctx, input, pressed, repeat, false)
     }
 
-    /// [`Self::route_input`] for an event the system made up (`is_synthetic`): winit sends a
-    /// release of every held key just before the window loses focus, and a press of every key
-    /// still held when it returns. A plain `bool`, because a winit `KeyEvent` cannot be built in
-    /// a test.
+    /// Where one key or button press or release goes: the console sees it first, so a game
+    /// action bound to the console key never shadows it. The window-event path calls this once
+    /// it has an `Input`, so it is testable without a winit `KeyEvent`. `is_synthetic` marks an
+    /// event the system made up: winit sends a release of every held key just before the window
+    /// loses focus, and a press of every key still held when it returns. It is a plain `bool`
+    /// for the same reason.
     fn route_key_event(
         &mut self,
         ctx: &mut EventContext<'_>,
