@@ -10,7 +10,7 @@ use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 use moho_render_api::{Rgba8Image, UiFrame, UiFrameSource};
 use winit::event::{KeyEvent, MouseScrollDelta, WindowEvent};
-use winit::window::Window;
+use winit::window::{CursorIcon, Window};
 
 use crate::backdrop;
 use crate::console::{Console, Routing};
@@ -92,6 +92,8 @@ pub struct UiShell<G, A> {
     kept_free: Vec<egui::TextureId>,
     /// The screen size in points the UI is laid out for; `None` follows the system's scaling.
     design: Option<[NonZeroU16; 2]>,
+    /// The pointer last handed to the window by `pointer_change`.
+    pointer: CursorIcon,
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -123,7 +125,31 @@ impl<G, A> UiShell<G, A> {
             kept_set: Vec::new(),
             kept_free: Vec::new(),
             design: None,
+            pointer: CursorIcon::Default,
         }
+    }
+
+    /// The pointer the window should show now.
+    ///
+    /// A cross while an action waits for its second item on the top screen, and the usual one
+    /// otherwise, also while the console is open above that screen. The shell never shows or hides
+    /// the pointer; that stays the game's.
+    fn wanted_pointer(&self) -> CursorIcon {
+        if !self.console.is_open() && self.menu.lists_picking() {
+            CursorIcon::Crosshair
+        } else {
+            CursorIcon::Default
+        }
+    }
+
+    /// The pointer to give the window this frame: `Some` only when it differs from the one last
+    /// given, so the window is told on a change and not on every frame.
+    pub(crate) fn pointer_change(&mut self) -> Option<CursorIcon> {
+        let wanted = self.wanted_pointer();
+        (wanted != self.pointer).then(|| {
+            self.pointer = wanted;
+            wanted
+        })
     }
 
     pub fn menu_mut(&mut self) -> &mut MenuStack<A> {
@@ -333,7 +359,10 @@ impl<G, A> UiShell<G, A> {
         }
         self.kept_free.extend(output.textures_delta.free.drain());
     }
+}
 
+/// Painting greys the items that do not fit a waiting action, which compares the game's values.
+impl<G, A: PartialEq> UiShell<G, A> {
     /// Paints the queued shapes, images, screen text, menu, toasts and console into `ctx`, which the
     /// caller owns because a test or probe harness has its own egui context.
     ///
@@ -366,6 +395,7 @@ impl<G, A> UiShell<G, A> {
                     backing: self.menu.backing_and_look(size).as_deref(),
                     headers: &self.menu.headers(size, &measure),
                     cells: &self.menu.cells(size),
+                    greyed: &self.menu.greyed_paint(size),
                     tooltips: &self.menu.tooltips(size, &measure),
                     bar: &self.menu.bar_cells(size),
                 },
@@ -378,7 +408,9 @@ impl<G, A> UiShell<G, A> {
             self.console.show(ctx);
         }
     }
+}
 
+impl<G, A> UiShell<G, A> {
     fn feed_egui(&mut self, event: &WindowEvent) {
         if let (Some(state), Some(window)) = (&mut self.state, &self.window) {
             // Whether egui consumed the event is moot: the console already decided its routing.
@@ -610,12 +642,18 @@ pub fn input_of(event: &WindowEvent) -> Option<(Input, bool, bool)> {
     }
 }
 
-impl<G, A> UiFrameSource for UiShell<G, A> {
+impl<G, A: PartialEq> UiFrameSource for UiShell<G, A> {
     fn ui_frame(&mut self, size_in_pixels: [u32; 2]) -> Option<UiFrame> {
         // Taken even while closed, so events fed to egui do not pile up unread.
         let pixels = self.window_pixels(size_in_pixels);
         let scale = self.apply_scale(pixels);
         let input = self.take_input(size_in_pixels, scale);
+        // Without a window the change stays unrecorded, so a window attached later is told.
+        if let Some(window) = self.window.clone()
+            && let Some(icon) = self.pointer_change()
+        {
+            window.set_cursor(icon);
+        }
         if !self.console.is_open()
             && self.texts.is_empty()
             && self.shapes.is_empty()

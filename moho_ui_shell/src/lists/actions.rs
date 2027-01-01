@@ -248,7 +248,7 @@ impl<A: Clone> OpenLists<A> {
                 list: open.list,
                 target: None,
             }),
-            ActionTarget::AnotherRow => {
+            ActionTarget::AnotherRow | ActionTarget::FittingRow(_) => {
                 self.held = Some(Held {
                     list: open.list,
                     row: open.row,
