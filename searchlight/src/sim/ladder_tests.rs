@@ -3,9 +3,7 @@
 //! The ladders stand against a tower whose front face is the plane z = 5, facing -Z: its foot is
 //! (0, 0, 5) and its climb line, 0.55 m out from the rungs, is z = 4.45. A player at the bottom
 //! stands in front of it looking along +Z; one at the top stands on the platform looking back
-//! along -Z, down at the rungs below the edge. The numbers are the design's: a climb speed of
-//! 1.5 m/s, feet 1 m under the platform on the highest rung, a landing 0.5 m past the edge and a
-//! reach of 1.2 m.
+//! along -Z, down at the rungs below the edge. The tuning is the shipped one.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 

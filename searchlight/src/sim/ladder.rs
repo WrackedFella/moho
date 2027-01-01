@@ -168,8 +168,7 @@ impl SearchlightSim {
     }
 
     /// The climb's velocity as the tick's settings and a queued effect: no gravity, friction or
-    /// acceleration, so the character's own velocity carries it. When the engine's carry command
-    /// lands, its one field replaces this body.
+    /// acceleration, so the character's own velocity carries it.
     fn carried(&mut self, velocity: Vec3, settings: MoveSettings) -> MoveSettings {
         self.world
             .queue_effect(self.player, CharacterEffect::SetVelocity(velocity))

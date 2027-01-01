@@ -7,7 +7,6 @@ use glam::{Quat, Vec3};
 use super::*;
 use crate::test_support::level_marker;
 
-/// The tuning the design fixes.
 const TUNING: LadderTuning = LadderTuning {
     climb_speed: 1.5,
     standoff: 0.55,
