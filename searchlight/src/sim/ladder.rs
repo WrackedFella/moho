@@ -10,8 +10,9 @@ use moho_physics::{CharacterCommand, CharacterEffect, MoveSettings, first_person
 use searchlight_rules::prelude::*;
 
 use super::{CAPSULE_RADIUS, SearchlightSim, feet_of};
+use crate::brain::flat_distance;
 use crate::input::SearchlightCommand;
-use crate::ladder::{ACROSS_WITHIN, EDGE_CLEARANCE, Ladder, Want};
+use crate::ladder::{ACROSS_WITHIN, EDGE_CLEARANCE, Ladder, LadderTuning, Want};
 
 /// Ticks getting on may make no progress before the player lets go: something the check before
 /// it cannot see is in the way.
@@ -85,32 +86,30 @@ impl SearchlightSim {
         {
             return None;
         }
+        let ladders = &self.origin.0.ladders;
+        if ladders.is_empty() {
+            return None;
+        }
         let state = self.player();
         let feet = feet_of(&self.body, &state);
         let tuning = self.config().ladder;
         let eye = self.leaned_eye(&state);
         let forward = first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
-        self.origin
-            .0
-            .ladders
+        ladders
             .iter()
             .enumerate()
-            .filter(|(_, ladder)| {
+            .filter_map(|(index, ladder)| {
                 let at_an_end = [ladder.foot().y, ladder.platform()]
                     .iter()
                     .any(|end| (feet.y - end).abs() <= END_HEIGHT);
-                let away = Vec3::new(feet.x - ladder.foot().x, 0.0, feet.z - ladder.foot().z);
-                at_an_end
-                    && away.length() <= tuning.reach
+                let away = flat_distance(feet, ladder.foot());
+                (at_an_end
+                    && away <= tuning.reach
                     && looks_at(ladder, eye, forward, tuning.view_cos)
-                    && self.way_is_clear(ladder, feet)
+                    && self.way_is_clear(ladder, feet, &tuning))
+                .then_some((index, away))
             })
-            .min_by(|(_, a), (_, b)| {
-                let distance = |ladder: &Ladder| {
-                    Vec3::new(feet.x - ladder.foot().x, 0.0, feet.z - ladder.foot().z).length()
-                };
-                distance(a).total_cmp(&distance(b))
-            })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .and_then(|(index, _)| u16::try_from(index).ok())
     }
 
@@ -126,7 +125,7 @@ impl SearchlightSim {
             return;
         };
         let feet = feet_of(&self.body, &self.player());
-        let from_top = feet.y > shape.foot().y + shape.height() / 2.0;
+        let from_top = shape.is_upper_half(feet.y);
         self.ladder = Some(OnLadder {
             ladder,
             phase: Phase::GettingOn {
@@ -235,9 +234,7 @@ impl SearchlightSim {
                 };
                 let landing = ladder.landing_point(feet.y, &tuning);
                 let across = want == Want::Up && feet.y >= ladder.platform() - ACROSS_WITHIN;
-                let off_the_top = across
-                    && Vec3::new(feet.x - landing.x, 0.0, feet.z - landing.z).length()
-                        <= AT_THE_LANDING;
+                let off_the_top = across && flat_distance(feet, landing) <= AT_THE_LANDING;
                 if off_the_top || (want == Want::Down && state.grounded) {
                     return self.leave_ladder();
                 }
@@ -277,15 +274,9 @@ impl SearchlightSim {
 
     /// Whether a ball the width of the body sweeps, at shin, waist and head height, along each
     /// stretch of the way from `feet` to the ladder's rung without meeting level geometry.
-    fn way_is_clear(&self, ladder: &Ladder, feet: Vec3) -> bool {
-        let tuning = self.config().ladder;
-        let at_the_line = ladder.line_point(feet.y, &tuning);
-        let mut way = vec![feet, at_the_line];
-        if feet.y > ladder.foot().y + ladder.height() / 2.0 {
-            way.push(ladder.line_point(ladder.platform() - tuning.top_rest, &tuning));
-        }
-        way.windows(2).all(|stretch| {
-            let (from, to) = (stretch[0], stretch[1]);
+    fn way_is_clear(&self, ladder: &Ladder, feet: Vec3, tuning: &LadderTuning) -> bool {
+        let at_the_line = ladder.line_point(feet.y, tuning);
+        let clear = |from: Vec3, to: Vec3| {
             let distance = from.distance(to);
             distance <= 0.0
                 || SWEEP_HEIGHTS.iter().all(|&height| {
@@ -297,7 +288,13 @@ impl SearchlightSim {
                         CAPSULE_RADIUS - SWEEP_SLIM,
                     ) >= distance - THERE
                 })
-        })
+        };
+        clear(feet, at_the_line)
+            && (!ladder.is_upper_half(feet.y)
+                || clear(
+                    at_the_line,
+                    ladder.line_point(ladder.platform() - tuning.top_rest, tuning),
+                ))
     }
 }
 

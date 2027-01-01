@@ -160,7 +160,7 @@ impl SearchlightSim {
             .control
             .map(UseTarget::Control)
             .or(sight.body.map(UseTarget::Body))
-            .or(self.ladder_in_reach().map(UseTarget::Ladder))
+            .or_else(|| self.ladder_in_reach().map(UseTarget::Ladder))
     }
 
     /// The control and the body the player looks at, from one ray as long as either's reach.

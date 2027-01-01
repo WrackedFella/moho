@@ -195,6 +195,14 @@ fn reflective_planes(
         .collect()
 }
 
+/// The number the marker's `key` extra holds, or `None` when it has none or it is not a number.
+pub(crate) fn number_extra(marker: &LevelMarker, key: &str) -> Option<f32> {
+    marker
+        .properties
+        .get(key)
+        .and_then(|value| value.trim().parse::<f32>().ok())
+}
+
 /// The plane one `mirror_NN` or `water_NN` marker declares; see [`reflective_planes`].
 fn reflective_plane(
     marker: &LevelMarker,
@@ -203,13 +211,7 @@ fn reflective_plane(
     let bad = || ArenaError::BadReflectiveMarker {
         marker: marker.name.clone(),
     };
-    let size = |key: &str| -> Result<f32, ArenaError> {
-        marker
-            .properties
-            .get(key)
-            .and_then(|value| value.trim().parse::<f32>().ok())
-            .ok_or_else(bad)
-    };
+    let size = |key: &str| number_extra(marker, key).ok_or_else(bad);
     let half_extents = [size("width")? / 2.0, size("height")? / 2.0];
     ReflectivePlane::new(
         kind,

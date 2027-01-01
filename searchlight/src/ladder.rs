@@ -7,7 +7,8 @@
 use glam::Vec3;
 use moho_level::LevelMarker;
 
-use crate::arena::ArenaError;
+use crate::arena::{ArenaError, number_extra};
+use crate::brain::flat_distance;
 
 /// The fewest metres a ladder may be tall.
 const LEAST_HEIGHT: f32 = 1.5;
@@ -89,11 +90,7 @@ impl Ladder {
         let bad = || ArenaError::BadLadder {
             marker: marker.name.clone(),
         };
-        let height = marker
-            .properties
-            .get("height")
-            .and_then(|text| text.trim().parse::<f32>().ok())
-            .ok_or_else(bad)?;
+        let height = number_extra(marker, "height").ok_or_else(bad)?;
         Self::new(marker.position, marker.rotation * Vec3::Z, height).map_err(|_| bad())
     }
 
@@ -148,10 +145,7 @@ impl Ladder {
         let platform = self.platform();
         let rest = platform - tuning.top_rest;
         let line = |y: f32| self.line_point(y, tuning);
-        let off_the_line = {
-            let on = line(feet.y);
-            Vec3::new(feet.x - on.x, 0.0, feet.z - on.z).length() > ON_THE_LINE
-        };
+        let off_the_line = flat_distance(feet, line(feet.y)) > ON_THE_LINE;
         let down = line(self.foot.y - BELOW_THE_FLOOR);
         if feet.y <= rest {
             return match want {
@@ -168,6 +162,12 @@ impl Ladder {
             Want::Hold => line(rest),
             Want::Down => down,
         }
+    }
+
+    /// Whether `feet_y` is in the ladder's upper half, where a climber began at the top.
+    #[must_use]
+    pub fn is_upper_half(&self, feet_y: f32) -> bool {
+        feet_y > self.foot.y + self.height / 2.0
     }
 }
 
