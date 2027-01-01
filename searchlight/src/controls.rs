@@ -357,7 +357,7 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::Primary => "Primary weapon",
         SearchlightAction::Secondary => "Secondary weapon",
         SearchlightAction::Sidearm => "Sidearm",
-        SearchlightAction::LowReady => "Low-ready",
+        SearchlightAction::LowReady => "Lower weapon / More",
     }
 }
 

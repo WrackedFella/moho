@@ -303,6 +303,8 @@ pub struct SearchlightGame {
     /// The Walk and low-ready latch levels the last command saw. A toggle flips when the level
     /// differs, so an odd number of taps inside one tick flips and an even number does not.
     seen_latches: LatchLevels,
+    /// The low-ready key as pressed, so an Alt+Tab or Alt+Enter can take its toggle back.
+    low_ready_key: low_ready_key::LowReadyKey,
     /// Walk is on: a toggled Walk flips when its latch level changes and outlasts screens, a held
     /// one follows the key.
     walking: bool,
@@ -418,6 +420,7 @@ impl SearchlightGame {
             focused: true,
             latch_cleared_by_host: false,
             seen_latches: LatchLevels::default(),
+            low_ready_key: low_ready_key::LowReadyKey::default(),
             walking: false,
             stage: Stage::new(),
             menu_feed: MenuFeed::new(Vec::new()),
@@ -650,7 +653,7 @@ impl SearchlightGame {
         input: Input,
         pressed: bool,
         repeat: bool,
-        _is_synthetic: bool,
+        is_synthetic: bool,
     ) -> Routing {
         let routing = self.stage.shell().route(input, pressed, repeat);
         match routing {
@@ -660,6 +663,7 @@ impl SearchlightGame {
             Routing::Opened => {
                 self.input.release_all();
                 self.latch_cleared_by_host = true;
+                self.low_ready_key.cleared();
             }
             Routing::Console | Routing::Closed => {}
             Routing::Menu
@@ -692,6 +696,19 @@ impl SearchlightGame {
                 {
                     self.open_character();
                     return routing;
+                }
+                if self.is_bound(SearchlightAction::LowReady, input) {
+                    // A made-up or repeated press would toggle the weapon on coming back
+                    // with the key down; a made-up release is the system's, so the key's
+                    // state is left for the focus event that follows it.
+                    if pressed && (repeat || is_synthetic) {
+                        return routing;
+                    }
+                    if pressed {
+                        self.low_ready_key.pressed();
+                    } else if !is_synthetic {
+                        self.low_ready_key.released();
+                    }
                 }
                 match input {
                     Input::Key(key) => self.input.key(key, pressed),
@@ -764,6 +781,9 @@ impl SearchlightGame {
         if std::mem::take(&mut self.latch_cleared_by_host) || self.input_captured() {
             self.seen_latches = LatchLevels::default();
         }
+        if self.input_captured() {
+            self.low_ready_key.cleared();
+        }
         let walk_mode = self.input.bindings().mode(SearchlightAction::Walk);
         // The paused loop asks every frame and drops the command; ending the tick would
         // consume the look the frames showed and snap the view back. Edges are dropped
@@ -800,6 +820,14 @@ impl SearchlightGame {
         let seen = std::mem::replace(&mut self.seen_latches, latches);
         command.low_ready =
             low_ready_request(&frame, low_ready_mode, latches.low_ready != seen.low_ready);
+        // The take-back names the carry outright: a second `Toggle` would undo a raise the
+        // player made since, by firing.
+        if let Some(restore) = self.low_ready_key.take_restore() {
+            command.low_ready = Some(restore);
+        } else if command.low_ready == Some(CarryRequest::Toggle) {
+            self.low_ready_key
+                .sent_toggle(self.mode.sim().chosen_carry());
+        }
         self.walking = match walk_mode {
             ActionMode::Hold => latches.walk,
             ActionMode::Toggle => self.walking != (latches.walk != seen.walk),
@@ -938,6 +966,9 @@ impl Game for SearchlightGame {
             Event::Window(event) => {
                 if let WindowEvent::Focused(focused) = event {
                     self.focused = focused;
+                    if !focused {
+                        self.low_ready_key.window_left();
+                    }
                 }
                 if let Some((input, pressed, repeat)) = input_of(&event) {
                     let is_synthetic = matches!(

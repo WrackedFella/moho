@@ -86,8 +86,10 @@ impl Action for SearchlightAction {
 
     fn states(self) -> &'static [SearchlightState] {
         match self {
-            // It closes the screen it opened.
-            SearchlightAction::Inventory => {
+            // Inventory closes the screen it opened. The low-ready key is one action with the
+            // inventory screens' contextual keys, so it lives in both states and the Controls
+            // page asks before a clash with an inventory-only action.
+            SearchlightAction::Inventory | SearchlightAction::LowReady => {
                 &[SearchlightState::Playing, SearchlightState::Container]
             }
             _ => &[SearchlightState::Playing],
@@ -145,10 +147,10 @@ impl Action for SearchlightAction {
             SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
             SearchlightAction::Prone => const { &[Binding::key(Key::Z)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
-            SearchlightAction::Primary => const { &[Binding::key(Key::Digit1)] },
-            SearchlightAction::Secondary => const { &[Binding::key(Key::Digit2)] },
-            SearchlightAction::Sidearm => const { &[Binding::key(Key::Digit3)] },
-            SearchlightAction::LowReady => const { &[Binding::key(Key::B)] },
+            SearchlightAction::Primary => const { &[Binding::key(Key::Digit3)] },
+            SearchlightAction::Secondary => const { &[Binding::key(Key::Digit4)] },
+            SearchlightAction::Sidearm => const { &[Binding::key(Key::Digit2)] },
+            SearchlightAction::LowReady => const { &[Binding::key(Key::Alt)] },
         }
     }
 
@@ -1504,7 +1506,7 @@ mod tests {
                     "{action:?} defaults to {freed:?}"
                 );
                 assert!(
-                    !on_freed(&bindings.get(action)),
+                    !on_freed(bindings.get(action)),
                     "{action:?} loads on {freed:?}"
                 );
             }

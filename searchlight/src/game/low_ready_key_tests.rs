@@ -5,7 +5,7 @@ use moho_input::bindings::ActionMode;
 use moho_input::key::MouseButton;
 use searchlight_rules::CarryRequest;
 
-use super::test_fixtures::{TAB, arena_arena, arena_config, game, hold_aim, tick_with};
+use super::test_fixtures::{TAB, arena_arena, arena_config, hold_aim, tick_with};
 use super::*;
 use crate::input::{build_action_map, load_bindings};
 
@@ -14,6 +14,14 @@ fn game_with_low_ready(mode: ActionMode) -> SearchlightGame {
     let modes = BTreeMap::from([("low_ready".to_owned(), mode.name().to_owned())]);
     let bindings = load_bindings(&BTreeMap::new(), &modes);
     let mut game = game();
+    *game.input_mut() = build_action_map(bindings, &Prefs::default());
+    game
+}
+
+/// A game with the default controls as the player gets them: Alt toggles the carry.
+fn game() -> SearchlightGame {
+    let mut game = super::test_fixtures::game();
+    let bindings = load_bindings(&BTreeMap::new(), &BTreeMap::new());
     *game.input_mut() = build_action_map(bindings, &Prefs::default());
     game
 }
