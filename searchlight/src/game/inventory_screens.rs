@@ -426,7 +426,7 @@ mod tests {
             weapons
                 .rows
                 .iter()
-                .any(|row| row.label.contains("Magazine 14/30")),
+                .any(|row| row.label.starts_with("In hand") && row.label.ends_with("14/30")),
             "{:?}",
             weapons
                 .rows

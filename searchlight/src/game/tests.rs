@@ -7167,14 +7167,14 @@ fn the_hands_row_reads_reloading_while_the_sims_reload_runs() {
     let after = row_labels(&game, HANDS);
 
     assert_eq!(before.len(), 3, "a row per weapon slot");
-    assert!(!before[0].ends_with("Reloading"), "{before:?}");
+    assert!(!before[0].starts_with("Reloading"), "{before:?}");
     assert_eq!(during.len(), 3);
-    assert!(during[0].ends_with("· Reloading"), "{during:?}");
+    assert!(during[0].starts_with("Reloading · "), "{during:?}");
     assert!(
         during[1..].iter().all(|row| !row.contains("Reloading")),
         "only the held weapon's row: {during:?}"
     );
-    assert!(!after[0].ends_with("Reloading"), "{after:?}");
+    assert!(!after[0].starts_with("Reloading"), "{after:?}");
 }
 
 #[test]
