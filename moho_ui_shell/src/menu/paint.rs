@@ -256,6 +256,18 @@ impl<A> MenuStack<A> {
     }
 }
 
+impl<A: PartialEq> MenuStack<A> {
+    /// The fills over the items of the top lists screen that do not fit the action waiting for a
+    /// second item, on a window `size` points across; empty on any other screen and while no such
+    /// action waits.
+    pub(crate) fn greyed_paint(&self, size: [f32; 2]) -> Vec<FillPaint> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.greyed_paint(size),
+            _ => Vec::new(),
+        }
+    }
+}
+
 pub(super) fn centre_y(rect: Rect) -> f32 {
     (rect.min[1] + rect.max[1]) / 2.0
 }

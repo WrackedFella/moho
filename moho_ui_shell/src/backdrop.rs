@@ -60,6 +60,7 @@ pub(crate) fn paint_screen(
         backing: None,
         headers: &[],
         cells,
+        greyed: &[],
         tooltips,
         bar,
     };
@@ -77,6 +78,8 @@ pub(crate) struct Layers<'a> {
     pub backing: Option<&'a [Fill]>,
     pub headers: &'a [HeaderPaint],
     pub cells: &'a [CellPaint],
+    /// The fills over the items that do not fit, painted after the cells and under the tooltips.
+    pub greyed: &'a [FillPaint],
     pub tooltips: &'a [TooltipPaint],
     pub bar: &'a [CellPaint],
 }
@@ -102,6 +105,7 @@ pub(crate) fn paint_layers_with_images(
         backing,
         headers,
         cells,
+        greyed,
         tooltips,
         bar,
     } = *layers;
@@ -163,6 +167,15 @@ pub(crate) fn paint_layers_with_images(
     }
     for cell in cells {
         paint_cell(&painter, palette, images, cell);
+    }
+    for fill in greyed {
+        let clip = egui::Rect::from_min_max(fill.clip.min.into(), fill.clip.max.into());
+        let rect = egui::Rect::from_min_max(fill.rect.min.into(), fill.rect.max.into());
+        painter.with_clip_rect(clip).rect_filled(
+            rect,
+            0.0,
+            color_of(palette, PaintRole::ItemGreyed),
+        );
     }
     for tooltip in tooltips {
         let fill = color_of(palette, tooltip.role);

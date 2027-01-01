@@ -8,6 +8,7 @@ mod cells;
 mod contrast;
 mod corners;
 mod frame;
+mod greyed;
 mod headers;
 mod overlay;
 mod panel;
