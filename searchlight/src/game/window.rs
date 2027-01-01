@@ -84,6 +84,7 @@ impl SearchlightGame {
         // Whatever was pressed or moved over the menu must not act in the arena.
         self.input.release_all();
         self.latch_cleared_by_host = true;
+        self.low_ready_key.cleared();
         self.input.discard_edges();
         self.input.reset_look();
         self.stage.capture_cursor();
@@ -118,6 +119,7 @@ impl SearchlightGame {
         // The platform drops held keys' releases and the grab across a mode change.
         self.input.release_all();
         self.latch_cleared_by_host = true;
+        self.low_ready_key.window_left();
         self.input.reset_look();
         if !self.input_captured() {
             self.stage.capture_cursor();

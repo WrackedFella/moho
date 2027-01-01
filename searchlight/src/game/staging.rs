@@ -4,12 +4,17 @@ use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::{HeldBodyTuning, Lean, VerticalHold};
 
 use crate::fp_body::{
-    Anchor, Fist, Hang, LowBody, StillHolds, check_magazine_place, drawn_nodes_anchored_with,
-    drawn_nodes_low_anchored, frame_pose_held_with, frame_pose_low, low_animator, low_sole_height,
-    observer_root, posed_nodes,
+    Anchor, ELBOW_BALL_RADIUS, ElbowSurfaces, Fist, Ground, Hang, LowBody, StillHolds, arm_places,
+    check_magazine_place, drawn_nodes_anchored_with, drawn_nodes_low_anchored_on,
+    frame_pose_held_with, frame_pose_low_on, low_animator, low_sole_height, observer_root,
+    posed_nodes, surface_from_reach,
 };
 use crate::held_pose::HeldPose;
-use crate::tuning::SHIPPED_LOW_STANCE;
+use crate::tuning::{SHIPPED_ELBOW_DROP_SPEED, SHIPPED_LOW_STANCE};
+
+/// How far below the shoulder's height the ball that finds the surface under an elbow is dropped,
+/// in metres.
+const ELBOW_DROP: f32 = 1.0;
 
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
@@ -479,6 +484,11 @@ pub(super) struct HeldStage {
     palette: Vec<Affine3A>,
     /// The fist laid over the hands of every body drawn.
     fist: Option<Fist>,
+    /// The cap on the heights the player's elbows rest on. Presentation smoothing only: no rule
+    /// reads it and nothing is written back to the sim (ADR-0011 rule 4).
+    elbows: ElbowSurfaces,
+    /// The heights the player's elbows rest on this frame, `[left, right]`, in the world.
+    elbow_heights: [Option<f32>; 2],
 }
 
 impl Stage {
@@ -570,6 +580,8 @@ impl Stage {
             observer_sole_height,
             palette: Vec::new(),
             fist: None,
+            elbows: ElbowSurfaces::default(),
+            elbow_heights: [None; 2],
         });
     }
 
@@ -638,6 +650,17 @@ impl Stage {
     /// The pose of the player's body as this frame draws it from `drawn`. Nothing without a held
     /// body or a sim posing one.
     pub(super) fn held_pose(&self, sim: &SearchlightSim, drawn: &Drawn) -> Option<FramePose> {
+        self.player_pose(sim, drawn, self.held.as_ref()?.elbow_heights)
+    }
+
+    /// [`Self::held_pose`] with the elbows resting on `heights`, the world heights of `[left,
+    /// right]`.
+    fn player_pose(
+        &self,
+        sim: &SearchlightSim,
+        drawn: &Drawn,
+        heights: [Option<f32>; 2],
+    ) -> Option<FramePose> {
         let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
         let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
         let Some(low) = low_body(sim) else {
@@ -650,15 +673,75 @@ impl Stage {
                 &sim.held_pose(),
             ));
         };
-        Some(frame_pose_low(
+        let ground = Ground {
+            heights,
+            root_y: None,
+        };
+        Some(frame_pose_low_on(
             &held.body.model,
             animator,
             &low,
             drawn,
             tuning,
             held.fist.as_ref(),
-            &sim.held_pose(),
+            (&sim.held_pose(), &ground),
         ))
+    }
+
+    /// Advances the cap on the heights the player's elbows rest on by `seconds`: once a frame,
+    /// before anything is posed, because the pose is worked out more than once in a frame (the
+    /// observer's too) and a cap advanced inside it would run twice.
+    ///
+    /// A prone body drops a ball per arm from the shoulder's height over where the elbow would
+    /// close to; any other body has nothing near the ground and its cap is reset. `observer` says
+    /// whether the frame draws the observer's body, which stands where the capsule puts it, or the
+    /// first-person one, pinned under the eye.
+    pub(super) fn advance_elbows(
+        &mut self,
+        sim: &SearchlightSim,
+        (drawn, observer): (&Drawn, bool),
+        seconds: f32,
+    ) {
+        let open = (sim.drawn_posture() == Posture::Prone)
+            .then(|| self.open_arm_places(sim, drawn, observer))
+            .flatten();
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        let Some(places) = open else {
+            held.elbows.reset();
+            held.elbow_heights = [None; 2];
+            return;
+        };
+        let reads = places.map(|[shoulder, elbow]| {
+            let from = Vec3::new(elbow.x, shoulder.y, elbow.z);
+            let reach = sim
+                .world()
+                .ball_reach(from, Vec3::NEG_Y, ELBOW_DROP, ELBOW_BALL_RADIUS);
+            surface_from_reach(from.y, reach, ELBOW_DROP)
+        });
+        held.elbow_heights = held
+            .elbows
+            .advance(reads, seconds, SHIPPED_ELBOW_DROP_SPEED);
+    }
+
+    /// Where each arm's shoulder and elbow are, `[left, right]`, in the world, in the pose the
+    /// frame would draw with no surface under either elbow: the elbows at their closing limits.
+    fn open_arm_places(
+        &self,
+        sim: &SearchlightSim,
+        drawn: &Drawn,
+        observer: bool,
+    ) -> Option<[[Vec3; 2]; 2]> {
+        let held = self.held.as_ref()?;
+        let open = [None; 2];
+        if observer {
+            let pose = self.observer_pose(sim, drawn, open)?;
+            Some(arm_places(&held.enemy_body.model, &pose))
+        } else {
+            let pose = self.player_pose(sim, drawn, open)?;
+            Some(arm_places(&held.body.model, &pose))
+        }
     }
 
     /// Where the rifle's muzzle is drawn in `pose`, or `None` for a held body without a rifle
@@ -675,9 +758,30 @@ impl Stage {
     /// leaned as the first-person body is, standing at the drawn yaw and feet with no pin under
     /// the camera, and the rifle on its hand with the magazine where the reload has it. Nothing without a held body or a sim posing one.
     pub(super) fn place_observer_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
-        let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
+        let Some(held) = &self.held else {
             return;
         };
+        let Some(pose) = self.observer_pose(sim, drawn, held.elbow_heights) else {
+            return;
+        };
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        let world = self.scene.world_meshes_mut();
+        place_skinned_body(&held.enemy_body, &pose, &mut held.palette, world);
+        held.place_observer_rifle(&pose, world, sim);
+    }
+
+    /// The pose of the player's full body for the observer view with the elbows resting on
+    /// `heights`, the world heights of `[left, right]`. Nothing without a held body or a sim
+    /// posing one.
+    fn observer_pose(
+        &self,
+        sim: &SearchlightSim,
+        drawn: &Drawn,
+        heights: [Option<f32>; 2],
+    ) -> Option<FramePose> {
+        let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
         let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
         let model = &held.enemy_body.model;
         let low = low_body(sim);
@@ -699,15 +803,19 @@ impl Stage {
             anchor,
             raised: sim.held_raised(),
         };
+        let root_y = drawn.feet.y - sole_height;
+        let ground = Ground {
+            heights,
+            root_y: Some(root_y),
+        };
         let nodes = match &low {
-            Some(low) => drawn_nodes_low_anchored(
+            Some(low) => drawn_nodes_low_anchored_on(
                 model,
                 animator,
                 low,
                 drawn,
                 tuning,
-                held.fist.as_ref(),
-                hang,
+                (held.fist.as_ref(), hang, &ground),
             ),
             None => drawn_nodes_anchored_with(
                 model,
@@ -724,10 +832,7 @@ impl Stage {
                 Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet)
             }
         };
-        let pose = FramePose::from_nodes(root, nodes);
-        let world = self.scene.world_meshes_mut();
-        place_skinned_body(&held.enemy_body, &pose, &mut held.palette, world);
-        held.place_observer_rifle(&pose, world, sim);
+        Some(FramePose::from_nodes(root, nodes))
     }
 
     pub(super) fn add_arena(&mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) {

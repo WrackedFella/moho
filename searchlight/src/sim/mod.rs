@@ -21,7 +21,7 @@ use crate::held_pose::{HeldPose, HeldPoseEase};
 use crate::input::SearchlightCommand;
 use crate::round::RoundInFlight;
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, low_ready_for};
+use crate::tuning::{SHIPPED_BODY, SHIPPED_SPRINT_POSE, low_ready_for};
 
 mod body;
 mod check;
@@ -625,6 +625,13 @@ impl SearchlightSim {
         self.carry.pose(self.sprinting)
     }
 
+    /// The carry the player picked after the last tick; a sprint lowers the pose without
+    /// changing it.
+    #[must_use]
+    pub fn chosen_carry(&self) -> Chosen {
+        self.carry.chosen()
+    }
+
     /// Where the player's rifle sits relative to the view after the last tick.
     #[must_use]
     pub fn held_pose(&self) -> HeldPose {
@@ -641,15 +648,27 @@ impl SearchlightSim {
     /// Moves the rifle's pose on by a tick, then aims it at where the carry and the weapon now
     /// want it, over the carry's own lowering or raise ticks so it is on its goal the tick the
     /// carry phase becomes up. A timed action (a reload or a check) keeps the rifle shouldered.
-    /// After the weapon acts, so an action begun on this tick raises the rifle on it.
+    /// A lowered carry while sprinting holds the sprint pose, otherwise the low-ready pose for
+    /// the drawn posture. A change to or from the sprint pose takes the lowering ticks, since the
+    /// carry stays down; only a change between two low-ready poses takes the posture change's
+    /// ticks. After the weapon acts, so an action begun on this tick raises the rifle on it.
     fn step_held_pose(&mut self) {
         self.held_ease.step();
         let timed = matches!(self.weapon, Weapon::Reloading { .. } | Weapon::Checking(_));
         let lowered = matches!(self.carry.phase(), Phase::Lowering { .. } | Phase::Down);
         if lowered && !timed {
-            let goal = low_ready_for(self.drawn_posture());
+            let goal = if self.sprinting {
+                SHIPPED_SPRINT_POSE
+            } else {
+                low_ready_for(self.drawn_posture())
+            };
             let held = self.held_ease.goal();
-            let ticks = if held != HeldPose::SHOULDERED && held != goal {
+            let is_low_ready = |pose: HeldPose| {
+                [Posture::Standing, Posture::Prone]
+                    .map(low_ready_for)
+                    .contains(&pose)
+            };
+            let ticks = if is_low_ready(held) && is_low_ready(goal) && held != goal {
                 u32::from(self.move_settings.prone_ticks)
             } else {
                 self.carry_tuning.lower_ticks

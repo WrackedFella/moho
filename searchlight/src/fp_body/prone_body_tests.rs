@@ -489,6 +489,48 @@ fn the_place_carries_the_drawn_stances_hand_floor_through_lying_down_and_getting
 }
 
 #[test]
+fn the_rest_direction_moves_from_the_standing_one_to_the_crouched_one_through_a_crouch() {
+    let model = Arc::new(load(PLAYER_BODY));
+    let mut sim = standing_sim(&model);
+    let crouch = SearchlightCommand {
+        crouch: true,
+        ..SearchlightCommand::default()
+    };
+    let idle = SearchlightCommand::default();
+    let standing = crate::tuning::SHIPPED_ELBOW_REST;
+    let crouched = crate::tuning::SHIPPED_CROUCHED_ELBOW_REST;
+    let mut seen = Vec::new();
+
+    for tick in 0..40 {
+        sim.tick(if tick == 0 { &crouch } else { &idle }, DT);
+        if let Some(place) = sim.low_place() {
+            seen.push(place.elbow_rest);
+        }
+    }
+
+    let between = |rest: crate::tuning::ElbowRest| {
+        rest.outward < standing.outward - 1e-3
+            && rest.outward > crouched.outward + 1e-3
+            && rest.forward < standing.forward - 1e-3
+            && rest.forward > crouched.forward + 1e-3
+    };
+    assert!(
+        seen.iter().any(|rest| between(*rest)),
+        "no tick of the change drew a direction between the two: {seen:?}"
+    );
+    assert!(
+        seen.windows(2)
+            .all(|pair| pair[1].outward <= pair[0].outward + 1e-6),
+        "the outward part doubled back: {seen:?}"
+    );
+    assert!(
+        seen.iter().all(|rest| (rest.down - 1.0).abs() < 1e-6),
+        "a direction stopped pointing down: {seen:?}"
+    );
+    assert_eq!(seen.last().copied(), Some(crouched));
+}
+
+#[test]
 fn the_rifle_does_not_jump_between_standing_and_prone() {
     let model = Arc::new(load(PLAYER_BODY));
     let rifle = rifle();

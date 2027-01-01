@@ -2,7 +2,8 @@ use std::cell::Cell;
 
 use super::{
     Beside, Columns, Compared, ListId, ListRow, OpenLists, Palette, Pin, Pinned, Popup, ROW_HEIGHT,
-    Rect, Role, Shown, Side, Tooltip, TooltipPaint, crosses, list_by_id, rect_of, tooltip,
+    Rect, Role, Shown, Side, Tooltip, TooltipPaint, crosses, find_row, list_by_id, rect_of,
+    row_shown, tooltip,
 };
 use crate::paint_role::PaintRole;
 
@@ -43,15 +44,7 @@ impl<A> OpenLists<A> {
         let pinned = self.pinned.as_ref()?;
         let (_, list) = list_by_id(&self.data.lists, pinned.list)?;
         let row = list.rows.get(pinned.row)?;
-        let placed = if list.layout.is_slots() {
-            row.slot
-                .is_some_and(|id| list.layout.slot_named(id).is_some())
-        } else if list.layout.is_grid() {
-            row.cell.is_some()
-        } else {
-            true
-        };
-        (placed && tooltip::draws(&pinned.shown())).then_some(pinned)
+        (row_shown(list, row) && tooltip::draws(&pinned.shown())).then_some(pinned)
     }
 
     /// The height the focused row's own card asks for under an expanded pin; `None` when the
@@ -355,10 +348,7 @@ impl Pinned {
 impl<A: PartialEq> OpenLists<A> {
     /// Pins `pin`, replacing any pin; does nothing when its list holds no row with its item.
     pub(crate) fn pin(&mut self, pin: Pin<A>) {
-        let Some((_, list)) = list_by_id(&self.data.lists, pin.at.list) else {
-            return;
-        };
-        let Some(row) = list.rows.iter().position(|row| row.item == pin.at.item) else {
+        let Some((_, row)) = find_row(&self.data.lists, &pin.at) else {
             return;
         };
         self.pinned = Some(Pinned {

@@ -1,6 +1,6 @@
 # 0047 — A screen over a running game passes on the inputs it does not use
 
-**Status:** Accepted (Justin, 2026-12-21); built by ENG-F18-37 [#1291](https://github.com/WrackedFella/moho/issues/1291); amends [0026](0026-menus-and-settings-controls-are-ui-shell-seams.md): a screen takes every key and button unless its game marks it to pass on what it does not use. Amended 2026-12-27 (Justin): the keys of a screen's prompts and header tabs count with its key bar's
+**Status:** Accepted (Justin, 2026-12-21); built by ENG-F18-37 [#1291](https://github.com/WrackedFella/moho/issues/1291); amends [0026](0026-menus-and-settings-controls-are-ui-shell-seams.md): a screen takes every key and button unless its game marks it to pass on what it does not use. Amended 2026-12-27 (Justin): the keys of a screen's prompts and header tabs count with its key bar's. Amended 2027-01-01 (Justin): Space is no longer one of a screen's own keys
 
 **Applies to:** `moho_ui_shell/src/menu.rs`, `moho_ui_shell/src/menu/**`, `moho_ui_shell/src/key_bar.rs`, `searchlight/src/game/inventory_screens.rs`
 
@@ -59,6 +59,10 @@ passed.
   modifier only when a chord needs it. A binding for a part the screen does not have is not
   counted. A game gives a key back to play by taking its binding out of the data. Bindings that
   later cards add to a screen follow this rule without another amendment.
+- *Amended 2027-01-01:* Space is no longer one of the screen's own keys; those are the arrows,
+  Enter and Escape. The game opens an item's action list itself, from any key it binds
+  ([#1790](https://github.com/WrackedFella/moho/issues/1790)). Space then follows the rule for
+  every other key: the screen's if its data binds it, else the game's.
 - A key that closes the screen arrives as `Game` unless the bar binds it. A game binds it to a
   hidden bar entry ([#1275](https://github.com/WrackedFella/moho/issues/1275)) or handles it
   where it handles passed input.

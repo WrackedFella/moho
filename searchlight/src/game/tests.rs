@@ -7167,14 +7167,14 @@ fn the_hands_row_reads_reloading_while_the_sims_reload_runs() {
     let after = row_labels(&game, HANDS);
 
     assert_eq!(before.len(), 3, "a row per weapon slot");
-    assert!(!before[0].ends_with("Reloading"), "{before:?}");
+    assert!(!before[0].starts_with("Reloading"), "{before:?}");
     assert_eq!(during.len(), 3);
-    assert!(during[0].ends_with("· Reloading"), "{during:?}");
+    assert!(during[0].starts_with("Reloading · "), "{during:?}");
     assert!(
         during[1..].iter().all(|row| !row.contains("Reloading")),
         "only the held weapon's row: {during:?}"
     );
-    assert!(!after[0].ends_with("Reloading"), "{after:?}");
+    assert!(!after[0].starts_with("Reloading"), "{after:?}");
 }
 
 #[test]
@@ -9971,18 +9971,26 @@ fn a_prone_observer_body_is_drawn_exactly_as_the_view_anchor_poses_it() {
         place: sim.low_place().expect("a prone body has its place"),
     };
     let pose = sim.held_pose();
-    let nodes = crate::fp_body::drawn_nodes_low_anchored(
+    // The observer rests a prone body's elbows on the floor its ball finds: a flat floor here.
+    let floor = crate::fp_body::Ground {
+        heights: [Some(ELBOW_REST_HEIGHT); 2],
+        root_y: Some(drawn.feet.y),
+    };
+    let nodes = crate::fp_body::drawn_nodes_low_anchored_on(
         &models.full_body,
         sim.player_animator().expect("the player animates"),
         &low,
         &drawn,
         (sim.held_body_tuning(), &sim.lean_view_tuning()),
-        None,
-        crate::fp_body::Hang {
-            pose: &pose,
-            anchor: crate::fp_body::Anchor::View,
-            raised: sim.held_raised(),
-        },
+        (
+            None,
+            crate::fp_body::Hang {
+                pose: &pose,
+                anchor: crate::fp_body::Anchor::View,
+                raised: sim.held_raised(),
+            },
+            &floor,
+        ),
     );
     let skin = &models.full_body.skins()[0];
     assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));
@@ -10246,6 +10254,611 @@ fn the_observer_view_changes_no_round() {
         fired += plain.sim().round_traces().len();
     }
 
+    assert!(fired > 0, "the script fired no round");
+    assert!(
+        (camera_eye(&renderer).distance(camera_eye(&plain_renderer)) - 3.0).abs() < 0.05,
+        "the view really was the observer's: {:?}",
+        camera_eye(&renderer)
+    );
+}
+
+/// The ball an elbow rests on is 5 cm across from its centre, so an elbow on the floor, whose top
+/// is at 0 m, stands this high.
+const ELBOW_REST_HEIGHT: f32 = 0.05;
+
+/// How far, in metres, a point of the idling body moves in six ticks and is still standing still.
+const IDLE_DRIFT: f32 = 0.002;
+
+/// The shoulder, elbow and hand of the observer's body's arm on `side` (`"l"` or `"r"`), in the
+/// world.
+fn observed_arm(
+    models: &crate::fp_body::HeldModels,
+    renderer: &HeldRenderer,
+    side: &str,
+) -> [Vec3; 3] {
+    ["upperarm", "lowerarm", "hand"].map(|bone| {
+        Vec3::from(
+            joint_in_world(
+                &models.full_body,
+                &renderer.skinned[0],
+                &format!("{bone}_{side}"),
+            )
+            .translation,
+        )
+    })
+}
+
+/// How far, in metres, an arm's elbow hangs under the line from its shoulder to its hand.
+fn hang_under_the_line([shoulder, elbow, hand]: [Vec3; 3]) -> f32 {
+    let along = (hand - shoulder).normalize();
+    let offset = (elbow - shoulder) - along * (elbow - shoulder).dot(along);
+    -offset.y
+}
+
+/// A player of the shipped crouch and prone legs who has lain down on the floor and come to rest,
+/// holding `lean` for 30 ticks, then watched in the observer view.
+fn prone_observer(
+    lean: Option<LeanSide>,
+) -> (SearchlightGame, crate::fp_body::HeldModels, GameClock) {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    let lie_down = SearchlightCommand {
+        prone: true,
+        ..SearchlightCommand::default()
+    };
+    tick_with(&mut game, &mut clock, &lie_down);
+    for _ in 0..150 {
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+    }
+    assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+    let leaning = SearchlightCommand {
+        lean,
+        ..SearchlightCommand::default()
+    };
+    for _ in 0..120 {
+        tick_with(&mut game, &mut clock, &leaning);
+    }
+    if lean.is_some() {
+        assert!(
+            game.sim().player_lean().amount().abs() > 0.99,
+            "the lean is {:?}",
+            game.sim().player_lean()
+        );
+    }
+    run_observer(&mut game);
+    (game, models, clock)
+}
+
+#[test]
+fn a_leaning_prone_elbow_rests_on_the_floor_and_does_not_sink_in() {
+    for lean in [LeanSide::Left, LeanSide::Right] {
+        let (mut game, models, _) = prone_observer(Some(lean));
+        let mut renderer = HeldRenderer::default();
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let heights = ["l", "r"].map(|side| observed_arm(&models, &renderer, side)[1].y);
+        assert!(
+            heights
+                .iter()
+                .all(|height| *height >= ELBOW_REST_HEIGHT - 0.005),
+            "leaning {lean:?}: an elbow is at {heights:?} m, sunk into the floor"
+        );
+        let lowest = heights[0].min(heights[1]);
+        assert!(
+            lowest <= ELBOW_REST_HEIGHT + 0.03,
+            "leaning {lean:?}: the elbows are at {heights:?} m, neither rests on the floor"
+        );
+    }
+}
+
+#[test]
+fn the_elbows_stop_on_the_frame_the_view_does() {
+    let (mut game, models, mut clock) = prone_observer(None);
+    let mut renderer = HeldRenderer::default();
+    let look = SearchlightCommand {
+        movement: moho_physics::CharacterCommand {
+            yaw_delta: 0.02,
+            ..moho_physics::CharacterCommand::default()
+        },
+        ..SearchlightCommand::default()
+    };
+    let arms = |game: &mut SearchlightGame, renderer: &mut HeldRenderer| {
+        held_frame(game, renderer, 1.0);
+        ["l", "r"].map(|side| observed_arm(&models, renderer, side))
+    };
+    let mut before: Option<[[Vec3; 3]; 2]> = None;
+
+    for tick in 0..40 {
+        tick_with(&mut game, &mut clock, &look);
+        let now = arms(&mut game, &mut renderer);
+        if let Some(before) = before {
+            for (side, (now, before)) in ["left", "right"].iter().zip(now.iter().zip(before)) {
+                assert!(
+                    now[1].distance(before[1]) < 0.03,
+                    "tick {tick}: the {side} elbow jumped from {:?} to {:?}",
+                    before[1],
+                    now[1]
+                );
+            }
+        }
+        before = Some(now);
+    }
+
+    let stopped = before.expect("the view turned");
+    assert!(
+        stopped.iter().all(|arm| hang_under_the_line(*arm) > 0.02),
+        "the elbows hang under the line from shoulder to hand: {stopped:?}"
+    );
+    for tick in 0..6 {
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+
+        let now = arms(&mut game, &mut renderer);
+
+        for (side, (now, stopped)) in ["left", "right"].iter().zip(now.iter().zip(stopped)) {
+            for (name, (now, stopped)) in ["shoulder", "elbow", "hand"]
+                .iter()
+                .zip(now.iter().zip(stopped))
+            {
+                assert!(
+                    now.abs_diff_eq(stopped, IDLE_DRIFT),
+                    "tick {tick} after the view stopped: the {side} {name} moved from {stopped:?} \
+                     to {now:?}"
+                );
+            }
+        }
+    }
+}
+
+/// An arena whose floor is `boxes` alone, the player at the origin facing +Z.
+fn arena_of_boxes(boxes: &[(Vec3, Vec3)]) -> Arc<crate::arena::Arena> {
+    let mut arena = (*arena_with(&[], Vec3::ZERO, &[], &[])).clone();
+    arena.meshes = boxes
+        .iter()
+        .map(|&(min, max)| crate::test_support::box_mesh(min, max))
+        .collect();
+    arena.material_names = vec![None; arena.meshes.len()];
+    Arc::new(arena)
+}
+
+/// What lies in the strip of floor `x` wide and `z` long that a crawl crosses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gap {
+    /// Nothing: the ball falls the whole way.
+    Hole,
+    /// A floor whose top is at this height, in metres: below 0 a step down, above it a ledge.
+    Floor(f32),
+}
+
+/// A 60 m floor with the strip of `x` and `z` (each `(from, to)`) made a `gap`.
+fn floor_with_a_gap(
+    gap: Gap,
+    (x0, x1): (f32, f32),
+    (z0, z1): (f32, f32),
+) -> Arc<crate::arena::Arena> {
+    let (low, high) = (-30.0, 30.0);
+    let slab = |min: Vec3, max: Vec3| (Vec3::new(min.x, -1.0, min.z), Vec3::new(max.x, 0.0, max.z));
+    let mut boxes = vec![
+        slab(Vec3::new(low, 0.0, low), Vec3::new(x0, 0.0, high)),
+        slab(Vec3::new(x1, 0.0, low), Vec3::new(high, 0.0, high)),
+        slab(Vec3::new(x0, 0.0, low), Vec3::new(x1, 0.0, z0)),
+        slab(Vec3::new(x0, 0.0, z1), Vec3::new(x1, 0.0, high)),
+    ];
+    if let Gap::Floor(top) = gap {
+        boxes.push((Vec3::new(x0, top - 1.0, z0), Vec3::new(x1, top, z1)));
+    }
+    arena_of_boxes(&boxes)
+}
+
+/// The drawn arms after a frame: `[left, right]`, each `[shoulder, elbow, hand]` in the world.
+type Arms = [[Vec3; 3]; 2];
+
+const LEFT: usize = 0;
+const RIGHT: usize = 1;
+const ELBOW: usize = 1;
+const HAND: usize = 2;
+
+/// A player of the shipped crouch and prone legs in `arena` playing `script`, drawn from the first
+/// person or, with `observer`, the observer's view. The arms' places after each tick's frame.
+fn session(
+    arena: Arc<crate::arena::Arena>,
+    observer: bool,
+    script: &[SearchlightCommand],
+) -> Vec<Arms> {
+    let models = held_models();
+    let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+    config.move_settings.crouch_ticks = 18;
+    config.move_settings.prone_ticks = 42;
+    let mode = ArenaMode::without_waves(arena, config).with_player_body(
+        Arc::clone(&models.body),
+        crate::test_support::measured_gaits(&models.body),
+    );
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game =
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models.clone());
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    if observer {
+        run_observer(&mut game);
+    }
+    let mut renderer = HeldRenderer::default();
+    let model = if observer {
+        &models.full_body
+    } else {
+        &models.body
+    };
+    let arm = |renderer: &HeldRenderer, bone: &str, side: &str| {
+        Vec3::from(
+            joint_in_world(model, &renderer.skinned[0], &format!("{bone}_{side}")).translation,
+        )
+    };
+    script
+        .iter()
+        .map(|command| {
+            tick_with(&mut game, &mut clock, command);
+            held_frame(&mut game, &mut renderer, 1.0);
+            ["l", "r"]
+                .map(|side| ["upperarm", "lowerarm", "hand"].map(|bone| arm(&renderer, bone, side)))
+        })
+        .collect()
+}
+
+/// The ticks a session lies down and rests for before it moves.
+const PRONE_SETTLE_TICKS: usize = 150;
+
+/// `forward` of the way ahead (0 standing still), holding `lean`.
+fn moving(lean: Option<LeanSide>, forward: f32) -> SearchlightCommand {
+    SearchlightCommand {
+        movement: moho_physics::CharacterCommand {
+            forward,
+            ..moho_physics::CharacterCommand::default()
+        },
+        lean,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// A script that lies down and rests holding `lean`, then crawls forward for `ticks`.
+fn crawl_script(lean: Option<LeanSide>, ticks: usize) -> Vec<SearchlightCommand> {
+    std::iter::once(prone_command())
+        .chain(std::iter::repeat_n(
+            moving(lean, 0.0),
+            PRONE_SETTLE_TICKS - 1,
+        ))
+        .chain(std::iter::repeat_n(moving(lean, 1.0), ticks))
+        .collect()
+}
+
+/// The ticks a gap test crawls for after it has lain down.
+const CRAWL_TICKS: usize = 130;
+
+/// A crawl, leaning right, over `gap` under the right elbow, and the same crawl over plain floor,
+/// with the range of `z` the gap spans. The gap is wide enough for the elbow's ball to drop through
+/// and runs from where the right elbow is 30 ticks into the crawl to where it is 90 ticks in.
+fn crawl_over(gap: Gap, observer: bool) -> (Vec<Arms>, Vec<Arms>, (f32, f32)) {
+    let script = crawl_script(Some(LeanSide::Right), CRAWL_TICKS);
+    let plain_floor = floor_with_a_gap(Gap::Floor(0.0), (-0.1, 0.1), (5.0, 6.0));
+    let plain = session(plain_floor, observer, &script);
+    let at = |ticks: usize| plain[PRONE_SETTLE_TICKS + ticks][RIGHT][ELBOW];
+    let (from, to) = (at(30), at(90));
+    // The ball is dropped over the elbow's closing-limit place, which is up to 10 cm inside where
+    // a floor-bound elbow is drawn, so the strip reaches that far in.
+    let strip = (from.x - 0.07, from.x + 0.19);
+    let gapped = session(
+        floor_with_a_gap(gap, strip, (from.z, to.z)),
+        observer,
+        &script,
+    );
+    (gapped, plain, (from.z, to.z))
+}
+
+/// The most the right elbow may fall in a frame: the cap's speed over the frame, and 2 mm.
+fn frame_fall_limit() -> f32 {
+    crate::tuning::SHIPPED_ELBOW_DROP_SPEED * TICK.as_secs_f32() + 0.002
+}
+
+#[track_caller]
+fn assert_the_right_elbow_falls_no_faster_than_the_cap(frames: &[Arms], what: &str) {
+    let allowed = frame_fall_limit();
+    for (tick, pair) in frames.windows(2).enumerate() {
+        let fall = pair[0][RIGHT][ELBOW].y - pair[1][RIGHT][ELBOW].y;
+        assert!(
+            fall <= allowed,
+            "{what}: tick {tick}: the right elbow fell {fall} m in a frame, over {allowed} m"
+        );
+    }
+}
+
+/// How far, in degrees, the right arm's elbow is from the direction it closes to with nothing in
+/// the way: the rest direction's part square to the line from shoulder to hand.
+fn degrees_from_the_closing_limit([shoulder, elbow, hand]: [Vec3; 3]) -> f32 {
+    let along = (hand - shoulder).normalize();
+    let square = |v: Vec3| v - along * v.dot(along);
+    let right = -1.0;
+    square(elbow - shoulder)
+        .angle_between(square(crate::tuning::SHIPPED_ELBOW_REST.direction(right)))
+        .to_degrees()
+}
+
+fn check_the_right_elbow_over_a_hole_or_a_step(observer: bool) {
+    for gap in [Gap::Hole, Gap::Floor(-0.3)] {
+        let what = format!("{gap:?}, observer {observer}");
+        let (frames, plain, (z0, z1)) = crawl_over(gap, observer);
+        let crawl = PRONE_SETTLE_TICKS..frames.len();
+        assert_the_right_elbow_falls_no_faster_than_the_cap(&frames[PRONE_SETTLE_TICKS..], &what);
+        for tick in crawl.clone() {
+            assert!(
+                frames[tick][LEFT][ELBOW].abs_diff_eq(plain[tick][LEFT][ELBOW], 1e-3),
+                "{what}: tick {tick}: the left elbow on the floor moved from {:?} to {:?}",
+                plain[tick][LEFT][ELBOW],
+                frames[tick][LEFT][ELBOW]
+            );
+            for side in [LEFT, RIGHT] {
+                let off = frames[tick][side][HAND].distance(plain[tick][side][HAND]);
+                assert!(
+                    off <= crate::fp_body::GRIP_TOLERANCE,
+                    "{what}: tick {tick}: hand {side} is {off} m off where it is over a floor"
+                );
+            }
+        }
+
+        let over: Vec<usize> = crawl
+            .clone()
+            .filter(|&tick| (z0 + 0.07..=z1 - 0.07).contains(&plain[tick][RIGHT][ELBOW].z))
+            .collect();
+        assert!(
+            over.len() > 30,
+            "{what}: the elbow was over the gap for only {} frames",
+            over.len()
+        );
+        let lowest = over
+            .iter()
+            .map(|&tick| frames[tick][RIGHT][ELBOW].y)
+            .fold(f32::MAX, f32::min);
+        assert!(
+            lowest < ELBOW_REST_HEIGHT - 1e-3,
+            "{what}: over the gap the elbow is still at {lowest} m, on the floor"
+        );
+        let last = *over.last().expect("the elbow was over the gap");
+        let degrees = degrees_from_the_closing_limit(frames[last][RIGHT]);
+        assert!(
+            degrees <= 3.0,
+            "{what}: over the gap the elbow is {degrees} degrees from its closing limit"
+        );
+
+        let back = crawl
+            .clone()
+            .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z1 + 0.07)
+            .expect("the crawl left the gap behind");
+        for tick in back + 1..frames.len() {
+            let (now, floor) = (frames[tick][RIGHT][ELBOW].y, plain[tick][RIGHT][ELBOW].y);
+            assert!(
+                now >= floor - 1e-3 && now <= floor + 1e-3,
+                "{what}: tick {tick}: back over the floor the elbow is at {now} m, the floor's \
+                 is {floor} m"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_prone_elbow_over_a_hole_or_a_step_falls_no_faster_than_the_cap_and_is_back_on_the_floor_at_once()
+ {
+    check_the_right_elbow_over_a_hole_or_a_step(false);
+}
+
+#[test]
+fn the_observers_prone_elbow_over_a_hole_or_a_step_falls_no_faster_than_the_cap_and_is_back_on_the_floor_at_once()
+ {
+    check_the_right_elbow_over_a_hole_or_a_step(true);
+}
+
+fn check_the_right_elbow_on_a_ledge(observer: bool) {
+    let ledge = 0.08;
+    let what = format!("a ledge, observer {observer}");
+    let (frames, plain, (z0, z1)) = crawl_over(Gap::Floor(ledge), observer);
+    let crawl = PRONE_SETTLE_TICKS..frames.len();
+    assert_the_right_elbow_falls_no_faster_than_the_cap(&frames[PRONE_SETTLE_TICKS..], &what);
+
+    let on = crawl
+        .clone()
+        .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z0 + 0.07)
+        .expect("the elbow reached the ledge");
+    let past = crawl
+        .clone()
+        .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z1 - 0.07)
+        .expect("the elbow reached the ledge's end");
+    for tick in on + 1..past {
+        let (now, floor) = (frames[tick][RIGHT][ELBOW].y, plain[tick][RIGHT][ELBOW].y);
+        assert!(
+            (now - (floor + ledge)).abs() <= 2e-3,
+            "{what}: tick {tick}: on the ledge the elbow is at {now} m, expected {} m",
+            floor + ledge
+        );
+    }
+
+    let leaving = crawl
+        .clone()
+        .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z1 - 0.05)
+        .expect("the elbow left the ledge");
+    let coming_down = (leaving..frames.len())
+        .filter(|&tick| frames[tick][RIGHT][ELBOW].y > plain[tick][RIGHT][ELBOW].y + 2e-3)
+        .count();
+    assert!(
+        coming_down >= 8,
+        "{what}: the elbow took {coming_down} frames to come down {ledge} m: too fast for the cap"
+    );
+    let end = frames.len() - 1;
+    assert!(
+        (frames[end][RIGHT][ELBOW].y - plain[end][RIGHT][ELBOW].y).abs() <= 1e-3,
+        "{what}: the elbow did not come down to the floor"
+    );
+}
+
+#[test]
+fn a_prone_elbow_rises_onto_a_ledge_at_once_and_comes_down_off_it_no_faster_than_the_cap() {
+    check_the_right_elbow_on_a_ledge(false);
+}
+
+#[test]
+fn the_observers_prone_elbow_rises_onto_a_ledge_at_once_and_comes_down_no_faster_than_the_cap() {
+    check_the_right_elbow_on_a_ledge(true);
+}
+
+/// A player who crawls onto a ledge under the right elbow, crouches, backs away from it and lies
+/// down again, and the same player over plain floor. The frames of each, and the tick the second
+/// lying down starts at.
+fn lie_down_again_off_a_ledge(observer: bool) -> (Vec<Arms>, Vec<Arms>, usize) {
+    let lean = Some(LeanSide::Right);
+    let plain_floor = floor_with_a_gap(Gap::Floor(0.0), (-0.1, 0.1), (5.0, 6.0));
+    let crawled = session(plain_floor.clone(), observer, &crawl_script(lean, 60));
+    let at = |ticks: usize| crawled[PRONE_SETTLE_TICKS + ticks][RIGHT][ELBOW];
+    let (from, to) = (at(25), at(55));
+    let ledge = floor_with_a_gap(
+        Gap::Floor(0.08),
+        (from.x - 0.07, from.x + 0.19),
+        (from.z, to.z),
+    );
+    let crouch = SearchlightCommand {
+        crouch: true,
+        ..moving(lean, 0.0)
+    };
+    let prone = SearchlightCommand {
+        prone: true,
+        ..moving(lean, 0.0)
+    };
+    let mut script = crawl_script(lean, 45);
+    script.push(crouch);
+    script.extend(std::iter::repeat_n(moving(lean, 0.0), 60));
+    script.extend(std::iter::repeat_n(moving(lean, -1.0), 120));
+    let again = script.len();
+    script.push(prone);
+    script.extend(std::iter::repeat_n(moving(lean, 0.0), 80));
+    (
+        session(ledge, observer, &script),
+        session(plain_floor, observer, &script),
+        again,
+    )
+}
+
+fn check_lying_down_again_reads_the_floor_whole(observer: bool) {
+    let (frames, plain, again) = lie_down_again_off_a_ledge(observer);
+
+    let on_the_ledge = PRONE_SETTLE_TICKS + 44;
+    assert!(
+        frames[on_the_ledge][RIGHT][ELBOW].y > plain[on_the_ledge][RIGHT][ELBOW].y + 0.05,
+        "observer {observer}: the right elbow was not on the ledge before the player stood up"
+    );
+    for tick in again..frames.len() {
+        for side in [LEFT, RIGHT] {
+            for (bone, (now, floor)) in frames[tick][side].iter().zip(plain[tick][side]).enumerate()
+            {
+                assert!(
+                    now.abs_diff_eq(floor, 3e-3),
+                    "observer {observer}: tick {} after lying down again: arm {side} bone {bone} \
+                     is at {now:?}, over plain floor it is at {floor:?}",
+                    tick - again
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn lying_down_again_after_a_ledge_reads_the_floor_whole_with_no_lag_from_the_old_height() {
+    check_lying_down_again_reads_the_floor_whole(false);
+}
+
+#[test]
+fn the_observers_body_lying_down_again_after_a_ledge_reads_the_floor_whole() {
+    check_lying_down_again_reads_the_floor_whole(true);
+}
+
+/// The commands of a prone range session: lie down, turn the view, fire twice, then reload.
+fn prone_range_script(tick: usize) -> SearchlightCommand {
+    let firing = tick == 130 || tick == 150;
+    SearchlightCommand {
+        movement: moho_physics::CharacterCommand {
+            yaw_delta: if tick < 100 { 0.004 } else { 0.0 },
+            ..moho_physics::CharacterCommand::default()
+        },
+        prone: tick == 0,
+        fire: firing,
+        fire_held: firing,
+        reload: tick == 170,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// [`observer_range_game`] on the shipped crouch and prone legs, firing real rounds.
+fn prone_range_game(models: &crate::fp_body::HeldModels) -> SearchlightGame {
+    let mut arena = (*arena_with(&[], Vec3::ZERO, &[], &[])).clone();
+    arena.dummy_spawns = vec![Vec3::new(0.0, 0.0, 20.0)];
+    let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+    config.move_settings.crouch_ticks = 18;
+    config.move_settings.prone_ticks = 42;
+    let mode = ArenaMode::without_waves(Arc::new(arena), config).with_player_body(
+        Arc::clone(&models.body),
+        crate::test_support::measured_gaits(&models.body),
+    );
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game =
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models.clone());
+    game.simple = false;
+    game
+}
+
+#[test]
+fn elbow_directions_change_no_round() {
+    let models = held_models();
+    let mut watched = prone_range_game(&models);
+    let mut plain = prone_range_game(&models);
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut plain_clock = GameClock::new(0.0, 1.0, 1.0);
+    let (mut renderer, mut plain_renderer) = (HeldRenderer::default(), HeldRenderer::default());
+    run_observer(&mut watched);
+    let mut fired = 0;
+
+    for tick in 0..200 {
+        let command = prone_range_script(tick);
+        tick_with(&mut watched, &mut clock, &command);
+        tick_with(&mut plain, &mut plain_clock, &command);
+        held_frame(&mut watched, &mut renderer, 1.0);
+        held_frame(&mut plain, &mut plain_renderer, 1.0);
+
+        assert_eq!(
+            watched.sim().round_traces(),
+            plain.sim().round_traces(),
+            "tick {tick}: the rounds' paths"
+        );
+        assert_eq!(
+            watched.sim().rounds_in_flight(),
+            plain.sim().rounds_in_flight(),
+            "tick {tick}: the rounds in the air"
+        );
+        assert_eq!(
+            watched.sim().player(),
+            plain.sim().player(),
+            "tick {tick}: the player"
+        );
+        assert_eq!(
+            watched
+                .sim()
+                .player_animator()
+                .expect("the player animates")
+                .elbow_directions(),
+            [None, None],
+            "tick {tick}: the sim's own animator was given an elbow direction"
+        );
+        fired += plain.sim().round_traces().len();
+    }
+
+    assert_eq!(
+        plain.sim().player().stance,
+        moho_physics::Stance::Prone,
+        "the player lay down"
+    );
     assert!(fired > 0, "the script fired no round");
     assert!(
         (camera_eye(&renderer).distance(camera_eye(&plain_renderer)) - 3.0).abs() < 0.05,

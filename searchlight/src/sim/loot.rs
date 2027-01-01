@@ -10,8 +10,15 @@ use searchlight_rules::prelude::*;
 
 use super::{Feedback, SearchlightSim};
 use crate::input::{InventoryCommand, SearchlightCommand};
-use crate::shot::{Strike, passes_within};
+use crate::shot::Strike;
 use crate::tag::SurfaceTag;
+
+mod body_shape;
+
+use body_shape::{Segment, body_segments};
+
+#[cfg(test)]
+mod search_area_tests;
 
 /// How far from the eye a control can be used, in metres.
 pub const USE_REACH: f32 = 2.0;
@@ -101,9 +108,17 @@ impl SearchlightSim {
         self.outbox.push(Feedback::SearchOpened { body });
     }
 
-    /// Whether `point` lies within the search reach of `eye`.
-    fn within_search_reach(&self, eye: Vec3, point: Vec3) -> bool {
-        point.distance(eye) <= self.config().search_reach
+    /// The lines `dead` lies along now.
+    fn segments_of(&self, dead: &DeadBody) -> Vec<Segment> {
+        body_segments(dead, self.origin.0.enemy_model.as_deref())
+    }
+
+    /// Whether the nearest of `lines` lies within the search reach of `eye`.
+    fn within_search_reach(&self, eye: Vec3, lines: &[Segment]) -> bool {
+        let eye = Segment { from: eye, to: eye };
+        lines
+            .iter()
+            .any(|&line| eye.closest_to(line).1 <= self.config().search_reach)
     }
 
     /// The number of the body being looted, only while it lies within the search reach.
@@ -112,7 +127,7 @@ impl SearchlightSim {
         self.looting().filter(|number| {
             self.bodies
                 .get(number)
-                .is_some_and(|dead| self.within_search_reach(eye, dead.point))
+                .is_some_and(|dead| self.within_search_reach(eye, &self.segments_of(dead)))
         })
     }
 
@@ -149,16 +164,27 @@ impl SearchlightSim {
                 SurfaceTag::Control(index) => Some(index),
                 _ => None,
             });
-        let end = eye + forward * reach;
+        let seen = strike.map_or(reach, |strike| strike.distance.min(reach));
+        let look = Segment {
+            from: eye,
+            to: eye + forward * seen,
+        };
         let body = self
             .bodies
             .iter()
-            .filter(|(_, dead)| {
-                self.within_search_reach(eye, dead.point)
-                    && passes_within(eye, end, dead.point, radius)
+            .filter_map(|(&number, dead)| {
+                let lines = self.segments_of(dead);
+                if !self.within_search_reach(eye, &lines) {
+                    return None;
+                }
+                lines
+                    .into_iter()
+                    .map(|line| look.closest_to(line))
+                    .filter(|&(_, gap)| gap <= radius)
+                    .map(|(along, _)| along * seen)
+                    .min_by(f32::total_cmp)
+                    .map(|along| (number, along))
             })
-            .map(|(&number, dead)| (number, (dead.point - eye).dot(forward).max(0.0)))
-            .filter(|&(_, along)| strike.is_none_or(|strike| strike.distance >= along - radius))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(number, _)| number);
         Sight { control, body }

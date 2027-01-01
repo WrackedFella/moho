@@ -6,8 +6,8 @@ use super::grid::{self, Direction};
 use super::prompts::card_rect;
 use super::slots;
 use super::{
-    GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, inside, last_index,
-    max_scroll, row_in_slot, wheel, wrap,
+    GridCell, GridPos, Marker, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, inside,
+    last_index, max_scroll, row_in_slot, wheel, wrap,
 };
 
 impl<A> OpenLists<A> {
@@ -118,7 +118,10 @@ impl<A> OpenLists<A> {
             if hit.row.is_none() {
                 self.set_focus_list(hit.list);
             }
-            self.marker = self.grab.map_or(at, |grab| at.back_by(grab.offset));
+            self.marker = Marker {
+                at: self.grab.map_or(at, |grab| at.back_by(grab.offset)),
+                aim: at,
+            };
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -217,11 +220,11 @@ impl<A: Clone> OpenLists<A> {
                 let at = if !self.holding_to_move() {
                     None
                 } else if self.focused_grid_extent().is_some() {
-                    Some(Place::Cell(self.marker))
+                    Some(Place::Cell(self.marker.at))
                 } else {
                     self.focused_slot(self.focus).map(Place::Slot)
                 };
-                return self.press_on(self.focus, row, at);
+                return self.press_on(self.focus, row, at, Some(self.marker.aim));
             }
             Input::Key(Key::Escape) if !repeat => {
                 self.grab = None;
@@ -549,19 +552,30 @@ impl<A: Clone> OpenLists<A> {
     /// Steps the place marker one cell within the focused grid, `extent` columns and rows in all;
     /// leaving by a side goes to the neighbouring list.
     fn step_marker(&mut self, direction: Direction, (width, height): (u32, u32)) {
-        let GridPos { column, row } = self.marker;
-        match direction {
+        let GridPos { column, row } = self.marker.at;
+        let stepped = match direction {
             Direction::Left if column == 0 => return self.step_list(false),
             Direction::Right if u32::from(column) + 1 >= width => return self.step_list(true),
-            Direction::Left => self.marker.column = column - 1,
-            Direction::Right => self.marker.column = column + 1,
+            Direction::Left => GridPos {
+                column: column - 1,
+                row,
+            },
+            Direction::Right => GridPos {
+                column: column + 1,
+                row,
+            },
             Direction::Up if row == 0 && self.cross_list(false) => return,
             Direction::Down if u32::from(row) + 1 >= height && self.cross_list(true) => return,
-            Direction::Up => self.marker.row = row.saturating_sub(1),
-            Direction::Down => {
-                self.marker.row = row.saturating_add(1).min(last_index(height));
-            }
-        }
+            Direction::Up => GridPos {
+                column,
+                row: row.saturating_sub(1),
+            },
+            Direction::Down => GridPos {
+                column,
+                row: row.saturating_add(1).min(last_index(height)),
+            },
+        };
+        self.marker = Marker::on(stepped);
         self.views[self.focus].reveal.set(true);
     }
 }

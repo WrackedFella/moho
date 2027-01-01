@@ -388,7 +388,9 @@ pub(super) fn placements(stack: &mut MenuStack<u32>) -> Vec<Placed> {
     quiet(stack.take_events())
         .into_iter()
         .map(|event| match event {
-            MenuEvent::MoveRequested { item, from, to, at } => (item, from, to, at),
+            MenuEvent::MoveRequested {
+                item, from, to, at, ..
+            } => (item, from, to, at),
             other => panic!("expected only move requests, got {other:?}"),
         })
         .collect()

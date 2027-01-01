@@ -1,6 +1,6 @@
 # 0022 — Character changes are tick input
 
-**Status:** Accepted (2026-10-21); supersedes [0014](0014-characters-move-by-velocity.md) (accepted 2026-10-12)
+**Status:** Accepted (2026-10-21); supersedes [0014](0014-characters-move-by-velocity.md) (accepted 2026-10-12); amended by [0051](0051-a-game-carries-a-character-one-tick-at-a-time.md): rule 2 gains an exception
 
 **Applies to:** `moho_physics/src/movement.rs`, `moho_physics/src/world.rs`, `moho_physics/src/world/**`, `searchlight/src/character.rs`
 

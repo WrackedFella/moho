@@ -120,10 +120,13 @@ pub enum MenuEvent<A> {
         from: ListId,
         to: ListId,
         at: Option<Place>,
+        /// The item of list `to` the player let go over, the one outlined; never `item` itself.
+        onto: Option<A>,
     },
-    /// The player picked `action` on the row `item` of list `list`. `target` is the second row
-    /// the player picked, `Some` exactly when the action needs another row. The game applies or
-    /// refuses it and answers with [`MenuStack::set_lists`].
+    /// The player picked `action` on the row `item` of list `list`, or the game started it with
+    /// [`MenuStack::start_action`]. `target` is the second row the player picked, `Some` exactly
+    /// when the action needs another row. The game applies or refuses it and answers with
+    /// [`MenuStack::set_lists`].
     ActionPicked {
         action: A,
         item: A,
@@ -485,6 +488,22 @@ impl<A> MenuStack<A> {
         if let Some(Layer::Lists(open)) = self.screens.last_mut() {
             open.pin(pin);
         }
+    }
+
+    /// Starts `action` on the row `on` of the top lists screen, as if the player had picked it
+    /// from that row's action list. Returns whether it started.
+    pub fn start_action(&mut self, on: &RowRef<A>, action: &A) -> bool
+    where
+        A: Clone + PartialEq,
+    {
+        let Some(Layer::Lists(open)) = self.screens.last_mut() else {
+            return false;
+        };
+        let Some(events) = open.start_action(on, action) else {
+            return false;
+        };
+        self.events.extend(events);
+        true
     }
 
     /// Removes the top lists screen's pin, if any.
