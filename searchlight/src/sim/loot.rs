@@ -113,12 +113,12 @@ impl SearchlightSim {
         body_segments(dead, self.origin.0.enemy_model.as_deref())
     }
 
-    /// Whether the nearest of `dead`'s lines lies within the search reach of `eye`.
-    fn within_search_reach(&self, eye: Vec3, dead: &DeadBody) -> bool {
+    /// Whether the nearest of `lines` lies within the search reach of `eye`.
+    fn within_search_reach(&self, eye: Vec3, lines: &[Segment]) -> bool {
         let eye = Segment { from: eye, to: eye };
-        self.segments_of(dead)
-            .into_iter()
-            .any(|line| eye.closest_to(line).1 <= self.config().search_reach)
+        lines
+            .iter()
+            .any(|&line| eye.closest_to(line).1 <= self.config().search_reach)
     }
 
     /// The number of the body being looted, only while it lies within the search reach.
@@ -127,7 +127,7 @@ impl SearchlightSim {
         self.looting().filter(|number| {
             self.bodies
                 .get(number)
-                .is_some_and(|dead| self.within_search_reach(eye, dead))
+                .is_some_and(|dead| self.within_search_reach(eye, &self.segments_of(dead)))
         })
     }
 
@@ -172,9 +172,12 @@ impl SearchlightSim {
         let body = self
             .bodies
             .iter()
-            .filter(|(_, dead)| self.within_search_reach(eye, dead))
             .filter_map(|(&number, dead)| {
-                self.segments_of(dead)
+                let lines = self.segments_of(dead);
+                if !self.within_search_reach(eye, &lines) {
+                    return None;
+                }
+                lines
                     .into_iter()
                     .map(|line| look.closest_to(line))
                     .filter(|&(_, gap)| gap <= radius)
