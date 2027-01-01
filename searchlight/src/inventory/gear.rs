@@ -236,6 +236,9 @@ pub fn remove_load_actions(lists: &mut ItemLists<MenuAction>) {
 }
 
 #[cfg(test)]
+mod row_width_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::test_fixtures::*;
     use super::*;
@@ -313,7 +316,7 @@ mod tests {
             .map(|row| row.count)
             .collect();
         assert!(
-            in_hand[0].ends_with("Magazine 14/30 · In hand"),
+            in_hand[0].starts_with("In hand") && in_hand[0].ends_with("14/30"),
             "{in_hand:?}"
         );
         assert_eq!(in_the_pack, [Some(14)]);
@@ -600,7 +603,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
-    fn the_weapons_list_has_a_row_per_slot_each_named_by_its_own_item_the_held_one_marked() {
+    fn the_weapons_list_has_a_row_per_slot_and_marks_the_one_in_hand() {
         let defs = weapon_defs();
         let loadout = rifle_and_pistol();
         let unnamed = player_with_a_loaded_rifle();
@@ -614,9 +617,9 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
                 WEAPONS,
                 "Weapons".to_owned(),
                 vec![
-                    "Primary · Service rifle · Magazine 17/30 · In hand".to_owned(),
+                    "In hand · Service rifle · 17/30".to_owned(),
                     "Secondary · Empty".to_owned(),
-                    "Sidearm · Service pistol · Magazine 5/30".to_owned()
+                    "Sidearm · Service pistol · 5/30".to_owned()
                 ],
                 vec![None, None, None]
             ))
@@ -624,7 +627,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         assert_eq!(
             weapon_labels(&fallback),
             [
-                "Primary · Service rifle · Magazine 17/30 · In hand",
+                "In hand · Service rifle · 17/30",
                 "Secondary · Empty",
                 "Sidearm · Empty"
             ],
@@ -633,7 +636,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
-    fn a_weapon_with_no_magazine_reads_no_magazine_in_the_weapons_list() {
+    fn a_weapon_with_no_magazine_reads_no_mag() {
         let defs = weapon_defs();
         let mut open = gun("test_rifle", "test", 18);
         open.remove_magazine();
@@ -644,7 +647,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         assert_eq!(
             weapon_labels(&shown),
             [
-                "Primary · Service rifle · No magazine · In hand",
+                "In hand · Service rifle · No mag",
                 "Secondary · Empty",
                 "Sidearm · Empty"
             ]
@@ -652,7 +655,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
-    fn switching_the_held_weapon_moves_the_in_hand_mark_and_the_reloading_note() {
+    fn the_held_weapons_row_reads_reloading_while_it_reloads() {
         let defs = weapon_defs();
         let mut loadout = rifle_and_pistol().with_secondary(gun("test_smg", "smg", 30));
         assert!(loadout.switch_to(WeaponSlot::Sidearm));
@@ -663,15 +666,19 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         assert_eq!(
             weapon_labels(&shown),
             [
-                "Primary · Service rifle · Magazine 17/30",
-                "Secondary · Submachine gun · Magazine 29/30",
-                "Sidearm · Service pistol · Magazine 5/30 · In hand · Reloading"
+                "Primary · Service rifle · 17/30",
+                "Secondary · Submachine gun · 29/30",
+                "Reloading · Service pistol · 5/30"
             ]
         );
         assert_eq!(
-            weapon_labels(&idle)[2],
-            "Sidearm · Service pistol · Magazine 5/30 · In hand",
-            "no Reloading note while idle"
+            weapon_labels(&idle),
+            [
+                "Primary · Service rifle · 17/30",
+                "Secondary · Submachine gun · 29/30",
+                "In hand · Service pistol · 5/30"
+            ],
+            "the held row reads In hand while idle"
         );
     }
 }
