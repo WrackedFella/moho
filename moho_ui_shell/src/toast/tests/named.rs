@@ -202,3 +202,69 @@ fn a_blank_named_message_leaves_the_toast_of_that_name_as_it_was() {
     toasts.send_named("9mm", "Picked up 40");
     assert_eq!(showing(&toasts), ["Picked up 40"], "the name still works");
 }
+
+#[test]
+fn at_a_limit_of_one_a_new_name_pushes_the_old_one_out() {
+    let mut toasts = Toasts::default();
+    toasts.set_settings(ToastSettings {
+        limit: limit(1),
+        ..ToastSettings::default()
+    });
+
+    toasts.send_named("a", "x");
+    toasts.send_named("b", "y");
+
+    assert!(!toasts.is_up("a"));
+    assert!(toasts.is_up("b"));
+    assert_eq!(showing(&toasts), ["y"]);
+}
+
+#[test]
+fn names_are_case_sensitive_and_exact() {
+    let mut toasts = Toasts::default();
+
+    toasts.send_named("9mm", "a");
+    toasts.send_named("9MM", "b");
+
+    assert_eq!(showing(&toasts), ["b", "a"]);
+    assert!(toasts.is_up("9mm"));
+    assert!(toasts.is_up("9MM"));
+    assert!(!toasts.is_up("9 mm"));
+}
+
+#[test]
+fn replacing_the_bottom_of_a_full_stack_pushes_nothing_out() {
+    let mut toasts = Toasts::default();
+    toasts.send_named("a", "old");
+    toasts.send_named("b", "other");
+
+    toasts.send_named("a", "new");
+
+    assert_eq!(showing(&toasts), ["new", "other"]);
+    assert!(toasts.is_up("a"));
+    assert!(toasts.is_up("b"));
+}
+
+#[test]
+fn a_blank_named_message_with_no_toast_of_that_name_sends_nothing() {
+    let mut toasts = Toasts::default();
+
+    toasts.send_named("9mm", " \t\n");
+
+    assert_eq!(showing(&toasts).len(), 0);
+    assert!(!toasts.is_up("9mm"));
+}
+
+#[test]
+fn a_named_toast_replaced_mid_fade_is_whole_again_and_pulses() {
+    let mut toasts = Toasts::default();
+    toasts.send_named("9mm", "Picked up 20");
+    toasts.advance(ms(3100));
+    let fading = top_opacity(&toasts);
+
+    toasts.send_named("9mm", "Picked up 40");
+
+    assert!(fading < 1.0, "it was fading");
+    assert_eq!(top_opacity(&toasts), 1.0);
+    assert_eq!(top_pulse(&toasts), 1.0);
+}
