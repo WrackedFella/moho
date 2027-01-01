@@ -849,8 +849,9 @@ fn eye_offset(state: &CharacterState, body: &CharacterBody, settings: &MoveSetti
 ///    tick sees the new hull;
 ///    2a. on a carried tick (`command.carry`) the carried velocity replaces the character's and
 ///    the character counts as airborne, so nothing pulls it back to the floor or steps it up;
-///    a stance leg that starts on it keeps the feet; 2b, 3 and 4 below are skipped, and 5 to
-///    9 run as for any airborne character;
+///    a stance leg that starts on it keeps the feet; 2b, 3, 4 and 7 are skipped (no jump, no
+///    gravity, no friction or acceleration), while 4b, 5, 6, 8 and 9 run as for an airborne
+///    character;
 ///    2b. a jump adds `jump_speed` to the vertical velocity: a grounded character jumps when
 ///    jump is down and was up last tick, or held with `autohop`, never while prone
 ///    or rising out of prone;
