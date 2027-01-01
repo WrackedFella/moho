@@ -486,6 +486,60 @@ refused_piece! {
     a_negative_piece_text_is_refused: json!("-1"),
     an_empty_piece_text_is_refused: json!(""),
     a_decimal_point_piece_is_refused: json!("1.0"),
+    a_plus_signed_piece_is_refused: json!("+1"),
+}
+
+fn reason_of(id: &str, rules: &[(&str, &ScatterRule)]) -> moho_level::HandMarkerReason {
+    HandMarkers::from_markers(
+        &[level_marker(
+            "probe",
+            Vec3::new(1.0, 0.0, 1.0),
+            Quat::IDENTITY,
+            Vec3::ONE,
+            &[("moho_scatter", id)],
+        )],
+        rules,
+    )
+    .expect_err("refused")
+    .reason
+}
+
+#[test]
+fn a_cosmetic_rule_id_is_refused_as_cosmetic() {
+    let grass = rule_of("none", 0.25);
+
+    let reason = reason_of("grass", &[("grass", &grass)]);
+
+    assert_eq!(
+        reason,
+        moho_level::HandMarkerReason::CosmeticRule("grass".into())
+    );
+}
+
+#[test]
+fn a_cosmetic_rule_beside_a_gameplay_rule_is_still_cosmetic() {
+    let solid = rule_of("solid", 0.25);
+    let grass = rule_of("none", 0.25);
+
+    let reason = reason_of("grass", &[("grass", &grass), ("rock", &solid)]);
+
+    assert_eq!(
+        reason,
+        moho_level::HandMarkerReason::CosmeticRule("grass".into())
+    );
+}
+
+#[test]
+fn an_unknown_rule_id_is_refused_as_unknown() {
+    let solid = rule_of("solid", 0.25);
+    let grass = rule_of("none", 0.25);
+
+    let alone = reason_of("ghost", &[]);
+    let beside = reason_of("ghost", &[("grass", &grass), ("rock", &solid)]);
+
+    let expected = moho_level::HandMarkerReason::UnknownRule("ghost".into());
+    assert_eq!(alone, expected);
+    assert_eq!(beside, expected);
 }
 
 macro_rules! refused_clear {

@@ -161,7 +161,7 @@ fn place_piece(
         None => 0,
         Some(text) => {
             let bad = || HandMarkerReason::BadPieceIndex(text.clone());
-            if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+            if !text.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(bad());
             }
             text.parse::<u16>().map_err(|_| bad())?
