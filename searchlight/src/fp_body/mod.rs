@@ -42,6 +42,9 @@ mod test_fixtures;
 mod view_anchor;
 #[cfg(test)]
 mod view_anchor_tests;
+mod wrist_bend;
+#[cfg(test)]
+mod wrist_bend_tests;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;

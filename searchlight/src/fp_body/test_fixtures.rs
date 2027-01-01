@@ -110,6 +110,44 @@ pub(super) fn model_from(bytes: &[u8], file: &str) -> Model {
     load_model(&path).expect("the edited model loads")
 }
 
+/// How far from its wrist a hand holds the rifle at its own length, in metres.
+pub(super) const HAND_LENGTH: f32 = 0.07;
+
+/// The way a hold point lies from its wrist, in the hand's frame: forward and up. With the clips'
+/// hand turns it gives the placeholder the bends a hand at its own length has: about 40 and 50
+/// degrees looking level, over 90 looking 45 degrees down.
+const HOLD_WAY: Vec3 = Vec3::new(0.0, 0.5, 1.0);
+
+/// The body `name` with its left and right hold points [`HOLD_WAY`] from their wrists, `[left,
+/// right]` metres out.
+pub(super) fn model_with_holds_at(name: &str, [left, right]: [f32; 2]) -> Model {
+    let path = assets_root().join(name);
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let mut gltf = crate::test_support::Gltf::parse(&bytes);
+    for (hold, length) in [("hold_l", left), ("hold_r", right)] {
+        let at = gltf.node(hold);
+        let moved = HOLD_WAY.normalize() * length;
+        gltf.json["nodes"][at]["translation"] =
+            serde_json::json!([f64::from(moved.x), f64::from(moved.y), f64::from(moved.z)]);
+    }
+    model_from(&gltf.pack(), "body.glb")
+}
+
+/// The body `name` with both hold points [`HAND_LENGTH`] from their wrists: the placeholder's are
+/// not at hand length, so the wrist-bend rule never acts on it.
+pub(super) fn body_with_holds_at_hand_length(name: &str) -> Model {
+    model_with_holds_at(name, [HAND_LENGTH; 2])
+}
+
+/// The held models with both bodies' hold points at [`HAND_LENGTH`] from the wrists.
+pub(super) fn held_models_at_hand_length() -> HeldModels {
+    HeldModels {
+        body: Arc::new(body_with_holds_at_hand_length(PLAYER_BODY)),
+        full_body: Arc::new(body_with_holds_at_hand_length(crate::body::BODY)),
+        ..held_models()
+    }
+}
+
 pub(super) fn held_with_body(body: Model) -> HeldModels {
     HeldModels {
         body: Arc::new(body),
