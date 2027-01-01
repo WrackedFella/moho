@@ -460,14 +460,9 @@ impl<A> OpenLists<A> {
             }
             let band = self.grid_band(index, &columns);
             let placing = index == self.focus && self.holding_to_move();
-            let in_view = self.grid_rows_in_view(index, band, &columns);
-            // A target scrolled out of view is not drawn, so the marker stands in for it.
-            let target = if placing {
-                self.target_row().filter(|row| in_view.contains(row))
-            } else {
-                None
-            };
-            for row in in_view {
+            // A target scrolled out of view is none, so the marker stands in for it.
+            let target = if placing { self.target_row() } else { None };
+            for row in self.grid_rows_in_view(index, band, &columns) {
                 let Some(cell) = &list.rows[row].cell else {
                     continue;
                 };

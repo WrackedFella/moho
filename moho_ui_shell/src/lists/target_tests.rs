@@ -435,6 +435,37 @@ fn a_target_scrolled_out_of_view_leaves_the_marker_outlined_and_a_partly_seen_on
 }
 
 #[test]
+fn enter_on_a_target_scrolled_out_of_view_names_none_while_the_marker_is_outlined() {
+    let mut stack = grid_of(vec![
+        on_grid("Ammo", 3, gcell(0, 8, 1, 1)),
+        on_grid("Target", 2, gcell(0, 21, 1, 1)),
+        on_grid("Far", 9, gcell(0, 40, 1, 1)),
+    ]);
+
+    stack.scroll(8.0, at(0, 0), SIZE);
+    hold(&mut stack, at(0, 0));
+    presses(&mut stack, Key::ArrowDown, 13);
+    let seen = cell_of(&stack, "Target").rect;
+    let named = outlines(&stack);
+    stack.scroll(-6.0, at(0, 0), SIZE);
+    let gone = outlines(&stack);
+    stack.take_events();
+    press(&mut stack, Key::Enter);
+
+    assert_eq!(named, [seen], "in view, the target is outlined");
+    let below = Rect {
+        min: [seen.min[0], seen.min[1] + 6.0 * CELL],
+        max: [seen.max[0], seen.max[1] + 6.0 * CELL],
+    };
+    assert_eq!(gone, [below], "out of view, the marker is the one outline");
+    assert_eq!(
+        drops(&mut stack),
+        [(3, ListId(1), ListId(1), cell(0, 21), None)],
+        "the item outlined, and named, is none"
+    );
+}
+
+#[test]
 fn enter_over_an_item_by_the_keys_names_it_and_over_an_empty_cell_names_none() {
     let mut over_pistol = pack();
     let mut over_empty = pack();

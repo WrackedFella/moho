@@ -80,11 +80,27 @@ impl<A> OpenLists<A> {
         if !list.layout.is_grid() {
             return None;
         }
-        top_item_at(
-            list,
+        self.seen_item_at(
+            self.focus,
             self.marker.aim,
             (held.list == list.id).then_some(held.row),
         )
+    }
+
+    /// The row of grid `index` on top at cell `aim`, leaving out row `except`, when it is in view:
+    /// an item scrolled out of view is not outlined, so it is not named either.
+    pub(super) fn seen_item_at(
+        &self,
+        index: usize,
+        aim: GridPos,
+        except: Option<usize>,
+    ) -> Option<usize> {
+        let row = top_item_at(self.data.lists.get(index)?, aim, except)?;
+        let columns = self.columns(self.size.get());
+        let band = self.grid_band(index, &columns);
+        self.grid_rows_in_view(index, band, &columns)
+            .contains(&row)
+            .then_some(row)
     }
 
     /// Whether a row is held.
@@ -296,7 +312,7 @@ impl<A: Clone> OpenLists<A> {
         let list = &self.data.lists[index];
         let except = (held.list == id).then_some(held.row);
         let onto = if layout.is_grid() {
-            aim.and_then(|aim| top_item_at(list, aim, except))
+            aim.and_then(|aim| self.seen_item_at(index, aim, except))
         } else {
             row.filter(|&row| Some(row) != except)
         };
