@@ -8,7 +8,7 @@
 
 use std::f32::consts::TAU;
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use thiserror::Error;
 
 use super::bake::{BakedPiece, gameplay_rules};
@@ -101,8 +101,7 @@ impl HandMarkers {
                     if value != "true" {
                         return Err(fail(HandMarkerReason::BadClear(value.clone())));
                     }
-                    check_scale(marker, marker.scale.min_element()).map_err(fail)?;
-                    hand.clears.push(marker.world.inverse());
+                    hand.clears.push(world_to_box(marker.world).map_err(fail)?);
                 }
                 (None, None) => {}
             }
@@ -126,8 +125,24 @@ impl HandMarkers {
     }
 }
 
-/// Refuses a marker whose `scale` (the smallest axis for a box, the largest for a piece) is
-/// not above zero, or whose position, rotation or scale is not finite.
+/// The least volume a clear box may have, as a fraction of an unslanted box with the same
+/// edges. Rounding leaves a box that a parent flattened slightly above zero.
+const MIN_BOX_FILL: f32 = 1e-6;
+
+/// The inverse of a clear box's transform. Refuses a box that is flat or not finite, judging
+/// `world` itself: the marker's split-up scale hides a parent that flattens a turned box.
+fn world_to_box(world: Mat4) -> Result<Mat4, HandMarkerReason> {
+    let edges = Mat3::from_mat4(world);
+    let unslanted = edges.x_axis.length() * edges.y_axis.length() * edges.z_axis.length();
+    if world.is_finite() && edges.determinant().abs() > MIN_BOX_FILL * unslanted {
+        Ok(world.inverse())
+    } else {
+        Err(HandMarkerReason::BadScale)
+    }
+}
+
+/// Refuses a place marker whose largest `scale` is not above zero, or whose position, rotation
+/// or scale is not finite.
 fn check_scale(marker: &LevelMarker, scale: f32) -> Result<(), HandMarkerReason> {
     let finite =
         marker.position.is_finite() && marker.rotation.is_finite() && marker.scale.is_finite();

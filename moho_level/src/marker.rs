@@ -15,7 +15,8 @@ pub struct LevelMarker {
     pub position: Vec3,
     pub rotation: Quat,
     pub scale: Vec3,
-    /// The node's transform into level space, exactly as placed.
+    /// The node's transform into level space, exactly as placed. `position`, `rotation` and
+    /// `scale` are its closest fit, so a reader uses either them or `world`, never a mix.
     pub world: Mat4,
     /// The node's `extras` object, one entry per key. Strings are kept as is; any
     /// other JSON value is its compact JSON text.

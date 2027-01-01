@@ -37,8 +37,8 @@ Hand pieces follow the generated ones in the bake, in marker order, and a clear 
 Only `solid`, `soft` and `loose` rules can be placed. A marker is refused, naming it, when it has
 both extras, names an unknown or cosmetic rule, has a `moho_piece` that is not a whole number up to
 65 535 or is past the rule's pieces, has a non-finite or non-positive scale (or a non-finite
-position or rotation), lies outside ±8 192 m on X or Z, or has a `moho_scatter_clear` other than
-`true`. The markers are checked even when `scatter.toml` has no gameplay rule left.
+position or rotation), is a clear box its parents flatten, lies outside ±8 192 m on X or Z, or has a
+`moho_scatter_clear` other than `true`. The markers are checked even when `scatter.toml` has no gameplay rule left.
 
 ## 3 Bake program
 
