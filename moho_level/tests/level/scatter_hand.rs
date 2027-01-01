@@ -215,6 +215,41 @@ fn a_rotated_clear_box_uses_its_own_axes() {
 }
 
 #[test]
+fn a_clear_box_under_a_stretched_parent_keeps_its_slanted_shape() {
+    let solid = rule_of("solid", 0.25);
+    let rules = [("rock", &solid)];
+    let before = generated(&rules);
+    let turn = Quat::from_rotation_y(45_f32.to_radians());
+    // Undoes the parent's stretch, then the marker's turn and scale.
+    let inside = |piece: &BakedPiece| {
+        let in_parent = piece.position / Vec3::new(8.0, 1.0, 1.0);
+        in_box(
+            turn.inverse() * in_parent,
+            Vec3::ZERO,
+            Vec3::new(1.0, 2.0, 1.0),
+        )
+    };
+    assert!(before.iter().any(inside), "the box covers generated pieces");
+    let mut scene = stone_scene();
+    let child = scene.nodes.len();
+    scene
+        .nodes
+        .push(clear_box("slanted", [0.0; 3], turn, [2.0, 4.0, 2.0]));
+    scene.roots.push(scene.nodes.len());
+    scene.nodes.push(Node {
+        xform: xform([0.0; 3], Quat::IDENTITY, [8.0, 1.0, 1.0]),
+        children: vec![child],
+        ..Node::default()
+    });
+    let (_dir, path) = write_glb(&scene);
+
+    let bake = try_bake_of(&path, &rules, SEED).expect("bakes");
+
+    let kept: Vec<BakedPiece> = before.iter().copied().filter(|p| !inside(p)).collect();
+    assert_eq!(bake.pieces, kept);
+}
+
+#[test]
 fn a_rebake_keeps_hand_pieces_and_clears() {
     let centre = Vec3::new(-4.0, 0.0, -4.0);
     let half = Vec3::new(3.0, 2.0, 3.0);
