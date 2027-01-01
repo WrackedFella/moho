@@ -1079,6 +1079,79 @@ refused_clear_size! {
     a_clear_box_with_an_infinite_position_is_refused: (Vec3::new(f32::INFINITY, 0.0, 0.0), Quat::IDENTITY, Vec3::ONE),
 }
 
+/// A clear marker with `world` as the loader would report it: the other fields its closest fit.
+fn clear_marker_at(world: Mat4) -> Result<HandMarkers, HandMarkerError> {
+    let (scale, rotation, position) = world.to_scale_rotation_translation();
+    let mut marker = level_marker(
+        "odd_box",
+        position,
+        rotation,
+        scale.abs(),
+        &[("moho_scatter_clear", "true")],
+    );
+    marker.world = world;
+    HandMarkers::from_markers(&[marker], &[])
+}
+
+#[test]
+fn a_clear_box_flattened_by_its_parent_is_refused() {
+    let tipped = Mat4::from_rotation_x(45_f32.to_radians()) * Mat4::from_scale(Vec3::splat(4.0));
+
+    assert_bad_scale(clear_marker_at(
+        Mat4::from_scale(Vec3::new(1.0, 1.0, 0.0)) * tipped,
+    ));
+}
+
+#[test]
+fn a_clear_box_flattened_between_two_turns_is_refused_despite_rounding() {
+    let flat = Mat4::from_rotation_y(0.7)
+        * Mat4::from_rotation_x(0.4)
+        * Mat4::from_scale(Vec3::new(1.0, 0.0, 1.0))
+        * Mat4::from_rotation_z(0.9)
+        * Mat4::from_rotation_x(1.1)
+        * Mat4::from_scale(Vec3::splat(100.0));
+    assert!(flat.determinant() != 0.0, "rounding hides the flat axis");
+
+    assert_bad_scale(clear_marker_at(flat));
+}
+
+#[test]
+fn a_thin_slanted_clear_box_still_clears() {
+    let thin = Mat4::from_scale(Vec3::new(1.0, 1.0, 0.001))
+        * Mat4::from_rotation_x(45_f32.to_radians())
+        * Mat4::from_scale(Vec3::splat(4.0));
+
+    let hand = clear_marker_at(thin).expect("reads");
+
+    assert!(hand.is_cleared(Vec3::new(1.0, 1.0, 0.0)));
+    assert!(!hand.is_cleared(Vec3::new(1.0, 1.0, 0.01)));
+}
+
+#[test]
+fn a_clear_box_flattened_by_its_parent_in_the_level_fails_the_bake() {
+    let mut scene = stone_scene();
+    let child = scene.nodes.len();
+    scene.nodes.push(clear_box(
+        "flat_box",
+        [0.0; 3],
+        Quat::from_rotation_x(45_f32.to_radians()),
+        [4.0; 3],
+    ));
+    scene.roots.push(scene.nodes.len());
+    scene.nodes.push(Node {
+        xform: xform([0.0; 3], Quat::IDENTITY, [1.0, 1.0, 0.0]),
+        children: vec![child],
+        ..Node::default()
+    });
+    let (_dir, path) = write_glb(&scene);
+    let solid = rule_of("solid", 0.25);
+
+    let error = try_bake_of(&path, &[("rock", &solid)], SEED).expect_err("refused");
+
+    assert_names_marker(&error.to_string(), "flat_box");
+    assert_eq!(error.reason, moho_level::HandMarkerReason::BadScale);
+}
+
 #[test]
 fn a_zero_scale_clear_marker_fails_the_bake_with_one_line() {
     let node = clear_box("flat_box", [0.0; 3], Quat::IDENTITY, [0.0, 1.0, 1.0]);
