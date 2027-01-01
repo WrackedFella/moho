@@ -2,7 +2,6 @@
 
 use searchlight_rules::{CarryRequest, Chosen};
 
-/// The low-ready key as pressed, so a press that turns out to be Alt+Tab can be taken back.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LowReadyKey {
     down: bool,
