@@ -71,6 +71,10 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     prone_lift: 0.02,
 };
 
+/// How much of the clip's chest swing a body keeps while its rifle is raised: a tenth, so the
+/// rifle hangs steady from the shoulder while the legs and hips carry the movement.
+pub const SHIPPED_CHEST_SHARE: f32 = 0.1;
+
 /// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
 /// the head bone reaches the eye.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,9 +1,14 @@
 //! staging
 
+use searchlight_rules::Stance as Posture;
+use searchlight_rules::prelude::{HeldBodyTuning, Lean, VerticalHold};
+
 use crate::fp_body::{
-    Fist, LowBody, check_magazine_place, drawn_nodes_held, drawn_nodes_low, frame_pose_held_with,
-    frame_pose_low, low_animator, low_sole_height, observer_root, posed_nodes,
+    Anchor, Fist, Hang, LowBody, StillHolds, check_magazine_place, drawn_nodes_anchored_with,
+    drawn_nodes_low_anchored, frame_pose_held_with, frame_pose_low, low_animator, low_sole_height,
+    observer_root, posed_nodes,
 };
+use crate::held_pose::HeldPose;
 use crate::tuning::SHIPPED_LOW_STANCE;
 
 use super::{
@@ -260,9 +265,49 @@ impl HeldStage {
         flash: Option<u32>,
     ) {
         let nodes = posed_nodes(&self.enemy_body.model, animator, self.fist.as_ref());
+        self.place_enemy_nodes(world, root, nodes, flash);
+    }
+
+    /// Places the full body standing at `root` in posed `nodes`, and the rifle and magazine on its
+    /// hand, both in `flash` when it is set.
+    fn place_enemy_nodes(
+        &mut self,
+        world: &mut WorldMeshes,
+        root: Affine3A,
+        nodes: Vec<Affine3A>,
+        flash: Option<u32>,
+    ) {
         let frame = FramePose::from_nodes(root, nodes);
         place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
         self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);
+    }
+
+    /// Places a living enemy standing at `root` as `drawn` aims it: the full body in `animator`'s
+    /// clips with its rifle hung from the right shoulder, raised, and the fist laid over its hands.
+    /// The rifle and the magazine are in `flash` when it is set. A dead body keeps the death
+    /// clip's arms through [`Self::place_enemy`].
+    fn place_living_enemy(
+        &mut self,
+        world: &mut WorldMeshes,
+        (root, drawn): (Affine3A, &Drawn),
+        animator: &moho_level::anim::Animator,
+        tuning: (&HeldBodyTuning, &LeanTuning),
+        flash: Option<u32>,
+    ) {
+        let hang = Hang {
+            pose: &HeldPose::SHOULDERED,
+            anchor: Anchor::Shoulder,
+            raised: 1.0,
+        };
+        let nodes = drawn_nodes_anchored_with(
+            &self.enemy_body.model,
+            animator,
+            drawn,
+            tuning,
+            self.fist.as_ref(),
+            (hang, Some(&self.enemy_still)),
+        );
+        self.place_enemy_nodes(world, root, nodes, flash);
     }
 
     /// Places the rifle on the hand of `body` as `frame` poses it, and the magazine in the rifle,
@@ -411,6 +456,8 @@ pub(super) struct HeldStage {
     body: StagedModel,
     /// The full body every enemy and dead body is placed from.
     enemy_body: StagedModel,
+    /// What the full body's still pose gives the rifle and the hands, worked out once at load.
+    enemy_still: StillHolds,
     rifle: StagedModel,
     magazine: StagedModel,
     /// The models as given, for the magazine's place.
@@ -503,6 +550,7 @@ impl Stage {
             mesh: HELD_MESH_BASE,
             texture: 0,
         };
+        let enemy_still = StillHolds::load(&held.full_body);
         let body = self.stage_model(held.body, &mut next);
         let enemy_body = self.stage_model(held.full_body, &mut next);
         let rifle = self.stage_model(held.rifle, &mut next);
@@ -510,6 +558,7 @@ impl Stage {
         self.held = Some(HeldStage {
             body,
             enemy_body,
+            enemy_still,
             rifle,
             magazine,
             models,
@@ -637,23 +686,36 @@ impl Stage {
         } else {
             0.0
         };
+        let pose = sim.held_pose();
+        // A prone body hangs the rifle from the body already (ADR-0050), so it keeps first
+        // person's hold.
+        let anchor = if sim.drawn_posture() == Posture::Prone {
+            Anchor::View
+        } else {
+            Anchor::Shoulder
+        };
+        let hang = Hang {
+            pose: &pose,
+            anchor,
+            raised: sim.held_raised(),
+        };
         let nodes = match &low {
-            Some(low) => drawn_nodes_low(
+            Some(low) => drawn_nodes_low_anchored(
                 model,
                 animator,
                 low,
                 drawn,
                 tuning,
                 held.fist.as_ref(),
-                &sim.held_pose(),
+                hang,
             ),
-            None => drawn_nodes_held(
+            None => drawn_nodes_anchored_with(
                 model,
                 animator,
                 drawn,
                 tuning,
                 held.fist.as_ref(),
-                &sim.held_pose(),
+                (hang, Some(&held.enemy_still)),
             ),
         };
         let root = match &low {
@@ -797,7 +859,22 @@ impl Stage {
             };
             let floor = feet_of(sim.character_body(), &state);
             let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
-            held.place_enemy(self.scene.world_meshes_mut(), root, animator, flash);
+            let drawn = Drawn {
+                yaw: state.yaw,
+                pitch: state.pitch,
+                eye: floor,
+                feet: floor,
+                lean: Lean::default(),
+                hold: VerticalHold::Floor,
+            };
+            let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
+            held.place_living_enemy(
+                self.scene.world_meshes_mut(),
+                (root, &drawn),
+                animator,
+                tuning,
+                flash,
+            );
         }
     }
 
@@ -2034,6 +2111,7 @@ mod enemy_body_tests {
     use moho_renderer::FrameError;
 
     use super::*;
+    use crate::fp_body::drawn_nodes_anchored;
     use crate::game::*;
     use crate::test_support::{arena_with, mag, rifle_from, test_config};
 
@@ -2330,14 +2408,45 @@ mod enemy_body_tests {
             })
     }
 
-    /// Whether `draw`'s joint palette is `animator`'s pose of `body`, joint for joint.
-    fn palette_is_pose_of(
+    /// Whether `draw` poses the pelvis and legs of the full body as enemy `index`'s animator does,
+    /// and every joint as the shoulder rule poses a raised rifle on a body aimed as the enemy is.
+    fn palette_is_hung_from_shoulder(
+        game: &SearchlightGame,
         body: &moho_level::Model,
         draw: &BodyDraw,
-        animator: &moho_level::anim::Animator,
+        index: usize,
     ) -> bool {
-        let pose = animator.pose(body);
+        let sim = game.sim();
+        let animator = sim.enemy_animator(index).expect("an enemy animator");
+        let state = sim.enemy_state(index).expect("the enemy lives");
+        let drawn = Drawn {
+            yaw: state.yaw,
+            pitch: state.pitch,
+            eye: Vec3::ZERO,
+            feet: Vec3::ZERO,
+            lean: searchlight_rules::prelude::Lean::default(),
+            hold: searchlight_rules::prelude::VerticalHold::Floor,
+        };
+        let hang = Hang {
+            pose: &HeldPose::SHOULDERED,
+            anchor: crate::fp_body::Anchor::Shoulder,
+            raised: 1.0,
+        };
+        let rule = drawn_nodes_anchored(
+            body,
+            animator,
+            &drawn,
+            (sim.held_body_tuning(), &sim.lean_view_tuning()),
+            None,
+            hang,
+        );
+        let clip = animator.pose(body);
         let skin = &body.skins()[0];
+        let spine = body
+            .nodes()
+            .iter()
+            .position(|node| node.name.as_deref() == Some("spine_01"))
+            .expect("the body has spine_01");
         draw.palette.len() == skin.joints.len()
             && skin
                 .joints
@@ -2345,7 +2454,10 @@ mod enemy_body_tests {
                 .zip(&skin.inverse_binds)
                 .zip(&draw.palette)
                 .all(|((&node, inverse_bind), rows)| {
-                    rows_to_affine(rows).abs_diff_eq(pose.nodes()[node] * *inverse_bind, 1e-3)
+                    let drawn = rows_to_affine(rows);
+                    let legs_ok = crate::body::is_under(body, node, spine)
+                        || drawn.abs_diff_eq(clip.nodes()[node] * *inverse_bind, 1e-3);
+                    legs_ok && drawn.abs_diff_eq(rule[node] * *inverse_bind, 1e-3)
                 })
     }
 
@@ -2396,11 +2508,11 @@ mod enemy_body_tests {
                 meshes,
                 "enemy {index}: one skinned set at its own floor and yaw"
             );
-            let animator = game.sim().enemy_animator(index).expect("an enemy animator");
             for draw in &draws {
                 assert!(
-                    palette_is_pose_of(&models.full_body, draw, animator),
-                    "enemy {index}: the palette is not its animator's pose"
+                    palette_is_hung_from_shoulder(&game, &models.full_body, draw, index),
+                    "enemy {index}: the pelvis and legs are not its animator's pose, or the rest \
+                     is not the shoulder rule's"
                 );
                 assert!(
                     draw.palette
@@ -2471,8 +2583,9 @@ mod enemy_body_tests {
         assert!(animator.aim_pitch() > 0.2);
         for draw in &renderer.skinned {
             assert!(
-                palette_is_pose_of(&models.full_body, draw, animator),
-                "the palette is not the pitched animator's pose"
+                palette_is_hung_from_shoulder(&game, &models.full_body, draw, 0),
+                "the pelvis and legs are not the pitched animator's pose, or the rest is not the \
+                 shoulder rule's"
             );
         }
         let forward = rifle_forward(&models, &renderer);
@@ -2571,6 +2684,111 @@ mod enemy_body_tests {
             !renderer.drew_mesh_with(body_box.positions()),
             "the body is drawn as a box"
         );
+    }
+
+    #[test]
+    fn a_dying_enemy_keeps_the_death_clips_arms() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 30);
+        game.mode.sim_mut().kill_enemy(0);
+        let mut renderer = BodyRenderer::default();
+        let skin = &models.full_body.skins()[0];
+        let arms = [
+            "upperarm_l",
+            "lowerarm_l",
+            "hand_l",
+            "upperarm_r",
+            "lowerarm_r",
+            "hand_r",
+        ];
+        let mut seen = Vec::new();
+        let joint_of = |name: &str| {
+            let node = models
+                .full_body
+                .nodes()
+                .iter()
+                .position(|node| node.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("the body has no node {name}"));
+            let joint = skin
+                .joints
+                .iter()
+                .position(|&joint| joint == node)
+                .unwrap_or_else(|| panic!("{name} is not a joint"));
+            (node, joint)
+        };
+
+        for _ in 0..6 {
+            tick(&mut game, 4);
+            frame(&mut game, &mut renderer);
+
+            let body = game.sim().bodies()[&0].clone();
+            let pose = body
+                .animator
+                .as_ref()
+                .expect("the body plays its death")
+                .pose(&models.full_body);
+            assert!(!renderer.skinned.is_empty(), "the body is drawn skinned");
+            for name in arms {
+                let (node, joint) = joint_of(name);
+                let want = pose.nodes()[node] * skin.inverse_binds[joint];
+                for draw in &renderer.skinned {
+                    assert!(
+                        rows_to_affine(&draw.palette[joint]).abs_diff_eq(want, 1e-3),
+                        "{name} is not where the death clip has it"
+                    );
+                }
+            }
+            let (_, hand) = joint_of("hand_r");
+            seen.push(rows_to_affine(&renderer.skinned[0].palette[hand]));
+        }
+
+        assert!(
+            seen.windows(2)
+                .any(|pair| !pair[0].abs_diff_eq(pair[1], 1e-3)),
+            "the death clip's arms never moved while the body fell"
+        );
+    }
+
+    #[test]
+    fn a_dead_body_is_drawn_joint_for_joint_from_its_death_pose_with_the_rifle_on_its_hand() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 30);
+        game.mode.sim_mut().kill_enemy(0);
+        let mut renderer = BodyRenderer::default();
+        let skin = &models.full_body.skins()[0];
+
+        for _ in 0..8 {
+            tick(&mut game, 5);
+            frame(&mut game, &mut renderer);
+
+            let body = game.sim().bodies()[&0].clone();
+            let pose = body
+                .animator
+                .as_ref()
+                .expect("the body plays its death")
+                .pose(&models.full_body);
+            assert!(!renderer.skinned.is_empty());
+            for draw in &renderer.skinned {
+                for ((&node, inverse_bind), rows) in skin
+                    .joints
+                    .iter()
+                    .zip(&skin.inverse_binds)
+                    .zip(&draw.palette)
+                {
+                    assert!(
+                        rows_to_affine(rows).abs_diff_eq(pose.nodes()[node] * *inverse_bind, 1e-4),
+                        "node {node} is not from the death pose"
+                    );
+                }
+            }
+            let rifle = rifle_placements_on(&models, &renderer, &renderer.skinned[0]);
+            assert!(
+                !rifle.is_empty(),
+                "the rifle is not on the dead body's hand"
+            );
+        }
     }
 
     #[test]
@@ -2762,9 +2980,13 @@ mod enemy_body_tests {
         let meshes = skinned_mesh_count(&models.full_body);
         assert!(meshes > 0);
         assert_eq!(renderer.skinned.len(), meshes);
-        let animator = game.sim().enemy_animator(0).expect("an enemy animator");
         for draw in &renderer.skinned {
-            assert!(palette_is_pose_of(&models.full_body, draw, animator));
+            assert!(palette_is_hung_from_shoulder(
+                &game,
+                &models.full_body,
+                draw,
+                0
+            ));
         }
         let rifle = rifle_placements(&models, &renderer);
         assert!(!rifle.is_empty(), "the paused enemy still holds its rifle");

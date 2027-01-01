@@ -7775,6 +7775,30 @@ fn shots_and_sim_state_match_with_the_observer_view_on_and_off() {
     );
 }
 
+/// Whether every joint of `draw` that is not under `spine_01` is where `animator` poses it: the
+/// pelvis and legs, which the rifle's hang never moves.
+fn legs_are_pose_of(
+    model: &moho_level::Model,
+    draw: &HeldSkinned,
+    animator: &moho_level::anim::Animator,
+) -> bool {
+    let pose = animator.pose(model);
+    let skin = &model.skins()[0];
+    let spine = model
+        .nodes()
+        .iter()
+        .position(|node| node.name.as_deref() == Some("spine_01"))
+        .expect("the body has spine_01");
+    skin.joints
+        .iter()
+        .zip(&skin.inverse_binds)
+        .zip(&draw.palette)
+        .filter(|((node, _), _)| !crate::body::is_under(model, **node, spine))
+        .all(|((node, inverse_bind), rows)| {
+            rows_to_affine(rows).abs_diff_eq(pose.nodes()[*node] * *inverse_bind, 1e-3)
+        })
+}
+
 #[test]
 fn the_observer_body_plays_the_player_animators_clip() {
     let (mut game, models) = observer_game(&[]);
@@ -7805,8 +7829,8 @@ fn the_observer_body_plays_the_player_animators_clip() {
             "the observer's full body stands at the drawn yaw and the feet"
         );
         assert!(
-            palette_is_pose_of(&models.full_body, draw, animator),
-            "the palette is not the player animator's pose"
+            legs_are_pose_of(&models.full_body, draw, animator),
+            "the pelvis and legs are not the player animator's pose"
         );
         assert!(
             !palette_is_pose_of(&models.full_body, draw, &idle),
@@ -8004,7 +8028,7 @@ fn the_rifle_stays_under_the_eye_on_every_tick_of_a_crouch_a_prone_leg_and_a_ris
 }
 
 #[test]
-fn the_observer_body_is_pitched_and_leaned_like_the_first_person_body() {
+fn the_observer_body_is_drawn_by_the_shoulder_rule_at_the_players_pitch_and_lean() {
     let (mut game, models) = observer_game(&[]);
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
     settle(&mut game, &mut clock);
@@ -8044,12 +8068,18 @@ fn the_observer_body_is_pitched_and_leaned_like_the_first_person_body() {
     };
     assert!(drawn.pitch < -0.3, "the player looks down: {}", drawn.pitch);
     let animator = sim.player_animator().expect("the player animates");
-    let nodes = crate::fp_body::drawn_nodes(
+    let pose = sim.held_pose();
+    let nodes = crate::fp_body::drawn_nodes_anchored(
         &models.full_body,
         animator,
         &drawn,
-        sim.held_body_tuning(),
-        &sim.lean_view_tuning(),
+        (sim.held_body_tuning(), &sim.lean_view_tuning()),
+        None,
+        crate::fp_body::Hang {
+            pose: &pose,
+            anchor: crate::fp_body::Anchor::Shoulder,
+            raised: sim.held_raised(),
+        },
     );
     let skin = &models.full_body.skins()[0];
     assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));
@@ -9914,6 +9944,63 @@ fn prone_command() -> SearchlightCommand {
     }
 }
 
+#[test]
+fn a_prone_observer_body_is_drawn_exactly_as_the_view_anchor_poses_it() {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut renderer = HeldRenderer::default();
+    settle(&mut game, &mut clock);
+    run_observer(&mut game);
+    let script = std::iter::once(crouch_command())
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 40))
+        .chain(std::iter::once(prone_command()))
+        .chain(std::iter::repeat_n(SearchlightCommand::default(), 100));
+    for command in script {
+        tick_with(&mut game, &mut clock, &command);
+    }
+    assert_eq!(game.sim().drawn_posture(), searchlight_rules::Stance::Prone);
+
+    held_frame(&mut game, &mut renderer, 1.0);
+
+    let (_, drawn) = game.frame_view(1.0);
+    let sim = game.sim();
+    let low = crate::fp_body::LowBody {
+        animator: sim
+            .player_low_animator()
+            .expect("a prone body has its pose"),
+        place: sim.low_place().expect("a prone body has its place"),
+    };
+    let pose = sim.held_pose();
+    let nodes = crate::fp_body::drawn_nodes_low_anchored(
+        &models.full_body,
+        sim.player_animator().expect("the player animates"),
+        &low,
+        &drawn,
+        (sim.held_body_tuning(), &sim.lean_view_tuning()),
+        None,
+        crate::fp_body::Hang {
+            pose: &pose,
+            anchor: crate::fp_body::Anchor::View,
+            raised: sim.held_raised(),
+        },
+    );
+    let skin = &models.full_body.skins()[0];
+    assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));
+    for draw in &renderer.skinned {
+        for ((&node, inverse_bind), rows) in skin
+            .joints
+            .iter()
+            .zip(&skin.inverse_binds)
+            .zip(&draw.palette)
+        {
+            assert!(
+                rows_to_affine(rows).abs_diff_eq(nodes[node] * *inverse_bind, 1e-4),
+                "joint node {node} is not where the first-person hold puts it"
+            );
+        }
+    }
+}
+
 /// Ticks `game` once with `command`, then draws the frames at alpha 0 and 1, checking after each
 /// that the body is drawn and that the rifle moved less than a centimetre in the view since
 /// `previous`. Returns the rifle as the last frame placed it.
@@ -10123,5 +10210,46 @@ fn a_crouched_observer_looking_straight_up_or_down_and_leaning_keeps_a_finite_bo
     assert!(
         gaps.iter().all(|(_, gap)| gap.abs() < 0.05),
         "the head is not within 5 cm of the view's height: {gaps:?}"
+    );
+}
+
+#[test]
+fn the_observer_view_changes_no_round() {
+    let models = held_models();
+    let mut watched = observer_range_game(&models);
+    let mut plain = observer_range_game(&models);
+    watched.simple = false;
+    plain.simple = false;
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut plain_clock = GameClock::new(0.0, 1.0, 1.0);
+    let (mut renderer, mut plain_renderer) = (HeldRenderer::default(), HeldRenderer::default());
+    run_observer(&mut watched);
+    let mut fired = 0;
+
+    for tick in 0..60 {
+        let command = observer_script(tick);
+        tick_with(&mut watched, &mut clock, &command);
+        tick_with(&mut plain, &mut plain_clock, &command);
+        held_frame(&mut watched, &mut renderer, 1.0);
+        held_frame(&mut plain, &mut plain_renderer, 1.0);
+
+        assert_eq!(
+            watched.sim().round_traces(),
+            plain.sim().round_traces(),
+            "tick {tick}: the rounds' paths"
+        );
+        assert_eq!(
+            watched.sim().rounds_in_flight(),
+            plain.sim().rounds_in_flight(),
+            "tick {tick}: the rounds in the air"
+        );
+        fired += plain.sim().round_traces().len();
+    }
+
+    assert!(fired > 0, "the script fired no round");
+    assert!(
+        (camera_eye(&renderer).distance(camera_eye(&plain_renderer)) - 3.0).abs() < 0.05,
+        "the view really was the observer's: {:?}",
+        camera_eye(&renderer)
     );
 }

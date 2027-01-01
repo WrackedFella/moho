@@ -50,8 +50,19 @@ pub struct HeldPoseEase {
     from: HeldPose,
     goal: HeldPose,
     now: HeldPose,
+    raised_from: f32,
+    raised_now: f32,
     ticks: u32,
     done: u32,
+}
+
+/// How far the rifle is raised in `pose`: 1 shouldered, 0 in every other pose.
+fn raised_in(pose: HeldPose) -> f32 {
+    if pose == HeldPose::SHOULDERED {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 impl HeldPoseEase {
@@ -62,6 +73,8 @@ impl HeldPoseEase {
             from: pose,
             goal: pose,
             now: pose,
+            raised_from: raised_in(pose),
+            raised_now: raised_in(pose),
             ticks: 0,
             done: 0,
         }
@@ -75,11 +88,13 @@ impl HeldPoseEase {
             return;
         }
         self.from = self.now;
+        self.raised_from = self.raised_now;
         self.goal = goal;
         self.ticks = ticks;
         self.done = 0;
         if ticks == 0 {
             self.now = goal;
+            self.raised_now = raised_in(goal);
         }
     }
 
@@ -89,18 +104,28 @@ impl HeldPoseEase {
             return;
         }
         self.done += 1;
-        self.now = if self.done == self.ticks {
-            self.goal
+        if self.done == self.ticks {
+            self.now = self.goal;
+            self.raised_now = raised_in(self.goal);
         } else {
             let t = self.done as f32 / self.ticks as f32;
-            self.from.toward(self.goal, t * t * (3.0 - 2.0 * t))
-        };
+            let eased = t * t * (3.0 - 2.0 * t);
+            self.now = self.from.toward(self.goal, eased);
+            self.raised_now = self.raised_from + (raised_in(self.goal) - self.raised_from) * eased;
+        }
     }
 
     /// Where the ease is now.
     #[must_use]
     pub fn pose(&self) -> HeldPose {
         self.now
+    }
+
+    /// How far the rifle is raised, from 0 to 1: eased over the same ticks and curve as the pose
+    /// toward 1 for [`HeldPose::SHOULDERED`] and 0 for every other pose, whatever its numbers.
+    #[must_use]
+    pub fn raised(&self) -> f32 {
+        self.raised_now
     }
 
     /// The pose the ease is heading for.

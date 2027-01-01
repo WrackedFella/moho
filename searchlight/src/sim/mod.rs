@@ -631,6 +631,13 @@ impl SearchlightSim {
         self.held_ease.pose()
     }
 
+    /// How far the player's rifle is raised after the last tick: 1 shouldered, 0 lowered, eased
+    /// with [`Self::held_pose`].
+    #[must_use]
+    pub fn held_raised(&self) -> f32 {
+        self.held_ease.raised()
+    }
+
     /// Moves the rifle's pose on by a tick, then aims it at where the carry and the weapon now
     /// want it, over the carry's own lowering or raise ticks so it is on its goal the tick the
     /// carry phase becomes up. A timed action (a reload or a check) keeps the rifle shouldered.
