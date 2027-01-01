@@ -1104,6 +1104,11 @@ impl Game for SearchlightGame {
                 )
             })
             .filter(|orbit| !orbit.held_at_min);
+        self.stage.advance_elbows(
+            self.mode.sim(),
+            (&drawn, orbit.is_some()),
+            ctx.frame_dt.as_secs_f32(),
+        );
         let held_pose = self.stage.held_pose(self.mode.sim(), &drawn);
         // The first-person rifle is not drawn from the orbit, so its muzzle is no end for a streak.
         let muzzle = held_pose
