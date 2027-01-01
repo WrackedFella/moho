@@ -10,6 +10,9 @@ mod bob_tests;
 #[cfg(test)]
 mod bore_tests;
 mod checks;
+mod elbow_rest;
+#[cfg(test)]
+mod elbow_rest_tests;
 mod fist;
 #[cfg(test)]
 mod fist_challenge_tests;

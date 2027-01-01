@@ -1,0 +1,761 @@
+//! Where the elbows go: the pure rule over plain arms, the height cap, and the drawn body's arms.
+//! The prone body over a real floor and the frame's own timing are in `game::tests`.
+
+use std::num::NonZeroU32;
+
+use proptest::prelude::*;
+
+use super::checks::{View, skin_in_view};
+use super::elbow_rest::{ELBOW_BALL_RADIUS, ElbowSurfaces, elbow_rest, surface_from_reach};
+use super::test_fixtures::{animator, load};
+use super::*;
+use crate::test_support::{flat_floor, world_with};
+use crate::tuning::{
+    SHIPPED_ELBOW_DROP_SPEED, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY,
+    SHIPPED_LOW_STANCE,
+};
+
+/// The rest direction of an arm on `side` (+1 the model's left, -1 its right): outward 0.05, down
+/// 1, forward 0.25, in the character's frame.
+fn rest_for(side: f32) -> Vec3 {
+    Vec3::new(side * 0.05, -1.0, 0.25)
+}
+
+const UPPER: f32 = 0.28;
+const FORE: f32 = 0.27;
+
+/// How far, in degrees, a drawn elbow may be from the closing limit and still be at it.
+const LIMIT_TOLERANCE_DEGREES: f32 = 3.0;
+
+/// How far under the chord, in metres, an elbow must hang to count as hanging down.
+const HANG: f32 = 0.02;
+
+/// The drop the ball falls through in these tests, in metres.
+const DROP: f32 = 1.0;
+
+const DT: f32 = 1.0 / 60.0;
+
+/// The circle an elbow can swing around: its centre on the shoulder-to-wrist line, its radius and
+/// the line's unit direction.
+fn circle(shoulder: Vec3, wrist: Vec3, upper: f32, fore: f32) -> (Vec3, f32, Vec3) {
+    let chord = wrist - shoulder;
+    let dist = chord.length();
+    let along = chord / dist;
+    let reach = (upper * upper - fore * fore + dist * dist) / (2.0 * dist);
+    let radius = (upper * upper - reach * reach).max(0.0).sqrt();
+    (shoulder + along * reach, radius, along)
+}
+
+/// `v` without its part along the unit `axis`.
+fn square(v: Vec3, axis: Vec3) -> Vec3 {
+    v - axis * v.dot(axis)
+}
+
+/// The direction the elbow closes to with nothing in the way: the rest direction's part square to
+/// the line.
+fn closing_limit(axis: Vec3, rest: Vec3) -> Vec3 {
+    square(rest, axis).normalize()
+}
+
+/// Where the elbow is when it points along `direction` from the centre of its circle.
+fn elbow_at(shoulder: Vec3, wrist: Vec3, direction: Vec3) -> Vec3 {
+    let (centre, radius, _) = circle(shoulder, wrist, UPPER, FORE);
+    centre + direction.normalize() * radius
+}
+
+/// An arm of `side`, from `shoulder_y` with the hand `drop` lower, `forward` ahead and `in_by` toward
+/// the middle.
+fn arm(side: f32, shoulder_y: f32, (drop, forward, in_by): (f32, f32, f32)) -> (Vec3, Vec3) {
+    (
+        Vec3::new(side * 0.2, shoulder_y, 0.0),
+        Vec3::new(side * (0.2 - in_by), shoulder_y - drop, forward),
+    )
+}
+
+/// The angle between two directions, in degrees.
+fn degrees_between(a: Vec3, b: Vec3) -> f32 {
+    a.normalize().angle_between(b.normalize()).to_degrees()
+}
+
+#[track_caller]
+fn assert_same_direction(got: Vec3, want: Vec3, what: &str) {
+    assert!(
+        got.is_finite() && got.length() > 0.0,
+        "{what}: the direction is {got:?}"
+    );
+    assert!(
+        degrees_between(got, want) < 0.5,
+        "{what}: the direction is {got:?}, expected {want:?}"
+    );
+}
+
+#[test]
+fn both_elbows_are_below_the_line_from_shoulder_to_hand() {
+    let stances = [
+        ("standing", 1.40, (0.25, 0.35, 0.10)),
+        ("crouched", 0.95, (0.15, 0.30, 0.10)),
+    ];
+
+    for (name, shoulder_y, hand) in stances {
+        for side in [1.0, -1.0] {
+            let (shoulder, wrist) = arm(side, shoulder_y, hand);
+            let rest = rest_for(side);
+
+            let direction = elbow_rest(shoulder, wrist, UPPER, FORE, rest, None);
+
+            let what = format!("{name}, side {side}");
+            let (centre, radius, along) = circle(shoulder, wrist, UPPER, FORE);
+            assert_same_direction(direction, closing_limit(along, rest), &what);
+            assert!(
+                direction.normalize().dot(along).abs() < 1e-3,
+                "{what}: the direction {direction:?} is not square to the line"
+            );
+            let elbow = elbow_at(shoulder, wrist, direction);
+            assert!(
+                elbow.y < centre.y - HANG.max(radius * 0.5),
+                "{what}: the elbow is at {} m, the line at {} m",
+                elbow.y,
+                centre.y
+            );
+        }
+    }
+}
+
+/// A prone arm of `side`: shoulder 25 cm up, hand 5 cm lower and 35 cm ahead.
+fn prone_arm(side: f32) -> (Vec3, Vec3) {
+    arm(side, 0.25, (0.05, 0.35, 0.08))
+}
+
+/// The two angles, about the line, that put the elbow at height `height`, measured from `start`.
+fn turns_to_height(shoulder: Vec3, wrist: Vec3, start: Vec3, height: f32) -> [f32; 2] {
+    let (centre, radius, along) = circle(shoulder, wrist, UPPER, FORE);
+    let start = start.normalize();
+    let quarter = along.cross(start);
+    let (a, b) = (start.y, quarter.y);
+    let wanted = (height - centre.y) / radius;
+    let phase = b.atan2(a);
+    let spread = (wanted / a.hypot(b)).clamp(-1.0, 1.0).acos();
+    let wrap = |angle: f32| {
+        let turns = angle / std::f32::consts::TAU;
+        (turns - turns.round()) * std::f32::consts::TAU
+    };
+    [wrap(phase + spread), wrap(phase - spread)]
+}
+
+/// The angle, about the line, the elbow direction `direction` is turned from `start`.
+fn turn_between(shoulder: Vec3, wrist: Vec3, start: Vec3, direction: Vec3) -> f32 {
+    let (_, _, along) = circle(shoulder, wrist, UPPER, FORE);
+    let (start, direction) = (start.normalize(), direction.normalize());
+    along
+        .dot(start.cross(direction))
+        .atan2(start.dot(direction))
+}
+
+#[test]
+fn a_prone_elbow_that_reaches_the_surface_rests_on_it_and_none_sinks_in() {
+    let ramp_rise = 0.4 * 10.0_f32.to_radians().tan();
+    let surfaces = [
+        ("a flat floor", [0.10, 0.10]),
+        ("a 10 degree ramp", [0.10 + ramp_rise, 0.10]),
+    ];
+
+    for (name, [left_surface, right_surface]) in surfaces {
+        for (side, surface) in [(1.0, left_surface), (-1.0, right_surface)] {
+            let (shoulder, wrist) = prone_arm(side);
+            let rest = rest_for(side);
+            let (_, _, along) = circle(shoulder, wrist, UPPER, FORE);
+            let limit = closing_limit(along, rest);
+            let what = format!("{name}, side {side}");
+            assert!(
+                elbow_at(shoulder, wrist, limit).y < surface - 0.02,
+                "{what}: the closing limit is not under the surface, so the case tests nothing"
+            );
+
+            let direction = elbow_rest(shoulder, wrist, UPPER, FORE, rest, Some(surface));
+
+            assert!(
+                direction.is_finite() && direction.length() > 0.0,
+                "{what}: {direction:?}"
+            );
+            let elbow = elbow_at(shoulder, wrist, direction);
+            assert!(
+                elbow.y >= surface - 1e-3,
+                "{what}: the elbow is at {} m, under the surface at {surface} m",
+                elbow.y
+            );
+            assert!(
+                (elbow.y - surface).abs() < 2e-3,
+                "{what}: the elbow is at {} m, not resting on the surface at {surface} m",
+                elbow.y
+            );
+            let turn = turn_between(shoulder, wrist, limit, direction);
+            let least = turns_to_height(shoulder, wrist, limit, surface)
+                .into_iter()
+                .map(f32::abs)
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                (turn.abs() - least).abs() < 0.01,
+                "{what}: the elbow turned {turn} rad from its limit, the smaller turn is {least}"
+            );
+        }
+    }
+}
+
+#[test]
+fn over_a_hole_the_elbow_stops_at_its_rest_direction() {
+    for side in [1.0, -1.0] {
+        let (shoulder, wrist) = prone_arm(side);
+        let rest = rest_for(side);
+        let (_, radius, along) = circle(shoulder, wrist, UPPER, FORE);
+        let limit = closing_limit(along, rest);
+
+        for (what, surface) in [("nothing below", None), ("a surface far below", Some(-2.0))] {
+            let direction = elbow_rest(shoulder, wrist, UPPER, FORE, rest, surface);
+
+            let what = format!("side {side}, {what}");
+            assert_same_direction(direction, limit, &what);
+            let elbow = elbow_at(shoulder, wrist, direction);
+            assert!(
+                (elbow.distance(shoulder) - UPPER).abs() < 1e-3
+                    && (elbow.distance(wrist) - FORE).abs() < 1e-3,
+                "{what}: the arm's bones changed length"
+            );
+            assert!(
+                square(elbow - shoulder, along).length() > radius - 1e-3,
+                "{what}: the arm folded in"
+            );
+        }
+    }
+}
+
+#[test]
+fn at_the_edge_of_a_hole_the_elbow_moves_no_faster_than_the_cap() {
+    let per_step = SHIPPED_ELBOW_DROP_SPEED * DT;
+    let falls = [("nothing below", None), ("a surface far lower", Some(-0.5))];
+
+    for (what, read) in falls {
+        let mut held = ElbowSurfaces::default();
+        let mut shown = held.advance([Some(0.10), Some(0.10)], DT, SHIPPED_ELBOW_DROP_SPEED);
+        assert_eq!(shown, [Some(0.10), Some(0.10)], "{what}: the first read");
+        let start = 0.10;
+        let mut previous = start;
+
+        for step in 1..=10 {
+            shown = held.advance([read, Some(0.10)], DT, SHIPPED_ELBOW_DROP_SPEED);
+
+            let Some(height) = shown[0] else {
+                panic!("{what}, step {step}: the height vanished at once instead of dropping");
+            };
+            assert!(
+                previous - height <= per_step + 1e-6,
+                "{what}, step {step}: the height fell from {previous} to {height}, more than \
+                 {per_step}"
+            );
+            previous = height;
+            assert_eq!(
+                shown[1],
+                Some(0.10),
+                "{what}, step {step}: the other arm's surface held still"
+            );
+        }
+
+        assert!(
+            start - previous >= 0.9 * 10.0 * per_step,
+            "{what}: after 10 steps the height is {previous}, it should be falling at the cap"
+        );
+    }
+}
+
+#[test]
+fn an_elbow_never_sinks_into_ground_that_rises() {
+    let (shoulder, wrist) = prone_arm(-1.0);
+    let rest = rest_for(-1.0);
+    let mut held = ElbowSurfaces::default();
+    held.advance([Some(0.02), Some(0.02)], DT, SHIPPED_ELBOW_DROP_SPEED);
+
+    for step in 1..=30 {
+        let read = 0.02 + 0.012 * step as f32;
+
+        let shown = held.advance([Some(read), Some(read)], DT, SHIPPED_ELBOW_DROP_SPEED);
+
+        let height = shown[1].expect("a surface under the elbow");
+        assert!(
+            height >= read - 1e-6,
+            "step {step}: the elbow rests on {height}, under the ground at {read}"
+        );
+        let direction = elbow_rest(shoulder, wrist, UPPER, FORE, rest, Some(height));
+        let elbow = elbow_at(shoulder, wrist, direction);
+        assert!(
+            elbow.y >= read - 1e-3,
+            "step {step}: the elbow is at {} m, in the ground at {read} m",
+            elbow.y
+        );
+    }
+}
+
+#[test]
+fn a_reset_cap_forgets_the_heights_it_held() {
+    let mut held = ElbowSurfaces::default();
+    held.advance([Some(0.3), Some(0.3)], DT, SHIPPED_ELBOW_DROP_SPEED);
+    held.advance([Some(0.3), Some(0.3)], DT, SHIPPED_ELBOW_DROP_SPEED);
+
+    held.reset();
+    let shown = held.advance([Some(0.0), Some(0.0)], DT, SHIPPED_ELBOW_DROP_SPEED);
+
+    assert_eq!(shown, [Some(0.0), Some(0.0)], "no fall from the old height");
+}
+
+#[test]
+fn an_elbow_against_a_wall_keeps_its_rest_direction() {
+    let (shoulder, wrist) = prone_arm(1.0);
+    let rest = rest_for(1.0);
+    let from = Vec3::new(0.3, 0.3, 0.0);
+    let against_a_wall = world_with(&[
+        (Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 5.0)),
+        (Vec3::new(0.2, 0.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
+    ]);
+    let nothing_below = world_with(&[]);
+    let open_floor = flat_floor();
+    let drop = |world: &moho_physics::PhysicsWorld| {
+        let reach = world.ball_reach(from, Vec3::NEG_Y, DROP, ELBOW_BALL_RADIUS);
+        surface_from_reach(from.y, reach, DROP)
+    };
+
+    let floor = drop(&open_floor).expect("a floor 30 cm down is a surface");
+    assert!(
+        (floor - ELBOW_BALL_RADIUS).abs() < 1e-3,
+        "a ball on a floor at 0 rests at {floor} m, its radius up"
+    );
+    let wall = drop(&against_a_wall);
+    let hole = drop(&nothing_below);
+
+    assert_eq!(
+        wall, None,
+        "a ball that starts against something is no surface"
+    );
+    assert_eq!(hole, None, "a ball that falls the whole way is no surface");
+    let free = elbow_rest(shoulder, wrist, UPPER, FORE, rest, None);
+    assert_same_direction(
+        elbow_rest(shoulder, wrist, UPPER, FORE, rest, wall),
+        free,
+        "beside a wall",
+    );
+    let lifted = elbow_rest(shoulder, wrist, UPPER, FORE, rest, Some(from.y));
+    assert!(
+        degrees_between(free, lifted) > 5.0,
+        "reading 0 as a height would have lifted the elbow, so the case tests the wall"
+    );
+}
+
+/// A direction the rule gave is right when it is finite and non-zero.
+fn is_a_direction(direction: Vec3) -> bool {
+    direction.is_finite() && direction.length() > 0.0
+}
+
+#[test]
+fn a_direction_is_finite_and_non_zero_when_the_arm_gives_no_side() {
+    let rest = Vec3::new(0.05, -1.0, 0.25);
+    let shoulder = Vec3::new(0.2, 1.0, 0.1);
+    let along = rest.normalize();
+    let cases = [
+        ("along the rest direction", shoulder + along * 0.4),
+        (
+            "along the rest direction, the other way",
+            shoulder - along * 0.4,
+        ),
+        ("the hand on the shoulder", shoulder),
+        (
+            "a straight arm",
+            shoulder + Vec3::new(0.3, -0.2, 0.4).normalize() * (UPPER + FORE),
+        ),
+    ];
+
+    for (what, wrist) in cases {
+        for surface in [None, Some(0.0), Some(-3.0), Some(shoulder.y)] {
+            let direction = elbow_rest(shoulder, wrist, UPPER, FORE, rest, surface);
+
+            assert!(
+                is_a_direction(direction),
+                "{what}, surface {surface:?}: {direction:?}"
+            );
+            assert_same_direction(direction, rest, what);
+        }
+    }
+
+    let point = (-1.0e4_f32..1.0e4, -1.0e4_f32..1.0e4, -1.0e4_f32..1.0e4)
+        .prop_map(|(x, y, z)| Vec3::new(x, y, z));
+    let mut runner = proptest::test_runner::TestRunner::default();
+    runner
+        .run(
+            &(
+                point.clone(),
+                point,
+                0.05_f32..1.0,
+                0.05_f32..1.0,
+                proptest::option::of(-1.0e4_f32..1.0e4),
+            ),
+            |(shoulder, wrist, upper, fore, surface)| {
+                let direction = elbow_rest(shoulder, wrist, upper, fore, rest, surface);
+
+                prop_assert!(is_a_direction(direction), "{:?}", direction);
+                Ok(())
+            },
+        )
+        .expect("every finite arm gets a direction");
+}
+
+// The drawn body.
+
+/// A body the tests pose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stand {
+    Standing,
+    Crouched,
+}
+
+/// The rifle `blend` of the way from shouldered to low-ready.
+fn held_pose_at(blend: f32) -> HeldPose {
+    let ready = SHIPPED_LOW_READY;
+    HeldPose {
+        down: ready.down * blend,
+        back: ready.back * blend,
+        side: ready.side * blend,
+        pitch: ready.pitch * blend,
+        yaw: ready.yaw * blend,
+        roll: ready.roll * blend,
+    }
+}
+
+/// The drawn view of a body looking `degrees` up.
+fn looking(degrees: f32, lean: Lean) -> Drawn {
+    Drawn {
+        yaw: 0.0,
+        pitch: degrees.to_radians(),
+        eye: Vec3::new(0.0, 1.63, 0.0),
+        feet: Vec3::ZERO,
+        lean,
+        hold: VerticalHold::Floor,
+    }
+}
+
+/// Everything a body is drawn from: which body and stance, how the rifle hangs.
+#[derive(Clone, Copy, Debug)]
+struct Setup {
+    stand: Stand,
+    anchor: Anchor,
+    /// How far from shouldered to low-ready the rifle is, 0 to 1.
+    blend: f32,
+    /// How far from the standing rifle place a low stance's rifle sits, 0 to 1.
+    back: f32,
+}
+
+impl Setup {
+    fn new(stand: Stand, anchor: Anchor, blend: f32) -> Self {
+        Self {
+            stand,
+            anchor,
+            blend,
+            back: 1.0,
+        }
+    }
+}
+
+/// The nodes of `model` as `setup` draws them looking `degrees` up with `animator` under the body.
+fn drawn_nodes_of(model: &Model, animator: &Animator, setup: Setup, degrees: f32) -> Vec<Affine3A> {
+    let drawn = looking(degrees, Lean::default());
+    let pose = held_pose_at(setup.blend);
+    let hang = Hang {
+        pose: &pose,
+        anchor: setup.anchor,
+        raised: 1.0 - setup.blend,
+    };
+    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+    match setup.stand {
+        Stand::Standing => drawn_nodes_anchored(model, animator, &drawn, tuning, None, hang),
+        Stand::Crouched => {
+            let low = low_animator(model, &SHIPPED_LOW_STANCE);
+            let body = LowBody {
+                animator: &low,
+                place: LowPlace::at(&SHIPPED_LOW_STANCE, setup.back),
+            };
+            drawn_nodes_low_anchored(model, animator, &body, &drawn, tuning, None, hang)
+        }
+    }
+}
+
+/// One arm as drawn: the shoulder, the elbow and the wrist in the body's frame, and the side of
+/// the body it is on (+1 or -1 along X).
+#[derive(Clone, Copy, Debug)]
+struct DrawnArm {
+    side: f32,
+    shoulder: Vec3,
+    elbow: Vec3,
+    wrist: Vec3,
+}
+
+impl DrawnArm {
+    /// How many degrees the elbow is from the closing limit about the shoulder-to-wrist line;
+    /// `None` when the arm is so straight it has no side.
+    fn degrees_from_limit(&self) -> Option<f32> {
+        let along = (self.wrist - self.shoulder).try_normalize()?;
+        let offset = square(self.elbow - self.shoulder, along);
+        if offset.length() < 0.01 {
+            return None;
+        }
+        Some(
+            offset
+                .angle_between(square(rest_for(self.side), along))
+                .to_degrees(),
+        )
+    }
+
+    /// How far the elbow hangs under the shoulder-to-wrist line, in metres.
+    fn hang(&self) -> f32 {
+        let along = (self.wrist - self.shoulder).normalize();
+        -square(self.elbow - self.shoulder, along).y
+    }
+}
+
+/// Both arms of `model` in `nodes`, `[left, right]`.
+fn drawn_arms(model: &Model, nodes: &[Affine3A]) -> [DrawnArm; 2] {
+    let at = |which: Bone| Vec3::from(nodes[bone(model, which)].translation);
+    let pelvis = at(Bone::Pelvis);
+    let make = |(upper, lower, hand): (Bone, Bone, Bone)| {
+        let shoulder = at(upper);
+        DrawnArm {
+            side: (shoulder.x - pelvis.x).signum(),
+            shoulder,
+            elbow: at(lower),
+            wrist: at(hand),
+        }
+    };
+    [
+        make((Bone::UpperArmL, Bone::LowerArmL, Bone::HandL)),
+        make((Bone::UpperArmR, Bone::LowerArmR, Bone::HandR)),
+    ]
+}
+
+#[track_caller]
+fn assert_arms_hang_at_the_limit(arms: [DrawnArm; 2], what: &str) {
+    for (name, arm) in ["left", "right"].into_iter().zip(arms) {
+        let Some(degrees) = arm.degrees_from_limit() else {
+            panic!("{what}: the {name} arm is straight, the case has no side to test");
+        };
+        assert!(
+            degrees <= LIMIT_TOLERANCE_DEGREES,
+            "{what}: the {name} elbow is {degrees} degrees from its closing limit"
+        );
+        assert!(
+            arm.hang() > HANG,
+            "{what}: the {name} elbow hangs {} m under the line from shoulder to hand",
+            arm.hang()
+        );
+    }
+}
+
+#[test]
+fn the_drawn_elbows_of_a_standing_and_a_crouched_body_close_to_the_rest_direction() {
+    let full = load(BODY);
+    let held = animator(&full);
+
+    for stand in [Stand::Standing, Stand::Crouched] {
+        for anchor in [Anchor::View, Anchor::Shoulder] {
+            for degrees in [-30.0, 0.0, 30.0] {
+                let setup = Setup::new(stand, anchor, 0.0);
+
+                let nodes = drawn_nodes_of(&full, &held, setup, degrees);
+
+                assert_arms_hang_at_the_limit(
+                    drawn_arms(&full, &nodes),
+                    &format!("{stand:?}, {anchor:?}, looking {degrees} degrees up"),
+                );
+            }
+        }
+    }
+}
+
+/// A reload stage's clip played `tick` ticks over the upper body of the body's idle.
+fn reloading_at(model: &Model, stage: Stage, tick: u32) -> Animator {
+    let mut animator = animator(model);
+    let ticks = NonZeroU32::new(48).expect("a stage runs for ticks");
+    play_upper_body_action(model, &mut animator, reload_clip(stage), ticks);
+    for _ in 0..tick {
+        animator.advance(model, DT);
+    }
+    animator
+}
+
+#[test]
+fn both_arms_have_an_elbow_direction_whenever_the_hands_have_targets() {
+    let full = load(BODY);
+    let idle = animator(&full);
+    let mut walking = animator(&full);
+    walking
+        .base_mut()
+        .play(&full, clip_name(HeldClip::Walk), Playback::Loop)
+        .expect("the body walks");
+    walking.advance(&full, 0.3);
+    let still = StillHolds::load(&full);
+    let mut cases: Vec<(String, Animator, Setup)> = Vec::new();
+    for stand in [Stand::Standing, Stand::Crouched] {
+        cases.push((
+            format!("{stand:?}"),
+            idle.clone(),
+            Setup::new(stand, Anchor::View, 0.0),
+        ));
+        cases.push((
+            format!("{stand:?} at low-ready"),
+            idle.clone(),
+            Setup::new(stand, Anchor::Shoulder, 1.0),
+        ));
+        cases.push((
+            format!("{stand:?} part way into a stance"),
+            idle.clone(),
+            Setup {
+                back: 0.5,
+                ..Setup::new(stand, Anchor::View, 0.0)
+            },
+        ));
+        for stage in [Stage::Remove, Stage::Seat, Stage::Charge] {
+            for tick in [12, 24, 36] {
+                cases.push((
+                    format!("{stand:?}, {} at tick {tick}", reload_clip(stage)),
+                    reloading_at(&full, stage, tick),
+                    Setup::new(stand, Anchor::View, 0.0),
+                ));
+            }
+        }
+    }
+
+    for (what, animator, setup) in cases {
+        let nodes = drawn_nodes_of(&full, &animator, setup, 10.0);
+
+        assert_arms_hang_at_the_limit(drawn_arms(&full, &nodes), &what);
+    }
+
+    let drawn = looking(0.0, Lean::default());
+    let pose = HeldPose::SHOULDERED;
+    let hang = Hang {
+        pose: &pose,
+        anchor: Anchor::Shoulder,
+        raised: 1.0,
+    };
+    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+    let enemy =
+        drawn_nodes_anchored_with(&full, &walking, &drawn, tuning, None, (hang, Some(&still)));
+    assert_arms_hang_at_the_limit(drawn_arms(&full, &enemy), "an enemy walking");
+}
+
+#[test]
+fn no_elbow_jumps_as_the_view_sweeps_from_88_down_to_88_up() {
+    let full = load(BODY);
+    let held = animator(&full);
+    let blends = [0.0, 0.25, 0.5, 0.75, 1.0];
+    let mut worst = 0.0_f32;
+
+    for stand in [Stand::Standing, Stand::Crouched] {
+        for anchor in [Anchor::View, Anchor::Shoulder] {
+            for blend in blends {
+                let setup = Setup::new(stand, anchor, blend);
+                let mut previous: Option<[DrawnArm; 2]> = None;
+                for half_degrees in -176..=176 {
+                    let degrees = half_degrees as f32 / 2.0;
+                    let nodes = drawn_nodes_of(&full, &held, setup, degrees);
+                    let arms = drawn_arms(&full, &nodes);
+
+                    assert_arms_hang_at_the_limit(
+                        arms,
+                        &format!("{setup:?}, looking {degrees} degrees up"),
+                    );
+                    if let Some(before) = previous {
+                        for (now, before) in arms.iter().zip(before) {
+                            let moved = now.elbow.distance(before.elbow);
+                            worst = worst.max(moved);
+                            assert!(
+                                moved <= 0.02,
+                                "{setup:?}: an elbow moved {moved} m between {} and {degrees} \
+                                 degrees up",
+                                degrees - 0.5
+                            );
+                        }
+                    }
+                    previous = Some(arms);
+                }
+            }
+        }
+    }
+
+    assert!(worst > 0.0, "the sweep moved no elbow");
+}
+
+/// A first-person crouched body with the rifle `blend` of the way to low-ready, leaning `lean`,
+/// looking `degrees` up.
+fn first_person_crouched(
+    model: &Model,
+    held: &Animator,
+    blend: f32,
+    lean: Lean,
+    degrees: f32,
+) -> (FramePose, Drawn) {
+    let crouch = SHIPPED_LOW_STANCE;
+    let low = low_animator(model, &crouch);
+    let body = LowBody {
+        animator: &low,
+        place: LowPlace::at(&crouch, 1.0),
+    };
+    let drawn = Drawn {
+        eye: Vec3::new(0.0, 1.05, 0.0),
+        hold: VerticalHold::Eye {
+            lift: SHIPPED_HELD_BODY.crouch_lift,
+        },
+        ..looking(degrees, lean)
+    };
+    let pose = frame_pose_low(
+        model,
+        held,
+        &body,
+        &drawn,
+        (&SHIPPED_HELD_BODY, &SHIPPED_LEAN),
+        None,
+        &held_pose_at(blend),
+    );
+    (pose, drawn)
+}
+
+#[test]
+fn no_arm_comes_into_the_camera_at_any_lean() {
+    let model = load(crate::body::PLAYER_BODY);
+    let held = animator(&model);
+    let mut palette = Vec::new();
+    let leans = [
+        ("no lean", Lean::default()),
+        (
+            "left",
+            Lean::default().step(Some(LeanSide::Left), LeanReach::FULL, 10.0, &SHIPPED_LEAN),
+        ),
+        (
+            "right",
+            Lean::default().step(Some(LeanSide::Right), LeanReach::FULL, 10.0, &SHIPPED_LEAN),
+        ),
+    ];
+
+    for (name, lean) in leans {
+        for step in 0..=6 {
+            let blend = step as f32 / 6.0;
+            for degrees in -88..=88 {
+                let (pose, drawn) =
+                    first_person_crouched(&model, &held, blend, lean, degrees as f32);
+                let forward = view_forward(drawn.yaw, drawn.pitch);
+                let view = View::new(drawn.eye, forward, drawn.lean.roll(&SHIPPED_LEAN));
+
+                let nearest = skin_in_view(&model, &pose, &view, &mut palette);
+
+                assert_eq!(
+                    nearest, None,
+                    "crouched, lean {name}, rifle {blend} of the way to low-ready, looking \
+                     {degrees} degrees up: skin nearer the eye than {SKIN_CLEARANCE} m"
+                );
+            }
+        }
+    }
+}

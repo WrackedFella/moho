@@ -75,6 +75,10 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
 /// rifle hangs steady from the shoulder while the legs and hips carry the movement.
 pub const SHIPPED_CHEST_SHARE: f32 = 0.1;
 
+/// The fastest the surface height an elbow rests on may drop, in metres per second. A placeholder
+/// for the implementation to tune.
+pub const SHIPPED_ELBOW_DROP_SPEED: f32 = 0.5;
+
 /// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
 /// the head bone reaches the eye.
 #[derive(Clone, Copy, Debug, PartialEq)]

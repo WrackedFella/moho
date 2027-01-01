@@ -10253,3 +10253,244 @@ fn the_observer_view_changes_no_round() {
         camera_eye(&renderer)
     );
 }
+
+/// The ball an elbow rests on is 5 cm across from its centre, so an elbow on the floor, whose top
+/// is at 0 m, stands this high.
+const ELBOW_REST_HEIGHT: f32 = 0.05;
+
+/// How far, in metres, a point of the idling body moves in six ticks and is still standing still.
+const IDLE_DRIFT: f32 = 0.002;
+
+/// The shoulder, elbow and hand of the observer's body's arm on `side` (`"l"` or `"r"`), in the
+/// world.
+fn observed_arm(
+    models: &crate::fp_body::HeldModels,
+    renderer: &HeldRenderer,
+    side: &str,
+) -> [Vec3; 3] {
+    ["upperarm", "lowerarm", "hand"].map(|bone| {
+        Vec3::from(
+            joint_in_world(
+                &models.full_body,
+                &renderer.skinned[0],
+                &format!("{bone}_{side}"),
+            )
+            .translation,
+        )
+    })
+}
+
+/// How far, in metres, an arm's elbow hangs under the line from its shoulder to its hand.
+fn hang_under_the_line([shoulder, elbow, hand]: [Vec3; 3]) -> f32 {
+    let along = (hand - shoulder).normalize();
+    let offset = (elbow - shoulder) - along * (elbow - shoulder).dot(along);
+    -offset.y
+}
+
+/// A player of the shipped crouch and prone legs who has lain down on the floor and come to rest,
+/// holding `lean` for 30 ticks, then watched in the observer view.
+fn prone_observer(
+    lean: Option<LeanSide>,
+) -> (SearchlightGame, crate::fp_body::HeldModels, GameClock) {
+    let (mut game, models) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    let lie_down = SearchlightCommand {
+        prone: true,
+        ..SearchlightCommand::default()
+    };
+    tick_with(&mut game, &mut clock, &lie_down);
+    for _ in 0..150 {
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+    }
+    assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+    let leaning = SearchlightCommand {
+        lean,
+        ..SearchlightCommand::default()
+    };
+    for _ in 0..120 {
+        tick_with(&mut game, &mut clock, &leaning);
+    }
+    if lean.is_some() {
+        assert!(
+            game.sim().player_lean().amount().abs() > 0.99,
+            "the lean is {:?}",
+            game.sim().player_lean()
+        );
+    }
+    run_observer(&mut game);
+    (game, models, clock)
+}
+
+#[test]
+fn a_leaning_prone_elbow_rests_on_the_floor_and_does_not_sink_in() {
+    for lean in [LeanSide::Left, LeanSide::Right] {
+        let (mut game, models, _) = prone_observer(Some(lean));
+        let mut renderer = HeldRenderer::default();
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let heights = ["l", "r"].map(|side| observed_arm(&models, &renderer, side)[1].y);
+        assert!(
+            heights
+                .iter()
+                .all(|height| *height >= ELBOW_REST_HEIGHT - 0.005),
+            "leaning {lean:?}: an elbow is at {heights:?} m, sunk into the floor"
+        );
+        let lowest = heights[0].min(heights[1]);
+        assert!(
+            lowest <= ELBOW_REST_HEIGHT + 0.03,
+            "leaning {lean:?}: the elbows are at {heights:?} m, neither rests on the floor"
+        );
+    }
+}
+
+#[test]
+fn the_elbows_stop_on_the_frame_the_view_does() {
+    let (mut game, models, mut clock) = prone_observer(None);
+    let mut renderer = HeldRenderer::default();
+    let look = SearchlightCommand {
+        movement: moho_physics::CharacterCommand {
+            yaw_delta: 0.02,
+            ..moho_physics::CharacterCommand::default()
+        },
+        ..SearchlightCommand::default()
+    };
+    let arms = |game: &mut SearchlightGame, renderer: &mut HeldRenderer| {
+        held_frame(game, renderer, 1.0);
+        ["l", "r"].map(|side| observed_arm(&models, renderer, side))
+    };
+    let mut before: Option<[[Vec3; 3]; 2]> = None;
+
+    for tick in 0..40 {
+        tick_with(&mut game, &mut clock, &look);
+        let now = arms(&mut game, &mut renderer);
+        if let Some(before) = before {
+            for (side, (now, before)) in ["left", "right"].iter().zip(now.iter().zip(before)) {
+                assert!(
+                    now[1].distance(before[1]) < 0.03,
+                    "tick {tick}: the {side} elbow jumped from {:?} to {:?}",
+                    before[1],
+                    now[1]
+                );
+            }
+        }
+        before = Some(now);
+    }
+
+    let stopped = before.expect("the view turned");
+    assert!(
+        stopped.iter().all(|arm| hang_under_the_line(*arm) > 0.02),
+        "the elbows hang under the line from shoulder to hand: {stopped:?}"
+    );
+    for tick in 0..6 {
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+
+        let now = arms(&mut game, &mut renderer);
+
+        for (side, (now, stopped)) in ["left", "right"].iter().zip(now.iter().zip(stopped)) {
+            for (name, (now, stopped)) in ["shoulder", "elbow", "hand"]
+                .iter()
+                .zip(now.iter().zip(stopped))
+            {
+                assert!(
+                    now.abs_diff_eq(stopped, IDLE_DRIFT),
+                    "tick {tick} after the view stopped: the {side} {name} moved from {stopped:?} \
+                     to {now:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The commands of a prone range session: lie down, turn the view, fire twice, then reload.
+fn prone_range_script(tick: usize) -> SearchlightCommand {
+    let firing = tick == 130 || tick == 150;
+    SearchlightCommand {
+        movement: moho_physics::CharacterCommand {
+            yaw_delta: if tick < 100 { 0.004 } else { 0.0 },
+            ..moho_physics::CharacterCommand::default()
+        },
+        prone: tick == 0,
+        fire: firing,
+        fire_held: firing,
+        reload: tick == 170,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// [`observer_range_game`] on the shipped crouch and prone legs, firing real rounds.
+fn prone_range_game(models: &crate::fp_body::HeldModels) -> SearchlightGame {
+    let mut arena = (*arena_with(&[], Vec3::ZERO, &[], &[])).clone();
+    arena.dummy_spawns = vec![Vec3::new(0.0, 0.0, 20.0)];
+    let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+    config.move_settings.crouch_ticks = 18;
+    config.move_settings.prone_ticks = 42;
+    let mode = ArenaMode::without_waves(Arc::new(arena), config).with_player_body(
+        Arc::clone(&models.body),
+        crate::test_support::measured_gaits(&models.body),
+    );
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game =
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models.clone());
+    game.simple = false;
+    game
+}
+
+#[test]
+fn elbow_directions_change_no_round() {
+    let models = held_models();
+    let mut watched = prone_range_game(&models);
+    let mut plain = prone_range_game(&models);
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let mut plain_clock = GameClock::new(0.0, 1.0, 1.0);
+    let (mut renderer, mut plain_renderer) = (HeldRenderer::default(), HeldRenderer::default());
+    run_observer(&mut watched);
+    let mut fired = 0;
+
+    for tick in 0..200 {
+        let command = prone_range_script(tick);
+        tick_with(&mut watched, &mut clock, &command);
+        tick_with(&mut plain, &mut plain_clock, &command);
+        held_frame(&mut watched, &mut renderer, 1.0);
+        held_frame(&mut plain, &mut plain_renderer, 1.0);
+
+        assert_eq!(
+            watched.sim().round_traces(),
+            plain.sim().round_traces(),
+            "tick {tick}: the rounds' paths"
+        );
+        assert_eq!(
+            watched.sim().rounds_in_flight(),
+            plain.sim().rounds_in_flight(),
+            "tick {tick}: the rounds in the air"
+        );
+        assert_eq!(
+            watched.sim().player(),
+            plain.sim().player(),
+            "tick {tick}: the player"
+        );
+        assert_eq!(
+            watched
+                .sim()
+                .player_animator()
+                .expect("the player animates")
+                .elbow_directions(),
+            [None, None],
+            "tick {tick}: the sim's own animator was given an elbow direction"
+        );
+        fired += plain.sim().round_traces().len();
+    }
+
+    assert_eq!(
+        plain.sim().player().stance,
+        moho_physics::Stance::Prone,
+        "the player lay down"
+    );
+    assert!(fired > 0, "the script fired no round");
+    assert!(
+        (camera_eye(&renderer).distance(camera_eye(&plain_renderer)) - 3.0).abs() < 0.05,
+        "the view really was the observer's: {:?}",
+        camera_eye(&renderer)
+    );
+}

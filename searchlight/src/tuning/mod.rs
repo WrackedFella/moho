@@ -14,8 +14,8 @@ mod screens;
 mod config_tests;
 pub use body::{
     LowStance, SHIPPED_BODY, SHIPPED_CARRY, SHIPPED_CHEST_SHARE, SHIPPED_CONVERGENCE,
-    SHIPPED_HELD_BODY, SHIPPED_LOW_READY, SHIPPED_LOW_STANCE, SHIPPED_PLAYER, low_ready_for,
-    low_stance_for,
+    SHIPPED_ELBOW_DROP_SPEED, SHIPPED_HELD_BODY, SHIPPED_LOW_READY, SHIPPED_LOW_STANCE,
+    SHIPPED_PLAYER, low_ready_for, low_stance_for,
 };
 pub use config::{shipped, shipped_with_enemy, shipped_with_gives};
 #[cfg(test)]
