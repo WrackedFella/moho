@@ -465,3 +465,60 @@ fn a_start_that_fails_leaves_a_held_item_a_waiting_pick_and_an_open_action_list_
         assert_eq!(stack.take_events(), [], "{state}");
     }
 }
+
+#[test]
+fn a_failing_start_keeps_a_pending_press_and_a_successful_one_ends_it() {
+    use super::fixtures::{CELL, gear_parts, over_cell, slots_list};
+
+    let unshown = || {
+        stack_of(vec![
+            grid_list(
+                10,
+                "Inventory",
+                8,
+                vec![acting(on_grid("Rifle", 1, gcell(0, 0, 4, 1)), vec![load()])],
+            ),
+            slots_list(
+                40,
+                "Gear",
+                gear_parts(),
+                vec![acting(row("Loose", None, None, 8), vec![load()])],
+            ),
+        ])
+    };
+    let failing = [
+        ("the row does not offer it", at(11, 7), LOAD),
+        ("the row offers other actions only", at(10, 7), 99),
+        ("the row is gone", at(99, 7), LOAD),
+        ("the row is in another list", at(10, 8), LOAD),
+    ];
+
+    for (case, on, action) in &failing {
+        let mut stack = stack_with(screen());
+        stack.click(over(0, 2, 1), SIZE, false);
+        let pressing = stack.lists_pressing();
+
+        let started = stack.start_action(on, action);
+
+        assert!(pressing, "{case}: the press is pending");
+        assert!(!started, "{case}");
+        assert!(stack.lists_pressing(), "{case}: the press is still pending");
+    }
+    let mut stack = unshown();
+    stack.click(over_cell(344.0, CELL, 0, 0), SIZE, false);
+    let pressing = stack.lists_pressing();
+    let started = stack.start_action(&at(8, 40), &LOAD);
+    assert!(pressing, "a row the screen does not show: pending");
+    assert!(!started);
+    assert!(
+        stack.lists_pressing(),
+        "a row the screen does not show: still pending"
+    );
+
+    let mut stack = stack_with(screen());
+    stack.click(over(0, 2, 1), SIZE, false);
+    let pressing = stack.lists_pressing();
+    let started = stack.start_action(&at(10, 7), &UNLOAD);
+    assert!(pressing && started);
+    assert!(!stack.lists_pressing(), "a start ends the press");
+}
