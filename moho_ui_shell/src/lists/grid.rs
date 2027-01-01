@@ -161,10 +161,8 @@ pub(crate) fn size_of(cell: &GridCell) -> (u32, u32) {
 
 /// Whether `cell` covers the grid cell `at`. A size of 0 counts as 1.
 pub(crate) fn covers(cell: &GridCell, at: GridPos) -> bool {
-    let (width, height) = size_of(cell);
-    let (column, row) = (u32::from(at.column), u32::from(at.row));
-    let (left, top) = (u32::from(cell.at.column), u32::from(cell.at.row));
-    column >= left && column < left + width && row >= top && row < top + height
+    let [left, top, right, bottom] = bounds(cell);
+    (left..right).contains(&i64::from(at.column)) && (top..bottom).contains(&i64::from(at.row))
 }
 
 /// The height in cells of a grid holding `cells`: the lowest bottom plus one spare row; an empty
