@@ -65,19 +65,20 @@ impl SearchlightGame {
         self.selected = None;
         let lists = self.inventory_lists();
         self.shown_inventory = self.mode.sim().loadout().inventory().to_vec();
-        let mut shell = self.stage.shell();
-        let menu = shell.menu_mut();
-        let palette = menu.palette_mut();
-        palette.set(
-            inventory::game_roles::LOAD_YELLOW,
-            load_icon_color(crate::hud::LoadIcon::Yellow),
-        );
-        palette.set(
-            inventory::game_roles::LOAD_RED,
-            load_icon_color(crate::hud::LoadIcon::Red),
-        );
-        menu.push_lists(lists);
-        drop(shell);
+        {
+            let mut shell = self.stage.shell();
+            let menu = shell.menu_mut();
+            for (role, icon) in [
+                (
+                    inventory::game_roles::LOAD_YELLOW,
+                    crate::hud::LoadIcon::Yellow,
+                ),
+                (inventory::game_roles::LOAD_RED, crate::hud::LoadIcon::Red),
+            ] {
+                menu.palette_mut().set(role, load_icon_color(icon));
+            }
+            menu.push_lists(lists);
+        }
         self.hand_input_to_screen();
     }
 
