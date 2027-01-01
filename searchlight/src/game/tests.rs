@@ -9971,18 +9971,26 @@ fn a_prone_observer_body_is_drawn_exactly_as_the_view_anchor_poses_it() {
         place: sim.low_place().expect("a prone body has its place"),
     };
     let pose = sim.held_pose();
-    let nodes = crate::fp_body::drawn_nodes_low_anchored(
+    // The observer rests a prone body's elbows on the floor its ball finds: a flat floor here.
+    let floor = crate::fp_body::Ground {
+        heights: [Some(ELBOW_REST_HEIGHT); 2],
+        root_y: Some(drawn.feet.y),
+    };
+    let nodes = crate::fp_body::drawn_nodes_low_anchored_on(
         &models.full_body,
         sim.player_animator().expect("the player animates"),
         &low,
         &drawn,
         (sim.held_body_tuning(), &sim.lean_view_tuning()),
-        None,
-        crate::fp_body::Hang {
-            pose: &pose,
-            anchor: crate::fp_body::Anchor::View,
-            raised: sim.held_raised(),
-        },
+        (
+            None,
+            crate::fp_body::Hang {
+                pose: &pose,
+                anchor: crate::fp_body::Anchor::View,
+                raised: sim.held_raised(),
+            },
+            &floor,
+        ),
     );
     let skin = &models.full_body.skins()[0];
     assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));

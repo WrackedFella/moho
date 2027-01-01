@@ -59,14 +59,17 @@ pub use checks::{
     MUZZLE_SWAY, SEAT_TOLERANCE, SeatFault, bob_check, bore_check, low_stance_check, seat_check,
 };
 
-pub(crate) use low_stance::drawn_nodes_low;
+pub use elbow_rest::Ground;
+pub(crate) use elbow_rest::{ELBOW_BALL_RADIUS, ElbowSurfaces, arm_places, surface_from_reach};
 pub use low_stance::{
-    LowBody, LowPlace, frame_pose_low, low_animator, low_sole_height, observer_root,
+    LowBody, LowPlace, frame_pose_low, frame_pose_low_on, low_animator, low_sole_height,
+    observer_root,
 };
+pub(crate) use low_stance::{drawn_nodes_low, drawn_nodes_low_on};
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
 pub use shoulder_anchor::{
     Anchor, Hang, StillHolds, drawn_nodes_anchored, drawn_nodes_anchored_with,
-    drawn_nodes_low_anchored,
+    drawn_nodes_low_anchored, drawn_nodes_low_anchored_on,
 };
 
 #[cfg(test)]
@@ -416,8 +419,15 @@ pub(crate) fn drawn_nodes_held(
     fist: Option<&Fist>,
     pose: &HeldPose,
 ) -> Vec<Affine3A> {
-    let mut nodes =
-        view_anchor::anchored_nodes(model, animator, animator, drawn, (held, lean), pose, None);
+    let mut nodes = view_anchor::anchored_nodes(
+        model,
+        animator,
+        animator,
+        drawn,
+        (held, lean),
+        (pose, &Ground::NONE),
+        None,
+    );
     lay_fists_for(model, &mut nodes, fist, animator);
     nodes
 }

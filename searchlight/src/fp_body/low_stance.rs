@@ -7,6 +7,7 @@ use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use searchlight_rules::prelude::*;
 
 use super::checks::lowest_skin;
+use super::elbow_rest::Ground;
 use super::view_anchor::{self, LowHold};
 use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
@@ -126,7 +127,32 @@ pub fn frame_pose_low(
     fist: Option<&Fist>,
     pose: &HeldPose,
 ) -> FramePose {
-    let nodes = drawn_nodes_low(model, animator, low, drawn, tuning, fist, pose);
+    frame_pose_low_on(
+        model,
+        animator,
+        low,
+        drawn,
+        tuning,
+        fist,
+        (pose, &Ground::NONE),
+    )
+}
+
+/// [`frame_pose_low`] with the elbows resting on `ground`.
+///
+/// # Panics
+/// As [`frame_pose_low`].
+#[must_use]
+pub fn frame_pose_low_on(
+    model: &Model,
+    animator: &Animator,
+    low: &LowBody,
+    drawn: &Drawn,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    fist: Option<&Fist>,
+    (pose, ground): (&HeldPose, &Ground),
+) -> FramePose {
+    let nodes = drawn_nodes_low_on(model, animator, low, drawn, tuning, fist, (pose, ground));
     let root = view_anchor::low_root(model, &nodes, drawn, tuning.0, low.hold());
     FramePose { root, nodes }
 }
@@ -164,13 +190,37 @@ pub(crate) fn drawn_nodes_low(
     fist: Option<&Fist>,
     pose: &HeldPose,
 ) -> Vec<Affine3A> {
+    drawn_nodes_low_on(
+        model,
+        animator,
+        low,
+        drawn,
+        tuning,
+        fist,
+        (pose, &Ground::NONE),
+    )
+}
+
+/// [`drawn_nodes_low`] with the elbows resting on `ground`.
+///
+/// # Panics
+/// As [`frame_pose_low`].
+pub(crate) fn drawn_nodes_low_on(
+    model: &Model,
+    animator: &Animator,
+    low: &LowBody,
+    drawn: &Drawn,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    fist: Option<&Fist>,
+    held: (&HeldPose, &Ground),
+) -> Vec<Affine3A> {
     let mut nodes = view_anchor::anchored_nodes(
         model,
         low.animator,
         animator,
         drawn,
         tuning,
-        pose,
+        held,
         Some(low.hold()),
     );
     lay_fists_for(model, &mut nodes, fist, low.animator);

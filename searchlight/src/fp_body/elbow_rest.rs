@@ -1,53 +1,148 @@
 //! Where an arm's elbow rests: swung toward a rest direction, stopped by the surface below it.
+//!
+//! The shoulder and the hand are both fixed, so an elbow can only swing around one circle between
+//! them. The rule is worked out fresh every frame from the arm and the surface alone; the only
+//! state is the height cap ([`ElbowSurfaces`]), which belongs to presentation.
 
-use glam::Vec3;
+use glam::{Affine3A, Vec3};
+use moho_level::Model;
+use moho_level::anim::{Animator, Arm};
+
+use super::FramePose;
+use super::view_anchor::arms;
+use crate::tuning::SHIPPED_ELBOW_REST;
 
 /// The radius of the ball dropped to find the surface under an elbow, in metres.
 pub(crate) const ELBOW_BALL_RADIUS: f32 = 0.05;
 
-/// The direction of the elbow of an arm from `shoulder` to `wrist`, square to that line, given as
-/// a finite, non-zero vector.
+/// A circle smaller than this, in metres, is an arm with no side: it is straight.
+const STRAIGHT: f32 = 1e-3;
+
+/// The share of the rest direction's length its part square to the shoulder-to-hand line must have
+/// for the arm to have a side.
+const SQUARE_SHARE: f32 = 1e-3;
+
+/// Whether `direction` is one the engine takes: finite and not zero.
+fn is_direction(direction: Vec3) -> bool {
+    direction.is_finite() && direction != Vec3::ZERO
+}
+
+/// The direction of the elbow of an arm from `shoulder` to `wrist` with bones of `upper_len` and
+/// `fore_len`, square to the shoulder-to-wrist line: the elbow swings toward `rest_dir` and never
+/// closes past it, and a surface at `surface_height` (the height the elbow rests on) stops it
+/// sooner, by the smaller turn that puts the elbow on it. A surface the arm cannot reach leaves the
+/// elbow at its closing limit, and one it cannot get under puts the elbow at the top of its circle.
 ///
-/// NOT IMPLEMENTED: returns a zero vector.
+/// The result is always finite and not zero. Where the arm gives no side (it lies along
+/// `rest_dir`, the wrist is on the shoulder, or the arm is straight) it is `rest_dir` itself, which
+/// is a non-zero constant, and the engine picks the side.
 pub(crate) fn elbow_rest(
-    _shoulder: Vec3,
-    _wrist: Vec3,
-    _upper_len: f32,
-    _fore_len: f32,
-    _rest_dir: Vec3,
-    _surface_height: Option<f32>,
+    shoulder: Vec3,
+    wrist: Vec3,
+    upper_len: f32,
+    fore_len: f32,
+    rest_dir: Vec3,
+    surface_height: Option<f32>,
 ) -> Vec3 {
-    Vec3::ZERO
+    let direction = rule(
+        (shoulder, wrist),
+        (upper_len, fore_len),
+        rest_dir,
+        surface_height,
+    )
+    .filter(|direction| is_direction(*direction));
+    direction.unwrap_or(rest_dir)
 }
 
-/// The height an elbow rests at, from a ball dropped `reach` metres of `max_distance` from height
-/// `from_y`; `None` when nothing was below (the full distance) or the ball started against
-/// something (0).
-///
-/// NOT IMPLEMENTED: always `None`.
-pub(crate) fn surface_from_reach(_from_y: f32, _reach: f32, _max_distance: f32) -> Option<f32> {
-    None
+/// [`elbow_rest`], or `None` where the arm gives no side.
+fn rule(
+    (shoulder, wrist): (Vec3, Vec3),
+    (upper_len, fore_len): (f32, f32),
+    rest_dir: Vec3,
+    surface_height: Option<f32>,
+) -> Option<Vec3> {
+    let chord = wrist - shoulder;
+    let dist = chord.length();
+    if !dist.is_finite() || dist <= f32::EPSILON {
+        return None;
+    }
+    let along = chord / dist;
+    let square = rest_dir - along * rest_dir.dot(along);
+    let has_side = square.length() > rest_dir.length() * SQUARE_SHARE;
+    if !has_side {
+        return None;
+    }
+    let limit = square.normalize();
+    let reach = (upper_len * upper_len - fore_len * fore_len + dist * dist) / (2.0 * dist);
+    let radius = (upper_len * upper_len - reach * reach).max(0.0).sqrt();
+    let bent = radius > STRAIGHT;
+    if !bent {
+        return None;
+    }
+    let Some(surface) = surface_height else {
+        return Some(limit);
+    };
+    let centre = shoulder.y + along.y * reach;
+    if centre + radius * limit.y >= surface {
+        return Some(limit);
+    }
+    let quarter = along.cross(limit);
+    let (a, b) = (limit.y, quarter.y);
+    let span = a.hypot(b);
+    let wanted = (surface - centre) / radius;
+    let phase = b.atan2(a);
+    let turn = if span <= f32::EPSILON || wanted >= span {
+        phase
+    } else {
+        let spread = (wanted / span).clamp(-1.0, 1.0).acos();
+        [phase + spread, phase - spread]
+            .into_iter()
+            .map(wrap)
+            .min_by(|x, y| x.abs().total_cmp(&y.abs()))?
+    };
+    let (sin, cos) = turn.sin_cos();
+    Some(limit * cos + quarter * sin)
 }
 
-/// The surface heights the two elbows rest on, held by the stage and advanced once a frame: a
-/// fall is capped at a speed, a rise is followed at once.
-#[derive(Clone, Copy, Debug, Default)]
+/// `angle` in radians brought into `[-pi, pi]`.
+fn wrap(angle: f32) -> f32 {
+    let turns = angle / std::f32::consts::TAU;
+    (turns - turns.round()) * std::f32::consts::TAU
+}
+
+/// The height an elbow rests at, from a ball that a drop of up to `max_distance` from height
+/// `from_y` let fall `reach` metres. `None` when nothing was below (the full distance) and when
+/// the ball started against something (0): beside a wall, a 0 read as a height would lift the
+/// elbow to the shoulder.
+pub(crate) fn surface_from_reach(from_y: f32, reach: f32, max_distance: f32) -> Option<f32> {
+    let open = reach >= max_distance - 1e-4;
+    (reach > 0.0 && !open).then_some(from_y - reach)
+}
+
+/// The surface heights the two elbows rest on, `[left, right]`, held by the stage for the player's
+/// body. It is presentation smoothing (ADR-0011 rule 4): nothing in the sim reads it and nothing
+/// is written back.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ElbowSurfaces {
     held: [Option<f32>; 2],
 }
 
 impl ElbowSurfaces {
-    /// Takes this frame's `reads`, `[left, right]`, and gives the heights to rest on, a fall
-    /// limited to `drop_speed` metres per second over `seconds`.
-    ///
-    /// NOT IMPLEMENTED: gives `reads` back unchanged.
+    /// Takes this frame's `reads` and gives the heights to rest on. A surface that rises is
+    /// followed at once, so an elbow never sinks in; one that falls away, or goes, is followed at
+    /// `drop_speed` metres per second over `seconds` at most.
     pub(crate) fn advance(
         &mut self,
         reads: [Option<f32>; 2],
-        _seconds: f32,
-        _drop_speed: f32,
+        seconds: f32,
+        drop_speed: f32,
     ) -> [Option<f32>; 2] {
-        self.held = reads;
+        let step = drop_speed * seconds;
+        self.held = [0, 1].map(|arm| match (self.held[arm], reads[arm]) {
+            (held, None) => held.map(|height| height - step),
+            (None, read) => read,
+            (Some(held), Some(read)) => Some(read.max(held - step)),
+        });
         self.held
     }
 
@@ -55,4 +150,78 @@ impl ElbowSurfaces {
     pub(crate) fn reset(&mut self) {
         self.held = [None; 2];
     }
+}
+
+/// Where each arm's shoulder and elbow are in the world in `pose`, `[left, right]`.
+pub(crate) fn arm_places(model: &Model, pose: &FramePose) -> [[Vec3; 2]; 2] {
+    let arms = arms(model);
+    [arms.left, arms.right]
+        .map(|arm| [arm.upper, arm.lower].map(|node| Vec3::from(pose.world(node).translation)))
+}
+
+/// The ground under the player's body as a pose is drawn: the heights the elbows rest on, in the
+/// world, and where the body's origin is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ground {
+    /// The world height each elbow rests on, `[left, right]`; `None` for no surface.
+    pub heights: [Option<f32>; 2],
+    /// The height of the body's origin in the world, when the caller places it (the observer);
+    /// `None` when the pose pins the body under the eye.
+    pub root_y: Option<f32>,
+}
+
+impl Ground {
+    /// No surface under either elbow.
+    pub const NONE: Self = Self {
+        heights: [None; 2],
+        root_y: None,
+    };
+
+    /// The heights in the body's own frame, its origin being at `root_y` unless the ground says.
+    pub(super) fn local(&self, root_y: f32) -> [Option<f32>; 2] {
+        let root = self.root_y.unwrap_or(root_y);
+        self.heights
+            .map(|height| height.map(|height| height - root))
+    }
+}
+
+/// Gives `animator`, whose arms and hand targets are set, an elbow direction for each arm.
+///
+/// The arms are solved once without directions to learn where each shoulder and hand is (the hand
+/// is on its target wherever the elbow goes). The rule is worked out on the leaned body, the way
+/// it is drawn: `laid` is the lean's transform, and `floor`, in the body's frame, is upright. The
+/// direction is turned back by the lean's rotation, because the arms are solved before the lean is
+/// laid on.
+pub(super) fn direct_elbows(
+    model: &Model,
+    animator: &mut Animator,
+    laid: Affine3A,
+    floor: [Option<f32>; 2],
+) {
+    animator.set_elbow_directions(None, None);
+    let nodes = animator.pose(model).nodes().to_vec();
+    let at = |node: usize| laid.transform_point3(Vec3::from(nodes[node].translation));
+    let arms = arms(model);
+    let outward = if at(arms.left.upper).x >= at(arms.right.upper).x {
+        1.0
+    } else {
+        -1.0
+    };
+    let unlean = laid.to_scale_rotation_translation().1.inverse();
+    let direction = |arm: &Arm, side: f32, surface: Option<f32>| {
+        let (shoulder, elbow, wrist) = (at(arm.upper), at(arm.lower), at(arm.hand));
+        let leaned = elbow_rest(
+            shoulder,
+            wrist,
+            shoulder.distance(elbow),
+            elbow.distance(wrist),
+            SHIPPED_ELBOW_REST.direction(side),
+            surface,
+        );
+        unlean * leaned
+    };
+    animator.set_elbow_directions(
+        Some(direction(&arms.left, outward, floor[0])),
+        Some(direction(&arms.right, -outward, floor[1])),
+    );
 }

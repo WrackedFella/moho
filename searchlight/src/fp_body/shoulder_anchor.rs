@@ -11,6 +11,8 @@ use moho_level::anim::{AimLink, Animator, HandTarget, Playback};
 use moho_level::humanoid::Bone;
 use searchlight_rules::prelude::*;
 
+use super::elbow_rest::{Ground, direct_elbows};
+use super::low_stance::drawn_nodes_low_on;
 use super::view_anchor::{arms, posed_holds};
 use super::{
     Drawn, Fist, LEFT_HAND, LowBody, RIFLE_HAND, aim_chain, bone, clip_name, drawn_nodes_held,
@@ -97,8 +99,39 @@ pub fn drawn_nodes_low_anchored(
     fist: Option<&Fist>,
     hang: Hang,
 ) -> Vec<Affine3A> {
+    drawn_nodes_low_anchored_on(
+        model,
+        animator,
+        low,
+        drawn,
+        tuning,
+        (fist, hang, &Ground::NONE),
+    )
+}
+
+/// [`drawn_nodes_low_anchored`] with the elbows resting on `ground` where the rifle hangs from the
+/// view.
+///
+/// # Panics
+/// As [`drawn_nodes_low_anchored`].
+pub fn drawn_nodes_low_anchored_on(
+    model: &Model,
+    animator: &Animator,
+    low: &LowBody,
+    drawn: &Drawn,
+    tuning: (&HeldBodyTuning, &LeanTuning),
+    (fist, hang, ground): (Option<&Fist>, Hang, &Ground),
+) -> Vec<Affine3A> {
     match hang.anchor {
-        Anchor::View => drawn_nodes_low(model, animator, low, drawn, tuning, fist, hang.pose),
+        Anchor::View => drawn_nodes_low_on(
+            model,
+            animator,
+            low,
+            drawn,
+            tuning,
+            fist,
+            (hang.pose, ground),
+        ),
         Anchor::Shoulder => {
             let mut nodes =
                 hung_from_shoulder(model, animator, Some(low), drawn, tuning, (hang, None));
@@ -355,6 +388,7 @@ fn hung_from_shoulder(
         }),
     );
     body.set_hand_weight(1.0);
+    direct_elbows(model, &mut body, laid, [None; 2]);
     let mut nodes = body.pose(model).nodes().to_vec();
     restore_head(model, &mut nodes, chest_turn);
     lay_lean(model, &mut nodes, head, drawn.lean, lean, keep_height);

@@ -9,9 +9,10 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use super::{
-    Drawn, FramePose, GrabOffset, HeldModels, LEFT_HAND, LowBody, LowPlace, SKIN_CLEARANCE,
-    WIDEST_VIEW, aim_chain, bone, drawn_nodes_low, frame_pose, frame_pose_low, hand_and_well,
-    idle_animator, low_animator, node_index, play_for_speed, rifle_transform, view_forward,
+    Drawn, ELBOW_BALL_RADIUS, FramePose, GrabOffset, Ground, HeldModels, LEFT_HAND, LowBody,
+    LowPlace, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone, drawn_nodes_low_on, frame_pose,
+    frame_pose_low_on, hand_and_well, idle_animator, low_animator, node_index, play_for_speed,
+    rifle_transform, view_forward,
 };
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
@@ -19,7 +20,8 @@ use crate::head_bob::{Bob, HeadBobLevel};
 use crate::held_pose::HeldPose;
 use crate::lean::lean_offset;
 use crate::tuning::{
-    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, low_stance_for,
+    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, low_ready_for,
+    low_stance_for,
 };
 use searchlight_rules::Stage;
 use searchlight_rules::Stance as Posture;
@@ -651,9 +653,16 @@ const FOOT_TOLERANCE: f32 = 0.01;
 const LOW_HEAD_TOLERANCE: f32 = 0.05;
 
 /// The view pitches, in degrees, a crouched body's hands are checked at, and the range its skin is
-/// checked over (to 1 degree short of straight up and down).
+/// checked over (to 88 degrees, the furthest the player can look).
 const LOW_GRIP_PITCHES: std::ops::RangeInclusive<i32> = -75..=75;
-const LOW_SKIN_PITCHES: std::ops::RangeInclusive<i32> = -89..=89;
+const LOW_SKIN_PITCHES: std::ops::RangeInclusive<i32> = -88..=88;
+
+/// The leans the skin is checked at, as shares of a full lean, each side.
+const LOW_SKIN_LEANS: [f32; 3] = [0.0, 0.4, 1.0];
+
+/// The rifle heights the skin is checked at, as shares of the way from shouldered to low-ready:
+/// shouldered, half lowered, three quarters lowered and low-ready.
+const LOW_SKIN_RIFLES: [f32; 4] = [0.0, 0.5, 0.75, 1.0];
 
 /// What the low stance check found wrong with a body.
 #[derive(Debug, Error, PartialEq)]
@@ -661,14 +670,18 @@ const LOW_SKIN_PITCHES: std::ops::RangeInclusive<i32> = -89..=89;
 pub enum LowStanceFault {
     /// Skin the view can see is nearer the eye than [`SKIN_CLEARANCE`].
     #[error(
-        "{stance}, looking {pitch} degrees up: skin on {bone} is {distance:.3} m in front of the \
-         eye, under {SKIN_CLEARANCE} m"
+        "{stance}, looking {pitch} degrees up, lean {lean:+.1}, rifle {rifle} of the way to \
+         low-ready: skin on {bone} is {distance:.3} m in front of the eye, under {SKIN_CLEARANCE} m"
     )]
     TooClose {
         /// The stance checked: `crouched` or `prone`.
         stance: &'static str,
         /// The view's pitch, in degrees up.
         pitch: i32,
+        /// The lean, in units of a full lean: negative left, positive right.
+        lean: f32,
+        /// How far the rifle is lowered, 0 shouldered and 1 at low-ready.
+        rifle: f32,
         /// The node the skin moves with.
         bone: String,
         /// The nearest depth of that skin along the view, in metres.
@@ -723,7 +736,9 @@ pub enum LowStanceFault {
 /// that the full body's head is within 5 cm of the eye's height, that the left hand is within
 /// [`GRIP_TOLERANCE`] of the rifle's `grip_l` at every 5 degrees from 75 down to 75 up, and that on
 /// the first-person body no skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`]
-/// at any whole degree of pitch short of 90.
+/// at any whole degree of pitch from 88 down to 88 up, with no lean, a 40 % lean and a full lean to
+/// each side, and the rifle shouldered, half lowered, three quarters lowered and at low-ready. The
+/// arms are posed with the elbow directions the game uses, a prone body's over a flat floor.
 ///
 /// # Errors
 /// The first [`LowStanceFault`].
@@ -759,6 +774,7 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
             held,
             &CheckedStance {
                 name,
+                posture,
                 stance,
                 eye,
                 lift,
@@ -772,27 +788,63 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
 /// floor in it and the lift of the rifle's hold.
 struct CheckedStance {
     name: &'static str,
+    posture: Posture,
     stance: &'static LowStance,
     eye: f32,
     lift: f32,
+}
+
+/// The leans the skin is checked at: none, then [`LOW_SKIN_LEANS`] to each side.
+fn skin_leans() -> Vec<Lean> {
+    let toward = |side, share: f32| {
+        Lean::default().step(
+            Some(side),
+            LeanReach::FULL,
+            share * SHIPPED_LEAN.blend_seconds,
+            &SHIPPED_LEAN,
+        )
+    };
+    let mut leans = vec![Lean::default()];
+    for share in LOW_SKIN_LEANS.into_iter().filter(|share| *share > 0.0) {
+        leans.push(toward(LeanSide::Left, share));
+        leans.push(toward(LeanSide::Right, share));
+    }
+    leans
+}
+
+/// `ready`, the rifle at low-ready, `share` of the way from shouldered.
+fn rifle_lowered(ready: &HeldPose, share: f32) -> HeldPose {
+    HeldPose {
+        down: ready.down * share,
+        back: ready.back * share,
+        side: ready.side * share,
+        pitch: ready.pitch * share,
+        yaw: ready.yaw * share,
+        roll: ready.roll * share,
+    }
 }
 
 /// [`low_stance_check`] of one stance, on both bodies.
 fn check_stance(held: &HeldModels, checked: &CheckedStance) -> Result<(), LowStanceFault> {
     let CheckedStance {
         name: stance_name,
+        posture,
         stance,
         eye,
         lift,
     } = *checked;
-    let at = |degrees: i32| Drawn {
+    let at = |degrees: i32, lean: Lean| Drawn {
         yaw: 0.0,
         pitch: (degrees as f32).to_radians(),
         eye: Vec3::Y * eye,
         feet: Vec3::ZERO,
-        lean: Lean::default(),
+        lean,
         hold: VerticalHold::Eye { lift },
     };
+    // The game rests a prone body's elbows on the floor its ball finds; the crouched body's are
+    // never near it.
+    let floor = (posture == Posture::Prone).then_some(ELBOW_BALL_RADIUS);
+    let ready = low_ready_for(posture);
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     let grip_l = held
         .rifle
@@ -815,85 +867,119 @@ fn check_stance(held: &HeldModels, checked: &CheckedStance) -> Result<(), LowSta
             animator: &low,
             place: LowPlace::at(stance, 1.0),
         };
-        let pose_at = |drawn: &Drawn| {
+        let pose_at = |drawn: &Drawn, rifle: &HeldPose| {
+            let heights = [floor; 2];
             if pinned {
-                frame_pose_low(
+                let ground = Ground {
+                    heights,
+                    root_y: None,
+                };
+                frame_pose_low_on(
                     body,
                     &rifle_clip,
                     &low_body,
                     drawn,
                     tuning,
                     None,
-                    &HeldPose::SHOULDERED,
+                    (rifle, &ground),
                 )
             } else {
-                let nodes = drawn_nodes_low(
+                let root = super::observer_root(drawn, sole_height);
+                let ground = Ground {
+                    heights,
+                    root_y: Some(root.translation.y),
+                };
+                let nodes = drawn_nodes_low_on(
                     body,
                     &rifle_clip,
                     &low_body,
                     drawn,
                     tuning,
                     None,
-                    &HeldPose::SHOULDERED,
+                    (rifle, &ground),
                 );
-                let root = super::observer_root(drawn, sole_height);
                 FramePose::from_nodes(root, nodes)
             }
         };
-        let level = pose_at(&at(0));
+        let level = pose_at(&at(0, Lean::default()), &HeldPose::SHOULDERED);
         if stance.on_sole {
             check_low_foot(stance_name, name, body, &level, &mut palette)?;
         }
         if !pinned {
             check_low_head(stance_name, body, &level, eye)?;
         }
-        let hold_l = node_index(body, LEFT_HAND.hold)
-            .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.hold));
-        for pitch in LOW_GRIP_PITCHES.step_by(5) {
-            let pose = pose_at(&at(pitch));
-            let placed = rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
-                panic!("the models were checked for their points: {error}")
-            });
-            let distance = Vec3::from(pose.world(hold_l).translation)
-                .distance(Vec3::from((placed * grip_l).translation));
-            if distance > GRIP_TOLERANCE {
-                return Err(LowStanceFault::HandOffGrip {
-                    stance: stance_name,
-                    body: name,
-                    pitch,
-                    distance,
-                });
-            }
-        }
+        let seen = (stance_name, name);
+        check_low_grip(seen, (body, &held.rifle, grip_l), &|pitch| {
+            pose_at(&at(pitch, Lean::default()), &HeldPose::SHOULDERED)
+        })?;
         if !pinned {
             continue;
         }
-        check_low_skin(stance_name, body, &at, &pose_at, &mut palette)?;
+        check_low_skin(stance_name, body, &ready, &at, &pose_at, &mut palette)?;
+    }
+    Ok(())
+}
+
+/// Checks that the left hand of `body` is within [`GRIP_TOLERANCE`] of the rifle's `grip_l` (at
+/// `grip_l` in the rifle's own frame) at every 5 degrees in [`LOW_GRIP_PITCHES`], `pose_at` giving
+/// the body looking at a pitch in degrees. `seen` names the stance and the body for the fault.
+fn check_low_grip(
+    (stance, name): (&'static str, &'static str),
+    (body, rifle, grip_l): (&Model, &Model, Affine3A),
+    pose_at: &impl Fn(i32) -> FramePose,
+) -> Result<(), LowStanceFault> {
+    let hold_l = node_index(body, LEFT_HAND.hold)
+        .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.hold));
+    for pitch in LOW_GRIP_PITCHES.step_by(5) {
+        let pose = pose_at(pitch);
+        let placed = rifle_transform(body, &pose, rifle)
+            .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+        let distance = Vec3::from(pose.world(hold_l).translation)
+            .distance(Vec3::from((placed * grip_l).translation));
+        if distance > GRIP_TOLERANCE {
+            return Err(LowStanceFault::HandOffGrip {
+                stance,
+                body: name,
+                pitch,
+                distance,
+            });
+        }
     }
     Ok(())
 }
 
 /// Checks that on `body` no skin the widest view can see is nearer the eye than
-/// [`SKIN_CLEARANCE`] at any whole degree of pitch short of 90. `at` gives the view at a pitch in
-/// degrees and `pose_at` the body in it.
+/// [`SKIN_CLEARANCE`] at any whole degree of pitch in [`LOW_SKIN_PITCHES`], at each of
+/// [`skin_leans`] and each of [`LOW_SKIN_RIFLES`] of the way from shouldered to the low-ready
+/// `ready`. `at` gives the view at a pitch in degrees and a lean, and `pose_at` the body in it.
 fn check_low_skin(
     stance: &'static str,
     body: &Model,
-    at: &impl Fn(i32) -> Drawn,
-    pose_at: &impl Fn(&Drawn) -> FramePose,
+    ready: &HeldPose,
+    at: &impl Fn(i32, Lean) -> Drawn,
+    pose_at: &impl Fn(&Drawn, &HeldPose) -> FramePose,
     palette: &mut Vec<Affine3A>,
 ) -> Result<(), LowStanceFault> {
-    for pitch in LOW_SKIN_PITCHES {
-        let drawn = at(pitch);
-        let pose = pose_at(&drawn);
-        let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), 0.0);
-        if let Some((bone, distance)) = skin_in_view(body, &pose, &view, palette) {
-            return Err(LowStanceFault::TooClose {
-                stance,
-                pitch,
-                bone,
-                distance,
-            });
+    for (lean, rifle) in skin_leans()
+        .into_iter()
+        .flat_map(|lean| LOW_SKIN_RIFLES.into_iter().map(move |rifle| (lean, rifle)))
+    {
+        let held = rifle_lowered(ready, rifle);
+        for pitch in LOW_SKIN_PITCHES {
+            let drawn = at(pitch, lean);
+            let pose = pose_at(&drawn, &held);
+            let roll = drawn.lean.roll(&SHIPPED_LEAN);
+            let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), roll);
+            if let Some((bone, distance)) = skin_in_view(body, &pose, &view, palette) {
+                return Err(LowStanceFault::TooClose {
+                    stance,
+                    pitch,
+                    lean: lean.amount(),
+                    rifle,
+                    bone,
+                    distance,
+                });
+            }
         }
     }
     Ok(())

@@ -7,13 +7,14 @@ use proptest::prelude::*;
 
 use super::checks::{View, skin_in_view};
 use super::elbow_rest::{ELBOW_BALL_RADIUS, ElbowSurfaces, elbow_rest, surface_from_reach};
-use super::test_fixtures::{animator, load};
+use super::test_fixtures::{animator, held_models, load};
 use super::*;
 use crate::test_support::{flat_floor, world_with};
 use crate::tuning::{
-    SHIPPED_ELBOW_DROP_SPEED, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY,
-    SHIPPED_LOW_STANCE,
+    LowStance, SHIPPED_ELBOW_DROP_SPEED, SHIPPED_HELD_BODY, SHIPPED_LEAN, low_ready_for,
+    low_stance_for,
 };
+use searchlight_rules::Stance as Posture;
 
 /// The rest direction of an arm on `side` (+1 the model's left, -1 its right): outward 0.05, down
 /// 1, forward 0.25, in the character's frame.
@@ -312,8 +313,13 @@ fn an_elbow_against_a_wall_keeps_its_rest_direction() {
     let from = Vec3::new(0.3, 0.3, 0.0);
     let against_a_wall = world_with(&[
         (Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 5.0)),
-        (Vec3::new(0.2, 0.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
+        (Vec3::new(0.32, 0.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
     ]);
+    assert_eq!(
+        against_a_wall.ball_reach(from, Vec3::NEG_Y, DROP, ELBOW_BALL_RADIUS),
+        0.0,
+        "the ball starts against the wall's face"
+    );
     let nothing_below = world_with(&[]);
     let open_floor = flat_floor();
     let drop = |world: &moho_physics::PhysicsWorld| {
@@ -411,11 +417,43 @@ fn a_direction_is_finite_and_non_zero_when_the_arm_gives_no_side() {
 enum Stand {
     Standing,
     Crouched,
+    /// Lying over a flat floor whose top is at 0 m.
+    Prone,
 }
 
-/// The rifle `blend` of the way from shouldered to low-ready.
-fn held_pose_at(blend: f32) -> HeldPose {
-    let ready = SHIPPED_LOW_READY;
+impl Stand {
+    /// The low stance this body is posed in, `None` standing.
+    fn low_stance(self) -> Option<&'static LowStance> {
+        match self {
+            Self::Standing => None,
+            Self::Crouched => low_stance_for(Posture::Crouched),
+            Self::Prone => low_stance_for(Posture::Prone),
+        }
+    }
+
+    /// The ground under the body: a prone body's elbows find the floor, the others' never do.
+    fn ground(self) -> Ground {
+        match self {
+            Self::Prone => Ground {
+                heights: [Some(ELBOW_BALL_RADIUS); 2],
+                root_y: Some(0.0),
+            },
+            _ => Ground::NONE,
+        }
+    }
+
+    /// The rifle `blend` of the way from shouldered to this body's low-ready.
+    fn rifle_at(self, blend: f32) -> HeldPose {
+        let posture = match self {
+            Self::Prone => Posture::Prone,
+            _ => Posture::Crouched,
+        };
+        lowered(low_ready_for(posture), blend)
+    }
+}
+
+/// `ready` `blend` of the way from shouldered.
+fn lowered(ready: HeldPose, blend: f32) -> HeldPose {
     HeldPose {
         down: ready.down * blend,
         back: ready.back * blend,
@@ -463,22 +501,30 @@ impl Setup {
 /// The nodes of `model` as `setup` draws them looking `degrees` up with `animator` under the body.
 fn drawn_nodes_of(model: &Model, animator: &Animator, setup: Setup, degrees: f32) -> Vec<Affine3A> {
     let drawn = looking(degrees, Lean::default());
-    let pose = held_pose_at(setup.blend);
+    let pose = setup.stand.rifle_at(setup.blend);
     let hang = Hang {
         pose: &pose,
         anchor: setup.anchor,
         raised: 1.0 - setup.blend,
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
-    match setup.stand {
-        Stand::Standing => drawn_nodes_anchored(model, animator, &drawn, tuning, None, hang),
-        Stand::Crouched => {
-            let low = low_animator(model, &SHIPPED_LOW_STANCE);
+    match setup.stand.low_stance() {
+        None => drawn_nodes_anchored(model, animator, &drawn, tuning, None, hang),
+        Some(stance) => {
+            let low = low_animator(model, stance);
             let body = LowBody {
                 animator: &low,
-                place: LowPlace::at(&SHIPPED_LOW_STANCE, setup.back),
+                place: LowPlace::at(stance, setup.back),
             };
-            drawn_nodes_low_anchored(model, animator, &body, &drawn, tuning, None, hang)
+            let ground = setup.stand.ground();
+            drawn_nodes_low_anchored_on(
+                model,
+                animator,
+                &body,
+                &drawn,
+                tuning,
+                (None, hang, &ground),
+            )
         }
     }
 }
@@ -499,7 +545,8 @@ impl DrawnArm {
     fn degrees_from_limit(&self) -> Option<f32> {
         let along = (self.wrist - self.shoulder).try_normalize()?;
         let offset = square(self.elbow - self.shoulder, along);
-        if offset.length() < 0.01 {
+        // The rule gives a side to any circle of 1 mm or more; below that the arm is straight.
+        if offset.length() < 1e-3 {
             return None;
         }
         Some(
@@ -537,6 +584,13 @@ fn drawn_arms(model: &Model, nodes: &[Affine3A]) -> [DrawnArm; 2] {
 
 #[track_caller]
 fn assert_arms_hang_at_the_limit(arms: [DrawnArm; 2], what: &str) {
+    assert_arms_hang_at_the_limit_by(arms, what, HANG);
+}
+
+/// Each arm's elbow is at its closing limit and hangs more than `least` under the line from
+/// shoulder to hand.
+#[track_caller]
+fn assert_arms_hang_at_the_limit_by(arms: [DrawnArm; 2], what: &str, least: f32) {
     for (name, arm) in ["left", "right"].into_iter().zip(arms) {
         let Some(degrees) = arm.degrees_from_limit() else {
             panic!("{what}: the {name} arm is straight, the case has no side to test");
@@ -546,10 +600,43 @@ fn assert_arms_hang_at_the_limit(arms: [DrawnArm; 2], what: &str) {
             "{what}: the {name} elbow is {degrees} degrees from its closing limit"
         );
         assert!(
-            arm.hang() > HANG,
+            arm.hang() > least,
             "{what}: the {name} elbow hangs {} m under the line from shoulder to hand",
             arm.hang()
         );
+    }
+}
+
+/// Each prone arm's elbow rests on the floor (its ball centre 5 cm up), or is at its closing limit
+/// and not sunk into it.
+#[track_caller]
+fn assert_prone_arms_settle(arms: [DrawnArm; 2], what: &str) {
+    for (name, arm) in ["left", "right"].into_iter().zip(arms) {
+        assert!(
+            arm.elbow.y >= ELBOW_BALL_RADIUS - 2e-3,
+            "{what}: the {name} elbow is at {} m, sunk into the floor",
+            arm.elbow.y
+        );
+        if (arm.elbow.y - ELBOW_BALL_RADIUS).abs() < 2e-3 {
+            continue;
+        }
+        let Some(degrees) = arm.degrees_from_limit() else {
+            panic!("{what}: the {name} arm is straight, the case has no side to test");
+        };
+        assert!(
+            degrees <= LIMIT_TOLERANCE_DEGREES,
+            "{what}: the {name} elbow is off the floor and {degrees} degrees from its closing \
+             limit"
+        );
+    }
+}
+
+/// The arms of a body posed as `setup` says: a prone body rests or closes, any other closes.
+#[track_caller]
+fn assert_arms_settle(arms: [DrawnArm; 2], setup: Setup, what: &str) {
+    match setup.stand {
+        Stand::Prone => assert_prone_arms_settle(arms, what),
+        _ => assert_arms_hang_at_the_limit(arms, what),
     }
 }
 
@@ -597,7 +684,13 @@ fn both_arms_have_an_elbow_direction_whenever_the_hands_have_targets() {
     walking.advance(&full, 0.3);
     let still = StillHolds::load(&full);
     let mut cases: Vec<(String, Animator, Setup)> = Vec::new();
-    for stand in [Stand::Standing, Stand::Crouched] {
+    for stand in [Stand::Standing, Stand::Crouched, Stand::Prone] {
+        // A prone body hangs its rifle from the view, as the game draws it.
+        let ready_from = if stand == Stand::Prone {
+            Anchor::View
+        } else {
+            Anchor::Shoulder
+        };
         cases.push((
             format!("{stand:?}"),
             idle.clone(),
@@ -606,7 +699,7 @@ fn both_arms_have_an_elbow_direction_whenever_the_hands_have_targets() {
         cases.push((
             format!("{stand:?} at low-ready"),
             idle.clone(),
-            Setup::new(stand, Anchor::Shoulder, 1.0),
+            Setup::new(stand, ready_from, 1.0),
         ));
         cases.push((
             format!("{stand:?} part way into a stance"),
@@ -630,7 +723,7 @@ fn both_arms_have_an_elbow_direction_whenever_the_hands_have_targets() {
     for (what, animator, setup) in cases {
         let nodes = drawn_nodes_of(&full, &animator, setup, 10.0);
 
-        assert_arms_hang_at_the_limit(drawn_arms(&full, &nodes), &what);
+        assert_arms_settle(drawn_arms(&full, &nodes), setup, &what);
     }
 
     let drawn = looking(0.0, Lean::default());
@@ -653,20 +746,59 @@ fn no_elbow_jumps_as_the_view_sweeps_from_88_down_to_88_up() {
     let blends = [0.0, 0.25, 0.5, 0.75, 1.0];
     let mut worst = 0.0_f32;
 
-    for stand in [Stand::Standing, Stand::Crouched] {
-        for anchor in [Anchor::View, Anchor::Shoulder] {
+    for stand in [Stand::Standing, Stand::Crouched, Stand::Prone] {
+        // A prone body hangs its rifle from the view, as the game draws it.
+        let anchors = if stand == Stand::Prone {
+            vec![Anchor::View]
+        } else {
+            vec![Anchor::View, Anchor::Shoulder]
+        };
+        for anchor in anchors {
             for blend in blends {
                 let setup = Setup::new(stand, anchor, blend);
                 let mut previous: Option<[DrawnArm; 2]> = None;
+                let mut straight = 0_usize;
                 for half_degrees in -176..=176 {
                     let degrees = half_degrees as f32 / 2.0;
                     let nodes = drawn_nodes_of(&full, &held, setup, degrees);
                     let arms = drawn_arms(&full, &nodes);
 
-                    assert_arms_hang_at_the_limit(
-                        arms,
-                        &format!("{setup:?}, looking {degrees} degrees up"),
-                    );
+                    let what = format!("{setup:?}, looking {degrees} degrees up");
+                    let floor = if stand == Stand::Prone {
+                        ELBOW_BALL_RADIUS - 2e-3
+                    } else {
+                        0.0
+                    };
+                    for (name, arm) in ["left", "right"].into_iter().zip(arms) {
+                        assert!(
+                            arm.elbow.y >= floor,
+                            "{what}: the {name} elbow is at {} m, sunk into the floor",
+                            arm.elbow.y
+                        );
+                        // A straight arm has no side: the rule gives the rest direction and the
+                        // engine keeps the clip's side, so only the steps below apply to it.
+                        let Some(degrees_off) = arm.degrees_from_limit() else {
+                            straight += 1;
+                            continue;
+                        };
+                        let resting =
+                            stand == Stand::Prone && (arm.elbow.y - ELBOW_BALL_RADIUS).abs() < 2e-3;
+                        if resting {
+                            continue;
+                        }
+                        assert!(
+                            degrees_off <= LIMIT_TOLERANCE_DEGREES,
+                            "{what}: the {name} elbow is {degrees_off} degrees from its closing \
+                             limit"
+                        );
+                        if stand != Stand::Prone {
+                            assert!(
+                                arm.hang() > 0.0,
+                                "{what}: the {name} elbow is not under the line from shoulder to \
+                                 hand"
+                            );
+                        }
+                    }
                     if let Some(before) = previous {
                         for (now, before) in arms.iter().zip(before) {
                             let moved = now.elbow.distance(before.elbow);
@@ -681,6 +813,11 @@ fn no_elbow_jumps_as_the_view_sweeps_from_88_down_to_88_up() {
                     }
                     previous = Some(arms);
                 }
+                assert!(
+                    straight <= most_straight_steps(setup),
+                    "{setup:?}: {straight} arm-steps had a straight arm, over the {} measured",
+                    most_straight_steps(setup)
+                );
             }
         }
     }
@@ -688,36 +825,61 @@ fn no_elbow_jumps_as_the_view_sweeps_from_88_down_to_88_up() {
     assert!(worst > 0.0, "the sweep moved no elbow");
 }
 
-/// A first-person crouched body with the rifle `blend` of the way to low-ready, leaning `lean`,
-/// looking `degrees` up.
-fn first_person_crouched(
+/// The most arm-steps (over the sweep's 353 half degrees) of a straight arm, measured on the
+/// placeholder art: the left arm at the extreme pitches of a standing body carried from the view,
+/// and of a crouched body carried from the shoulder, where the hand is out of reach of the clip's
+/// target. Every other body, a prone one and a standing one with the rifle half lowered or lower
+/// among them, never has one.
+fn most_straight_steps(setup: Setup) -> usize {
+    match (setup.stand, setup.anchor) {
+        (Stand::Standing, Anchor::View) if setup.blend == 0.0 => 13,
+        (Stand::Standing, Anchor::View) if setup.blend == 0.25 => 5,
+        (Stand::Crouched, Anchor::Shoulder) => match setup.blend {
+            0.0 => 14,
+            0.25 => 15,
+            0.5 => 17,
+            0.75 => 20,
+            _ => 23,
+        },
+        _ => 0,
+    }
+}
+
+/// A first-person low body (`stand` crouched or prone, the prone one over the floor) with the rifle
+/// `blend` of the way to low-ready, leaning `lean`, looking `degrees` up.
+fn first_person_low(
     model: &Model,
     held: &Animator,
-    blend: f32,
-    lean: Lean,
-    degrees: f32,
+    stand: Stand,
+    (blend, lean, degrees): (f32, Lean, f32),
 ) -> (FramePose, Drawn) {
-    let crouch = SHIPPED_LOW_STANCE;
-    let low = low_animator(model, &crouch);
+    let stance = stand.low_stance().expect("a low body");
+    let low = low_animator(model, stance);
     let body = LowBody {
         animator: &low,
-        place: LowPlace::at(&crouch, 1.0),
+        place: LowPlace::at(stance, 1.0),
+    };
+    let (eye, lift) = match stand {
+        Stand::Prone => (0.35, SHIPPED_HELD_BODY.prone_lift),
+        _ => (1.05, SHIPPED_HELD_BODY.crouch_lift),
     };
     let drawn = Drawn {
-        eye: Vec3::new(0.0, 1.05, 0.0),
-        hold: VerticalHold::Eye {
-            lift: SHIPPED_HELD_BODY.crouch_lift,
-        },
+        eye: Vec3::new(0.0, eye, 0.0),
+        hold: VerticalHold::Eye { lift },
         ..looking(degrees, lean)
     };
-    let pose = frame_pose_low(
+    let ground = Ground {
+        root_y: None,
+        ..stand.ground()
+    };
+    let pose = frame_pose_low_on(
         model,
         held,
         &body,
         &drawn,
         (&SHIPPED_HELD_BODY, &SHIPPED_LEAN),
         None,
-        &held_pose_at(blend),
+        (&stand.rifle_at(blend), &ground),
     );
     (pose, drawn)
 }
@@ -739,23 +901,54 @@ fn no_arm_comes_into_the_camera_at_any_lean() {
         ),
     ];
 
-    for (name, lean) in leans {
-        for step in 0..=6 {
-            let blend = step as f32 / 6.0;
-            for degrees in -88..=88 {
-                let (pose, drawn) =
-                    first_person_crouched(&model, &held, blend, lean, degrees as f32);
-                let forward = view_forward(drawn.yaw, drawn.pitch);
-                let view = View::new(drawn.eye, forward, drawn.lean.roll(&SHIPPED_LEAN));
+    for stand in [Stand::Crouched, Stand::Prone] {
+        for (name, lean) in leans {
+            for step in 0..=6 {
+                let blend = step as f32 / 6.0;
+                for degrees in -88..=88 {
+                    let (pose, drawn) =
+                        first_person_low(&model, &held, stand, (blend, lean, degrees as f32));
+                    let forward = view_forward(drawn.yaw, drawn.pitch);
+                    let view = View::new(drawn.eye, forward, drawn.lean.roll(&SHIPPED_LEAN));
 
-                let nearest = skin_in_view(&model, &pose, &view, &mut palette);
+                    let nearest = skin_in_view(&model, &pose, &view, &mut palette);
 
-                assert_eq!(
-                    nearest, None,
-                    "crouched, lean {name}, rifle {blend} of the way to low-ready, looking \
-                     {degrees} degrees up: skin nearer the eye than {SKIN_CLEARANCE} m"
-                );
+                    assert_eq!(
+                        nearest, None,
+                        "{stand:?}, lean {name}, rifle {blend} of the way to low-ready, looking \
+                         {degrees} degrees up: skin nearer the eye than {SKIN_CLEARANCE} m"
+                    );
+                }
             }
         }
     }
+}
+
+#[test]
+fn low_stance_check_passes_on_the_placeholder_body() {
+    let held = held_models();
+
+    let result = low_stance_check(&held);
+
+    assert_eq!(result, Ok(()));
+}
+
+#[test]
+fn a_skin_fault_names_the_lean_and_the_rifle_it_was_found_at() {
+    let fault = LowStanceFault::TooClose {
+        stance: "prone",
+        pitch: -88,
+        lean: -0.4,
+        rifle: 0.75,
+        bone: "lowerarm_r".to_owned(),
+        distance: 0.02,
+    };
+
+    let message = fault.to_string();
+
+    assert!(message.contains("prone"), "{message}");
+    assert!(message.contains("-88 degrees"), "{message}");
+    assert!(message.contains("lean -0.4"), "{message}");
+    assert!(message.contains("rifle 0.75"), "{message}");
+    assert!(message.contains("lowerarm_r"), "{message}");
 }

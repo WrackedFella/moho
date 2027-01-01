@@ -1,6 +1,7 @@
 //! The shipped bodies: the character capsule, where rounds converge, the held body and the
 //! player's attribute sheet.
 
+use glam::Vec3;
 use moho_physics::{CharacterBody, Hull, HullShape, Stature};
 use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
@@ -75,9 +76,40 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
 /// rifle hangs steady from the shoulder while the legs and hips carry the movement.
 pub const SHIPPED_CHEST_SHARE: f32 = 0.1;
 
-/// The fastest the surface height an elbow rests on may drop, in metres per second. A placeholder
-/// for the implementation to tune.
+/// The fastest the surface height an elbow rests on may drop, in metres per second: a fall of 5 cm
+/// takes a tenth of a second, a rise is followed at once.
 pub const SHIPPED_ELBOW_DROP_SPEED: f32 = 0.5;
+
+/// The direction an elbow closes toward, in the character's frame (+Y up, +Z ahead), as parts of
+/// an unnormalised vector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElbowRest {
+    /// The part away from the body's middle.
+    pub outward: f32,
+    /// The part toward the floor.
+    pub down: f32,
+    /// The part ahead.
+    pub forward: f32,
+}
+
+impl ElbowRest {
+    /// The direction for an arm whose outward side is `side` along X (+1 or -1).
+    #[must_use]
+    pub fn direction(self, side: f32) -> Vec3 {
+        Vec3::new(side * self.outward, -self.down, self.forward)
+    }
+}
+
+/// Where the elbows close to, the same for every stance: outward 0.05, down 1, forward 0.25. It
+/// does not turn with the view. More outward brings the right arm into a crouched player's camera
+/// when they lean left and look steeply down, an inward part flips a prone elbow to the other side
+/// of the arm as the view turns, and with no forward part the left elbow flips over most of the
+/// pitch range.
+pub const SHIPPED_ELBOW_REST: ElbowRest = ElbowRest {
+    outward: 0.05,
+    down: 1.0,
+    forward: 0.25,
+};
 
 /// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
 /// the head bone reaches the eye.
