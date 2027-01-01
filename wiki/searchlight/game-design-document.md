@@ -503,16 +503,15 @@ Nine tenets, each with a check that a finished layout passes or fails (Justin, 2
 
 - **Primary threat:** decided before the level is made: people and factions, mutants and animals, or the level itself through its anomalies. Another threat may support it, never rival it. Depth mostly decides which kinds: weak mutants and animals at the outskirts.
 - **Pace:** slow, with long quiet stretches. A level is usually large and takes minutes to cross at a walk, with sub-zones 200 to 300 m apart.
-- **Size classes** (across; 800 m as the average is Justin's, 2027-01-01):
+- **Size classes** (across; 800 m as the average and 1,200 m as the planned maximum are Justin's, 2027-01-01):
 
   | Class | Across | To walk it | Use |
   |---|---|---|---|
   | Built around a primary base | 300 to 500 m | 3 to 4 min | Denser and busier, with more people |
   | Standard | about 800 m | 7 min | Most levels |
-  | Large | about 1,200 m | 10 to 11 min | The first level larger than standard |
-  | Vast | up to 2,000 m | 17 to 18 min | One or two in the whole game |
+  | Large | about 1,200 m, the planned maximum | 10 to 11 min | The biggest levels |
 
-  The limit is content, not the engine: 2,000 m has over six times the area of 800 m, and all of it is made by hand.
+  The limit is content: 1,200 m already has over twice the area of 800 m, and all of it is made by hand. A rare level may stretch further from end to end if it has less ground to walk on, such as winding paths and valleys.
 - **Ground:** uneven and varied where the player is meant to play, because flat ground is realistic but boring. Flat ground is for safe zones and travel, such as roads and railways (Justin, 2027-01-01).
 - **Slow and steady is rewarded.** Anomalies and enemies discourage running across. How far a warning reaches is the lever: noticed 6 m out, it gives 3 s at a walk, 1 s at a jog and less at a sprint. Sound is the other: on concrete a jogging step carries about 30 m and a walking one 8 m (§4.11).
 - **Order of work:** reason, theme, depth and primary threat, a sentence each; then the outline and its transitions; then named sub-zones, anomaly fields and sites to hold; then the routes between them; then plain blocks, walked and checked against the tenets; only then loot points, cover, anomalies and lairs.
@@ -727,4 +726,4 @@ What the game must be able to do (needs, not solutions). Generic needs belong in
 18. **Soft cover along a sight line** ([#1475](https://github.com/WrackedFella/moho/issues/1475)): know how much soft cover a line crosses and how strongly each plant hides, including when the player stands inside it. *(Phase 1.4, a cut line)*
 19. **Painted ground** ([#1589](https://github.com/WrackedFella/moho/issues/1589)): draw several grounds blended on one surface from a painted layer, and grow scatter from the same layer. *(after the first large map)*
 20. **Sounds that carry as far as the game says:** set how far one sound carries, dull it when something solid is in the way, and let the player tell a step on the floor above from one below. Not filed. *(Phase 1.4; the first part is wanted, the others improve it)*
-21. **Paths across a large level:** find paths over a level up to 2 km across, the largest size class (§5.1), with rocks and buildings, cheaply enough for a few dozen enemies moving at once. A path's cost shouldn't grow with the level. Measured on 2027-01-01: the walkable area can't be built past about 345 m square today. [ENG-F46](https://github.com/WrackedFella/moho/issues/746) plans for a large level; the limit is not yet raised there. *(first large map)*
+21. **Paths across a large level:** find paths over a level with up to 1.2 km by 1.2 km of walkable ground (§5.1), or a winding one up to about 2 km from end to end with no more ground than that, with rocks and buildings, cheaply enough for a few dozen enemies moving at once. A path's cost shouldn't grow with the level. Measured on 2027-01-01: the walkable area can't be built past about 345 m square today. [ENG-F46](https://github.com/WrackedFella/moho/issues/746) plans for a large level; the limit is not yet raised there. *(first large map)*
