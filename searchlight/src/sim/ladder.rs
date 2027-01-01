@@ -110,7 +110,7 @@ impl SearchlightSim {
                 .then_some((index, away))
             })
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
-            .and_then(|(index, _)| u16::try_from(index).ok())
+            .map(|(index, _)| u16::try_from(index).expect("an arena has fewer than 65536 ladders"))
     }
 
     /// The ladder the player is on, getting on or climbing, if any.
@@ -121,9 +121,12 @@ impl SearchlightSim {
 
     /// Starts getting on `ladder`, which [`Self::ladder_in_reach`] named.
     pub(super) fn get_on_ladder(&mut self, ladder: u16) {
-        let Some(shape) = self.origin.0.ladders.get(usize::from(ladder)) else {
-            return;
-        };
+        let shape = self
+            .origin
+            .0
+            .ladders
+            .get(usize::from(ladder))
+            .expect("`ladder_in_reach` names a ladder of the arena");
         let feet = feet_of(&self.body, &self.player());
         let from_top = shape.is_upper_half(feet.y);
         self.ladder = Some(OnLadder {
@@ -186,7 +189,12 @@ impl SearchlightSim {
     /// player leaves the ladder on this tick.
     fn step_ladder(&mut self, command: &SearchlightCommand, speed: f32, dt: f32) -> Option<Vec3> {
         let on = self.ladder?;
-        let ladder = *self.origin.0.ladders.get(usize::from(on.ladder))?;
+        let ladder = *self
+            .origin
+            .0
+            .ladders
+            .get(usize::from(on.ladder))
+            .expect("`get_on_ladder` set a ladder of the arena");
         let tuning = self.config().ladder;
         let state = self.player();
         let feet = feet_of(&self.body, &state);
