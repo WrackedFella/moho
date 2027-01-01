@@ -44,7 +44,7 @@ pub fn gear_lists_loading<'a>(
 }
 
 /// [`gear_lists_loading`] while a reload of the held weapon is running, if `reloading`: the
-/// Weapons list's row of the weapon in hand then ends in "Reloading".
+/// Weapons list's row of the weapon in hand then starts with "Reloading".
 pub fn gear_lists_in_hand<'a>(
     loadout: &Loadout,
     weapon: &ItemId,
@@ -116,7 +116,8 @@ pub fn gear_lists_in_hand<'a>(
 }
 
 /// The Weapons list: a row per slot, the weapon worn there by its own item and magazine, or the
-/// empty slot; the one in hand is marked "In hand", and "Reloading" while `reloading`.
+/// empty slot. A row reads "tag · weapon · rounds": the tag is the slot's name, "In hand" for the
+/// held weapon, or "Reloading" for it while `reloading`; the rounds are "30/30" or "No mag".
 fn weapons_list(loadout: &Loadout, names: &Names<'_, '_>, reloading: bool) -> ItemList<MenuAction> {
     let rows = WeaponSlot::ALL
         .into_iter()
@@ -131,21 +132,18 @@ fn weapons_list(loadout: &Loadout, names: &Names<'_, '_>, reloading: bool) -> It
                 None => format!("{title} · Empty"),
                 Some(gun) => {
                     let held = slot == loadout.held_slot();
-                    let magazine = gun.magazine().map_or_else(
-                        || "No magazine".to_owned(),
-                        |magazine| {
-                            format!("Magazine {}/{}", magazine.rounds(), magazine.capacity())
-                        },
+                    let rounds = gun.magazine().map_or_else(
+                        || "No mag".to_owned(),
+                        |magazine| format!("{}/{}", magazine.rounds(), magazine.capacity()),
                     );
+                    let tag = match (held, reloading) {
+                        (true, true) => "Reloading",
+                        (true, false) => "In hand",
+                        (false, _) => title,
+                    };
                     format!(
-                        "{title} · {} · {magazine}{}{}",
-                        names.label(&Shown::Weapon(gun.item())),
-                        if held { " · In hand" } else { "" },
-                        if held && reloading {
-                            " · Reloading"
-                        } else {
-                            ""
-                        }
+                        "{tag} · {} · {rounds}",
+                        names.label(&Shown::Weapon(gun.item()))
                     )
                 }
             };
