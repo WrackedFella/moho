@@ -8,7 +8,7 @@ use moho_level::humanoid::Bone;
 use searchlight_rules::prelude::*;
 
 use crate::held_pose::HeldPose;
-use crate::tuning::SHIPPED_BODY;
+use crate::tuning::{ElbowRest, SHIPPED_BODY};
 
 use super::elbow_rest::{Ground, direct_elbows};
 use super::{Drawn, LEFT_HAND, RIFLE_HAND, bone, lay_lean, node_index, view_forward};
@@ -188,7 +188,7 @@ pub(super) fn anchored_nodes(
     source: &Animator,
     drawn: &Drawn,
     (held, lean): (&HeldBodyTuning, &LeanTuning),
-    (pose, ground): (&HeldPose, &Ground),
+    (pose, ground, rest): (&HeldPose, &Ground, ElbowRest),
     low: Option<LowHold>,
 ) -> Vec<Affine3A> {
     let back = Affine3A::from_translation(Vec3::new(0.0, 0.0, -low.map_or(0.0, |low| low.back)));
@@ -236,7 +236,7 @@ pub(super) fn anchored_nodes(
     pitched.set_hand_targets(Some(left), Some(right));
     pitched.set_hand_weight(1.0);
     let floor = ground.local(world.translation.y);
-    direct_elbows(model, &mut pitched, laid, floor);
+    direct_elbows(model, &mut pitched, laid, floor, rest);
     let mut nodes = pitched.pose(model).nodes().to_vec();
     lay_lean(model, &mut nodes, head, drawn.lean, lean, low.is_some());
     nodes

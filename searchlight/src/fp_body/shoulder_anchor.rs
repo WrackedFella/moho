@@ -20,7 +20,8 @@ use super::{
 };
 use crate::body::is_under;
 use crate::held_pose::HeldPose;
-use crate::tuning::SHIPPED_CHEST_SHARE;
+use crate::tuning::{SHIPPED_CHEST_SHARE, elbow_rest_for};
+use searchlight_rules::Stance as Posture;
 
 /// What the rifle hangs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +115,7 @@ pub fn drawn_nodes_low_anchored(
 ///
 /// # Panics
 /// As [`drawn_nodes_low_anchored`].
-pub fn drawn_nodes_low_anchored_on(
+pub(crate) fn drawn_nodes_low_anchored_on(
     model: &Model,
     animator: &Animator,
     low: &LowBody,
@@ -388,7 +389,8 @@ fn hung_from_shoulder(
         }),
     );
     body.set_hand_weight(1.0);
-    direct_elbows(model, &mut body, laid, [None; 2]);
+    let rest = low.map_or_else(|| elbow_rest_for(Posture::Standing), LowBody::elbow_rest);
+    direct_elbows(model, &mut body, laid, [None; 2], rest);
     let mut nodes = body.pose(model).nodes().to_vec();
     restore_head(model, &mut nodes, chest_turn);
     lay_lean(model, &mut nodes, head, drawn.lean, lean, keep_height);

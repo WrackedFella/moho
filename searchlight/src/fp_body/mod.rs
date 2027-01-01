@@ -59,17 +59,18 @@ pub use checks::{
     MUZZLE_SWAY, SEAT_TOLERANCE, SeatFault, bob_check, bore_check, low_stance_check, seat_check,
 };
 
-pub use elbow_rest::Ground;
-pub(crate) use elbow_rest::{ELBOW_BALL_RADIUS, ElbowSurfaces, arm_places, surface_from_reach};
-pub use low_stance::{
-    LowBody, LowPlace, frame_pose_low, frame_pose_low_on, low_animator, low_sole_height,
-    observer_root,
+pub(crate) use elbow_rest::{
+    ELBOW_BALL_RADIUS, ElbowSurfaces, Ground, arm_places, surface_from_reach,
 };
-pub(crate) use low_stance::{drawn_nodes_low, drawn_nodes_low_on};
+pub use low_stance::{
+    LowBody, LowPlace, frame_pose_low, low_animator, low_sole_height, observer_root,
+};
+pub(crate) use low_stance::{drawn_nodes_low, drawn_nodes_low_on, frame_pose_low_on};
 pub use magazine_check::{CheckMarks, CheckView, check_magazine_place, check_marks};
+pub(crate) use shoulder_anchor::drawn_nodes_low_anchored_on;
 pub use shoulder_anchor::{
     Anchor, Hang, StillHolds, drawn_nodes_anchored, drawn_nodes_anchored_with,
-    drawn_nodes_low_anchored, drawn_nodes_low_anchored_on,
+    drawn_nodes_low_anchored,
 };
 
 #[cfg(test)]
@@ -425,7 +426,11 @@ pub(crate) fn drawn_nodes_held(
         animator,
         drawn,
         (held, lean),
-        (pose, &Ground::NONE),
+        (
+            pose,
+            &Ground::NONE,
+            crate::tuning::elbow_rest_for(searchlight_rules::Stance::Standing),
+        ),
         None,
     );
     lay_fists_for(model, &mut nodes, fist, animator);

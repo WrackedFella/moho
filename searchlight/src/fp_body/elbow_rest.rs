@@ -10,7 +10,7 @@ use moho_level::anim::{Animator, Arm};
 
 use super::FramePose;
 use super::view_anchor::arms;
-use crate::tuning::SHIPPED_ELBOW_REST;
+use crate::tuning::ElbowRest;
 
 /// The radius of the ball dropped to find the surface under an elbow, in metres.
 pub(crate) const ELBOW_BALL_RADIUS: f32 = 0.05;
@@ -162,17 +162,17 @@ pub(crate) fn arm_places(model: &Model, pose: &FramePose) -> [[Vec3; 2]; 2] {
 /// The ground under the player's body as a pose is drawn: the heights the elbows rest on, in the
 /// world, and where the body's origin is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Ground {
+pub(crate) struct Ground {
     /// The world height each elbow rests on, `[left, right]`; `None` for no surface.
-    pub heights: [Option<f32>; 2],
+    pub(crate) heights: [Option<f32>; 2],
     /// The height of the body's origin in the world, when the caller places it (the observer);
     /// `None` when the pose pins the body under the eye.
-    pub root_y: Option<f32>,
+    pub(crate) root_y: Option<f32>,
 }
 
 impl Ground {
     /// No surface under either elbow.
-    pub const NONE: Self = Self {
+    pub(crate) const NONE: Self = Self {
         heights: [None; 2],
         root_y: None,
     };
@@ -191,12 +191,13 @@ impl Ground {
 /// is on its target wherever the elbow goes). The rule is worked out on the leaned body, the way
 /// it is drawn: `laid` is the lean's transform, and `floor`, in the body's frame, is upright. The
 /// direction is turned back by the lean's rotation, because the arms are solved before the lean is
-/// laid on.
+/// laid on. The elbows close toward `rest`, the stance's value.
 pub(super) fn direct_elbows(
     model: &Model,
     animator: &mut Animator,
     laid: Affine3A,
     floor: [Option<f32>; 2],
+    rest: ElbowRest,
 ) {
     animator.set_elbow_directions(None, None);
     let nodes = animator.pose(model).nodes().to_vec();
@@ -215,7 +216,7 @@ pub(super) fn direct_elbows(
             wrist,
             shoulder.distance(elbow),
             elbow.distance(wrist),
-            SHIPPED_ELBOW_REST.direction(side),
+            rest.direction(side),
             surface,
         );
         unlean * leaned

@@ -11,7 +11,8 @@ use super::elbow_rest::Ground;
 use super::view_anchor::{self, LowHold};
 use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
-use crate::tuning::LowStance;
+use crate::tuning::{ElbowRest, LowStance, elbow_rest_for};
+use searchlight_rules::Stance as Posture;
 
 /// The bone that takes back the spine's aim, so the head stays level.
 const NECK: &str = "neck_01";
@@ -70,6 +71,12 @@ impl LowBody<'_> {
             back: self.place.rifle_back,
             hand_floor: self.place.hand_floor,
         }
+    }
+
+    /// Where this body's elbows close to. A low body does not record which stance it is, so this
+    /// is the crouched value; the prone value is the same until the two differ.
+    pub(super) fn elbow_rest(&self) -> ElbowRest {
+        elbow_rest_for(Posture::Crouched)
     }
 }
 
@@ -143,7 +150,7 @@ pub fn frame_pose_low(
 /// # Panics
 /// As [`frame_pose_low`].
 #[must_use]
-pub fn frame_pose_low_on(
+pub(crate) fn frame_pose_low_on(
     model: &Model,
     animator: &Animator,
     low: &LowBody,
@@ -212,7 +219,7 @@ pub(crate) fn drawn_nodes_low_on(
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    held: (&HeldPose, &Ground),
+    (pose, ground): (&HeldPose, &Ground),
 ) -> Vec<Affine3A> {
     let mut nodes = view_anchor::anchored_nodes(
         model,
@@ -220,7 +227,7 @@ pub(crate) fn drawn_nodes_low_on(
         animator,
         drawn,
         tuning,
-        held,
+        (pose, ground, low.elbow_rest()),
         Some(low.hold()),
     );
     lay_fists_for(model, &mut nodes, fist, low.animator);
