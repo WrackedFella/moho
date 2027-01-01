@@ -717,8 +717,6 @@ fn a_tilted_clear_box_is_tested_in_its_own_frame() {
     assert!(!hand.is_cleared(Vec3::new(0.0, 1.2, 1.2)), "above it");
 }
 
-// The bake program.
-
 const ROCK_RULES: &str = r#"
 [rock]
 material = "stone"
