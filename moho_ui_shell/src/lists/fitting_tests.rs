@@ -5,7 +5,7 @@ use moho_input::key::Key;
 use super::fixtures::{
     LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, acting, action, action_picked, bandage,
     caption_part, cell_of, gcell, gear_parts, grid_list, in_slot, is_shown, list, lists_of, load,
-    magazine, marked, on_grid, over, press, rig, row, slots_list, stack_of, unload,
+    magazine, marked, on_grid, over, press, rig, row, slot_part, slots_list, stack_of, unload,
 };
 use super::{ActionTarget, FillPaint, ItemLists, ListId, RowAction, RowRef};
 use crate::menu::{MenuStack, Rect};
@@ -636,5 +636,86 @@ fn a_grid_scrolled_greys_what_crosses_its_band_and_nothing_wholly_outside() {
     assert!(
         last > 664.0,
         "the last box is cut by the band's foot: {last}"
+    );
+}
+
+/// A row of four slots: the magazine (whose Load fits the rifle, item 11) in the first, the rifle
+/// in the second, a vest in the third and the fourth empty.
+fn slots_loading() -> MenuStack<u32> {
+    let mut magazine_in_slot = in_slot("Magazine", 10, 1);
+    magazine_in_slot.actions = vec![load_fitting(vec![fits(11, 40)])];
+    stack_of(vec![slots_list(
+        40,
+        "Gear",
+        vec![
+            slot_part(1, (0, 0), (1, 1), "One (empty)"),
+            slot_part(2, (1, 0), (1, 1), "Two (empty)"),
+            slot_part(3, (2, 0), (1, 1), "Three (empty)"),
+            slot_part(4, (3, 0), (1, 1), "Four (empty)"),
+        ],
+        vec![
+            magazine_in_slot,
+            in_slot("Rifle", 11, 2),
+            in_slot("Vest", 12, 3),
+        ],
+    )])
+}
+
+fn slot_fill(stack: &MenuStack<u32>, label: &str) -> FillPaint {
+    let cell = cell_of(stack, label);
+    FillPaint {
+        rect: cell.rect,
+        clip: cell.clip,
+    }
+}
+
+#[test]
+fn a_slotted_item_that_fits_or_is_the_source_is_not_greyed_but_other_slots_are() {
+    let mut stack = slots_loading();
+
+    assert!(stack.start_action(&fits(10, 40), &LOAD));
+    let greyed = stack.greyed_paint(SIZE);
+
+    assert_eq!(
+        greyed,
+        [slot_fill(&stack, "Vest"), slot_fill(&stack, "Four (empty)")],
+        "the vest and the empty slot, not the magazine's own slot nor the rifle's"
+    );
+}
+
+#[test]
+fn a_focused_greyed_slot_keeps_its_outline_clear() {
+    let mut stack = slots_loading();
+    assert!(stack.start_action(&fits(10, 40), &LOAD));
+
+    press(&mut stack, Key::ArrowRight);
+    press(&mut stack, Key::ArrowRight);
+    let focused = stack.greyed_paint(SIZE);
+    let vest = cell_of(&stack, "Vest");
+    press(&mut stack, Key::ArrowRight);
+    let moved_on = stack.greyed_paint(SIZE);
+
+    assert!(vest.width > 1.0, "the vest's slot is focused: {vest:?}");
+    assert_eq!(
+        focused,
+        [
+            FillPaint {
+                rect: inset(vest.rect, vest.width),
+                clip: vest.clip
+            },
+            slot_fill(&stack, "Four (empty)"),
+        ]
+    );
+    let four = cell_of(&stack, "Four (empty)");
+    assert_eq!(
+        moved_on,
+        [
+            slot_fill(&stack, "Vest"),
+            FillPaint {
+                rect: inset(four.rect, four.width),
+                clip: four.clip
+            }
+        ],
+        "the fill covers the vest whole once the focus moves to the empty slot"
     );
 }
