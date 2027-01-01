@@ -78,6 +78,7 @@ mod console;
 mod hud_draw;
 mod inventory_screens;
 mod level_switch;
+mod low_ready_key;
 mod settings;
 mod staging;
 mod tracers;
@@ -628,12 +629,28 @@ impl SearchlightGame {
     /// Where one key or button press or release goes: the console sees it first, so a game
     /// action bound to the console key never shadows it. The window-event path calls this once
     /// it has an `Input`, so it is testable without a winit `KeyEvent`.
+    #[cfg(test)]
     fn route_input(
         &mut self,
         ctx: &mut EventContext<'_>,
         input: Input,
         pressed: bool,
         repeat: bool,
+    ) -> Routing {
+        self.route_key_event(ctx, input, pressed, repeat, false)
+    }
+
+    /// [`Self::route_input`] for an event the system made up (`is_synthetic`): winit sends a
+    /// release of every held key just before the window loses focus, and a press of every key
+    /// still held when it returns. A plain `bool`, because a winit `KeyEvent` cannot be built in
+    /// a test.
+    fn route_key_event(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        input: Input,
+        pressed: bool,
+        repeat: bool,
+        _is_synthetic: bool,
     ) -> Routing {
         let routing = self.stage.shell().route(input, pressed, repeat);
         match routing {
@@ -923,7 +940,14 @@ impl Game for SearchlightGame {
                     self.focused = focused;
                 }
                 if let Some((input, pressed, repeat)) = input_of(&event) {
-                    let routing = self.route_input(ctx, input, pressed, repeat);
+                    let is_synthetic = matches!(
+                        event,
+                        WindowEvent::KeyboardInput {
+                            is_synthetic: true,
+                            ..
+                        }
+                    );
+                    let routing = self.route_key_event(ctx, input, pressed, repeat, is_synthetic);
                     self.stage.shell().feed(&event, routing);
                 } else if self.stage.shell().on_window_event(&event) == Routing::Game
                     && self.screen == Screen::Playing

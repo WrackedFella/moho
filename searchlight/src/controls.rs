@@ -1056,12 +1056,12 @@ mod tests {
     }
 
     #[test]
-    fn low_ready_is_labelled_low_ready_and_can_be_set_to_hold() {
+    fn low_ready_is_labelled_lower_weapon_more_and_can_be_set_to_hold() {
         let mut draft = draft();
 
         draft.set_mode(SearchlightAction::LowReady, ActionMode::Hold);
 
-        assert_eq!(label(SearchlightAction::LowReady), "Low-ready");
+        assert_eq!(label(SearchlightAction::LowReady), "Lower weapon / More");
         assert_eq!(draft.mode(SearchlightAction::LowReady), ActionMode::Hold);
         assert_eq!(
             draft.bindings().mode(SearchlightAction::LowReady),
@@ -1094,9 +1094,9 @@ mod tests {
         let mut game =
             SearchlightGame::new(mode, build_action_map(draft.bindings(), &Prefs::default()));
 
-        game.input_mut().key(Key::B, true);
+        game.input_mut().key(Key::Alt, true);
         let on_old_key = game.command();
-        game.input_mut().key(Key::B, false);
+        game.input_mut().key(Key::Alt, false);
         let _released = game.command();
         game.input_mut().mouse_button(MouseButton::Middle, true);
         let on_mouse = game.command();
@@ -1106,8 +1106,51 @@ mod tests {
             draft.slots(SearchlightAction::LowReady),
             [Some(Binding::mouse(MouseButton::Middle)), None]
         );
-        assert_eq!(on_old_key.low_ready, None, "B no longer lowers");
+        assert_eq!(on_old_key.low_ready, None, "Alt no longer lowers");
         assert_eq!(on_mouse.low_ready, Some(CarryRequest::Toggle));
+    }
+
+    #[test]
+    fn lower_weapon_rebound_to_m_lowers_and_alt_does_nothing() {
+        use crate::game::SearchlightGame;
+        use crate::input::build_action_map;
+        use crate::mode::ArenaMode;
+        use crate::test_support::{arena_with, mag, rifle_from, test_config, wave_tuning};
+        use glam::Vec3;
+        use moho_app::Game;
+        use moho_core::prefs::Prefs;
+        use searchlight_rules::CarryRequest;
+
+        let mut draft = draft();
+        let before = draft.slots(SearchlightAction::LowReady);
+        let outcome = draft.capture(
+            SearchlightAction::LowReady,
+            Slot::Primary,
+            Input::Key(Key::M),
+        );
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 5)), vec![]),
+            wave_tuning(1),
+        );
+        let mut game =
+            SearchlightGame::new(mode, build_action_map(draft.bindings(), &Prefs::default()));
+
+        game.input_mut().key(Key::Alt, true);
+        let on_alt = game.command();
+        game.input_mut().key(Key::Alt, false);
+        let _released = game.command();
+        game.input_mut().key(Key::M, true);
+        let on_m = game.command();
+
+        assert_eq!(before, [Some(Binding::key(Key::Alt)), None]);
+        assert_eq!(outcome, Capture::Set);
+        assert_eq!(
+            draft.slots(SearchlightAction::LowReady),
+            [Some(Binding::key(Key::M)), None]
+        );
+        assert_eq!(on_alt.low_ready, None, "Alt does nothing once rebound");
+        assert_eq!(on_m.low_ready, Some(CarryRequest::Toggle));
     }
 
     #[test]

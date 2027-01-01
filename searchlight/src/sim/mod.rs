@@ -625,6 +625,13 @@ impl SearchlightSim {
         self.carry.pose(self.sprinting)
     }
 
+    /// The carry the player picked after the last tick; a sprint lowers the pose without
+    /// changing it.
+    #[must_use]
+    pub fn chosen_carry(&self) -> Chosen {
+        self.carry.chosen()
+    }
+
     /// Where the player's rifle sits relative to the view after the last tick.
     #[must_use]
     pub fn held_pose(&self) -> HeldPose {
