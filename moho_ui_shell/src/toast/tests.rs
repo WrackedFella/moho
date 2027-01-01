@@ -5,6 +5,8 @@ use proptest::prelude::*;
 
 use super::*;
 
+mod named;
+
 fn ms(millis: u64) -> Duration {
     Duration::from_millis(millis)
 }
