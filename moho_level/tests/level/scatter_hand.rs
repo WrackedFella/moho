@@ -285,22 +285,56 @@ fn two_clear_boxes_both_empty_and_the_rest_is_unchanged() {
     assert_eq!(bake.pieces, kept);
 }
 
-#[test]
-fn a_tilted_marker_keeps_only_its_heading() {
+fn yaw_of(rotation: Quat) -> f32 {
     let solid = rule_of("solid", 0.25);
+    let node = marker(
+        "leaning",
+        xform([2.0, 0.0, 2.0], rotation, [1.0; 3]),
+        place_extras("rock", 0),
+    );
+    let bake = baked(vec![node], &[("rock", &solid)]);
+    bake.pieces.last().expect("a hand piece").yaw
+}
+
+#[test]
+fn a_marker_tipped_by_pitch_or_roll_alone_keeps_its_turn() {
+    for tip in [
+        Quat::from_rotation_x(30_f32.to_radians()),
+        Quat::from_rotation_z(20_f32.to_radians()),
+        Quat::from_rotation_x(FRAC_PI_2),
+        Quat::from_rotation_z(FRAC_PI_2),
+        Quat::from_rotation_x(135_f32.to_radians()),
+    ] {
+        near(yaw_of(Quat::from_rotation_y(1.0) * tip), 1.0);
+    }
+}
+
+#[test]
+fn a_combined_tilt_matches_the_shortest_turn_to_upright() {
     let tilted = Quat::from_rotation_y(1.0)
         * Quat::from_rotation_x(30_f32.to_radians())
         * Quat::from_rotation_z(20_f32.to_radians());
-    let node = marker(
-        "leaning",
-        xform([2.0, 0.0, 2.0], tilted, [1.0; 3]),
-        place_extras("rock", 0),
+
+    let upright = Quat::from_rotation_arc(tilted * Vec3::Y, Vec3::Y) * tilted;
+    let yaw = yaw_of(tilted);
+
+    assert!(
+        Quat::from_rotation_y(yaw).dot(upright).abs() > 1.0 - 1e-4,
+        "yaw {yaw}"
     );
+    assert!(
+        (yaw - 1.0).abs() > 0.05,
+        "a combined tilt shifts the heading"
+    );
+}
 
-    let bake = baked(vec![node], &[("rock", &solid)]);
-
-    let hand = bake.pieces.last().expect("a hand piece");
-    near(hand.yaw, 1.0);
+#[test]
+fn a_marker_flipped_upside_down_has_yaw_zero() {
+    near(yaw_of(Quat::from_rotation_x(std::f32::consts::PI)), 0.0);
+    near(
+        yaw_of(Quat::from_rotation_y(1.0) * Quat::from_rotation_z(std::f32::consts::PI)),
+        0.0,
+    );
 }
 
 #[test]
