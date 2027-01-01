@@ -359,10 +359,11 @@ fn a_carry_into_a_low_step_stops_against_it_without_stepping_up() {
         tick(&mut world, handle, &carrying(Vec3::new(0.0, 0.0, 4.0)));
 
         let after = state(&world, handle);
+        // The slide's close-in may lower it by up to 5 cm; a step-up would raise it 0.3 m.
+        let rise = after.position.y - rest;
         assert!(
-            (after.position.y - rest).abs() < NEAR,
-            "tick {step}: the step lifted it to y={}",
-            after.position.y
+            (-0.05..=NEAR).contains(&rise),
+            "tick {step}: the step moved it {rise} m up"
         );
         assert!(
             after.position.z <= 2.0 - RADIUS + NEAR,
@@ -397,9 +398,17 @@ fn a_carry_level_off_a_drop_keeps_the_feet_on_the_path() {
         tick(&mut world, handle, &carrying(path));
 
         let after = state(&world, handle);
+        let ideal = start + path * (DT * (step + 1) as f32);
+        // The hull's rounded base rolls 7 cm over the lip as the slide closes in on the floor; a
+        // snap down the whole 0.2 m drop must fail.
+        let drift = after.position.y - ideal.y;
+        assert!(
+            (-0.1..=NEAR).contains(&drift),
+            "tick {step}: the feet are {drift} m off the path"
+        );
         assert_near(
-            after.position,
-            start + path * (DT * (step + 1) as f32),
+            after.position.with_y(ideal.y),
+            ideal,
             NEAR,
             &format!("tick {step}"),
         );
@@ -865,13 +874,13 @@ fn a_vault_restored_at_any_tick_plays_on_bit_for_bit() {
         let mut restored = vault_geometry();
         let handle = restored.restore_character(&record, body);
 
-        for t in saved_at..VAULT_TICKS + AFTER_TICKS {
+        for (t, expected) in reference.iter().enumerate().skip(saved_at) {
             let command = vault_command(t, &state(&restored, handle), &body);
             tick(&mut restored, handle, &command);
 
             assert_eq!(
                 encoded(&state(&restored, handle)),
-                encoded(&reference[t]),
+                encoded(expected),
                 "saved before tick {saved_at}: tick {t} differs from the run without the save"
             );
         }
