@@ -27,6 +27,8 @@ pub enum HandMarkerReason {
     UnknownRule(String),
     #[error("rule {0:?} is cosmetic; only solid, soft and loose rules can be placed by hand")]
     CosmeticRule(String),
+    #[error("rule {0:?} is past the 65536 gameplay rules a bake can number")]
+    RuleIndexOverflow(String),
     #[error("moho_piece {0:?} is not a whole number of at most 65535")]
     BadPieceIndex(String),
     #[error("moho_piece {index} is past the {count} pieces of rule {rule:?}")]
@@ -156,6 +158,8 @@ fn place_piece(
             HandMarkerReason::UnknownRule(rule_id.to_owned())
         });
     };
+    let rule_number = u16::try_from(rule_index)
+        .map_err(|_| HandMarkerReason::RuleIndexOverflow(rule_id.to_owned()))?;
     let rule = gameplay[rule_index].1;
     let piece = match marker.properties.get(PIECE_KEY) {
         None => 0,
@@ -186,7 +190,7 @@ fn place_piece(
         yaw = 0.0;
     }
     Ok(BakedPiece {
-        rule: u16::try_from(rule_index).expect("a level has at most 65536 gameplay rules"),
+        rule: rule_number,
         piece,
         cell: CellCoord {
             x: cell_index(marker.position.x),

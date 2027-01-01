@@ -1004,3 +1004,46 @@ fn a_place_marker_out_of_range_fails_the_bake_with_one_line() {
 
     assert_marker_failure(&program, "far_rock");
 }
+
+fn numbered_rules(count: usize) -> Vec<(String, ScatterRule)> {
+    let rule = rule_of("solid", 0.25);
+    (0..count)
+        .map(|index| (format!("r{index:05}"), rule.clone()))
+        .collect()
+}
+
+fn read_rule_among(count: usize, id: &str) -> Result<HandMarkers, HandMarkerError> {
+    let owned = numbered_rules(count);
+    let rules: Vec<(&str, &ScatterRule)> = owned
+        .iter()
+        .map(|(name, rule)| (name.as_str(), rule))
+        .collect();
+    HandMarkers::from_markers(
+        &[level_marker(
+            "deep_rock",
+            Vec3::new(1.0, 0.0, 1.0),
+            Quat::IDENTITY,
+            Vec3::ONE,
+            &[("moho_scatter", id)],
+        )],
+        &rules,
+    )
+}
+
+#[test]
+fn a_rule_past_the_65536th_is_refused_not_a_panic() {
+    let error = read_rule_among(65_537, "r65536").expect_err("refused");
+
+    assert_eq!(error.marker, "deep_rock");
+    assert_eq!(
+        error.reason,
+        moho_level::HandMarkerReason::RuleIndexOverflow("r65536".into())
+    );
+}
+
+#[test]
+fn the_65536th_rule_is_still_placeable() {
+    let hand = read_rule_among(65_537, "r65535").expect("reads");
+
+    assert_eq!(hand.pieces()[0].rule, 65_535);
+}
