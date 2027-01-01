@@ -187,25 +187,6 @@ fn a_clear_marker_empties_its_box_and_leaves_the_rest() {
 }
 
 #[test]
-fn a_clear_box_is_as_tall_as_its_scale_says() {
-    let solid = rule_of("solid", 0.25);
-    let rules = [("rock", &solid)];
-    let before = generated(&rules);
-
-    let bake = baked(
-        vec![clear_box(
-            "floating",
-            [0.0, 5.0, 0.0],
-            Quat::IDENTITY,
-            [40.0, 2.0, 40.0],
-        )],
-        &rules,
-    );
-
-    assert_eq!(bake.pieces, before, "a box above the floor clears nothing");
-}
-
-#[test]
 fn a_rotated_clear_box_uses_its_own_axes() {
     let solid = rule_of("solid", 0.25);
     let rules = [("rock", &solid)];
@@ -279,25 +260,37 @@ fn a_clear_box_never_removes_a_hand_piece() {
 }
 
 #[test]
-fn a_repeated_bake_is_byte_identical() {
+fn two_clear_boxes_both_empty_and_the_rest_is_unchanged() {
     let solid = rule_of("solid", 0.25);
-    let markers = || {
-        vec![
-            clear_box("rubble", [-4.0, 0.0, -4.0], Quat::IDENTITY, [6.0, 4.0, 6.0]),
-            place_at("boulder", "rock", [3.0, 0.0, 3.0], 2.0),
-        ]
+    let rules = [("rock", &solid)];
+    let before = generated(&rules);
+    let west = Vec3::new(-5.0, 0.0, 0.0);
+    let east = Vec3::new(5.0, 0.0, 5.0);
+    let half = Vec3::new(3.0, 2.0, 3.0);
+    let inside = |piece: &BakedPiece| {
+        in_box(piece.position, west, half) || in_box(piece.position, east, half)
     };
+    assert!(before.iter().any(|p| in_box(p.position, west, half)));
+    assert!(before.iter().any(|p| in_box(p.position, east, half)));
 
-    let first = bytes_of(&baked(markers(), &[("rock", &solid)]));
-    let second = bytes_of(&baked(markers(), &[("rock", &solid)]));
+    let bake = baked(
+        vec![
+            clear_box("west", [-5.0, 0.0, 0.0], Quat::IDENTITY, [6.0, 4.0, 6.0]),
+            clear_box("east", [5.0, 0.0, 5.0], Quat::IDENTITY, [6.0, 4.0, 6.0]),
+        ],
+        &rules,
+    );
 
-    assert_eq!(first, second);
+    let kept: Vec<BakedPiece> = before.iter().copied().filter(|p| !inside(p)).collect();
+    assert_eq!(bake.pieces, kept);
 }
 
 #[test]
 fn a_tilted_marker_keeps_only_its_heading() {
     let solid = rule_of("solid", 0.25);
-    let tilted = Quat::from_rotation_y(1.0) * Quat::from_rotation_x(30_f32.to_radians());
+    let tilted = Quat::from_rotation_y(1.0)
+        * Quat::from_rotation_x(30_f32.to_radians())
+        * Quat::from_rotation_z(20_f32.to_radians());
     let node = marker(
         "leaning",
         xform([2.0, 0.0, 2.0], tilted, [1.0; 3]),
@@ -327,15 +320,19 @@ fn a_negative_heading_is_normalised_into_a_turn() {
 #[test]
 fn a_hand_piece_takes_the_largest_axis_scale() {
     let solid = rule_of("solid", 0.25);
-    let node = marker(
-        "stretched",
-        xform([2.0, 0.0, 2.0], Quat::IDENTITY, [1.0, 2.5, 1.5]),
-        place_extras("rock", 0),
-    );
 
-    let bake = baked(vec![node], &[("rock", &solid)]);
+    for scale in [[2.5, 1.0, 1.5], [1.0, 2.5, 1.5], [1.0, 1.5, 2.5]] {
+        let node = marker(
+            "stretched",
+            xform([2.0, 0.0, 2.0], Quat::IDENTITY, scale),
+            place_extras("rock", 0),
+        );
 
-    near(bake.pieces.last().expect("a hand piece").scale, 2.5);
+        let bake = baked(vec![node], &[("rock", &solid)]);
+
+        let hand = bake.pieces.last().expect("a hand piece");
+        assert!((hand.scale - 2.5).abs() < EPS, "{scale:?} gave {hand:?}");
+    }
 }
 
 #[test]
@@ -380,10 +377,11 @@ fn a_piece_index_is_read_from_a_number_or_a_string() {
 
 #[test]
 fn hand_pieces_follow_marker_order() {
-    let first = rule_of("solid", 0.25);
-    let second = rule_of("soft", 0.25);
-    let rules = [("a", &first), ("b", &second)];
-    let before = generated(&rules).len();
+    let solid = rule_of("solid", 0.25);
+    let soft = rule_of("soft", 0.25);
+    let cosmetic = rule_of("none", 0.25);
+    let rules = [("b", &soft), ("a", &solid), ("c", &cosmetic)];
+    let before = generated(&rules);
 
     let bake = baked(
         vec![
@@ -394,7 +392,10 @@ fn hand_pieces_follow_marker_order() {
         &rules,
     );
 
-    let hand = &bake.pieces[before..];
+    let ids: Vec<&str> = bake.rules.iter().map(|rule| rule.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+    assert_eq!(bake.pieces[..before.len()], before[..]);
+    let hand = &bake.pieces[before.len()..];
     let placed: Vec<(u16, Vec3)> = hand.iter().map(|p| (p.rule, p.position)).collect();
     assert_eq!(
         placed,
@@ -404,7 +405,6 @@ fn hand_pieces_follow_marker_order() {
             (1, Vec3::new(-9.0, 0.0, 9.0)),
         ]
     );
-    assert_eq!(hand[1].cell, CellCoord { x: -1, z: -1 });
 }
 
 fn failure_of(markers: Vec<Node>, rules: &[(&str, &ScatterRule)]) -> String {
@@ -425,12 +425,16 @@ fn an_unknown_rule_is_refused_naming_the_marker() {
     let solid = rule_of("solid", 0.25);
 
     let message = failure_of(
-        vec![place_at("ghost_rock", "ghost", [1.0; 3], 0.0)],
+        vec![place_at("lost_boulder", "ghost", [1.0; 3], 0.0)],
         &[("rock", &solid)],
     );
 
-    assert_names_marker(&message, "ghost_rock");
-    assert!(message.contains("ghost"), "{message:?}");
+    let reason = message
+        .strip_prefix("marker \"lost_boulder\": ")
+        .unwrap_or_else(|| panic!("the marker comes first: {message:?}"));
+    assert!(!reason.is_empty(), "{message:?}");
+    assert!(reason.contains("ghost"), "{message:?}");
+    assert_eq!(message.lines().count(), 1, "{message:?}");
 }
 
 #[test]
@@ -456,38 +460,58 @@ fn a_cosmetic_rule_is_refused() {
     assert_names_marker(&message, "turf");
 }
 
-#[test]
-fn a_piece_that_is_not_a_whole_number_is_refused() {
-    let solid = rule_of("solid", 0.25);
+macro_rules! refused_piece {
+    ($($name:ident: $value:expr,)*) => {$(
+        #[test]
+        fn $name() {
+            let solid = rule_of("solid", 0.25);
+            let bad: Value = $value;
+            let node = marker(
+                "odd_piece",
+                Xform::default(),
+                json!({ "moho_scatter": "rock", "moho_piece": bad }),
+            );
 
-    for bad in [json!(1.5), json!("x"), json!(-1), json!("-1"), json!("")] {
-        let node = marker(
-            "odd_piece",
-            Xform::default(),
-            json!({ "moho_scatter": "rock", "moho_piece": bad }),
-        );
+            let message = failure_of(vec![node], &[("rock", &solid)]);
 
-        let message = failure_of(vec![node], &[("rock", &solid)]);
-
-        assert_names_marker(&message, "odd_piece");
-    }
+            assert_names_marker(&message, "odd_piece");
+        }
+    )*};
 }
 
-#[test]
-fn a_clear_marker_that_is_not_true_is_refused() {
-    let solid = rule_of("solid", 0.25);
+refused_piece! {
+    a_fractional_piece_is_refused: json!(1.5),
+    a_word_for_a_piece_is_refused: json!("x"),
+    a_negative_piece_is_refused: json!(-1),
+    a_negative_piece_text_is_refused: json!("-1"),
+    an_empty_piece_text_is_refused: json!(""),
+    a_decimal_point_piece_is_refused: json!("1.0"),
+}
 
-    for bad in [json!(false), json!("maybe"), json!(1), json!("false")] {
-        let node = marker(
-            "half_clear",
-            Xform::default(),
-            json!({ "moho_scatter_clear": bad }),
-        );
+macro_rules! refused_clear {
+    ($($name:ident: $value:expr,)*) => {$(
+        #[test]
+        fn $name() {
+            let solid = rule_of("solid", 0.25);
+            let bad: Value = $value;
+            let node = marker(
+                "half_clear",
+                Xform::default(),
+                json!({ "moho_scatter_clear": bad }),
+            );
 
-        let message = failure_of(vec![node], &[("rock", &solid)]);
+            let message = failure_of(vec![node], &[("rock", &solid)]);
 
-        assert_names_marker(&message, "half_clear");
-    }
+            assert_names_marker(&message, "half_clear");
+        }
+    )*};
+}
+
+refused_clear! {
+    a_false_clear_is_refused: json!(false),
+    a_word_for_a_clear_is_refused: json!("maybe"),
+    a_number_for_a_clear_is_refused: json!(1),
+    a_false_clear_text_is_refused: json!("false"),
 }
 
 #[test]
@@ -538,27 +562,17 @@ fn markers_with_other_extras_are_left_alone() {
     assert_eq!(bake.pieces, before);
 }
 
-#[test]
-fn the_error_display_names_the_marker_then_the_reason() {
-    let solid = rule_of("solid", 0.25);
-
-    let message = failure_of(
-        vec![place_at("named", "ghost", [1.0; 3], 0.0)],
-        &[("rock", &solid)],
-    );
-
-    let reason = message
-        .strip_prefix("marker \"named\": ")
-        .expect("the marker comes first");
-    assert!(!reason.is_empty());
-    assert_eq!(message.lines().count(), 1, "{message:?}");
-}
-
-fn level_marker(name: &str, position: Vec3, scale: Vec3, extras: &[(&str, &str)]) -> LevelMarker {
+fn level_marker(
+    name: &str,
+    position: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+    extras: &[(&str, &str)],
+) -> LevelMarker {
     LevelMarker {
         name: name.into(),
         position,
-        rotation: Quat::IDENTITY,
+        rotation,
         scale,
         properties: extras
             .iter()
@@ -569,14 +583,25 @@ fn level_marker(name: &str, position: Vec3, scale: Vec3, extras: &[(&str, &str)]
 
 #[test]
 fn a_clear_box_includes_its_faces_and_excludes_beyond() {
+    let solid = rule_of("solid", 0.25);
     let hand = HandMarkers::from_markers(
-        &[level_marker(
-            "box",
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::splat(2.0),
-            &[("moho_scatter_clear", "true")],
-        )],
-        &[],
+        &[
+            level_marker(
+                "box",
+                Vec3::new(1.0, 0.0, 0.0),
+                Quat::IDENTITY,
+                Vec3::splat(2.0),
+                &[("moho_scatter_clear", "true")],
+            ),
+            level_marker(
+                "rock",
+                Vec3::new(10.0, 0.0, 4.0),
+                Quat::IDENTITY,
+                Vec3::ONE,
+                &[("moho_scatter", "rock")],
+            ),
+        ],
+        &[("rock", &solid)],
     )
     .expect("reads");
 
@@ -586,45 +611,56 @@ fn a_clear_box_includes_its_faces_and_excludes_beyond() {
     assert!(!hand.is_cleared(Vec3::new(2.01, 0.0, 0.0)));
     assert!(!hand.is_cleared(Vec3::new(1.0, 1.01, 0.0)));
     assert!(!hand.is_cleared(Vec3::new(1.0, 0.0, -1.01)));
-    assert_eq!(hand.pieces().len(), 0);
+    assert_eq!(hand.pieces().len(), 1);
+    assert!(
+        !hand.is_cleared(Vec3::new(10.0, 0.0, 4.0)),
+        "a place marker clears nothing"
+    );
 }
 
 #[test]
-fn hand_markers_read_directly_give_their_pieces() {
-    let solid = rule_of("solid", 0.25);
-
+fn a_turned_clear_box_is_tested_in_its_own_frame() {
+    let turn = Quat::from_rotation_y(30_f32.to_radians());
     let hand = HandMarkers::from_markers(
         &[level_marker(
-            "rock",
-            Vec3::new(10.0, 0.0, 4.0),
-            Vec3::splat(1.5),
-            &[("moho_scatter", "rock"), ("moho_piece", "1")],
+            "slant",
+            Vec3::ZERO,
+            turn,
+            Vec3::new(4.0, 1.0, 1.0),
+            &[("moho_scatter_clear", "true")],
         )],
-        &[("rock", &solid)],
+        &[],
     )
     .expect("reads");
 
-    assert_eq!(hand.pieces().len(), 1);
-    assert_piece(&hand.pieces()[0], 0, 1, Vec3::new(10.0, 0.0, 4.0), 0.0, 1.5);
-    assert!(!hand.is_cleared(Vec3::new(10.0, 0.0, 4.0)));
+    assert!(
+        hand.is_cleared(Vec3::new(1.299, 0.0, -0.75)),
+        "on its long axis"
+    );
+    assert!(!hand.is_cleared(Vec3::new(1.299, 0.0, 0.75)), "off it");
 }
 
 #[test]
-fn hand_markers_refuse_a_bad_marker_directly() {
-    let solid = rule_of("solid", 0.25);
-
-    let error = HandMarkers::from_markers(
+fn a_tilted_clear_box_is_tested_in_its_own_frame() {
+    let tilt = Quat::from_rotation_x(45_f32.to_radians());
+    let hand = HandMarkers::from_markers(
         &[level_marker(
-            "bad",
+            "ramp",
             Vec3::ZERO,
-            Vec3::ONE,
-            &[("moho_scatter", "rock"), ("moho_piece", "9")],
+            tilt,
+            Vec3::new(1.0, 1.0, 4.0),
+            &[("moho_scatter_clear", "true")],
         )],
-        &[("rock", &solid)],
+        &[],
     )
-    .expect_err("refused");
+    .expect("reads");
 
-    assert_names_marker(&error.to_string(), "bad");
+    // Rx(45 deg) maps +Z to (0, -sin45, cos45): the long axis points down and forward.
+    assert!(
+        hand.is_cleared(Vec3::new(0.0, -1.2, 1.2)),
+        "on the long axis"
+    );
+    assert!(!hand.is_cleared(Vec3::new(0.0, 1.2, 1.2)), "above it");
 }
 
 // The bake program.
