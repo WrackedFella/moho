@@ -982,7 +982,8 @@ fn check_low_grip(
 /// than [`WRIST_BEND_LIMIT_DEGREES`] at every 5 degrees in [`WRIST_BEND_PITCHES`], with no lean:
 /// the angle between the forearm (elbow to wrist) and the hand's direction (wrist to hold point).
 /// `pose_at` gives the body looking at a pitch in degrees. A hand whose hold point is not at
-/// its own length is not bent by the rule and not checked.
+/// its own length, or hangs from a finger instead of the hand (see
+/// [`super::wrist_bend::holds_from_the_hand`]), is not bent by the rule and not checked.
 pub(super) fn check_low_wrists(
     (stance, name): (&'static str, &'static str),
     body: &Model,
@@ -1003,7 +1004,9 @@ pub(super) fn check_low_wrists(
         let place = |node: usize| Vec3::from(pose.world(node).translation);
         for (side, lower, hand, hold) in hands {
             let length = rest(hold).distance(rest(hand));
-            if !(tuning.hold_least..=tuning.hold_most).contains(&length) {
+            if !super::wrist_bend::holds_from_the_hand(body, hand, hold)
+                || !(tuning.hold_least..=tuning.hold_most).contains(&length)
+            {
                 continue;
             }
             let degrees = (place(hand) - place(lower))

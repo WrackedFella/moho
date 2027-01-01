@@ -96,7 +96,8 @@ impl ArmPoints {
     }
 
     /// How much of the rule applies: 0 for a hold point that is not at a hand's own length from the
-    /// wrist or a grip at the shoulder, 1 in the open, fading between.
+    /// wrist or a grip at the shoulder, 1 in the open, fading between. [`bend_hands`] also skips a
+    /// hold point that hangs from a finger ([`holds_from_the_hand`]).
     pub(super) fn weight(&self, tuning: &WristBend) -> f32 {
         if !(tuning.hold_least..=tuning.hold_most).contains(&self.hand_length) {
             return 0.0;
@@ -104,6 +105,13 @@ impl ArmPoints {
         let distance = self.grip.distance(self.shoulder);
         ((distance - tuning.gone_at) / (tuning.full_from - tuning.gone_at)).clamp(0.0, 1.0)
     }
+}
+
+/// Whether the hold point `hold` of `model` is a direct child of the hand bone `hand`. The rule is
+/// off for a hold point that hangs from a finger: `lay_fists` rebuilds it from its parent after the
+/// turns are undone, so the rifle and the magazine would turn with the hand.
+pub(super) fn holds_from_the_hand(model: &Model, hand: usize, hold: usize) -> bool {
+    model.nodes()[hold].parent == Some(hand)
 }
 
 /// `from` turned toward `to` by `fraction` of the angle between them.
@@ -160,6 +168,9 @@ pub(super) fn bend_hands(
         .into_iter()
         .enumerate()
     {
+        if !holds_from_the_hand(model, arm.hand, arm.grip) {
+            continue;
+        }
         let target = targets[index];
         let goal = unsolved[target.anchor] * target.offset;
         let (_, goal_turn, _) = goal.to_scale_rotation_translation();
