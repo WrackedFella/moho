@@ -5,8 +5,8 @@ use moho_input::key::Key;
 
 use super::fixtures::{
     CELL, FOCUS, GEAR_SLOTS_LEFT, SIZE, box_of, cell_of, drag, drag_in, gcell, gear_stack,
-    grid_list, hold, lists_of, marked_cells, on_grid, over, over_cell, press, quiet, rb_stack,
-    selected,
+    grid_list, hold, lists_of, marked_cells, on_grid, over, over_cell, press, presses, quiet,
+    rb_stack, selected,
 };
 use super::{GridPos, ListId, Place, Rect, SlotId};
 use crate::menu::{MenuEvent, MenuStack};
@@ -292,4 +292,209 @@ fn a_drop_on_a_rows_list_names_the_row_there() {
         [(10, ListId(7), ListId(8), None, Some(21))],
         "the focused flask"
     );
+}
+
+/// One 8-wide grid (list 1) holding `rows`.
+fn grid_of(rows: Vec<crate::lists::ListRow<u32>>) -> MenuStack<u32> {
+    let mut stack = MenuStack::new();
+    stack.push_lists(lists_of(vec![grid_list(1, "Pack", 8, rows)]));
+    stack
+}
+
+#[test]
+fn over_overlapping_items_the_later_one_is_outlined_and_named() {
+    let build = |rows| grid_of(rows);
+    let mut under = build(vec![
+        on_grid("Under", 1, gcell(1, 0, 2, 1)),
+        on_grid("Over", 2, gcell(2, 0, 2, 1)),
+        on_grid("Ammo", 3, gcell(6, 0, 1, 1)),
+    ]);
+    let mut held_on_top = build(vec![
+        on_grid("Base", 1, gcell(2, 0, 3, 1)),
+        on_grid("Held", 2, gcell(3, 0, 2, 1)),
+    ]);
+
+    under.click(at(6, 0), SIZE, false);
+    under.hover(at(2, 0), SIZE);
+    let later = outlines(&under);
+    under.left_release(at(2, 0), SIZE);
+    held_on_top.click(at(4, 0), SIZE, false);
+    held_on_top.hover(at(3, 0), SIZE);
+    let beneath = outlines(&held_on_top);
+    held_on_top.left_release(at(3, 0), SIZE);
+
+    assert_eq!(later, [area(2, 0, 2, 1)]);
+    assert_eq!(
+        drops(&mut under),
+        [(3, ListId(1), ListId(1), cell(2, 0), Some(2))]
+    );
+    assert_eq!(
+        beneath,
+        [area(2, 0, 3, 1)],
+        "the held item is on top of the base but is never the target"
+    );
+    assert_eq!(
+        drops(&mut held_on_top),
+        [(2, ListId(1), ListId(1), cell(2, 0), Some(1))]
+    );
+}
+
+#[test]
+fn a_grid_that_shrinks_under_a_held_item_keeps_the_marker_inside_and_one_outline() {
+    let shrunk = || {
+        lists_of(vec![grid_list(
+            1,
+            "Pack",
+            3,
+            vec![
+                on_grid("Ammo", 3, gcell(1, 0, 1, 1)),
+                on_grid("Pistol", 2, gcell(2, 0, 1, 1)),
+            ],
+        )])
+    };
+    let mut over_pistol = pack();
+    let mut over_nothing = pack();
+    hold(&mut over_pistol, at(5, 0));
+    hold(&mut over_nothing, at(5, 0));
+    presses(&mut over_nothing, Key::ArrowDown, 2);
+
+    over_pistol.set_lists(shrunk());
+    over_nothing.set_lists(shrunk());
+    let pistol = cell_of(&over_pistol, "Pistol").rect;
+    let left = cell_of(&over_nothing, "» Ammo").rect.min[0] - CELL;
+    let named = outlines(&over_pistol);
+    let empty = outlines(&over_nothing);
+    press(&mut over_pistol, Key::Enter);
+    press(&mut over_nothing, Key::Enter);
+
+    assert_eq!(named, [pistol], "column 5 clamps onto the pistol");
+    assert_eq!(
+        empty,
+        [box_of(left, CELL, &gcell(2, 1, 1, 1))],
+        "column 5, row 2 clamp to the spare row's last cell"
+    );
+    assert_eq!(
+        drops(&mut over_pistol),
+        [(3, ListId(1), ListId(1), cell(2, 0), Some(2))]
+    );
+    assert_eq!(
+        drops(&mut over_nothing),
+        [(3, ListId(1), ListId(1), cell(2, 1), None)]
+    );
+}
+
+#[test]
+fn a_corner_clamped_at_the_edge_still_names_and_outlines_the_item_pointed_at() {
+    let mut stack = grid_of(vec![
+        on_grid("Rail", 1, gcell(5, 0, 3, 1)),
+        on_grid("Decoy", 4, gcell(0, 0, 1, 1)),
+        on_grid("Target", 2, gcell(1, 0, 1, 1)),
+    ]);
+
+    stack.click(at(7, 0), SIZE, false);
+    stack.hover(at(1, 0), SIZE);
+    let shown = outlines(&stack);
+    stack.left_release(at(1, 0), SIZE);
+
+    assert_eq!(shown, [area(1, 0, 1, 1)]);
+    assert_eq!(
+        drops(&mut stack),
+        [(1, ListId(1), ListId(1), cell(0, 0), Some(2))],
+        "the corner stops at column 0 over the decoy, and the target is named"
+    );
+}
+
+#[test]
+fn a_target_scrolled_out_of_view_leaves_the_marker_outlined_and_a_partly_seen_one_outlined() {
+    let mut stack = grid_of(vec![
+        on_grid("Tall", 1, gcell(0, 8, 1, 3)),
+        on_grid("Target", 2, gcell(3, 19, 1, 1)),
+        on_grid("Far", 9, gcell(0, 40, 1, 1)),
+    ]);
+
+    stack.scroll(8.0, at(0, 0), SIZE);
+    stack.click(at(0, 2), SIZE, false);
+    stack.hover(at(3, 11), SIZE);
+    let in_view = outlines(&stack);
+    stack.scroll(-1.0, at(0, 0), SIZE);
+    let partly = outlines(&stack);
+    stack.scroll(-1.0, at(0, 0), SIZE);
+    let gone = outlines(&stack);
+
+    assert_eq!(in_view, [area(3, 11, 1, 1)]);
+    assert_eq!(
+        partly,
+        [area(3, 12, 1, 1)],
+        "the target, half below the band"
+    );
+    assert_eq!(
+        gone,
+        [area(3, 11, 1, 3)],
+        "the target is out of view, so the place it would land is outlined"
+    );
+}
+
+#[test]
+fn enter_over_an_item_by_the_keys_names_it_and_over_an_empty_cell_names_none() {
+    let mut over_pistol = pack();
+    let mut over_empty = pack();
+    hold(&mut over_pistol, at(5, 0));
+    hold(&mut over_empty, at(5, 0));
+
+    presses(&mut over_pistol, Key::ArrowLeft, 2);
+    press(&mut over_pistol, Key::Enter);
+    press(&mut over_empty, Key::ArrowRight);
+    press(&mut over_empty, Key::Enter);
+
+    assert_eq!(
+        drops(&mut over_pistol),
+        [(3, ListId(1), ListId(1), cell(3, 0), Some(2))]
+    );
+    assert_eq!(
+        drops(&mut over_empty),
+        [(3, ListId(1), ListId(1), cell(6, 0), None)]
+    );
+}
+
+#[test]
+fn an_item_sized_zero_counts_as_one_cell_and_is_outlined_and_named() {
+    let mut stack = grid_of(vec![
+        on_grid("Zero", 7, gcell(2, 0, 0, 0)),
+        on_grid("Ammo", 3, gcell(5, 0, 1, 1)),
+    ]);
+    let zero = cell_of(&stack, "Zero").rect;
+
+    stack.click(at(5, 0), SIZE, false);
+    stack.hover(at(2, 0), SIZE);
+    let shown = outlines(&stack);
+    stack.left_release(at(2, 0), SIZE);
+
+    assert_eq!(zero, area(2, 0, 1, 1));
+    assert_eq!(shown, [zero]);
+    assert_eq!(
+        drops(&mut stack),
+        [(3, ListId(1), ListId(1), cell(2, 0), Some(7))]
+    );
+}
+
+#[test]
+fn letting_go_outside_every_list_names_nothing_and_leaves_one_outline() {
+    let outside = [2.0, 2.0];
+    let mut dragged = pack();
+    let mut by_keys = pack();
+
+    dragged.click(at(5, 0), SIZE, false);
+    dragged.hover(at(2, 0), SIZE);
+    dragged.left_release(outside, SIZE);
+    let after_drag = outlines(&dragged);
+    hold(&mut by_keys, at(5, 0));
+    by_keys.hover(at(2, 0), SIZE);
+    by_keys.click(outside, SIZE, false);
+    let while_held = outlines(&by_keys);
+
+    assert_eq!(drops(&mut dragged), []);
+    assert_eq!(after_drag, [area(2, 0, 2, 1)], "only the focused pistol");
+    assert_eq!(drops(&mut by_keys), []);
+    assert_eq!(while_held, [area(2, 0, 2, 1)], "still held over the pistol");
+    assert_eq!(marked_cells(&by_keys), ["» Ammo"]);
 }
