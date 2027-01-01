@@ -24,12 +24,12 @@ use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_R
 
 const LOWER_TICKS: u32 = 2;
 const RAISE_TICKS: u32 = 3;
-const SETTLE_TICKS: usize = 30;
+pub(super) const SETTLE_TICKS: usize = 30;
 
 /// The game's vertical field of view, and the widest ordinary window's aspect: a point is on screen
 /// when its tangent is inside these.
-const FOV_DEGREES: f32 = 75.0;
-const ASPECT: f32 = 16.0 / 9.0;
+pub(super) const FOV_DEGREES: f32 = 75.0;
+pub(super) const ASPECT: f32 = 16.0 / 9.0;
 
 /// How far, in metres, a point of the rifle may sit from its place in the view and be in the
 /// same place.
@@ -41,11 +41,11 @@ const RIFLE_POINTS: [&str; 3] = ["muzzle", "magazine", "grip_l"];
 /// The pitches, in degrees, the lowered rifle must hold its place at.
 const PITCHES: [f32; 5] = [-75.0, -45.0, 0.0, 45.0, 75.0];
 
-fn load(name: &str) -> Model {
+pub(super) fn load(name: &str) -> Model {
     load_model(&crate::assets_root().join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
-fn animator(body: &Model) -> Animator {
+pub(super) fn animator(body: &Model) -> Animator {
     let base = ClipPlayer::new(body, "rifle_idle", Playback::Loop).expect("the body idles");
     let mut animator = Animator::new(base);
     animator.set_aim_chain(aim_chain(body));
@@ -54,7 +54,7 @@ fn animator(body: &Model) -> Animator {
 
 /// A view turned and standing off the origin, `pitch_degrees` up: yaw and place differ from the
 /// body's own frame so a placement that ignores them is caught.
-fn view_at(pitch_degrees: f32) -> Drawn {
+pub(super) fn view_at(pitch_degrees: f32) -> Drawn {
     Drawn {
         yaw: 0.5,
         pitch: pitch_degrees.to_radians(),
@@ -67,7 +67,7 @@ fn view_at(pitch_degrees: f32) -> Drawn {
 
 /// The view's frame in the world, as the camera has it: X to the view's left, Y up, Z ahead, the
 /// origin at the eye.
-fn view_in_world(drawn: &Drawn) -> Affine3A {
+pub(super) fn view_in_world(drawn: &Drawn) -> Affine3A {
     let right = Quat::from_rotation_y(drawn.yaw) * -Vec3::X;
     let forward = view_forward(drawn.yaw, drawn.pitch);
     let up = right.cross(forward);
@@ -107,7 +107,7 @@ fn rifle_in_view(
 
 /// Where a point in the view's frame lands on the screen: `(x, y)` from -1 to 1, 0 the centre,
 /// -1 the left and bottom edges.
-fn on_screen(point: Vec3) -> (f32, f32) {
+pub(super) fn on_screen(point: Vec3) -> (f32, f32) {
     let tan = (FOV_DEGREES.to_radians() / 2.0).tan();
     (
         -point.x / (point.z * tan * ASPECT),
@@ -186,11 +186,11 @@ fn the_lowered_muzzle_keeps_its_place_in_the_view_at_every_pitch() {
     }
 }
 
-fn idle() -> SearchlightCommand {
+pub(super) fn idle() -> SearchlightCommand {
     SearchlightCommand::default()
 }
 
-fn requesting(request: CarryRequest) -> SearchlightCommand {
+pub(super) fn requesting(request: CarryRequest) -> SearchlightCommand {
     SearchlightCommand {
         low_ready: Some(request),
         ..idle()
@@ -198,7 +198,7 @@ fn requesting(request: CarryRequest) -> SearchlightCommand {
 }
 
 /// The trigger going down this tick.
-fn press() -> SearchlightCommand {
+pub(super) fn press() -> SearchlightCommand {
     SearchlightCommand {
         fire: true,
         fire_held: true,
@@ -207,14 +207,14 @@ fn press() -> SearchlightCommand {
 }
 
 /// The trigger still down, pressed on an earlier tick.
-fn held() -> SearchlightCommand {
+pub(super) fn held() -> SearchlightCommand {
     SearchlightCommand {
         fire_held: true,
         ..idle()
     }
 }
 
-fn sprint() -> SearchlightCommand {
+pub(super) fn sprint() -> SearchlightCommand {
     SearchlightCommand {
         movement: moho_physics::CharacterCommand {
             forward: 1.0,
@@ -225,7 +225,7 @@ fn sprint() -> SearchlightCommand {
     }
 }
 
-fn reload() -> SearchlightCommand {
+pub(super) fn reload() -> SearchlightCommand {
     SearchlightCommand {
         reload: true,
         ..idle()
@@ -243,7 +243,7 @@ fn config(rounds: u32, spares: Vec<Magazine>) -> SimConfig {
 }
 
 /// A sim over a long floor with the player holding the rifle, landed and at rest.
-fn settled(model: &Arc<Model>, config: SimConfig) -> SearchlightSim {
+pub(super) fn settled(model: &Arc<Model>, config: SimConfig) -> SearchlightSim {
     let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
         .with_player_body(Arc::clone(model), measured_gaits(model));
     for _ in 0..SETTLE_TICKS {
@@ -289,7 +289,7 @@ fn observe(sim: &mut SearchlightSim, script: &[SearchlightCommand]) -> Vec<Tick>
         .collect()
 }
 
-fn player_body() -> Arc<Model> {
+pub(super) fn player_body() -> Arc<Model> {
     Arc::new(load(PLAYER_BODY))
 }
 
@@ -551,7 +551,7 @@ fn checking() -> SearchlightCommand {
     }
 }
 
-fn fields(pose: &HeldPose) -> [f32; 6] {
+pub(super) fn fields(pose: &HeldPose) -> [f32; 6] {
     [
         pose.down, pose.back, pose.side, pose.pitch, pose.yaw, pose.roll,
     ]
