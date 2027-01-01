@@ -582,6 +582,24 @@ fn a_wall_does_not_hide_a_body_the_look_passes_before_it() {
 }
 
 #[test]
+fn looking_a_quarter_metre_past_the_end_of_the_head_offers_the_search() {
+    let mut scene = Scene::new(&[], &[AHEAD], FACING_Z);
+    scene.kill_and_settle(&[0]);
+    let head = scene.bone(0, Bone::Head);
+    let outwards = (head - scene.bone(0, Bone::Neck)).normalize();
+    scene.look_at(head + outwards * 0.25);
+
+    let profile = look_profile(&scene, 0);
+
+    assert!(
+        (0.2..NEAR - 0.02).contains(&profile.nearest_gap),
+        "the look passes {} m from the body, not about a quarter of a metre",
+        profile.nearest_gap
+    );
+    assert_eq!(scene.sim.body_in_view(), Some(0));
+}
+
+#[test]
 fn looking_straight_down_at_a_bone_under_the_eye_offers_the_search() {
     // The head of a body that falls 1.2 m back from where it stood is under the eye.
     let mut scene = Scene::new(&[], &[Vec3::new(0.0, 0.0, 1.2)], FACING_Z);
