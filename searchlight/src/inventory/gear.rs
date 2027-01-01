@@ -679,4 +679,43 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             "the held row reads In hand while idle"
         );
     }
+
+    #[test]
+    fn a_held_weapon_with_no_magazine_reads_reloading_and_no_mag_while_reloading() {
+        let defs = weapon_defs();
+        let mut open = gun("test_rifle", "test", 18);
+        open.remove_magazine();
+        let loadout =
+            Loadout::new(open, rig_with(2, 0)).with_sidearm(gun("test_pistol", "pistol", 6));
+
+        let shown = gear_lists_in_hand(&loadout, &weapon(), |id| defs.get(id), None, true);
+
+        assert_eq!(
+            weapon_labels(&shown),
+            [
+                "Reloading · Service rifle · No mag",
+                "Secondary · Empty",
+                "Sidearm · Service pistol · 5/30"
+            ]
+        );
+    }
+
+    #[test]
+    fn reloading_marks_only_the_held_weapon_and_leaves_the_others_on_their_slot_tags() {
+        let defs = weapon_defs();
+        let loadout = rifle_and_pistol().with_secondary(gun("test_smg", "smg", 30));
+
+        let shown = gear_lists_in_hand(&loadout, &weapon(), |id| defs.get(id), None, true);
+
+        let labels = weapon_labels(&shown);
+        assert_eq!(labels[0], "Reloading · Service rifle · 17/30");
+        assert_eq!(labels[1], "Secondary · Submachine gun · 29/30");
+        assert_eq!(labels[2], "Sidearm · Service pistol · 5/30");
+        assert!(
+            labels[1..]
+                .iter()
+                .all(|label| !label.contains("Reloading") && !label.contains("In hand")),
+            "{labels:?}"
+        );
+    }
 }
