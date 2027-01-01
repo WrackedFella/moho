@@ -16,8 +16,9 @@ use crate::ladder::{ACROSS_WITHIN, EDGE_CLEARANCE, Ladder, Want};
 /// Ticks getting on may make no progress before the player lets go: something the check before
 /// it cannot see is in the way.
 const GIVE_UP_TICKS: u8 = 15;
-/// How little progress toward the rung counts as none, in metres.
-const PROGRESS: f32 = 1e-3;
+/// The share of the most a tick could move that a tick must gain on the rung to count as
+/// progress, so a slow player is judged against its own pace.
+const PROGRESS_SHARE: f32 = 0.5;
 /// How close to the rung, or to the landing, counts as there, in metres.
 const THERE: f32 = 1e-3;
 /// How close, level, to the landing a climber stepping off the top must be to leave, in metres.
@@ -192,6 +193,7 @@ impl SearchlightSim {
         let state = self.player();
         let feet = feet_of(&self.body, &state);
         let forward = command.movement.forward;
+        let most = tuning.climb_speed * speed;
         let target = match on.phase {
             Phase::GettingOn {
                 from_top,
@@ -200,7 +202,7 @@ impl SearchlightSim {
             } => {
                 let target = ladder.heading(feet, Want::Hold, &tuning);
                 let left = target.distance(feet);
-                let stalled = if left < gap - PROGRESS {
+                let stalled = if left < gap - PROGRESS_SHARE * most * dt {
                     0
                 } else {
                     stalled + 1
@@ -259,7 +261,6 @@ impl SearchlightSim {
             }
         };
         let velocity = (target - feet) / dt;
-        let most = tuning.climb_speed * speed;
         let length = velocity.length();
         Some(if length > most {
             velocity * (most / length)
