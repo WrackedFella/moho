@@ -983,7 +983,7 @@ fn check_low_grip(
 /// the angle between the forearm (elbow to wrist) and the hand's direction (wrist to hold point).
 /// `pose_at` gives the body looking at a pitch in degrees. A hand whose hold point is not at
 /// its own length is not bent by the rule and not checked.
-fn check_low_wrists(
+pub(super) fn check_low_wrists(
     (stance, name): (&'static str, &'static str),
     body: &Model,
     pose_at: &impl Fn(i32) -> FramePose,

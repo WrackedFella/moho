@@ -4,6 +4,7 @@
 
 use std::num::NonZeroU32;
 
+use super::checks::check_low_wrists;
 use super::test_fixtures::{
     HAND_LENGTH, animator, body_with_holds_at_hand_length, held_models_at_hand_length, load,
     model_with_holds_at, moved, node,
@@ -947,6 +948,136 @@ fn a_grip_at_the_shoulder_or_a_hand_along_the_forearm_bends_finitely_and_within_
             assert!(bend <= LIMIT_DEGREES, "{what}: the bend is {bend} degrees");
         }
     }
+}
+
+#[test]
+fn looking_level_a_wrist_keeps_about_a_third_of_the_bend_the_clips_give_it() {
+    let full = body_with_holds_at_hand_length(BODY);
+    let held = animator(&full);
+
+    for (name, stand) in [
+        ("standing", Stand::Standing),
+        ("crouched", Stand::Crouched),
+        ("prone", Stand::Prone),
+    ] {
+        for &anchor in anchors(stand) {
+            let setup = Setup {
+                stand,
+                anchor,
+                blend: 0.0,
+            };
+
+            let (on, off) = draw_both(&full, &held, setup, 0.0);
+
+            for (side, (with, without)) in ["left", "right"]
+                .into_iter()
+                .zip(bends(&full, &on).into_iter().zip(bends(&full, &off)))
+            {
+                assert!(
+                    without >= 15.0,
+                    "{name}, {anchor:?}: the {side} wrist bends only {without} degrees without \
+                     the rule, so the case tests nothing"
+                );
+                assert!(
+                    with >= 5.0 && (0.2..=0.6).contains(&(with / without)),
+                    "{name}, {anchor:?}: the {side} wrist bends {with} degrees, {without} \
+                     without the rule"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_wrist_keeps_a_third_of_the_angle_below_the_limit_and_the_limit_above_it() {
+    let (mut below, mut above) = (0, 0);
+
+    for degrees in (0..=150).step_by(10) {
+        let turned = Quat::from_rotation_x((degrees as f32).to_radians());
+        let arm = arm_with(Vec3::new(0.0, -0.15, 0.35), turned * Vec3::Z, HAND_LENGTH);
+        let natural = bend_after(&arm, Quat::IDENTITY);
+        let want = (natural * SHIPPED.share).min(SHIPPED.limit_degrees);
+        if natural < 6.0 {
+            continue;
+        }
+
+        let kept = bend_after(&arm, wrist_bend::wrist_bend(&arm, &SHIPPED));
+
+        assert!(
+            (kept - want).abs() <= 1.5,
+            "a natural bend of {natural} degrees keeps {kept}, expected {want}"
+        );
+        if natural * SHIPPED.share < SHIPPED.limit_degrees {
+            below += 1;
+        } else {
+            above += 1;
+        }
+    }
+
+    assert!(below >= 2 && above >= 2, "below {below}, above {above}");
+}
+
+#[test]
+fn low_stance_check_names_a_wrist_bent_past_the_limit_and_passes_it_with_the_rule() {
+    let full = body_with_holds_at_hand_length(BODY);
+    let held = animator(&full);
+    let setup = Setup {
+        stand: Stand::Crouched,
+        anchor: Anchor::View,
+        blend: 0.0,
+    };
+    let pose_at = |pitch: i32| {
+        let nodes = draw(&full, &held, setup, pitch as f32);
+        FramePose::from_nodes(Affine3A::IDENTITY, nodes)
+    };
+    let seen = ("crouched", "full body");
+
+    let with = check_low_wrists(seen, &full, &pose_at);
+    let without = wrist_bend::without(|| check_low_wrists(seen, &full, &pose_at));
+
+    assert_eq!(with, Ok(()));
+    let Err(LowStanceFault::WristBent {
+        stance,
+        body,
+        pitch,
+        hand,
+        degrees,
+    }) = without
+    else {
+        panic!("expected a bent wrist without the rule, got {without:?}");
+    };
+    assert_eq!((stance, body), seen);
+    assert!((-45..=45).contains(&pitch), "{pitch}");
+    assert!(["left", "right"].contains(&hand), "{hand}");
+    assert!(degrees > LIMIT_DEGREES, "{degrees}");
+    assert!(without_message(&full, &pose_at).contains("wrist bends"));
+}
+
+/// The message of the fault the unbent body draws.
+fn without_message(full: &Model, pose_at: &impl Fn(i32) -> FramePose) -> String {
+    wrist_bend::without(|| check_low_wrists(("crouched", "full body"), full, pose_at))
+        .expect_err("the unbent body bends a wrist")
+        .to_string()
+}
+
+#[test]
+fn low_stance_check_leaves_a_hand_whose_hold_point_is_not_at_hand_length_alone() {
+    let full = load(BODY);
+    let held = animator(&full);
+    let setup = Setup {
+        stand: Stand::Crouched,
+        anchor: Anchor::View,
+        blend: 0.0,
+    };
+    let pose_at = |pitch: i32| {
+        let nodes = draw(&full, &held, setup, pitch as f32);
+        FramePose::from_nodes(Affine3A::IDENTITY, nodes)
+    };
+
+    let result =
+        wrist_bend::without(|| check_low_wrists(("crouched", "full body"), &full, &pose_at));
+
+    assert_eq!(result, Ok(()));
 }
 
 #[test]
