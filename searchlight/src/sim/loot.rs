@@ -174,15 +174,13 @@ impl SearchlightSim {
             .iter()
             .filter(|(_, dead)| self.within_search_reach(eye, dead))
             .filter_map(|(&number, dead)| {
-                let (along, gap) = self
-                    .segments_of(dead)
+                self.segments_of(dead)
                     .into_iter()
-                    .map(|line| {
-                        let (along, gap) = look.closest_to(line);
-                        (along * seen, gap)
-                    })
-                    .min_by(|a, b| a.1.total_cmp(&b.1))?;
-                (gap <= radius).then_some((number, along))
+                    .map(|line| look.closest_to(line))
+                    .filter(|&(_, gap)| gap <= radius)
+                    .map(|(along, _)| along * seen)
+                    .min_by(f32::total_cmp)
+                    .map(|along| (number, along))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(number, _)| number);

@@ -441,3 +441,160 @@ fn the_body_the_look_reaches_first_is_the_one_searched() {
     );
     assert_eq!(scene.sim.body_in_view(), Some(1));
 }
+
+/// How far along the look, cut at the first thing the world strikes, each of the lines of body
+/// `index` that it passes within [`NEAR`] of is met, and how far along the nearest line of all is.
+/// Found by walking the look in 5 mm steps.
+struct LookProfile {
+    /// Where the look first comes within [`NEAR`] of any line, if it does.
+    first_near: Option<f32>,
+    /// Where the look is closest to the line it passes nearest.
+    nearest_at: f32,
+    /// How close the look comes to that line.
+    nearest_gap: f32,
+}
+
+fn look_profile(scene: &Scene, index: usize) -> LookProfile {
+    let reach = crate::tuning::SEARCH_REACH;
+    let (eye, forward, strike) = scene
+        .sim
+        .use_ray(reach)
+        .expect("the player is alive, so the view has a ray");
+    let seen = strike.map_or(reach, |strike| strike.distance.min(reach));
+    let steps = 500_i16;
+    let mut profile = LookProfile {
+        first_near: None,
+        nearest_at: 0.0,
+        nearest_gap: f32::INFINITY,
+    };
+    for (from, to) in scene.lines(index) {
+        let mut line_best = (f32::INFINITY, 0.0);
+        for step in 0..=steps {
+            let along = seen * f32::from(step) / f32::from(steps);
+            let gap = distance_to_line(eye + forward * along, from, to);
+            if gap < line_best.0 {
+                line_best = (gap, along);
+            }
+        }
+        if line_best.0 <= NEAR {
+            let first = profile
+                .first_near
+                .map_or(line_best.1, |at| at.min(line_best.1));
+            profile.first_near = Some(first);
+        }
+        if line_best.0 < profile.nearest_gap {
+            profile.nearest_gap = line_best.0;
+            profile.nearest_at = line_best.1;
+        }
+    }
+    profile
+}
+
+impl Scene {
+    /// Lies the player down and waits for the view to settle at the prone eye.
+    fn lie_down(&mut self) {
+        let press = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        self.sim.tick(&press, DT);
+        hold(&mut self.sim, &idle(), 10);
+        self.sim.drain_feedback();
+    }
+
+    /// Turns the view to `yaw` and `pitch`, in as many ticks as a prone player's turn rate takes.
+    fn look_along(&mut self, yaw: f32, pitch: f32) {
+        for _ in 0..200 {
+            let state = self.sim.player();
+            let (turn, tilt) = (yaw - state.yaw, pitch - state.pitch);
+            if turn.abs() < 1e-4 && tilt.abs() < 1e-4 {
+                break;
+            }
+            self.sim.tick(&turning(turn, tilt), DT);
+        }
+        self.sim.drain_feedback();
+    }
+}
+
+#[test]
+fn the_body_the_look_enters_first_wins_over_one_whose_nearest_line_is_nearer() {
+    // A prone player looks along the floor. The look comes within reach of body 0's leg early but
+    // passes body 0's nearest line only late, after it has passed body 1 altogether.
+    let mut scene = Scene::new(
+        &[],
+        &[Vec3::new(-1.0, 0.0, 1.8), Vec3::new(-0.4, 0.0, 2.5)],
+        FACING_Z,
+    );
+    scene.lie_down();
+    scene.kill_and_settle(&[0, 1]);
+
+    scene.look_along(-0.32, -0.12);
+
+    let (far_nearest, near) = (look_profile(&scene, 0), look_profile(&scene, 1));
+    let early = far_nearest.first_near.expect("the look passes body 0");
+    let entered_later = near.first_near.expect("the look passes body 1");
+    assert!(
+        early + 0.2 < entered_later && far_nearest.nearest_at > near.nearest_at + 0.2,
+        "the scene does not separate entering from nearest: body 0 is entered at {early} and \
+         nearest at {}, body 1 entered at {entered_later} and nearest at {}",
+        far_nearest.nearest_at,
+        near.nearest_at
+    );
+    assert_eq!(scene.sim.body_in_view(), Some(0));
+}
+
+#[test]
+fn a_wall_hides_a_body_half_a_metre_behind_it_from_a_look_that_passes_nothing_before_it() {
+    let wall = (Vec3::new(-3.0, 0.0, 1.05), Vec3::new(3.0, 3.0, 1.15));
+    let mut scene = Scene::new(&[wall], &[AHEAD], FACING_Z);
+    scene.kill_and_settle(&[0]);
+    scene.look_at_bone(0, Bone::FootL);
+
+    let profile = look_profile(&scene, 0);
+
+    assert!(
+        profile.nearest_gap >= 0.5,
+        "the look passes {} m from the body before the wall",
+        profile.nearest_gap
+    );
+    assert_eq!(scene.sim.body_in_view(), None);
+}
+
+#[test]
+fn a_wall_does_not_hide_a_body_the_look_passes_before_it() {
+    let wall = (Vec3::new(-3.0, 0.0, 0.6), Vec3::new(3.0, 3.0, 0.7));
+    let mut scene = Scene::new(&[wall], &[AHEAD], FACING_Z);
+    scene.kill_and_settle(&[0]);
+    scene.look_at_bone(0, Bone::HandL);
+
+    let profile = look_profile(&scene, 0);
+
+    assert!(
+        profile.nearest_gap < NEAR - 0.02,
+        "the look passes {} m from the body before the wall",
+        profile.nearest_gap
+    );
+    assert!(
+        scene.bone(0, Bone::HandL).z > 0.7 - 0.2,
+        "the hand is behind the wall"
+    );
+    assert_eq!(scene.sim.body_in_view(), Some(0));
+}
+
+#[test]
+fn looking_straight_down_at_a_bone_under_the_eye_offers_the_search() {
+    // The head of a body that falls 1.2 m back from where it stood is under the eye.
+    let mut scene = Scene::new(&[], &[Vec3::new(0.0, 0.0, 1.2)], FACING_Z);
+    scene.kill_and_settle(&[0]);
+    let head = scene.bone(0, Bone::Head);
+    let eye = scene.sim.player_eye();
+    assert!(
+        Vec3::new(head.x - eye.x, 0.0, head.z - eye.z).length() < 0.05,
+        "the head is not under the eye: {head:?} against {eye:?}"
+    );
+
+    scene.look_at_bone(0, Bone::Head);
+
+    assert_eq!(scene.sim.body_in_view(), Some(0));
+    assert!(scene.sim.use_target().is_some());
+}

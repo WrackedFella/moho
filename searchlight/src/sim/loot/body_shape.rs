@@ -242,4 +242,53 @@ mod tests {
         assert!((along - 0.25).abs() < 1e-5, "{along}");
         assert!(distance.abs() < 1e-5, "{distance}");
     }
+
+    #[test]
+    fn a_zero_length_look_on_a_line_is_no_distance_from_it() {
+        let point = Vec3::new(0.0, 1.6, 0.0);
+        let look = Segment {
+            from: point,
+            to: point,
+        };
+        let line = Segment {
+            from: Vec3::new(0.0, 1.6, -1.0),
+            to: Vec3::new(0.0, 1.6, 1.0),
+        };
+
+        let (along, distance) = look.closest_to(line);
+
+        assert_eq!(along, 0.0);
+        assert_eq!(distance, 0.0);
+    }
+
+    #[test]
+    fn a_zero_length_look_on_a_zero_length_line_is_no_distance_from_it() {
+        let point = Vec3::new(0.0, 1.6, 0.0);
+        let both = Segment {
+            from: point,
+            to: point,
+        };
+
+        let (along, distance) = both.closest_to(both);
+
+        assert_eq!(along, 0.0);
+        assert_eq!(distance, 0.0);
+    }
+
+    #[test]
+    fn a_look_straight_down_onto_a_line_ends_at_its_nearest_point() {
+        let look = Segment {
+            from: Vec3::new(0.0, 1.6, 0.0),
+            to: Vec3::new(0.0, -0.9, 0.0),
+        };
+        let line = Segment {
+            from: Vec3::new(-0.5, 0.1, 0.0),
+            to: Vec3::new(0.5, 0.1, 0.0),
+        };
+
+        let (along, distance) = look.closest_to(line);
+
+        assert!((along - 0.6).abs() < 1e-5, "{along}");
+        assert!(distance.abs() < 1e-5, "{distance}");
+    }
 }
