@@ -238,16 +238,21 @@ pub(super) struct WorldQueries<'a> {
 impl WorldQueries<'_> {
     /// How far, in metres, the hull `pose` with its centre at `centre` travels along `path`
     /// before it is a skin from what it meets: the length of `path` when nothing is met, 0 when
-    /// the hull starts overlapping something.
+    /// the hull starts overlapping something. The answer is always finite: a path longer than
+    /// `f32::MAX` is measured as that long.
     ///
     /// The hull is swept at its true size, like [`CharacterQueries::fits`] tests it: a grounded
     /// character rests a skin above the floor, so a hull grown by the skin would catch on the
     /// floor it stands on.
     pub(super) fn reach(&self, pose: HullPose, centre: Vec3, yaw: f32, path: Vec3) -> f32 {
-        let length = path.length();
-        if length == 0.0 || !self.fits(pose, centre, yaw) {
+        // Measured against the longest component so that squaring it cannot overflow or
+        // underflow: a path of 1e30 m is 1e30 m, and one of 1e-20 m is not rounded.
+        let scale = path.abs().max_element();
+        if scale == 0.0 || !self.fits(pose, centre, yaw) {
             return 0.0;
         }
+        let direction = (path / scale).normalize();
+        let length = (scale * (path / scale).length()).min(f32::MAX);
         let built;
         let shape = if pose == self.own_pose {
             self.own_shape
@@ -257,7 +262,7 @@ impl WorldQueries<'_> {
         };
         let hit = self.queries.cast_shape(
             &Pose::from_parts(centre, Quat::from_rotation_y(yaw)),
-            path / length,
+            direction,
             shape,
             ShapeCastOptions {
                 stop_at_penetration: true,

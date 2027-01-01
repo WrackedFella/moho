@@ -662,3 +662,170 @@ fn asking_about_a_removed_character_is_an_error() {
         "another character still answers"
     );
 }
+
+/// The crouching body that can also lie prone: a 1.8 m capsule along the facing.
+fn proning_body() -> CharacterBody {
+    CharacterBody {
+        prone: Some(Stature {
+            hull: Hull {
+                shape: HullShape::Capsule,
+                radius: RADIUS,
+                length: 1.8,
+            },
+            eye_height: 0.3,
+        }),
+        ..crouching_body()
+    }
+}
+
+#[test]
+fn feet_exactly_on_the_floor_fit_and_the_level_path_along_it_is_clear() {
+    let body = crouching_body();
+    let (world, handle) = scene(&[], body, Vec3::new(-20.0, 0.0, 0.0));
+    let feet = Vec3::new(3.0, 0.0, -2.0);
+    let path = Vec3::new(2.0, 0.0, 0.0);
+
+    let fits = world.character_fits(handle, Stance::Stand, feet, &settings(None));
+    let standing = world.character_reach(handle, Stance::Stand, feet, path, &settings(None));
+    let crouched = world.character_reach(handle, Stance::Crouch, feet, path, &settings(None));
+
+    assert_eq!(fits, Ok(true), "feet on the floor fit");
+    assert_near(standing.expect("live"), 2.0, "standing along the floor");
+    assert_near(crouched.expect("live"), 2.0, "crouched along the floor");
+}
+
+#[test]
+fn a_huge_path_reaches_a_number_never_nan() {
+    let body = crouching_body();
+    let (world, handle) = scene(&[], body, Vec3::new(-20.0, 0.0, 0.0));
+    let paths = [
+        Vec3::new(1e30, 0.0, 0.0),
+        Vec3::new(3e19, 4e19, 0.0),
+        Vec3::new(-3e19, 0.0, 4e19),
+        Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+    ];
+
+    for path in paths {
+        let reach = world
+            .character_reach(
+                handle,
+                Stance::Stand,
+                Vec3::new(0.0, 5.0, 0.0),
+                path,
+                &settings(None),
+            )
+            .expect("live");
+
+        assert!(
+            reach.is_finite() && reach >= 1e6,
+            "{path}: open air is clear for a long way, got {reach}"
+        );
+    }
+}
+
+#[test]
+fn a_path_of_tiny_length_reaches_nothing_or_its_length_never_nan() {
+    let body = crouching_body();
+    let (world, handle) = scene(&[], body, Vec3::new(-20.0, 0.0, 0.0));
+
+    for tiny in [1e-20_f32, 1e-30, f32::MIN_POSITIVE, 1e-6] {
+        let reach = world
+            .character_reach(
+                handle,
+                Stance::Stand,
+                Vec3::ZERO,
+                Vec3::new(tiny, 0.0, 0.0),
+                &settings(None),
+            )
+            .expect("live");
+
+        assert!(
+            reach == 0.0 || reach == tiny,
+            "{tiny}: got {reach}, neither nothing nor the length"
+        );
+    }
+}
+
+#[test]
+fn a_prone_query_follows_the_lying_hull_and_a_missing_stance_falls_back() {
+    let spot = Vec3::ZERO;
+    let low = ceiling_at(0.7);
+    let (world, handle) = scene(
+        std::slice::from_ref(&low),
+        proning_body(),
+        Vec3::new(-20.0, 0.0, 0.0),
+    );
+    let (plain, plain_handle) = scene(
+        std::slice::from_ref(&low),
+        CharacterBody::default(),
+        Vec3::new(-20.0, 0.0, 0.0),
+    );
+    let fits = |stance| world.character_fits(handle, stance, spot, &settings(None));
+    let plain_fits = |stance| plain.character_fits(plain_handle, stance, spot, &settings(None));
+
+    let prone = fits(Stance::Prone);
+    let crouched = fits(Stance::Crouch);
+    let standing = fits(Stance::Stand);
+    let plain_prone = plain_fits(Stance::Prone);
+    let plain_crouched = plain_fits(Stance::Crouch);
+
+    assert_eq!(prone, Ok(true), "a 0.6 m lying hull fits under 0.7 m");
+    assert_eq!(crouched, Ok(false), "the 1.1 m crouched hull does not");
+    assert_eq!(standing, Ok(false), "nor the standing one");
+    assert_eq!(
+        plain_prone,
+        Ok(false),
+        "a body with no prone or crouch stands"
+    );
+    assert_eq!(plain_crouched, Ok(false), "a body with no crouch stands");
+}
+
+#[test]
+fn a_prone_hull_lies_along_the_facing() {
+    // Low blocks 0.6 m ahead and 0.6 m behind, inside the lying hull's 0.9 m half length and
+    // outside the crouched hull's 0.3 m radius.
+    let ahead = block(Vec3::new(-1.0, 0.0, 0.6), Vec3::new(1.0, 0.5, 1.0));
+    let beside = block(Vec3::new(10.6, 0.0, -1.0), Vec3::new(11.0, 0.5, 1.0));
+    let (world, handle) = scene(&[ahead, beside], proning_body(), Vec3::new(-20.0, 0.0, 0.0));
+    let fits = |stance, spot| world.character_fits(handle, stance, spot, &settings(None));
+
+    let prone_along = fits(Stance::Prone, Vec3::ZERO);
+    let crouched_along = fits(Stance::Crouch, Vec3::ZERO);
+    let prone_across = fits(Stance::Prone, Vec3::new(10.0, 0.0, 0.0));
+
+    assert_eq!(
+        prone_along,
+        Ok(false),
+        "the lying hull reaches the block ahead"
+    );
+    assert_eq!(crouched_along, Ok(true), "the crouched hull does not");
+    assert_eq!(
+        prone_across,
+        Ok(true),
+        "the lying hull is only 0.3 m wide either side"
+    );
+}
+
+#[test]
+fn a_path_up_into_a_ceiling_reaches_the_clearance_less_a_skin() {
+    let head = SKIN + 1.83;
+    let (world, handle) = scene(
+        &[ceiling_at(head + 0.5)],
+        crouching_body(),
+        Vec3::new(-20.0, 0.0, 0.0),
+    );
+
+    let up = world.character_reach(
+        handle,
+        Stance::Stand,
+        Vec3::ZERO,
+        Vec3::new(0.0, 3.0, 0.0),
+        &settings(None),
+    );
+
+    assert_near(
+        up.expect("live"),
+        0.5 - SKIN,
+        "up to a skin under the ceiling",
+    );
+}
