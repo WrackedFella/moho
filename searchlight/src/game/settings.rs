@@ -216,6 +216,7 @@ impl SearchlightGame {
                 | MenuEvent::PromptChosen { .. }
                 | MenuEvent::TabChosen { .. }
                 | MenuEvent::PressedEmpty { .. }
+                | MenuEvent::CarryChanged { .. }
                 | MenuEvent::Chosen(
                     MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
                 ) => {}

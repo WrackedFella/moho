@@ -90,6 +90,7 @@ fn chosen(shell: &mut UiShell<Cmd, Choice>) -> Vec<Choice> {
             | MenuEvent::TabChosen { .. }
             | MenuEvent::SelectionChanged { .. }
             | MenuEvent::PressedEmpty { .. }
+            | MenuEvent::CarryChanged { .. }
             | MenuEvent::Cleared { .. } => None,
             MenuEvent::MoveRequested { .. } => None,
             MenuEvent::ActionPicked { .. } => None,

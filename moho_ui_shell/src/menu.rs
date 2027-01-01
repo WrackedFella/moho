@@ -172,6 +172,9 @@ pub enum MenuEvent<A> {
     /// item, a slots gap or an empty slot); `None` is outside every list (the title band, the
     /// bottom band away from the bar's entries, gaps between columns, no column).
     PressedEmpty { list: Option<ListId> },
+    /// The row the open item lists carry changed: `Some` names the row now carried, `None` means
+    /// nothing is. Sent once for every change, whatever started or ended the carry.
+    CarryChanged { carried: Option<RowRef<A>> },
 }
 
 /// An axis-aligned rectangle in logical points from the window's top left.
@@ -509,6 +512,32 @@ impl<A> MenuStack<A> {
         };
         self.events.extend(events);
         true
+    }
+
+    /// Carries the row `on`, as Enter on it does. Returns whether it is carried.
+    pub fn pick_up(&mut self, _on: &RowRef<A>) -> bool
+    where
+        A: Clone + PartialEq,
+    {
+        false
+    }
+
+    /// Places the carried item, or picks the second row of a waiting action, as Enter does.
+    /// Returns whether anything was placed or picked.
+    pub fn place(&mut self) -> bool
+    where
+        A: Clone,
+    {
+        false
+    }
+
+    /// Puts the carried item back, or ends an action's wait, as Escape does. Returns whether
+    /// there was anything to put back or end.
+    pub fn put_back(&mut self) -> bool
+    where
+        A: Clone,
+    {
+        false
     }
 
     /// Removes the top lists screen's pin, if any.
