@@ -426,11 +426,7 @@ pub(crate) fn drawn_nodes_held(
         animator,
         drawn,
         (held, lean),
-        (
-            pose,
-            &Ground::NONE,
-            crate::tuning::elbow_rest_for(searchlight_rules::Stance::Standing),
-        ),
+        (pose, &Ground::NONE, crate::tuning::SHIPPED_ELBOW_REST),
         None,
     );
     lay_fists_for(model, &mut nodes, fist, animator);

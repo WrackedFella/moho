@@ -7,13 +7,16 @@ use proptest::prelude::*;
 
 use super::checks::{View, skin_in_view};
 use super::elbow_rest::{ELBOW_BALL_RADIUS, ElbowSurfaces, elbow_rest, surface_from_reach};
+use super::elbow_rest::{direct_elbows, wrist_on_target};
 use super::test_fixtures::{animator, held_models, load};
+use super::view_anchor::arms;
 use super::*;
 use crate::test_support::{flat_floor, world_with};
 use crate::tuning::{
     LowStance, SHIPPED_ELBOW_DROP_SPEED, SHIPPED_ELBOW_REST, SHIPPED_HELD_BODY, SHIPPED_LEAN,
     low_ready_for, low_stance_for,
 };
+use moho_level::anim::{Arm, HandTarget};
 use searchlight_rules::Stance as Posture;
 
 /// The rest direction of an arm on `side` (+1 the model's left, -1 its right): outward 0.05, down
@@ -1182,4 +1185,204 @@ fn a_tiny_read_is_a_surface_and_a_nan_or_negative_one_is_not() {
     assert_eq!(surface_from_reach(from_y, 0.0, max), None);
     assert_eq!(surface_from_reach(from_y, f32::NAN, max), None);
     assert_eq!(surface_from_reach(from_y, -0.1, max), None);
+}
+
+// The rest direction of a low body.
+
+#[test]
+fn a_drawn_low_body_closes_its_elbows_toward_the_rest_direction_its_place_carries() {
+    let full = load(BODY);
+    let held = animator(&full);
+    let stance = low_stance_for(Posture::Crouched).expect("a crouched body has a stance");
+    let low = low_animator(&full, stance);
+    let drawn = looking(0.0, Lean::default());
+    let pose = HeldPose::SHOULDERED;
+    let hang = Hang {
+        pose: &pose,
+        anchor: Anchor::View,
+        raised: 1.0,
+    };
+    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+    let splayed = crate::tuning::ElbowRest {
+        outward: 0.45,
+        down: 0.6,
+        forward: 0.1,
+    };
+    let draw = |elbow_rest| {
+        let body = LowBody {
+            animator: &low,
+            place: LowPlace {
+                elbow_rest,
+                ..LowPlace::at(stance, 1.0)
+            },
+        };
+        let nodes = drawn_nodes_low_anchored_on(
+            &full,
+            &held,
+            &body,
+            &drawn,
+            tuning,
+            (None, hang, &Ground::NONE),
+        );
+        drawn_arms(&full, &nodes)
+    };
+
+    let shipped = draw(SHIPPED_ELBOW_REST);
+    let other = draw(splayed);
+
+    for (name, (plain, moved)) in ["left", "right"]
+        .into_iter()
+        .zip(shipped.into_iter().zip(other))
+    {
+        assert!(
+            plain.elbow.distance(moved.elbow) > 0.02,
+            "the {name} elbow did not move with the place's rest direction: {:?} and {:?}",
+            plain.elbow,
+            moved.elbow
+        );
+        let along = (moved.wrist - moved.shoulder).normalize();
+        let offset = square(moved.elbow - moved.shoulder, along);
+        let want = square(splayed.direction(moved.side), along);
+        assert!(
+            offset.angle_between(want).to_degrees() <= LIMIT_TOLERANCE_DEGREES,
+            "the {name} elbow is not at the place's closing limit"
+        );
+    }
+}
+
+// The wrist the directions are worked from.
+
+/// `base` with the reload clip of `stage` played `tick` ticks over its upper body.
+fn reloading_over(model: &Model, mut base: Animator, stage: Stage, tick: u32) -> Animator {
+    let ticks = NonZeroU32::new(48).expect("a stage runs for ticks");
+    play_upper_body_action(model, &mut base, reload_clip(stage), ticks);
+    for _ in 0..tick {
+        base.advance(model, DT);
+    }
+    base
+}
+
+#[test]
+fn the_wrist_worked_from_a_target_is_the_solved_arms_wrist_wherever_the_target_is_in_reach() {
+    let full = load(BODY);
+    let mut bodies: Vec<(String, Animator)> = vec![("standing".into(), animator(&full))];
+    for posture in [Posture::Crouched, Posture::Prone] {
+        let stance = low_stance_for(posture).expect("a low posture has a stance");
+        bodies.push((format!("{posture:?}"), low_animator(&full, stance)));
+    }
+    for stage in [Stage::Remove, Stage::Seat, Stage::Charge] {
+        for tick in [0, 12, 24, 36] {
+            bodies.push((
+                format!("standing, {} at tick {tick}", reload_clip(stage)),
+                reloading_over(&full, animator(&full), stage, tick),
+            ));
+            let stance = low_stance_for(Posture::Prone).expect("prone has a stance");
+            bodies.push((
+                format!("prone, {} at tick {tick}", reload_clip(stage)),
+                reloading_over(&full, low_animator(&full, stance), stage, tick),
+            ));
+        }
+    }
+    let arms = arms(&full);
+    let pelvis = bone(&full, Bone::Pelvis);
+    let turns = [
+        Quat::IDENTITY,
+        Quat::from_rotation_x(0.35),
+        Quat::from_rotation_y(-0.6),
+        Quat::from_rotation_z(0.45),
+    ];
+    let steps = [-0.04_f32, 0.0, 0.04];
+    let mut in_reach = 0;
+    let mut out_of_reach = 0;
+
+    for (what, body) in &bodies {
+        let unsolved = body.pose(&full).nodes().to_vec();
+        let natural = |arm: &Arm| {
+            let (_, turn, place) = unsolved[arm.grip].to_scale_rotation_translation();
+            (turn, place)
+        };
+        let target_at = |arm: &Arm, turn: Quat, delta: Vec3| {
+            let (clip_turn, place) = natural(arm);
+            let world = Affine3A::from_rotation_translation(turn * clip_turn, place + delta);
+            HandTarget {
+                anchor: pelvis,
+                offset: unsolved[pelvis].inverse() * world,
+            }
+        };
+        let untouched =
+            [&arms.left, &arms.right].map(|arm| target_at(arm, Quat::IDENTITY, Vec3::ZERO));
+        for (index, arm) in [&arms.left, &arms.right].into_iter().enumerate() {
+            let at = |node: usize| Vec3::from(unsolved[node].translation);
+            let (upper, fore) = (
+                at(arm.upper).distance(at(arm.lower)),
+                at(arm.lower).distance(at(arm.hand)),
+            );
+            for turn in turns {
+                for (x, y, z) in steps
+                    .into_iter()
+                    .flat_map(|x| steps.into_iter().map(move |y| (x, y)))
+                    .flat_map(|(x, y)| steps.into_iter().map(move |z| (x, y, z)))
+                {
+                    let mut targets = untouched;
+                    targets[index] = target_at(arm, turn, Vec3::new(x, y, z));
+                    let mut solved = body.clone();
+                    solved.set_arms(Some(arms));
+                    solved.set_hand_targets(Some(targets[0]), Some(targets[1]));
+                    solved.set_hand_weight(1.0);
+                    let solved_nodes = solved.pose(&full).nodes().to_vec();
+
+                    let worked = wrist_on_target(&unsolved, arm, &targets[index]);
+
+                    let span = worked.distance(at(arm.upper));
+                    if span > upper + fore - 2e-3 || span < (upper - fore).abs() + 2e-3 {
+                        out_of_reach += 1;
+                        continue;
+                    }
+                    in_reach += 1;
+                    let wrist = Vec3::from(solved_nodes[arm.hand].translation);
+                    assert!(
+                        worked.distance(wrist) < 1e-3,
+                        "{what}, arm {index}, turn {turn:?}, delta {x} {y} {z}: the wrist worked \
+                         out is {worked:?} but the solved arm's is {wrist:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    assert!(in_reach > 1000, "only {in_reach} targets were in reach");
+    assert!(out_of_reach > 0, "no target was out of reach");
+}
+
+#[test]
+fn a_target_out_of_reach_gives_the_rest_direction_without_a_clamp() {
+    let full = load(BODY);
+    let held = animator(&full);
+    let mut reaching = held.clone();
+    let arms = arms(&full);
+    let pelvis = bone(&full, Bone::Pelvis);
+    let far = HandTarget {
+        anchor: pelvis,
+        offset: Affine3A::from_translation(Vec3::new(0.0, 3.0, 2.0)),
+    };
+    reaching.set_arms(Some(arms));
+    reaching.set_hand_targets(Some(far), Some(far));
+    reaching.set_hand_weight(1.0);
+    let unsolved = held.pose(&full).nodes().to_vec();
+
+    direct_elbows(
+        &full,
+        &mut reaching,
+        &unsolved,
+        Affine3A::IDENTITY,
+        [None; 2],
+        SHIPPED_ELBOW_REST,
+    );
+
+    let [left, right] = reaching.elbow_directions();
+    let left_is_outward =
+        unsolved[arms.left.upper].translation.x >= unsolved[arms.right.upper].translation.x;
+    let outward = if left_is_outward { 1.0 } else { -1.0 };
+    assert_eq!(left, Some(SHIPPED_ELBOW_REST.direction(outward)));
+    assert_eq!(right, Some(SHIPPED_ELBOW_REST.direction(-outward)));
 }

@@ -103,32 +103,13 @@ impl ElbowRest {
 /// Where the elbows close to: outward 0.05, down 1, forward 0.25. It does not turn with the view.
 /// More outward brings the right arm into a crouched player's camera when they lean left and look
 /// steeply down, an inward part flips a prone elbow to the other side of the arm as the view turns,
-/// and with no forward part the left elbow flips over most of the pitch range. The three per-stance
-/// values are all this one.
+/// and with no forward part the left elbow flips over most of the pitch range. The standing body
+/// and both low stances ship this one.
 pub const SHIPPED_ELBOW_REST: ElbowRest = ElbowRest {
     outward: 0.05,
     down: 1.0,
     forward: 0.25,
 };
-
-/// Where a standing player's elbows close to.
-pub const SHIPPED_ELBOW_REST_STANDING: ElbowRest = SHIPPED_ELBOW_REST;
-
-/// Where a crouched player's elbows close to.
-pub const SHIPPED_ELBOW_REST_CROUCHED: ElbowRest = SHIPPED_ELBOW_REST;
-
-/// Where a prone player's elbows close to.
-pub const SHIPPED_ELBOW_REST_PRONE: ElbowRest = SHIPPED_ELBOW_REST;
-
-/// Where the elbows of a player in `posture` close to.
-#[must_use]
-pub const fn elbow_rest_for(posture: Posture) -> ElbowRest {
-    match posture {
-        Posture::Standing => SHIPPED_ELBOW_REST_STANDING,
-        Posture::Crouched => SHIPPED_ELBOW_REST_CROUCHED,
-        Posture::Prone => SHIPPED_ELBOW_REST_PRONE,
-    }
-}
 
 /// How the drawn body is posed for a low stance: a stock clip held still, its back raised until
 /// the head bone reaches the eye.
@@ -150,6 +131,8 @@ pub struct LowStance {
     /// The least height above the feet, in metres, the left hand's target is held at; `None` for no
     /// floor clamp.
     pub hand_floor: Option<f32>,
+    /// The direction the elbows close toward in this stance.
+    pub elbow_rest: ElbowRest,
 }
 
 /// The body drawn crouched: `crouch_idle` with the back raised 35 degrees and the chest turned
@@ -163,6 +146,7 @@ pub const SHIPPED_LOW_STANCE: LowStance = LowStance {
     rifle_back: 0.05,
     on_sole: true,
     hand_floor: None,
+    elbow_rest: SHIPPED_ELBOW_REST,
 };
 
 /// The body drawn lying prone: `prone_idle` with the back raised 6 degrees and the chest turned
@@ -176,6 +160,7 @@ pub const SHIPPED_PRONE_STANCE: LowStance = LowStance {
     rifle_back: 0.06,
     on_sole: false,
     hand_floor: Some(0.05),
+    elbow_rest: SHIPPED_ELBOW_REST,
 };
 
 /// The low stance a body drawn in `posture` is posed in; `None` for the standing body.

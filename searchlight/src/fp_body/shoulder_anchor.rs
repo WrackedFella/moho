@@ -20,8 +20,7 @@ use super::{
 };
 use crate::body::is_under;
 use crate::held_pose::HeldPose;
-use crate::tuning::{SHIPPED_CHEST_SHARE, elbow_rest_for};
-use searchlight_rules::Stance as Posture;
+use crate::tuning::{SHIPPED_CHEST_SHARE, SHIPPED_ELBOW_REST};
 
 /// What the rifle hangs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,6 +361,7 @@ fn hung_from_shoulder(
     let (head, pelvis) = (bone(model, Bone::Head), bone(model, Bone::Pelvis));
     let keep_height = low.is_some();
 
+    let unsolved = posed.clone();
     restore_head(model, &mut posed, chest_turn);
     let pelvis_posed = posed[pelvis];
     let laid = lay_lean(model, &mut posed, head, drawn.lean, lean, keep_height);
@@ -389,8 +389,8 @@ fn hung_from_shoulder(
         }),
     );
     body.set_hand_weight(1.0);
-    let rest = low.map_or_else(|| elbow_rest_for(Posture::Standing), LowBody::elbow_rest);
-    direct_elbows(model, &mut body, laid, [None; 2], rest);
+    let rest = low.map_or(SHIPPED_ELBOW_REST, LowBody::elbow_rest);
+    direct_elbows(model, &mut body, &unsolved, laid, [None; 2], rest);
     let mut nodes = body.pose(model).nodes().to_vec();
     restore_head(model, &mut nodes, chest_turn);
     lay_lean(model, &mut nodes, head, drawn.lean, lean, keep_height);

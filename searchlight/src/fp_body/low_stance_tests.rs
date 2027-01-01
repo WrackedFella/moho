@@ -623,11 +623,13 @@ fn a_place_blends_both_its_head_drop_and_its_rifle_back_across_a_stance_change()
         head_under_eye: 0.1,
         rifle_back: 0.0,
         hand_floor: None,
+        elbow_rest: crate::tuning::SHIPPED_ELBOW_REST,
     };
     let low = LowPlace {
         head_under_eye: 0.02,
         rifle_back: 0.06,
         hand_floor: None,
+        elbow_rest: crate::tuning::SHIPPED_ELBOW_REST,
     };
 
     let half = standing.lerp(low, 0.5);
@@ -640,4 +642,49 @@ fn a_place_blends_both_its_head_drop_and_its_rifle_back_across_a_stance_change()
             && (past.rifle_back - low.rifle_back).abs() < 1e-6,
         "the fraction is clamped: {past:?}"
     );
+}
+
+/// A rest direction unlike the shipped one, so a place that takes the wrong one shows.
+const SPLAYED_REST: crate::tuning::ElbowRest = crate::tuning::ElbowRest {
+    outward: 0.45,
+    down: 0.6,
+    forward: 0.1,
+};
+
+#[test]
+fn a_place_takes_the_rest_direction_of_its_own_stance() {
+    let splayed_stance = LowStance {
+        elbow_rest: SPLAYED_REST,
+        ..SHIPPED_LOW_STANCE
+    };
+
+    let shipped = LowPlace::at(&SHIPPED_LOW_STANCE, 1.0);
+    let splayed = LowPlace::at(&splayed_stance, 0.0);
+
+    assert_eq!(shipped.elbow_rest, crate::tuning::SHIPPED_ELBOW_REST);
+    assert_eq!(splayed.elbow_rest, SPLAYED_REST);
+}
+
+#[test]
+fn a_place_blends_each_part_of_the_rest_direction_across_a_stance_change() {
+    let from = LowPlace::at(&SHIPPED_LOW_STANCE, 1.0);
+    let to = LowPlace::at(
+        &LowStance {
+            elbow_rest: SPLAYED_REST,
+            ..SHIPPED_LOW_STANCE
+        },
+        1.0,
+    );
+
+    let half = from.lerp(to, 0.5).elbow_rest;
+
+    assert!((half.outward - 0.25).abs() < 1e-6, "{half:?}");
+    assert!((half.down - 0.8).abs() < 1e-6, "{half:?}");
+    assert!((half.forward - 0.175).abs() < 1e-6, "{half:?}");
+    let start = from.lerp(to, 0.0).elbow_rest;
+    let end = from.lerp(to, 1.0).elbow_rest;
+    assert_eq!(start, from.elbow_rest);
+    assert!((end.outward - SPLAYED_REST.outward).abs() < 1e-6, "{end:?}");
+    assert!((end.down - SPLAYED_REST.down).abs() < 1e-6, "{end:?}");
+    assert!((end.forward - SPLAYED_REST.forward).abs() < 1e-6, "{end:?}");
 }

@@ -11,8 +11,7 @@ use super::elbow_rest::Ground;
 use super::view_anchor::{self, LowHold};
 use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
-use crate::tuning::{ElbowRest, LowStance, elbow_rest_for};
-use searchlight_rules::Stance as Posture;
+use crate::tuning::{ElbowRest, LowStance};
 
 /// The bone that takes back the spine's aim, so the head stays level.
 const NECK: &str = "neck_01";
@@ -27,6 +26,8 @@ pub struct LowPlace {
     pub rifle_back: f32,
     /// The lowest height the left hand may sit over the floor, in metres; `None` for no clamp.
     pub hand_floor: Option<f32>,
+    /// The direction the elbows close toward.
+    pub elbow_rest: ElbowRest,
 }
 
 impl LowPlace {
@@ -38,6 +39,7 @@ impl LowPlace {
             head_under_eye: tuning.head_under_eye,
             rifle_back: tuning.rifle_back * blend.clamp(0.0, 1.0),
             hand_floor: tuning.hand_floor,
+            elbow_rest: tuning.elbow_rest,
         }
     }
 
@@ -50,6 +52,11 @@ impl LowPlace {
                 + (other.head_under_eye - self.head_under_eye) * fraction,
             rifle_back: self.rifle_back + (other.rifle_back - self.rifle_back) * fraction,
             hand_floor: self.hand_floor.or(other.hand_floor),
+            elbow_rest: ElbowRest {
+                outward: blend(self.elbow_rest.outward, other.elbow_rest.outward, fraction),
+                down: blend(self.elbow_rest.down, other.elbow_rest.down, fraction),
+                forward: blend(self.elbow_rest.forward, other.elbow_rest.forward, fraction),
+            },
         }
     }
 }
@@ -73,11 +80,15 @@ impl LowBody<'_> {
         }
     }
 
-    /// Where this body's elbows close to. A low body does not record which stance it is, so this
-    /// is the crouched value; the prone value is the same until the two differ.
+    /// Where this body's elbows close to.
     pub(super) fn elbow_rest(&self) -> ElbowRest {
-        elbow_rest_for(Posture::Crouched)
+        self.place.elbow_rest
     }
+}
+
+/// `from` `fraction` of the way to `to`.
+fn blend(from: f32, to: f32, fraction: f32) -> f32 {
+    from + (to - from) * fraction
 }
 
 /// `model` in the clip of `tuning`, held at time 0, its back raised and its chest turned.

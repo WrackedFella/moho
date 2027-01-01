@@ -236,7 +236,7 @@ pub(super) fn anchored_nodes(
     pitched.set_hand_targets(Some(left), Some(right));
     pitched.set_hand_weight(1.0);
     let floor = ground.local(world.translation.y);
-    direct_elbows(model, &mut pitched, laid, floor, rest);
+    direct_elbows(model, &mut pitched, posed.nodes(), laid, floor, rest);
     let mut nodes = pitched.pose(model).nodes().to_vec();
     lay_lean(model, &mut nodes, head, drawn.lean, lean, low.is_some());
     nodes

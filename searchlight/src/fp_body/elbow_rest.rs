@@ -6,7 +6,7 @@
 
 use glam::{Affine3A, Vec3};
 use moho_level::Model;
-use moho_level::anim::{Animator, Arm};
+use moho_level::anim::{Animator, Arm, HandTarget};
 
 use super::FramePose;
 use super::view_anchor::arms;
@@ -185,24 +185,39 @@ impl Ground {
     }
 }
 
+/// Where `arm`'s wrist ends up when its hand is on `target`, in the frame of `unsolved`, the pose
+/// before the arms reach. It is worked out as the engine's arm solve does: the target's place less
+/// the grip's offset from the wrist, turned by the turn the hand makes to meet the target. Where
+/// the target is in reach this is the solved pose's wrist; where it is not, the engine straightens
+/// the arm and the rule finds no circle there, so the place needs no clamp.
+pub(super) fn wrist_on_target(unsolved: &[Affine3A], arm: &Arm, target: &HandTarget) -> Vec3 {
+    let goal = unsolved[target.anchor] * target.offset;
+    let place = |node: usize| Vec3::from(unsolved[node].translation);
+    let (_, clip_turn, _) = unsolved[arm.grip].to_scale_rotation_translation();
+    let (_, target_turn, _) = goal.to_scale_rotation_translation();
+    let turn = target_turn * clip_turn.inverse();
+    Vec3::from(goal.translation) - turn * (place(arm.grip) - place(arm.hand))
+}
+
 /// Gives `animator`, whose arms and hand targets are set, an elbow direction for each arm.
 ///
-/// The arms are solved once without directions to learn where each shoulder and hand is (the hand
-/// is on its target wherever the elbow goes). The rule is worked out on the leaned body, the way
-/// it is drawn: `laid` is the lean's transform, and `floor`, in the body's frame, is upright. The
-/// direction is turned back by the lean's rotation, because the arms are solved before the lean is
-/// laid on. The elbows close toward `rest`, the stance's value.
+/// `unsolved` is the pose of `animator` before the arms reach their targets: the shoulders and bone
+/// lengths are read from it, and the wrists are worked out from the targets
+/// ([`wrist_on_target`]), so no pose is solved here. The rule is worked out on the leaned body,
+/// the way it is drawn: `laid` is the lean's transform, and `floor`, in the body's frame, is
+/// upright. The direction is turned back by the lean's rotation, because the arms are solved before
+/// the lean is laid on. The elbows close toward `rest`, the stance's value. An arm with no target
+/// gets no direction.
 pub(super) fn direct_elbows(
     model: &Model,
     animator: &mut Animator,
+    unsolved: &[Affine3A],
     laid: Affine3A,
     floor: [Option<f32>; 2],
     rest: ElbowRest,
 ) {
-    animator.set_elbow_directions(None, None);
-    let pose = animator.pose(model);
-    let nodes = pose.nodes();
-    let at = |node: usize| laid.transform_point3(Vec3::from(nodes[node].translation));
+    let targets = animator.hand_targets();
+    let at = |node: usize| laid.transform_point3(Vec3::from(unsolved[node].translation));
     let arms = arms(model);
     let outward = if at(arms.left.upper).x >= at(arms.right.upper).x {
         1.0
@@ -210,21 +225,24 @@ pub(super) fn direct_elbows(
         -1.0
     };
     let unlean = laid.to_scale_rotation_translation().1.inverse();
-    let direction = |arm: &Arm, side: f32, surface: Option<f32>| {
-        let (shoulder, elbow, wrist) = (at(arm.upper), at(arm.lower), at(arm.hand));
-        let leaned = elbow_rest(
-            shoulder,
-            wrist,
-            shoulder.distance(elbow),
-            elbow.distance(wrist),
-            rest.direction(side),
-            surface,
-        );
-        unlean * leaned
+    let direction = |arm: &Arm, target: Option<HandTarget>, side: f32, surface: Option<f32>| {
+        target.map(|target| {
+            let (shoulder, elbow, hand) = (at(arm.upper), at(arm.lower), at(arm.hand));
+            let wrist = laid.transform_point3(wrist_on_target(unsolved, arm, &target));
+            let leaned = elbow_rest(
+                shoulder,
+                wrist,
+                shoulder.distance(elbow),
+                elbow.distance(hand),
+                rest.direction(side),
+                surface,
+            );
+            unlean * leaned
+        })
     };
     let (left, right) = (
-        direction(&arms.left, outward, floor[0]),
-        direction(&arms.right, -outward, floor[1]),
+        direction(&arms.left, targets[0], outward, floor[0]),
+        direction(&arms.right, targets[1], -outward, floor[1]),
     );
-    animator.set_elbow_directions(Some(left), Some(right));
+    animator.set_elbow_directions(left, right);
 }
