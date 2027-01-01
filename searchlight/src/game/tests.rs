@@ -10411,6 +10411,370 @@ fn the_elbows_stop_on_the_frame_the_view_does() {
     }
 }
 
+/// An arena whose floor is `boxes` alone, the player at the origin facing +Z.
+fn arena_of_boxes(boxes: &[(Vec3, Vec3)]) -> Arc<crate::arena::Arena> {
+    let mut arena = (*arena_with(&[], Vec3::ZERO, &[], &[])).clone();
+    arena.meshes = boxes
+        .iter()
+        .map(|&(min, max)| crate::test_support::box_mesh(min, max))
+        .collect();
+    arena.material_names = vec![None; arena.meshes.len()];
+    Arc::new(arena)
+}
+
+/// What lies in the strip of floor `x` wide and `z` long that a crawl crosses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gap {
+    /// Nothing: the ball falls the whole way.
+    Hole,
+    /// A floor whose top is at this height, in metres: below 0 a step down, above it a ledge.
+    Floor(f32),
+}
+
+/// A 60 m floor with the strip of `x` and `z` (each `(from, to)`) made a `gap`.
+fn floor_with_a_gap(
+    gap: Gap,
+    (x0, x1): (f32, f32),
+    (z0, z1): (f32, f32),
+) -> Arc<crate::arena::Arena> {
+    let (low, high) = (-30.0, 30.0);
+    let slab = |min: Vec3, max: Vec3| (Vec3::new(min.x, -1.0, min.z), Vec3::new(max.x, 0.0, max.z));
+    let mut boxes = vec![
+        slab(Vec3::new(low, 0.0, low), Vec3::new(x0, 0.0, high)),
+        slab(Vec3::new(x1, 0.0, low), Vec3::new(high, 0.0, high)),
+        slab(Vec3::new(x0, 0.0, low), Vec3::new(x1, 0.0, z0)),
+        slab(Vec3::new(x0, 0.0, z1), Vec3::new(x1, 0.0, high)),
+    ];
+    if let Gap::Floor(top) = gap {
+        boxes.push((Vec3::new(x0, top - 1.0, z0), Vec3::new(x1, top, z1)));
+    }
+    arena_of_boxes(&boxes)
+}
+
+/// The drawn arms after a frame: `[left, right]`, each `[shoulder, elbow, hand]` in the world.
+type Arms = [[Vec3; 3]; 2];
+
+const LEFT: usize = 0;
+const RIGHT: usize = 1;
+const ELBOW: usize = 1;
+const HAND: usize = 2;
+
+/// A player of the shipped crouch and prone legs in `arena` playing `script`, drawn from the first
+/// person or, with `observer`, the observer's view. The arms' places after each tick's frame.
+fn session(
+    arena: Arc<crate::arena::Arena>,
+    observer: bool,
+    script: &[SearchlightCommand],
+) -> Vec<Arms> {
+    let models = held_models();
+    let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+    config.move_settings.crouch_ticks = 18;
+    config.move_settings.prone_ticks = 42;
+    let mode = ArenaMode::without_waves(arena, config).with_player_body(
+        Arc::clone(&models.body),
+        crate::test_support::measured_gaits(&models.body),
+    );
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game =
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models.clone());
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    if observer {
+        run_observer(&mut game);
+    }
+    let mut renderer = HeldRenderer::default();
+    let model = if observer {
+        &models.full_body
+    } else {
+        &models.body
+    };
+    let arm = |renderer: &HeldRenderer, bone: &str, side: &str| {
+        Vec3::from(
+            joint_in_world(model, &renderer.skinned[0], &format!("{bone}_{side}")).translation,
+        )
+    };
+    script
+        .iter()
+        .map(|command| {
+            tick_with(&mut game, &mut clock, command);
+            held_frame(&mut game, &mut renderer, 1.0);
+            ["l", "r"]
+                .map(|side| ["upperarm", "lowerarm", "hand"].map(|bone| arm(&renderer, bone, side)))
+        })
+        .collect()
+}
+
+/// The ticks a session lies down and rests for before it moves.
+const PRONE_SETTLE_TICKS: usize = 150;
+
+/// `forward` of the way ahead (0 standing still), holding `lean`.
+fn moving(lean: Option<LeanSide>, forward: f32) -> SearchlightCommand {
+    SearchlightCommand {
+        movement: moho_physics::CharacterCommand {
+            forward,
+            ..moho_physics::CharacterCommand::default()
+        },
+        lean,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// A script that lies down and rests holding `lean`, then crawls forward for `ticks`.
+fn crawl_script(lean: Option<LeanSide>, ticks: usize) -> Vec<SearchlightCommand> {
+    std::iter::once(prone_command())
+        .chain(std::iter::repeat_n(
+            moving(lean, 0.0),
+            PRONE_SETTLE_TICKS - 1,
+        ))
+        .chain(std::iter::repeat_n(moving(lean, 1.0), ticks))
+        .collect()
+}
+
+/// The ticks a gap test crawls for after it has lain down.
+const CRAWL_TICKS: usize = 130;
+
+/// A crawl, leaning right, over `gap` under the right elbow, and the same crawl over plain floor,
+/// with the range of `z` the gap spans. The gap is wide enough for the elbow's ball to drop through
+/// and runs from where the right elbow is 30 ticks into the crawl to where it is 90 ticks in.
+fn crawl_over(gap: Gap, observer: bool) -> (Vec<Arms>, Vec<Arms>, (f32, f32)) {
+    let script = crawl_script(Some(LeanSide::Right), CRAWL_TICKS);
+    let plain_floor = floor_with_a_gap(Gap::Floor(0.0), (-0.1, 0.1), (5.0, 6.0));
+    let plain = session(plain_floor, observer, &script);
+    let at = |ticks: usize| plain[PRONE_SETTLE_TICKS + ticks][RIGHT][ELBOW];
+    let (from, to) = (at(30), at(90));
+    // The ball is dropped over the elbow's closing-limit place, which is up to 10 cm inside where
+    // a floor-bound elbow is drawn, so the strip reaches that far in.
+    let strip = (from.x - 0.07, from.x + 0.19);
+    let gapped = session(
+        floor_with_a_gap(gap, strip, (from.z, to.z)),
+        observer,
+        &script,
+    );
+    (gapped, plain, (from.z, to.z))
+}
+
+/// The most the right elbow may fall in a frame: the cap's speed over the frame, and 2 mm.
+fn frame_fall_limit() -> f32 {
+    crate::tuning::SHIPPED_ELBOW_DROP_SPEED * TICK.as_secs_f32() + 0.002
+}
+
+#[track_caller]
+fn assert_the_right_elbow_falls_no_faster_than_the_cap(frames: &[Arms], what: &str) {
+    let allowed = frame_fall_limit();
+    for (tick, pair) in frames.windows(2).enumerate() {
+        let fall = pair[0][RIGHT][ELBOW].y - pair[1][RIGHT][ELBOW].y;
+        assert!(
+            fall <= allowed,
+            "{what}: tick {tick}: the right elbow fell {fall} m in a frame, over {allowed} m"
+        );
+    }
+}
+
+/// How far, in degrees, the right arm's elbow is from the direction it closes to with nothing in
+/// the way: the rest direction's part square to the line from shoulder to hand.
+fn degrees_from_the_closing_limit([shoulder, elbow, hand]: [Vec3; 3]) -> f32 {
+    let along = (hand - shoulder).normalize();
+    let square = |v: Vec3| v - along * v.dot(along);
+    let right = -1.0;
+    square(elbow - shoulder)
+        .angle_between(square(crate::tuning::SHIPPED_ELBOW_REST.direction(right)))
+        .to_degrees()
+}
+
+fn check_the_right_elbow_over_a_hole_or_a_step(observer: bool) {
+    for gap in [Gap::Hole, Gap::Floor(-0.3)] {
+        let what = format!("{gap:?}, observer {observer}");
+        let (frames, plain, (z0, z1)) = crawl_over(gap, observer);
+        let crawl = PRONE_SETTLE_TICKS..frames.len();
+        assert_the_right_elbow_falls_no_faster_than_the_cap(&frames[PRONE_SETTLE_TICKS..], &what);
+        for tick in crawl.clone() {
+            assert!(
+                frames[tick][LEFT][ELBOW].abs_diff_eq(plain[tick][LEFT][ELBOW], 1e-3),
+                "{what}: tick {tick}: the left elbow on the floor moved from {:?} to {:?}",
+                plain[tick][LEFT][ELBOW],
+                frames[tick][LEFT][ELBOW]
+            );
+            for side in [LEFT, RIGHT] {
+                let off = frames[tick][side][HAND].distance(plain[tick][side][HAND]);
+                assert!(
+                    off <= crate::fp_body::GRIP_TOLERANCE,
+                    "{what}: tick {tick}: hand {side} is {off} m off where it is over a floor"
+                );
+            }
+        }
+
+        let over: Vec<usize> = crawl
+            .clone()
+            .filter(|&tick| (z0 + 0.07..=z1 - 0.07).contains(&plain[tick][RIGHT][ELBOW].z))
+            .collect();
+        assert!(
+            over.len() > 30,
+            "{what}: the elbow was over the gap for only {} frames",
+            over.len()
+        );
+        let lowest = over
+            .iter()
+            .map(|&tick| frames[tick][RIGHT][ELBOW].y)
+            .fold(f32::MAX, f32::min);
+        assert!(
+            lowest < ELBOW_REST_HEIGHT - 1e-3,
+            "{what}: over the gap the elbow is still at {lowest} m, on the floor"
+        );
+        let last = *over.last().expect("the elbow was over the gap");
+        let degrees = degrees_from_the_closing_limit(frames[last][RIGHT]);
+        assert!(
+            degrees <= 3.0,
+            "{what}: over the gap the elbow is {degrees} degrees from its closing limit"
+        );
+
+        let back = crawl
+            .clone()
+            .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z1 + 0.07)
+            .expect("the crawl left the gap behind");
+        for tick in back + 1..frames.len() {
+            let (now, floor) = (frames[tick][RIGHT][ELBOW].y, plain[tick][RIGHT][ELBOW].y);
+            assert!(
+                now >= floor - 1e-3 && now <= floor + 1e-3,
+                "{what}: tick {tick}: back over the floor the elbow is at {now} m, the floor's \
+                 is {floor} m"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_prone_elbow_over_a_hole_or_a_step_falls_no_faster_than_the_cap_and_is_back_on_the_floor_at_once()
+ {
+    check_the_right_elbow_over_a_hole_or_a_step(false);
+}
+
+#[test]
+fn the_observers_prone_elbow_over_a_hole_or_a_step_falls_no_faster_than_the_cap_and_is_back_on_the_floor_at_once()
+ {
+    check_the_right_elbow_over_a_hole_or_a_step(true);
+}
+
+fn check_the_right_elbow_on_a_ledge(observer: bool) {
+    let ledge = 0.08;
+    let what = format!("a ledge, observer {observer}");
+    let (frames, plain, (z0, z1)) = crawl_over(Gap::Floor(ledge), observer);
+    let crawl = PRONE_SETTLE_TICKS..frames.len();
+    assert_the_right_elbow_falls_no_faster_than_the_cap(&frames[PRONE_SETTLE_TICKS..], &what);
+
+    let on = crawl
+        .clone()
+        .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z0 + 0.07)
+        .expect("the elbow reached the ledge");
+    let past = crawl
+        .clone()
+        .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z1 - 0.07)
+        .expect("the elbow reached the ledge's end");
+    for tick in on + 1..past {
+        let (now, floor) = (frames[tick][RIGHT][ELBOW].y, plain[tick][RIGHT][ELBOW].y);
+        assert!(
+            (now - (floor + ledge)).abs() <= 2e-3,
+            "{what}: tick {tick}: on the ledge the elbow is at {now} m, expected {} m",
+            floor + ledge
+        );
+    }
+
+    let leaving = crawl
+        .clone()
+        .find(|&tick| plain[tick][RIGHT][ELBOW].z >= z1 - 0.05)
+        .expect("the elbow left the ledge");
+    let coming_down = (leaving..frames.len())
+        .filter(|&tick| frames[tick][RIGHT][ELBOW].y > plain[tick][RIGHT][ELBOW].y + 2e-3)
+        .count();
+    assert!(
+        coming_down >= 8,
+        "{what}: the elbow took {coming_down} frames to come down {ledge} m: too fast for the cap"
+    );
+    let end = frames.len() - 1;
+    assert!(
+        (frames[end][RIGHT][ELBOW].y - plain[end][RIGHT][ELBOW].y).abs() <= 1e-3,
+        "{what}: the elbow did not come down to the floor"
+    );
+}
+
+#[test]
+fn a_prone_elbow_rises_onto_a_ledge_at_once_and_comes_down_off_it_no_faster_than_the_cap() {
+    check_the_right_elbow_on_a_ledge(false);
+}
+
+#[test]
+fn the_observers_prone_elbow_rises_onto_a_ledge_at_once_and_comes_down_no_faster_than_the_cap() {
+    check_the_right_elbow_on_a_ledge(true);
+}
+
+/// A player who crawls onto a ledge under the right elbow, crouches, backs away from it and lies
+/// down again, and the same player over plain floor. The frames of each, and the tick the second
+/// lying down starts at.
+fn lie_down_again_off_a_ledge(observer: bool) -> (Vec<Arms>, Vec<Arms>, usize) {
+    let lean = Some(LeanSide::Right);
+    let plain_floor = floor_with_a_gap(Gap::Floor(0.0), (-0.1, 0.1), (5.0, 6.0));
+    let crawled = session(plain_floor.clone(), observer, &crawl_script(lean, 60));
+    let at = |ticks: usize| crawled[PRONE_SETTLE_TICKS + ticks][RIGHT][ELBOW];
+    let (from, to) = (at(25), at(55));
+    let ledge = floor_with_a_gap(
+        Gap::Floor(0.08),
+        (from.x - 0.07, from.x + 0.19),
+        (from.z, to.z),
+    );
+    let crouch = SearchlightCommand {
+        crouch: true,
+        ..moving(lean, 0.0)
+    };
+    let prone = SearchlightCommand {
+        prone: true,
+        ..moving(lean, 0.0)
+    };
+    let mut script = crawl_script(lean, 45);
+    script.push(crouch);
+    script.extend(std::iter::repeat_n(moving(lean, 0.0), 60));
+    script.extend(std::iter::repeat_n(moving(lean, -1.0), 120));
+    let again = script.len();
+    script.push(prone);
+    script.extend(std::iter::repeat_n(moving(lean, 0.0), 80));
+    (
+        session(ledge, observer, &script),
+        session(plain_floor, observer, &script),
+        again,
+    )
+}
+
+fn check_lying_down_again_reads_the_floor_whole(observer: bool) {
+    let (frames, plain, again) = lie_down_again_off_a_ledge(observer);
+
+    let on_the_ledge = PRONE_SETTLE_TICKS + 44;
+    assert!(
+        frames[on_the_ledge][RIGHT][ELBOW].y > plain[on_the_ledge][RIGHT][ELBOW].y + 0.05,
+        "observer {observer}: the right elbow was not on the ledge before the player stood up"
+    );
+    for tick in again..frames.len() {
+        for side in [LEFT, RIGHT] {
+            for (bone, (now, floor)) in frames[tick][side].iter().zip(plain[tick][side]).enumerate()
+            {
+                assert!(
+                    now.abs_diff_eq(floor, 3e-3),
+                    "observer {observer}: tick {} after lying down again: arm {side} bone {bone} \
+                     is at {now:?}, over plain floor it is at {floor:?}",
+                    tick - again
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn lying_down_again_after_a_ledge_reads_the_floor_whole_with_no_lag_from_the_old_height() {
+    check_lying_down_again_reads_the_floor_whole(false);
+}
+
+#[test]
+fn the_observers_body_lying_down_again_after_a_ledge_reads_the_floor_whole() {
+    check_lying_down_again_reads_the_floor_whole(true);
+}
+
 /// The commands of a prone range session: lie down, turn the view, fire twice, then reload.
 fn prone_range_script(tick: usize) -> SearchlightCommand {
     let firing = tick == 130 || tick == 150;

@@ -11,8 +11,8 @@ use super::test_fixtures::{animator, held_models, load};
 use super::*;
 use crate::test_support::{flat_floor, world_with};
 use crate::tuning::{
-    LowStance, SHIPPED_ELBOW_DROP_SPEED, SHIPPED_HELD_BODY, SHIPPED_LEAN, low_ready_for,
-    low_stance_for,
+    LowStance, SHIPPED_ELBOW_DROP_SPEED, SHIPPED_ELBOW_REST, SHIPPED_HELD_BODY, SHIPPED_LEAN,
+    low_ready_for, low_stance_for,
 };
 use searchlight_rules::Stance as Posture;
 
@@ -951,4 +951,235 @@ fn a_skin_fault_names_the_lean_and_the_rifle_it_was_found_at() {
     assert!(message.contains("lean -0.4"), "{message}");
     assert!(message.contains("rifle 0.75"), "{message}");
     assert!(message.contains("lowerarm_r"), "{message}");
+}
+
+// Properties of the rule, the cap and the height read.
+
+/// A bent arm anywhere near the origin: its shoulder, its wrist and its bones, the hand at least
+/// 2 cm short of the furthest and the closest it can be.
+fn any_arm() -> impl Strategy<Value = (Vec3, Vec3, f32, f32)> {
+    let point =
+        (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0).prop_map(|(x, y, z)| Vec3::new(x, y, z));
+    let direction = point
+        .clone()
+        .prop_filter("a direction", |v| v.length() > 0.1)
+        .prop_map(Vec3::normalize);
+    (
+        point,
+        direction,
+        0.15_f32..0.4,
+        0.15_f32..0.4,
+        0.0_f32..=1.0,
+    )
+        .prop_map(|(shoulder, direction, upper, fore, fraction)| {
+            let (near, far) = ((upper - fore).abs() + 0.02, upper + fore - 0.02);
+            let wrist = shoulder + direction * (near + fraction * (far - near));
+            (shoulder, wrist, upper, fore)
+        })
+}
+
+/// The side of the body an arm is on, +1 or -1.
+fn any_side() -> impl Strategy<Value = f32> {
+    prop_oneof![Just(1.0_f32), Just(-1.0_f32)]
+}
+
+/// Whether the rest direction leaves enough of itself square to the line for the arm to have a side.
+fn has_a_side(rest: Vec3, along: Vec3) -> bool {
+    square(rest, along).length() > 0.05 * rest.length()
+}
+
+/// The height of the highest point of the circle of an elbow, `radius` about `centre`, about `along`.
+fn circle_top(centre: Vec3, radius: f32, along: Vec3) -> f32 {
+    centre.y + radius * (1.0 - along.y * along.y).sqrt()
+}
+
+proptest! {
+    #[test]
+    fn an_elbow_is_never_below_a_surface_it_can_reach_or_else_it_is_at_the_top_of_its_circle(
+        (shoulder, wrist, upper, fore) in any_arm(),
+        side in any_side(),
+        offset in -1.0_f32..1.0,
+    ) {
+        let rest = SHIPPED_ELBOW_REST.direction(side);
+        let surface = shoulder.y + offset;
+        let (centre, radius, along) = circle(shoulder, wrist, upper, fore);
+        prop_assume!(has_a_side(rest, along));
+
+        let direction = elbow_rest(shoulder, wrist, upper, fore, rest, Some(surface));
+
+        let elbow = centre + direction.normalize() * radius;
+        let top = circle_top(centre, radius, along);
+        prop_assert!(
+            elbow.y >= surface.min(top) - 1e-3,
+            "the elbow is at {} m, the surface at {surface} m, the top of the circle at {top} m",
+            elbow.y
+        );
+    }
+
+    #[test]
+    fn a_surface_that_stops_the_elbow_does_it_at_the_smaller_turn_that_rests_on_it(
+        (shoulder, wrist, upper, fore) in any_arm(),
+        side in any_side(),
+        share in 0.0_f32..=1.0,
+    ) {
+        let rest = SHIPPED_ELBOW_REST.direction(side);
+        let (centre, radius, along) = circle(shoulder, wrist, upper, fore);
+        prop_assume!(has_a_side(rest, along));
+        let limit = closing_limit(along, rest);
+        let quarter = along.cross(limit);
+        let height_at = |turn: f32| centre.y + radius * (limit.y * turn.cos() + quarter.y * turn.sin());
+        // A surface between the closing limit's height and the top of the circle, 5 mm clear of both.
+        let (lowest, highest) = (height_at(0.0) + 0.005, circle_top(centre, radius, along) - 0.005);
+        prop_assume!(lowest < highest);
+        let surface = lowest + share * (highest - lowest);
+
+        let direction = elbow_rest(shoulder, wrist, upper, fore, rest, Some(surface));
+
+        let turn = turn_between(shoulder, wrist, limit, direction);
+        prop_assert!(
+            (height_at(turn) - surface).abs() < 1e-3,
+            "turned {} degrees the elbow is at {} m, the surface at {surface} m",
+            turn.to_degrees(),
+            height_at(turn)
+        );
+        let smaller = (turn.abs().to_degrees() - 1.0).floor() as i32;
+        for degrees in 0..=smaller {
+            for sign in [1.0_f32, -1.0] {
+                let at = sign * (degrees as f32).to_radians();
+                prop_assert!(
+                    height_at(at) <= surface + 1e-4,
+                    "{} degrees is a smaller turn than {} and is at {} m, over the surface at {surface} m",
+                    sign * degrees as f32,
+                    turn.to_degrees(),
+                    height_at(at)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mirroring_the_arm_and_its_rest_direction_mirrors_the_elbow_direction(
+        (shoulder, wrist, upper, fore) in any_arm(),
+        side in any_side(),
+        surface in proptest::option::of(-1.0_f32..1.0),
+    ) {
+        let mirror = |v: Vec3| Vec3::new(-v.x, v.y, v.z);
+        let rest = SHIPPED_ELBOW_REST.direction(side);
+        let (_, _, along) = circle(shoulder, wrist, upper, fore);
+        prop_assume!(has_a_side(rest, along));
+        let surface = surface.map(|offset| shoulder.y + offset);
+
+        let plain = elbow_rest(shoulder, wrist, upper, fore, rest, surface);
+        let mirrored = elbow_rest(mirror(shoulder), mirror(wrist), upper, fore, mirror(rest), surface);
+
+        prop_assert!(
+            mirrored.abs_diff_eq(mirror(plain), 1e-3),
+            "{plain:?} mirrors to {:?}, not {mirrored:?}",
+            mirror(plain)
+        );
+    }
+}
+
+/// `(reads, seconds)` for each frame of a run of the cap.
+fn cap_frames() -> impl Strategy<Value = Vec<([Option<f32>; 2], f32)>> {
+    let read = proptest::option::of(-1.0_f32..1.0);
+    proptest::collection::vec((proptest::array::uniform2(read), 0.0_f32..=0.5), 1..60)
+}
+
+proptest! {
+    #[test]
+    fn the_cap_follows_a_rise_at_once_and_a_fall_no_faster_than_its_speed(frames in cap_frames()) {
+        let mut cap = ElbowSurfaces::default();
+        let mut before = [None; 2];
+
+        for (reads, seconds) in frames {
+            let shown = cap.advance(reads, seconds, SHIPPED_ELBOW_DROP_SPEED);
+
+            for arm in 0..2 {
+                if let Some(read) = reads[arm] {
+                    prop_assert!(
+                        shown[arm].is_some_and(|height| height >= read),
+                        "arm {arm} shows {:?} under a read of {read}",
+                        shown[arm]
+                    );
+                }
+                if let (Some(before), Some(shown)) = (before[arm], shown[arm]) {
+                    prop_assert!(
+                        shown >= before - SHIPPED_ELBOW_DROP_SPEED * seconds - 1e-6,
+                        "arm {arm} fell from {before} to {shown} in {seconds} s"
+                    );
+                    if reads[arm].is_none() {
+                        prop_assert!(shown <= before, "arm {arm} rose from {before} to {shown} with no read");
+                    }
+                }
+            }
+            before = shown;
+        }
+    }
+
+    #[test]
+    fn after_a_reset_the_next_read_is_taken_whole(
+        frames in cap_frames(),
+        reads in proptest::array::uniform2(-1.0_f32..1.0),
+        seconds in 0.0_f32..=0.5,
+    ) {
+        let mut cap = ElbowSurfaces::default();
+        for (reads, seconds) in frames {
+            cap.advance(reads, seconds, SHIPPED_ELBOW_DROP_SPEED);
+        }
+
+        cap.reset();
+        let shown = cap.advance(reads.map(Some), seconds, SHIPPED_ELBOW_DROP_SPEED);
+
+        prop_assert_eq!(shown, reads.map(Some));
+    }
+}
+
+#[test]
+fn a_lower_read_in_no_time_leaves_the_held_height() {
+    let mut cap = ElbowSurfaces::default();
+    cap.advance([Some(0.4), Some(0.4)], DT, SHIPPED_ELBOW_DROP_SPEED);
+
+    let shown = cap.advance([Some(0.1), Some(0.1)], 0.0, SHIPPED_ELBOW_DROP_SPEED);
+
+    assert_eq!(shown, [Some(0.4), Some(0.4)]);
+}
+
+#[test]
+fn a_frame_hitch_drops_the_held_height_by_exactly_the_speed_over_the_hitch() {
+    let mut cap = ElbowSurfaces::default();
+    cap.advance([Some(1.0), Some(1.0)], DT, SHIPPED_ELBOW_DROP_SPEED);
+
+    let shown = cap.advance([Some(-9.0), None], 5.0, SHIPPED_ELBOW_DROP_SPEED);
+
+    let want = 1.0 - SHIPPED_ELBOW_DROP_SPEED * 5.0;
+    for (arm, height) in shown.into_iter().enumerate() {
+        let height = height.expect("a held height stays held");
+        assert!(
+            (height - want).abs() < 1e-5,
+            "arm {arm} is at {height} m, expected {want} m"
+        );
+    }
+}
+
+#[test]
+fn a_read_just_under_the_full_drop_is_a_surface_and_one_at_it_is_not() {
+    let (from_y, max) = (1.5_f32, 1.0_f32);
+
+    assert_eq!(
+        surface_from_reach(from_y, max - 2e-4, max),
+        Some(from_y - (max - 2e-4))
+    );
+    assert_eq!(surface_from_reach(from_y, max - 5e-5, max), None);
+    assert_eq!(surface_from_reach(from_y, max, max), None);
+}
+
+#[test]
+fn a_tiny_read_is_a_surface_and_a_nan_or_negative_one_is_not() {
+    let (from_y, max) = (1.5_f32, 1.0_f32);
+
+    assert_eq!(surface_from_reach(from_y, 1e-6, max), Some(from_y - 1e-6));
+    assert_eq!(surface_from_reach(from_y, 0.0, max), None);
+    assert_eq!(surface_from_reach(from_y, f32::NAN, max), None);
+    assert_eq!(surface_from_reach(from_y, -0.1, max), None);
 }
