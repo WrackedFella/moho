@@ -899,14 +899,8 @@ pub fn step(
         state.yaw = clamp_lying_turn(pose, state.position, old_yaw, state.yaw, queries);
     }
 
-    change_stance(
-        state,
-        command.stance,
-        &body,
-        settings,
-        queries,
-        command.carry.is_some(),
-    );
+    let carried = command.carry.is_some();
+    change_stance(state, command.stance, &body, settings, queries, carried);
 
     if let Some(velocity) = command.carry {
         state.velocity = velocity;
@@ -937,7 +931,7 @@ pub fn step(
     let half_gravity = gravity * dt / 2.0;
     if walking {
         ground_move(&mut state.velocity, wish, magnitude, settings, dt);
-    } else if command.carry.is_none() {
+    } else if !carried {
         state.velocity.y -= half_gravity;
         accelerate(
             &mut state.velocity,
@@ -955,7 +949,7 @@ pub fn step(
     state.position += slid.translation;
 
     let impacts = clip(&mut state.velocity, asked, &slid, walking, airborne_before);
-    if !walking && command.carry.is_none() {
+    if !walking && !carried {
         state.velocity.y -= half_gravity;
     }
 
