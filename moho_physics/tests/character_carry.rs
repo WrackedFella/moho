@@ -186,6 +186,7 @@ fn a_character_carried_at_no_speed_holds_still_under_every_input_and_still_looks
         jump: true,
         yaw_delta: 0.01,
         pitch_delta: 0.002,
+        lean: 1.0,
         carry: Some(Vec3::ZERO),
         ..CharacterCommand::default()
     };
@@ -196,6 +197,9 @@ fn a_character_carried_at_no_speed_holds_still_under_every_input_and_still_looks
         let after = state(&world, handle);
         assert_eq!(after.position, start, "tick {step}: the character moved");
         assert_eq!(after.velocity, Vec3::ZERO, "tick {step}: it gained a speed");
+        if step >= 6 {
+            assert_eq!(after.lean, 1.0, "tick {step}: the lean did not run");
+        }
         if step == 9 {
             assert!(
                 (after.yaw - 0.1).abs() < 1e-4 && (after.pitch - 0.02).abs() < 1e-4,
@@ -312,8 +316,12 @@ fn a_carried_character_stops_at_what_it_meets_and_reports_it() {
             .any(|hit| world.collider_tag(hit.collider) == Some(WALL_TAG)),
         "no impact names the wall: {impacts:?}"
     );
+    let speed = state(&world, handle).velocity.z;
+    assert!(speed.abs() < 0.1, "the wall left it {speed} m/s into it");
+}
 
-    // Another character standing 5 m ahead.
+#[test]
+fn a_carried_character_stops_at_what_it_meets_and_reports_it_another_character() {
     let (mut world, handle) = standing_world();
     let other = world.add_character(Vec3::new(0.0, 1.2, 5.0));
     for _ in 0..60 {
@@ -329,7 +337,73 @@ fn a_carried_character_stops_at_what_it_meets_and_reports_it() {
             .any(|hit| world.collider_tag(hit.collider).is_none()),
         "no impact names the other character's hull: {impacts:?}"
     );
+    let speed = state(&world, handle).velocity.z;
+    assert!(speed.abs() < 0.1, "the other left it {speed} m/s into it");
     assert_eq!(state(&world, other), other_before, "the other was moved");
+}
+
+/// A low block across the floor at z in [2, 3], `height` tall.
+fn low_block_world(height: f32) -> (PhysicsWorld, CharacterHandle) {
+    let (mut world, handle) = standing_world();
+    let block = block(Vec3::new(-5.0, 0.0, 2.0), Vec3::new(5.0, height, 3.0));
+    world.set_world_mesh(WorldMeshId(1), &block, WALL_TAG);
+    (world, handle)
+}
+
+#[test]
+fn a_carry_into_a_low_step_stops_against_it_without_stepping_up() {
+    let (mut world, handle) = low_block_world(0.3);
+    let rest = state(&world, handle).position.y;
+
+    for step in 0..60 {
+        tick(&mut world, handle, &carrying(Vec3::new(0.0, 0.0, 4.0)));
+
+        let after = state(&world, handle);
+        assert!(
+            (after.position.y - rest).abs() < NEAR,
+            "tick {step}: the step lifted it to y={}",
+            after.position.y
+        );
+        assert!(
+            after.position.z <= 2.0 - RADIUS + NEAR,
+            "tick {step}: it is at z={}, on or through the step",
+            after.position.z
+        );
+    }
+
+    let z = state(&world, handle).position.z;
+    assert!(
+        z >= 2.0 - RADIUS - 0.1,
+        "it stopped at z={z}, short of the step"
+    );
+}
+
+#[test]
+fn a_carry_level_off_a_drop_keeps_the_feet_on_the_path() {
+    // The floor ends at z = 2; 0.2 m below it lies a second floor.
+    let mut world = PhysicsWorld::new();
+    let upper = block(Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 2.0));
+    let lower = block(Vec3::new(-5.0, -1.2, -5.0), Vec3::new(5.0, -0.2, 8.0));
+    world.set_world_mesh(WorldMeshId(0), &upper, FLOOR_TAG);
+    world.set_world_mesh(WorldMeshId(1), &lower, FLOOR_TAG);
+    let handle = world.add_character(Vec3::new(0.0, 1.2, 0.0));
+    for _ in 0..60 {
+        tick(&mut world, handle, &CharacterCommand::default());
+    }
+    let start = state(&world, handle).position;
+    let path = Vec3::new(0.0, 0.0, 3.0);
+
+    for step in 0..60 {
+        tick(&mut world, handle, &carrying(path));
+
+        let after = state(&world, handle);
+        assert_near(
+            after.position,
+            start + path * (DT * (step + 1) as f32),
+            NEAR,
+            &format!("tick {step}"),
+        );
+    }
 }
 
 #[test]
@@ -583,6 +657,7 @@ proptest! {
         ),
         carry in (-12.0f32..12.0, -12.0f32..12.0, -12.0f32..12.0),
         wish in (-1.0f32..1.0, -1.0f32..1.0, any::<bool>()),
+        on_the_floor in any::<bool>(),
     ) {
         let (max_speed, ground_accel, friction, stop_speed, air_accel, air_speed_cap, gravity, jump_speed) = tuning;
         let settings = MoveSettings {
@@ -596,9 +671,14 @@ proptest! {
             jump_speed,
             ..settings()
         };
-        let carry = Vec3::new(carry.0, carry.1, carry.2);
-        let start = Vec3::new(0.0, 50.0, 0.0);
-        let (mut world, handle) = open_air(start);
+        // From the floor, a carry only goes level or up, as a vault or a ladder does.
+        let carry = Vec3::new(carry.0, if on_the_floor { carry.1.abs() } else { carry.1 }, carry.2);
+        let (mut world, handle) = if on_the_floor {
+            standing_world()
+        } else {
+            open_air(Vec3::new(0.0, 50.0, 0.0))
+        };
+        let start = state(&world, handle).position;
         let command = CharacterCommand {
             forward: wish.0,
             right: wish.1,
