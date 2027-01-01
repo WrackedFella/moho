@@ -886,3 +886,116 @@ fn a_vault_restored_at_any_tick_plays_on_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn a_crouch_asked_on_the_first_carried_tick_keeps_the_feet_on_the_path() {
+    let body = crouching_body();
+    let mut world = world_with_floor();
+    let handle = world.add_character(spawn(body, Vec3::new(0.0, 1.2, 0.0)));
+    for _ in 0..60 {
+        tick(&mut world, handle, &CharacterCommand::default());
+    }
+    let feet_of = |at: &CharacterState| at.position - Vec3::Y * body.centre_above_feet(at.stance);
+    let first = state(&world, handle);
+    assert!(first.grounded, "the setup stands on the floor");
+    let start_feet = feet_of(&first);
+    let path = Vec3::new(0.0, 1.5, 0.0);
+    let leg = (1.63 - 0.95) / 12.0;
+    let mut eye_height = first.eye_position().y;
+
+    for step in 0..30 {
+        let before = state(&world, handle);
+        let target = start_feet + path * (DT * (step + 1) as f32);
+        let command = CharacterCommand {
+            stance: Stance::Crouch,
+            carry: Some((target - feet_of(&before)) / DT),
+            ..CharacterCommand::default()
+        };
+
+        tick(&mut world, handle, &command);
+
+        let after = state(&world, handle);
+        assert_near(
+            feet_of(&after),
+            target,
+            NEAR,
+            &format!("tick {step}: the feet"),
+        );
+        let eye = after.eye_position().y;
+        assert!(
+            (eye - eye_height).abs() <= path.y * DT + leg + NEAR,
+            "tick {step}: the eye went from {eye_height} to {eye}"
+        );
+        eye_height = eye;
+    }
+
+    assert_eq!(state(&world, handle).stance, Stance::Crouch);
+}
+
+#[test]
+fn a_character_on_the_floor_carried_at_no_speed_stays_and_reports_the_floor() {
+    let (mut world, handle) = standing_world();
+    let rest = state(&world, handle).position;
+    let everything_held = CharacterCommand {
+        forward: 1.0,
+        right: 1.0,
+        jump: true,
+        carry: Some(Vec3::ZERO),
+        ..CharacterCommand::default()
+    };
+
+    for step in 0..120 {
+        tick(&mut world, handle, &everything_held);
+
+        let after = state(&world, handle);
+        let rise = after.position.y - rest.y;
+        assert!(
+            (-0.05..=NEAR).contains(&rise),
+            "tick {step}: it moved {rise} m up"
+        );
+        assert!(
+            (after.position.x - rest.x).abs() < NEAR && (after.position.z - rest.z).abs() < NEAR,
+            "tick {step}: it slid to {}",
+            after.position
+        );
+        assert_eq!(after.velocity, Vec3::ZERO, "tick {step}: it gained a speed");
+        assert!(after.grounded, "tick {step}: the floor is not reported");
+    }
+}
+
+#[test]
+fn a_handed_back_character_in_the_air_accelerates_from_its_carried_speed_and_does_not_jump() {
+    let (mut world, handle) = open_air(Vec3::new(0.0, 50.0, 0.0));
+    let held = CharacterCommand {
+        jump: true,
+        ..CharacterCommand::default()
+    };
+    tick(&mut world, handle, &held);
+    for _ in 0..5 {
+        tick(
+            &mut world,
+            handle,
+            &CharacterCommand {
+                carry: Some(Vec3::new(3.0, 2.0, 0.0)),
+                ..held
+            },
+        );
+    }
+
+    tick(
+        &mut world,
+        handle,
+        &CharacterCommand {
+            forward: 1.0,
+            ..held
+        },
+    );
+
+    let after = state(&world, handle);
+    assert_near(
+        after.velocity,
+        Vec3::new(3.0, 2.0 - 18.0 * DT, 20.0 * DT),
+        1e-3,
+        "the first free tick: gravity's two halves, and air acceleration along the wish",
+    );
+}
