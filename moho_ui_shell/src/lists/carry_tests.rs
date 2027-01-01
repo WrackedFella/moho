@@ -199,7 +199,8 @@ fn the_game_picks_up_the_named_item_as_enter_on_it_does() {
 
 #[test]
 fn the_game_places_where_enter_would_and_the_carry_ends_before_the_move() {
-    let cases: [(&str, &[Key], u32, (u16, u16), Option<u32>); 3] = [
+    type Case<'a> = (&'a str, &'a [Key], u32, (u16, u16), Option<u32>);
+    let cases: [Case; 3] = [
         ("a free cell", &[Key::ArrowDown], INV, (4, 1), None),
         (
             "over the rifle",
@@ -262,7 +263,8 @@ fn every_start_of_a_carry_is_told_once() {
         stack.hover(inv(6, 0), SIZE);
         stack.hover(inv(7, 0), SIZE);
     };
-    let starts: [(&str, &dyn Fn(&mut MenuStack<u32>)); 3] = [
+    type Start<'a> = (&'a str, &'a dyn Fn(&mut MenuStack<u32>));
+    let starts: [Start; 3] = [
         ("a pick-up by the game", &by_game),
         ("Enter", &by_enter),
         ("dragging it with the mouse", &by_drag),
