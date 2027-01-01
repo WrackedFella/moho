@@ -32,6 +32,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::hand::{HandMarkerError, HandMarkers};
 use super::{CellCoord, Interaction, ScatterField, ScatterRule, ScatterSurface};
 use crate::{Level, LevelError, LevelHash};
 
@@ -82,7 +83,8 @@ pub struct ScatterBake {
     pub seed: u64,
     /// The gameplay rules, in id order.
     pub rules: Vec<BakedRule>,
-    /// By cell ascending, then rule, then piece, then the sampler's order.
+    /// The generated pieces by cell ascending, then rule, then piece, then the sampler's order;
+    /// then the hand pieces of the level's place markers, in marker order.
     pub pieces: Vec<BakedPiece>,
 }
 
@@ -91,7 +93,9 @@ fn is_gameplay(rule: &ScatterRule) -> bool {
 }
 
 /// The rules that are baked, ascending by id; a repeated id keeps its last rule.
-fn gameplay_rules<'r>(rules: &[(&'r str, &'r ScatterRule)]) -> Vec<(&'r str, &'r ScatterRule)> {
+pub(super) fn gameplay_rules<'r>(
+    rules: &[(&'r str, &'r ScatterRule)],
+) -> Vec<(&'r str, &'r ScatterRule)> {
     let by_id: BTreeMap<&str, &ScatterRule> = rules
         .iter()
         .copied()
@@ -120,6 +124,35 @@ impl ScatterBake {
         geometry: LevelHash,
         rules: &[(&str, &ScatterRule)],
         seed: u64,
+    ) -> Self {
+        Self::build(level, geometry, rules, seed, None)
+    }
+
+    /// Like [`bake`](Self::bake), then applies the level's markers: no generated piece lies in
+    /// a clear marker's box, and each place marker adds one piece after the generated ones, in
+    /// marker order (see [`HandMarkers`]).
+    ///
+    /// # Errors
+    /// [`HandMarkerError`] naming the first marker that is malformed or cannot be placed.
+    ///
+    /// # Panics
+    /// As [`bake`](Self::bake).
+    pub fn try_bake(
+        level: &Level,
+        geometry: LevelHash,
+        rules: &[(&str, &ScatterRule)],
+        seed: u64,
+    ) -> Result<Self, HandMarkerError> {
+        let hand = HandMarkers::from_markers(&level.markers, rules)?;
+        Ok(Self::build(level, geometry, rules, seed, Some(&hand)))
+    }
+
+    fn build(
+        level: &Level,
+        geometry: LevelHash,
+        rules: &[(&str, &ScatterRule)],
+        seed: u64,
+        hand: Option<&HandMarkers>,
     ) -> Self {
         let gameplay = gameplay_rules(rules);
         let surfaces = level.meshes.iter().enumerate().filter_map(|(index, mesh)| {
@@ -155,15 +188,23 @@ impl ScatterBake {
                     .expect("the field places only the baked rules");
                 let rule = u16::try_from(index).expect("checked against 65536 above");
                 let piece = u16::try_from(set.piece).expect("a rule has at most 65536 pieces");
-                pieces.extend(set.instances.iter().map(|instance| BakedPiece {
-                    rule,
-                    piece,
-                    cell,
-                    position: instance.position,
-                    yaw: instance.yaw,
-                    scale: instance.scale,
-                }));
+                pieces.extend(
+                    set.instances
+                        .iter()
+                        .filter(|instance| hand.is_none_or(|h| !h.is_cleared(instance.position)))
+                        .map(|instance| BakedPiece {
+                            rule,
+                            piece,
+                            cell,
+                            position: instance.position,
+                            yaw: instance.yaw,
+                            scale: instance.scale,
+                        }),
+                );
             }
+        }
+        if let Some(hand) = hand {
+            pieces.extend_from_slice(hand.pieces());
         }
 
         Self {
@@ -374,8 +415,15 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
         rules.iter().map(|(id, rule)| (id.as_str(), rule)).collect();
     let sidecar = sidecar_path(&level_path);
 
+    let (level, geometry) = crate::load_geometry(&level_path).map_err(|e| Failure::level(&e))?;
+    let marker_failure = |error: HandMarkerError| {
+        Failure::bake(
+            level_path.display(),
+            format!("marker \"{}\": {}", error.marker, error.reason),
+        )
+    };
     if !rules.values().any(is_gameplay) {
-        crate::check_readable(&level_path).map_err(|e| Failure::level(&e))?;
+        HandMarkers::from_markers(&level.markers, &rule_refs).map_err(marker_failure)?;
         return match fs::remove_file(&sidecar) {
             Ok(()) => say(out, format!("removed {}", sidecar.display())),
             Err(error) if error.kind() == ErrorKind::NotFound => say(out, "total 0"),
@@ -383,8 +431,7 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
         };
     }
 
-    let (level, geometry) = crate::load_geometry(&level_path).map_err(|e| Failure::level(&e))?;
-    let bake = ScatterBake::bake(&level, geometry, &rule_refs, seed);
+    let bake = ScatterBake::try_bake(&level, geometry, &rule_refs, seed).map_err(marker_failure)?;
     fs::write(&sidecar, bake.to_bytes()).map_err(|e| Failure::bake(sidecar.display(), e))?;
 
     let mut counts = vec![0usize; bake.rules.len()];

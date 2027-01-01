@@ -1,0 +1,183 @@
+//! Hand-placed and hand-cleared scatter: marker nodes in the level that add one gameplay piece
+//! or keep generated pieces out of a box.
+//!
+//! A **place** marker has the extra `moho_scatter` (a rule id) and optionally `moho_piece` (an
+//! index into the rule's pieces, default 0). A **clear** marker has `moho_scatter_clear` set
+//! to `true`; its unit box, scaled and placed by the node's transform, is a keep-out volume for
+//! generated pieces. Clears never remove hand pieces.
+
+use std::f32::consts::TAU;
+
+use glam::{Mat4, Vec3};
+use thiserror::Error;
+
+use super::bake::{BakedPiece, gameplay_rules};
+use super::{CellCoord, SCATTER_CELL_METRES, ScatterRule};
+use crate::LevelMarker;
+
+const PLACE_KEY: &str = "moho_scatter";
+const PIECE_KEY: &str = "moho_piece";
+const CLEAR_KEY: &str = "moho_scatter_clear";
+
+/// Why a marker was refused.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HandMarkerReason {
+    #[error("rule {0:?} does not exist")]
+    UnknownRule(String),
+    #[error("rule {0:?} is cosmetic; only solid, soft and loose rules can be placed by hand")]
+    CosmeticRule(String),
+    #[error("moho_piece {0:?} is not a whole number of at most 65535")]
+    BadPieceIndex(String),
+    #[error("moho_piece {index} is past the {count} pieces of rule {rule:?}")]
+    PieceOutOfRange {
+        rule: String,
+        index: u16,
+        count: usize,
+    },
+    #[error("moho_scatter_clear must be true, found {0:?}")]
+    BadClear(String),
+    #[error("it has both moho_scatter and moho_scatter_clear")]
+    PlacesAndClears,
+    #[error("its scale must be finite and above zero")]
+    BadScale,
+}
+
+/// A marker that cannot be read as a place or clear marker.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("marker \"{marker}\": {reason}")]
+#[non_exhaustive]
+pub struct HandMarkerError {
+    /// The marker's node name.
+    pub marker: String,
+    pub reason: HandMarkerReason,
+}
+
+/// The place and clear markers of a level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandMarkers {
+    pieces: Vec<BakedPiece>,
+    /// World-to-box transforms: a point is cleared when one maps it into `[-0.5, 0.5]^3`.
+    clears: Vec<Mat4>,
+}
+
+impl HandMarkers {
+    /// Reads the place and clear markers of `markers`; others are ignored. A piece's rule index
+    /// is the rule's position among the gameplay rules of `rules` in id order, as in the bake.
+    ///
+    /// # Errors
+    /// [`HandMarkerError`] naming the first marker that is malformed or names a missing,
+    /// cosmetic or too-small rule.
+    pub fn from_markers(
+        markers: &[LevelMarker],
+        rules: &[(&str, &ScatterRule)],
+    ) -> Result<Self, HandMarkerError> {
+        let gameplay = gameplay_rules(rules);
+        let mut hand = Self {
+            pieces: Vec::new(),
+            clears: Vec::new(),
+        };
+        for marker in markers {
+            let fail = |reason| HandMarkerError {
+                marker: marker.name.clone(),
+                reason,
+            };
+            let place = marker.properties.get(PLACE_KEY);
+            let clear = marker.properties.get(CLEAR_KEY);
+            match (place, clear) {
+                (Some(_), Some(_)) => return Err(fail(HandMarkerReason::PlacesAndClears)),
+                (Some(rule), None) => {
+                    hand.pieces
+                        .push(place_piece(marker, rule, rules, &gameplay).map_err(fail)?);
+                }
+                (None, Some(value)) => {
+                    if value != "true" {
+                        return Err(fail(HandMarkerReason::BadClear(value.clone())));
+                    }
+                    hand.clears.push(
+                        Mat4::from_scale_rotation_translation(
+                            marker.scale,
+                            marker.rotation,
+                            marker.position,
+                        )
+                        .inverse(),
+                    );
+                }
+                (None, None) => {}
+            }
+        }
+        Ok(hand)
+    }
+
+    /// Whether `point` lies in a clear box; the box's faces count as inside.
+    #[must_use]
+    pub fn is_cleared(&self, point: Vec3) -> bool {
+        self.clears.iter().any(|to_box| {
+            let local = to_box.transform_point3(point);
+            local.abs().max_element() <= 0.5
+        })
+    }
+
+    /// The hand pieces, in marker order.
+    #[must_use]
+    pub fn pieces(&self) -> &[BakedPiece] {
+        &self.pieces
+    }
+}
+
+fn place_piece(
+    marker: &LevelMarker,
+    rule_id: &str,
+    rules: &[(&str, &ScatterRule)],
+    gameplay: &[(&str, &ScatterRule)],
+) -> Result<BakedPiece, HandMarkerReason> {
+    let Ok(rule_index) = gameplay.binary_search_by(|(id, _)| id.cmp(&rule_id)) else {
+        return Err(if rules.iter().any(|(id, _)| *id == rule_id) {
+            HandMarkerReason::CosmeticRule(rule_id.to_owned())
+        } else {
+            HandMarkerReason::UnknownRule(rule_id.to_owned())
+        });
+    };
+    let rule = gameplay[rule_index].1;
+    let piece = match marker.properties.get(PIECE_KEY) {
+        None => 0,
+        Some(text) => {
+            let bad = || HandMarkerReason::BadPieceIndex(text.clone());
+            if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(bad());
+            }
+            text.parse::<u16>().map_err(|_| bad())?
+        }
+    };
+    if usize::from(piece) >= rule.pieces().len() {
+        return Err(HandMarkerReason::PieceOutOfRange {
+            rule: rule_id.to_owned(),
+            index: piece,
+            count: rule.pieces().len(),
+        });
+    }
+    let scale = marker.scale.max_element();
+    if !(scale.is_finite()
+        && scale > 0.0
+        && marker.rotation.is_finite()
+        && marker.position.is_finite())
+    {
+        return Err(HandMarkerReason::BadScale);
+    }
+    let heading = marker.rotation * Vec3::Z;
+    let mut yaw = heading.x.atan2(heading.z).rem_euclid(TAU);
+    if yaw >= TAU {
+        yaw = 0.0;
+    }
+    Ok(BakedPiece {
+        rule: u16::try_from(rule_index).expect("a level has at most 65536 gameplay rules"),
+        piece,
+        cell: CellCoord {
+            x: (marker.position.x / SCATTER_CELL_METRES).floor() as i32,
+            z: (marker.position.z / SCATTER_CELL_METRES).floor() as i32,
+        },
+        position: marker.position,
+        yaw,
+        scale,
+    })
+}
