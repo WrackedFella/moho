@@ -999,3 +999,94 @@ fn a_handed_back_character_in_the_air_accelerates_from_its_carried_speed_and_doe
         "the first free tick: gravity's two halves, and air acceleration along the wish",
     );
 }
+
+/// Settle an airborne character in `then`, want `first` for `lead` ticks, then carry it wanting
+/// `then` again, checking on every carried tick that the feet keep the path and the eye moves no
+/// faster than a leg moves it. Returns the carried tick on which the hull took `then`.
+#[track_caller]
+fn carried_reversal(first: Stance, lead: usize, then: Stance) -> usize {
+    let body = crouching_body();
+    let feet_of = |at: &CharacterState| at.position - Vec3::Y * body.centre_above_feet(at.stance);
+    let wanting = |stance| CharacterCommand {
+        stance,
+        ..CharacterCommand::default()
+    };
+    let mut world = PhysicsWorld::new();
+    let handle = world.add_character(spawn(body, Vec3::new(0.0, 30.0, 0.0)));
+    for _ in 0..20 {
+        tick(&mut world, handle, &wanting(then));
+    }
+    for _ in 0..lead {
+        tick(&mut world, handle, &wanting(first));
+    }
+    let start_feet = feet_of(&state(&world, handle));
+    let path = Vec3::new(0.0, 1.0, 1.0);
+    let leg = (1.63 - 0.95) / 12.0;
+    let mut taken = None;
+
+    for step in 0..40 {
+        let before = state(&world, handle);
+        let target = start_feet + path * (DT * (step + 1) as f32);
+        let command = CharacterCommand {
+            carry: Some((target - feet_of(&before)) / DT),
+            ..wanting(then)
+        };
+
+        tick(&mut world, handle, &command);
+
+        let after = state(&world, handle);
+        assert_near(
+            feet_of(&after),
+            target,
+            NEAR,
+            &format!("{lead} ticks in the air, carried tick {step}: the feet"),
+        );
+        let (from, to) = (before.eye_position().y, after.eye_position().y);
+        assert!(
+            (to - from).abs() <= path.y * DT + leg + NEAR,
+            "{lead} ticks in the air, carried tick {step}: the eye went from {from} to {to}"
+        );
+        if taken.is_none() && after.stance == then {
+            taken = Some(step);
+        }
+    }
+
+    taken.expect("the character took the wanted stance")
+}
+
+#[test]
+fn a_stance_leg_begun_in_the_air_finishes_before_a_carried_character_reverses_it() {
+    for (first, then) in [
+        (Stance::Crouch, Stance::Stand),
+        (Stance::Stand, Stance::Crouch),
+    ] {
+        for lead in 1..=12 {
+            let taken = carried_reversal(first, lead, then);
+
+            assert_eq!(
+                taken,
+                12 - lead,
+                "{first:?} for {lead} ticks, then {then:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stance_leg_begun_on_a_carried_tick_reverses_at_once() {
+    let body = crouching_body();
+    let mut world = PhysicsWorld::new();
+    let handle = world.add_character(spawn(body, Vec3::new(0.0, 10.0, 0.0)));
+    let held = |stance| CharacterCommand {
+        stance,
+        ..carrying(Vec3::ZERO)
+    };
+    for _ in 0..3 {
+        tick(&mut world, handle, &held(Stance::Crouch));
+    }
+    assert_eq!(state(&world, handle).stance, Stance::Crouch);
+
+    tick(&mut world, handle, &held(Stance::Stand));
+
+    assert_eq!(state(&world, handle).stance, Stance::Stand);
+}

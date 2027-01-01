@@ -668,11 +668,12 @@ pub trait CharacterQueries {
 /// reverses, only where the target hull fits at the anchored centre. A fresh leg anchors by
 /// `grounded`: a grounded character keeps the bottom of its hull, an airborne one its top; a
 /// `carried` one keeps the bottom too, so a game's path of the feet holds. A reversal keeps the
-/// running leg's anchor, so the eye stays continuous. A leg into or out of
-/// prone starts or reverses only on the ground, and keeps the feet; once running it runs on in
-/// the air. A refused leg leaves the running one untouched, so it retries every tick. A body
-/// with no crouched stature always stands. `progress` then advances, clamped at the leg's
-/// duration; a leg that reaches it is settled, and `from` becomes `stance`.
+/// running leg's anchor, so the eye stays continuous. That would move the feet of a leg that
+/// keeps the top, so a `carried` character finishes such a leg before the next one starts. A
+/// leg into or out of prone starts or reverses only on the ground, and keeps the feet; once
+/// running it runs on in the air. A refused leg leaves the running one untouched, so it retries
+/// every tick. A body with no crouched stature always stands. `progress` then advances, clamped
+/// at the leg's duration; a leg that reaches it is settled, and `from` becomes `stance`.
 fn change_stance(
     state: &mut CharacterState,
     wanted: Stance,
@@ -692,7 +693,8 @@ fn change_stance(
         // `progress >= running` also covers a leg time shortened since the leg began.
         let settled = state.from == state.stance || state.progress >= running;
         let prone_leg = target == Stance::Prone || state.stance == Stance::Prone;
-        if (settled || target == state.from) && (state.grounded || !prone_leg) {
+        let reversible = target == state.from && !(carried && state.anchor == Anchor::Head);
+        if (settled || reversible) && (state.grounded || !prone_leg) {
             let duration = settings.leg_ticks(state.stance, target);
             let anchor = if !settled {
                 state.anchor
@@ -849,9 +851,9 @@ fn eye_offset(state: &CharacterState, body: &CharacterBody, settings: &MoveSetti
 ///    tick sees the new hull;
 ///    2a. on a carried tick (`command.carry`) the carried velocity replaces the character's and
 ///    the character counts as airborne, so nothing pulls it back to the floor or steps it up;
-///    a stance leg that starts on it keeps the feet; 2b, 3, 4 and 7 are skipped (no jump, no
-///    gravity, no friction or acceleration), while 4b, 5, 6, 8 and 9 run as for an airborne
-///    character;
+///    a stance leg that starts on it keeps the feet, and a running leg that keeps the top
+///    finishes before it reverses; 2b, 3, 4 and 7 are skipped (no jump, no gravity, no friction
+///    or acceleration), while 4b, 5, 6, 8 and 9 run as for an airborne character;
 ///    2b. a jump adds `jump_speed` to the vertical velocity: a grounded character jumps when
 ///    jump is down and was up last tick, or held with `autohop`, never while prone
 ///    or rising out of prone;
