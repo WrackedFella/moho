@@ -50,6 +50,8 @@ pub struct CharacterCommand {
     /// The lean the game wants, -1 (left) to 1 (right); clamped, with infinities reaching the
     /// ends and NaN meaning 0. Which key wins is the game's call.
     pub lean: f32,
+    /// The velocity a move the game runs asks for this tick, m/s; `None` walks and falls.
+    pub carry: Option<Vec3>,
 }
 
 /// What a character's hull and eye are doing: standing, crouched or prone.
@@ -2806,6 +2808,7 @@ mod tests {
             jump: true,
             stance: Stance::Stand,
             lean: 0.0,
+            carry: None,
         };
         let mut first = start;
         let mut second = start;
@@ -2939,6 +2942,7 @@ mod tests {
                 jump: true,
                 stance: Stance::Crouch,
                 lean: -0.75,
+                carry: Some(Vec3::new(0.5, -1.25, 2.0)),
             },
         ];
         let effects = [

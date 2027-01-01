@@ -1010,6 +1010,7 @@ fn a_tick_of_commands_and_effects_round_trips_through_postcard() {
                 jump: true,
                 stance: Stance::Crouch,
                 lean: -0.625,
+                carry: Some(Vec3::new(0.5, -1.25, 2.0)),
             },
             CharacterCommand::default(),
         ],

@@ -6382,6 +6382,7 @@ mod tests {
                 jump: t % 61 == 7,
                 stance: [Stance::Stand, Stance::Crouch, Stance::Stand, Stance::Prone][(t / 40) % 4],
                 lean: [0.0, 1.0, -1.0, 0.5][(t / 25) % 4],
+                carry: None,
             }
         }
 
