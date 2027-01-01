@@ -263,6 +263,7 @@ mod tests {
                 from: ListId(10),
                 to: ListId(20),
                 at: None,
+                onto: Some(Act::Quit),
             }]
         );
         assert_eq!(menu_over_lists, (false, true));

@@ -270,6 +270,7 @@ impl<A: Clone> OpenLists<A> {
             from: held.list,
             to: id,
             at: target,
+            onto: None,
         })
     }
 }
@@ -963,7 +964,7 @@ mod tests {
 
         assert_eq!(top, at(416.0, 0, 0));
         assert_eq!(bottom, at(416.0, 0, 2), "the spare row is the last");
-        assert_eq!(entered, at(672.0, 1, 1), "on the neighbour's focused item");
+        assert_eq!(entered, None, "X is outlined instead of a marker");
         assert_eq!(focused_cells(&stack), ["X"]);
     }
 
@@ -2039,6 +2040,7 @@ mod tests {
                     from: ListId(7),
                     to: ListId(8),
                     at: None,
+                    onto: Some(20),
                 }
             ]
         );
@@ -2249,6 +2251,7 @@ mod tests {
                     from: ListId(7),
                     to: ListId(8),
                     at: None,
+                    onto: Some(20),
                 }
             ]
         );
@@ -2331,6 +2334,7 @@ mod tests {
                     from: ListId(1),
                     to: ListId(2),
                     at: None,
+                    onto: Some(20),
                 }
             ],
             "the medkit is dragged, not the bandage that now sits at its old index"
@@ -2468,6 +2472,7 @@ mod tests {
                     from: ListId(7),
                     to: ListId(8),
                     at: None,
+                    onto: Some(20),
                 }
             ],
             "the press placed the row and selected nothing"
@@ -2722,6 +2727,7 @@ mod tests {
                 from: ListId(7),
                 to: ListId(8),
                 at: None,
+                onto: None,
             }],
             "the press placed the row there"
         );

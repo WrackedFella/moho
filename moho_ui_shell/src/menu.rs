@@ -120,6 +120,8 @@ pub enum MenuEvent<A> {
         from: ListId,
         to: ListId,
         at: Option<Place>,
+        /// The item of list `to` the player let go over, the one outlined; never `item` itself.
+        onto: Option<A>,
     },
     /// The player picked `action` on the row `item` of list `list`, or the game started it with
     /// [`MenuStack::start_action`]. `target` is the second row the player picked, `Some` exactly

@@ -7,6 +7,7 @@
 use moho_input::bindings::{Binding, Input, Modifiers};
 use moho_input::key::Key;
 
+use super::fixtures::marker_box;
 use super::fixtures::{
     FOCUS, SIZE, acting, cell_of, cleared, focused_cells, gcell, grid_list, list, lists_of,
     on_grid, press, quiet, row, unload, y_of,
@@ -710,9 +711,9 @@ fn a_held_item_passes_headers_by() {
     assert_eq!(focused_rows(&rows), ["C"], "Up wrapped to the last row");
     assert!(!header_has_focus(&grid, "Inventory"));
     assert_eq!(
-        focused_cells(&grid),
-        ["» Rifle"],
-        "Up from the top row stays on the grid"
+        marker_box(&grid),
+        Some(cell_of(&grid, "» Rifle").rect),
+        "Up from the top row stays on the grid, the marker on the held item's place"
     );
     press(&mut rows, Key::Escape);
     press(&mut grid, Key::Escape);
