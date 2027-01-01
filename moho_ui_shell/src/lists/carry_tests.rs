@@ -841,3 +841,260 @@ fn closing_the_screen_tells_nothing() {
         "under another screen the item stays carried"
     );
 }
+
+#[test]
+fn placing_a_waiting_action_on_its_source_or_a_row_that_does_not_fit_is_what_enter_does() {
+    let focus_on: [(&str, [f32; 2]); 2] = [
+        ("its own source row", magazine_at()),
+        ("a row that does not fit", inv(5, 0)),
+    ];
+
+    for (case, point) in focus_on {
+        let waiting = || {
+            let mut stack = stack();
+            assert!(stack.start_action(&at(MAGAZINE, INV), &LOAD));
+            stack.hover(point, SIZE);
+            stack.take_events();
+            stack
+        };
+        let mut by_game = waiting();
+        let mut by_enter = waiting();
+
+        let placed = by_game.place();
+        let game_events = by_game.take_events();
+        press(&mut by_enter, Key::Enter);
+        let enter_events = by_enter.take_events();
+
+        assert_eq!(game_events, enter_events, "{case}: as after Enter");
+        assert_eq!(look(&by_game), look(&by_enter), "{case}: the same screen");
+        assert_eq!(
+            placed,
+            !by_enter.lists_picking(),
+            "{case}: true exactly when the wait ended"
+        );
+        assert!(
+            !game_events
+                .iter()
+                .any(|event| matches!(event, MenuEvent::CarryChanged { .. })),
+            "{case}: a wait is no carry"
+        );
+    }
+}
+
+#[test]
+fn rows_with_equal_items_are_told_by_their_list_and_each_start_and_end_once() {
+    let mut data = screen();
+    data.lists[0]
+        .rows
+        .push(on_grid("Spare", MAGAZINE, gcell(6, 0, 1, 1)));
+    let mut by_game = stack_with(data.clone());
+    let mut by_keys = stack_with(data);
+
+    let picked = by_game.pick_up(&at(MAGAZINE, INV));
+    let game_events = by_game.take_events();
+    by_keys.hover(inv(6, 0), SIZE);
+    press(&mut by_keys, Key::Enter);
+    let start = by_keys.take_events();
+    let spare_carried = marked_cells(&by_keys);
+    press(&mut by_keys, Key::ArrowLeft);
+    press(&mut by_keys, Key::ArrowLeft);
+    by_keys.take_events();
+    let placed = by_keys.place();
+    let end = by_keys.take_events();
+
+    assert!(picked);
+    assert_eq!(game_events, [carried(MAGAZINE, INV)]);
+    assert_eq!(marked_cells(&by_game), ["» Magazine"], "the first match");
+    assert_eq!(start, [carried(MAGAZINE, INV)], "one start");
+    assert_eq!(
+        spare_carried,
+        ["» Spare"],
+        "the second row is the one carried"
+    );
+    assert!(placed);
+    assert_eq!(
+        end,
+        [
+            dropped(),
+            moved(MAGAZINE, INV, INV, cell(4, 0), Some(MAGAZINE))
+        ],
+        "one end, then the move onto the first row"
+    );
+}
+
+#[test]
+fn picking_up_an_equal_item_of_another_row_names_the_same_row_and_tells_nothing() {
+    let mut data = screen();
+    data.lists[0]
+        .rows
+        .push(on_grid("Spare", MAGAZINE, gcell(6, 0, 1, 1)));
+    let mut stack = stack_with(data);
+    stack.hover(inv(6, 0), SIZE);
+    press(&mut stack, Key::Enter);
+    let start = stack.take_events();
+    let spare = marked_cells(&stack);
+
+    let picked = stack.pick_up(&at(MAGAZINE, INV));
+    let events = stack.take_events();
+    let after = marked_cells(&stack);
+
+    assert_eq!(start, [carried(MAGAZINE, INV)]);
+    assert_eq!(spare, ["» Spare"]);
+    assert!(picked);
+    assert_eq!(
+        events,
+        [],
+        "the named row is the same: one event per change"
+    );
+    assert_eq!(
+        after,
+        ["» Magazine"],
+        "the first row is the one carried now"
+    );
+}
+
+#[test]
+fn a_pick_up_that_cannot_happen_while_another_item_is_carried_keeps_it_and_tells_nothing() {
+    let mut data = screen();
+    data.lists[0].rows.push(row("Hidden", None, None, HIDDEN));
+    let mut stack = stack_with(data);
+    assert!(stack.pick_up(&at(RIFLE, INV)));
+    press(&mut stack, Key::ArrowRight);
+    stack.take_events();
+    let before = (look(&stack), marker_box(&stack));
+    let refused = [
+        ("a row its list does not show", at(HIDDEN, INV)),
+        ("a list that is not there", at(MAGAZINE, 99)),
+        ("a row of another list", at(MAGAZINE, CRATE)),
+    ];
+
+    for (case, on) in refused {
+        let picked = stack.pick_up(&on);
+
+        assert!(!picked, "{case}");
+        assert_eq!(stack.take_events(), [], "{case}");
+        assert_eq!((look(&stack), marker_box(&stack)), before, "{case}");
+        assert_eq!(marked_cells(&stack), ["» Rifle"], "{case}: still carried");
+    }
+}
+
+#[test]
+fn picking_up_the_row_already_carried_is_true_and_tells_nothing_more() {
+    let mut by_enter = stack();
+    press(&mut by_enter, Key::Enter);
+    press(&mut by_enter, Key::ArrowDown);
+    let start = by_enter.take_events();
+    let mut by_game = carrying_magazine();
+
+    let again = by_enter.pick_up(&at(MAGAZINE, INV));
+    let again_by_game = by_game.pick_up(&at(MAGAZINE, INV));
+
+    assert_eq!(start, [carried(MAGAZINE, INV)]);
+    assert!(again && again_by_game, "it is carried");
+    assert_eq!(by_enter.take_events(), [], "no second start");
+    assert_eq!(by_game.take_events(), []);
+    assert_eq!(marked_cells(&by_enter), ["» Magazine"]);
+    assert_eq!(marked_cells(&by_game), ["» Magazine"]);
+}
+
+#[test]
+fn a_second_item_picked_up_in_a_drag_is_told_once_and_the_release_moves_nothing() {
+    let mut stack = stack();
+
+    stack.click(magazine_at(), SIZE, false);
+    stack.take_events();
+    stack.hover(inv(6, 0), SIZE);
+    let begun = stack.take_events();
+    let picked = stack.pick_up(&at(BANDAGE, INV));
+    let second = stack.take_events();
+    stack.hover(inv(7, 1), SIZE);
+    stack.left_release(inv(7, 1), SIZE);
+    let after = stack.take_events();
+    let put_back = stack.put_back();
+    let end = stack.take_events();
+
+    assert_eq!(begun, [carried(MAGAZINE, INV)]);
+    assert!(picked);
+    assert_eq!(second, [carried(BANDAGE, INV)], "no nothing between");
+    assert_eq!(after, [], "the pointer and the release change nothing");
+    assert!(put_back);
+    assert_eq!(end, [dropped()], "one end, for the second item");
+    assert_eq!(
+        cell_of(&stack, "Magazine").rect,
+        box_of(INV_LEFT, CELL, &gcell(4, 0, 1, 1)),
+        "the first item is where it was"
+    );
+}
+
+#[test]
+fn scrolling_or_a_new_tab_tells_nothing_while_the_carried_item_stays_in_the_data() {
+    let with_tab = |current: usize, rows: Vec<super::ListRow<u32>>| {
+        let mut data = screen();
+        data.lists[0] = super::ItemList {
+            header: super::Header {
+                title: "Inventory".to_owned(),
+                tabs: Some(Box::new(super::Tabs {
+                    tabs: vec![super::Tab::from("All"), super::Tab::from("Gear")],
+                    current: Some(current),
+                    ..super::Tabs::default()
+                })),
+                ..super::Header::default()
+            },
+            ..grid_list(INV, "Inventory", 8, rows)
+        };
+        data
+    };
+    let magazine = |column| super::ListRow {
+        actions: vec![load(), unload()],
+        ..on_grid("Magazine", MAGAZINE, gcell(column, 0, 1, 1))
+    };
+    let rifle = || on_grid("Rifle", RIFLE, gcell(0, 0, 4, 1));
+    let mut stack = stack_with(with_tab(0, vec![magazine(4), rifle()]));
+    assert!(stack.pick_up(&at(MAGAZINE, INV)));
+    stack.take_events();
+
+    stack.scroll(3.0, magazine_at(), SIZE);
+    let scrolled = stack.take_events();
+    stack.set_lists(with_tab(1, vec![magazine(6), rifle()]));
+    let moved_cell = stack.take_events();
+    let still = marked_cells(&stack);
+    stack.set_lists(with_tab(1, vec![rifle()]));
+    let gone = stack.take_events();
+    stack.set_lists(with_tab(0, vec![magazine(4), rifle()]));
+    let back = stack.take_events();
+
+    assert_eq!(scrolled, []);
+    assert_eq!(
+        moved_cell,
+        [],
+        "the tab changed and the item is still there"
+    );
+    assert_eq!(still, ["» Magazine"]);
+    assert_eq!(
+        gone,
+        [dropped()],
+        "the tab no longer holds the item: told once"
+    );
+    assert_eq!(back, [], "a later list with the item starts no carry");
+    assert_eq!(marked_cells(&stack), Vec::<String>::new());
+}
+
+#[test]
+fn an_item_that_moved_index_in_new_lists_is_placed_from_its_new_place() {
+    let mut reordered = screen();
+    reordered.lists[0].rows.reverse();
+    let mut stack = carrying_then(true, &[Key::ArrowDown]);
+
+    stack.set_lists(reordered);
+    let told = stack.take_events();
+    let placed = stack.place();
+    let events = stack.take_events();
+
+    assert_eq!(told, [], "new lists tell nothing while the item stays");
+    assert!(placed);
+    assert_eq!(
+        events,
+        [dropped(), moved(MAGAZINE, INV, INV, cell(4, 1), None)],
+        "the Magazine moves, not the row now at its old index"
+    );
+}

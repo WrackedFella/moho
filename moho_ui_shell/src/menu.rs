@@ -523,12 +523,26 @@ impl<A> MenuStack<A> {
     where
         A: Clone,
     {
+        self.through_lists_by(OpenLists::carry_key, call)
+    }
+
+    /// `through_lists`, with the carry compared by `key`. The key by list and row index needs no
+    /// more than `Clone`; a call whose item type is also `PartialEq` can compare the named row,
+    /// so that moving the carry to another row of an equal item tells nothing.
+    fn through_lists_by<R, K: PartialEq>(
+        &mut self,
+        key: impl Fn(&OpenLists<A>) -> K,
+        call: impl FnOnce(&mut OpenLists<A>) -> (R, Vec<MenuEvent<A>>),
+    ) -> Option<R>
+    where
+        A: Clone,
+    {
         let Some(Layer::Lists(open)) = self.screens.last_mut() else {
             return None;
         };
-        let before = open.carry_key();
+        let before = key(open);
         let (result, events) = call(open);
-        if open.carry_key() != before {
+        if key(open) != before {
             self.events.push(MenuEvent::CarryChanged {
                 carried: open.carried_row(),
             });
@@ -546,8 +560,10 @@ impl<A> MenuStack<A> {
     where
         A: Clone + PartialEq,
     {
-        self.through_lists(|open| (open.pick_up(on), Vec::new()))
-            .unwrap_or(false)
+        self.through_lists_by(OpenLists::carried_row, |open| {
+            (open.pick_up(on), Vec::new())
+        })
+        .unwrap_or(false)
     }
 
     /// Places the carried item, or picks the second row of a waiting action, as Enter does.
