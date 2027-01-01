@@ -103,6 +103,13 @@ impl<A> OpenLists<A> {
             .then_some(row)
     }
 
+    /// Whether an action waits for its second item.
+    pub(crate) fn is_picking(&self) -> bool {
+        self.held
+            .as_ref()
+            .is_some_and(|held| matches!(held.purpose, Purpose::Action { .. }))
+    }
+
     /// Whether a row is held.
     pub(crate) fn is_holding(&self) -> bool {
         self.held.is_some()

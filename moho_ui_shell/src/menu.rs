@@ -466,6 +466,11 @@ impl<A> MenuStack<A> {
         matches!(self.screens.last(), Some(Layer::Lists(open)) if open.is_holding())
     }
 
+    /// Whether the top screen is an item lists screen with an action waiting for its second item.
+    pub(crate) fn lists_picking(&self) -> bool {
+        matches!(self.screens.last(), Some(Layer::Lists(open)) if open.is_picking())
+    }
+
     /// Whether the top screen is an item lists screen with a left press pending: pressed on an
     /// item and neither dragged nor released yet.
     pub(crate) fn lists_pressing(&self) -> bool {

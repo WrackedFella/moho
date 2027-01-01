@@ -233,7 +233,7 @@ pub(super) const UNLOAD: u32 = 2;
 pub(super) const LOAD_LABEL: &str = "Load from stack";
 pub(super) const PICKING_LOAD_FROM_MAGAZINE: &str = "» Load from stack: Magazine";
 
-pub(super) fn action(label: &str, action: u32, target: ActionTarget) -> RowAction<u32> {
+pub(super) fn action(label: &str, action: u32, target: ActionTarget<u32>) -> RowAction<u32> {
     RowAction {
         label: label.to_owned(),
         action,

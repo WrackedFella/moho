@@ -1,7 +1,7 @@
 use super::*;
 
 /// The shapes in paint order, each with the clip rectangle it is painted under.
-fn clipped_shapes_of(
+pub(super) fn clipped_shapes_of(
     size: egui::Rect,
     mut paint: impl FnMut(&egui::Context),
 ) -> Vec<(egui::Rect, egui::Shape)> {

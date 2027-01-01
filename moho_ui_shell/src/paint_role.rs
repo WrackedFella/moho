@@ -75,6 +75,8 @@ pub enum PaintRole {
     CellOverlay,
     /// The name and words on an item's overlay.
     CellOverlayText,
+    /// The see-through fill over a greyed item or slot.
+    ItemGreyed,
     /// The strip behind a toast's text.
     ToastStrip,
     /// A toast's text.
@@ -134,6 +136,7 @@ impl PaintRole {
             Self::Selection => [90, 140, 230, 90],
             Self::CellOverlay => [8, 10, 12, 205],
             Self::CellOverlayText => [232, 230, 223, 255],
+            Self::ItemGreyed => [0, 0, 0, 140],
             Self::ToastStrip => [16, 16, 24, 190],
         }
     }
