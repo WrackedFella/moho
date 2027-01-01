@@ -663,10 +663,9 @@ impl SearchlightSim {
                 low_ready_for(self.drawn_posture())
             };
             let held = self.held_ease.goal();
-            let between_low_ready = ![held, goal]
-                .iter()
-                .any(|pose| *pose == HeldPose::SHOULDERED || *pose == SHIPPED_SPRINT_POSE);
-            let ticks = if between_low_ready && held != goal {
+            let is_low_ready =
+                |pose: HeldPose| pose != HeldPose::SHOULDERED && pose != SHIPPED_SPRINT_POSE;
+            let ticks = if is_low_ready(held) && is_low_ready(goal) && held != goal {
                 u32::from(self.move_settings.prone_ticks)
             } else {
                 self.carry_tuning.lower_ticks
