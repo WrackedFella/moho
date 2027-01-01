@@ -1,9 +1,28 @@
 //! The lines a fallen body lies along, and the distance between two lines.
 
-use glam::Vec3;
+use glam::{Affine3A, Quat, Vec3};
 use moho_level::Model;
+use moho_level::humanoid::{Bone, Humanoid};
 
 use super::DeadBody;
+
+/// The bones the eleven lines of a body run between: the spine, both arms and both legs.
+const LINES: [(Bone, Bone); 11] = [
+    (Bone::Pelvis, Bone::Spine),
+    (Bone::Spine, Bone::Neck),
+    (Bone::Neck, Bone::Head),
+    (Bone::UpperArmL, Bone::LowerArmL),
+    (Bone::LowerArmL, Bone::HandL),
+    (Bone::UpperArmR, Bone::LowerArmR),
+    (Bone::LowerArmR, Bone::HandR),
+    (Bone::ThighL, Bone::CalfL),
+    (Bone::CalfL, Bone::FootL),
+    (Bone::ThighR, Bone::CalfR),
+    (Bone::CalfR, Bone::FootR),
+];
+
+/// A squared length below which a line counts as a point.
+const POINT: f32 = 1e-12;
 
 /// A line between two world points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,14 +33,67 @@ pub(super) struct Segment {
 
 impl Segment {
     /// How far along `self` (0 to 1) it comes closest to `other`, and the distance there.
-    pub(super) fn closest_to(self, _other: Segment) -> (f32, f32) {
-        (0.0, f32::INFINITY)
+    ///
+    /// A zero-length line counts as a point, and parallel lines give the first point of `self`
+    /// that is closest, so nothing divides by zero.
+    pub(super) fn closest_to(self, other: Segment) -> (f32, f32) {
+        let mine = self.to - self.from;
+        let theirs = other.to - other.from;
+        let offset = self.from - other.from;
+        let (mine_sq, theirs_sq) = (mine.length_squared(), theirs.length_squared());
+        let (mine_off, theirs_off) = (mine.dot(offset), theirs.dot(offset));
+        let (at_mine, at_theirs) = if mine_sq <= POINT && theirs_sq <= POINT {
+            (0.0, 0.0)
+        } else if mine_sq <= POINT {
+            (0.0, (theirs_off / theirs_sq).clamp(0.0, 1.0))
+        } else if theirs_sq <= POINT {
+            ((-mine_off / mine_sq).clamp(0.0, 1.0), 0.0)
+        } else {
+            let mixed = mine.dot(theirs);
+            let spread = mine_sq * theirs_sq - mixed * mixed;
+            let first = if spread > 1e-6 * mine_sq * theirs_sq {
+                ((mixed * theirs_off - mine_off * theirs_sq) / spread).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let second = (mixed * first + theirs_off) / theirs_sq;
+            if second < 0.0 {
+                ((-mine_off / mine_sq).clamp(0.0, 1.0), 0.0)
+            } else if second > 1.0 {
+                (((mixed - mine_off) / mine_sq).clamp(0.0, 1.0), 1.0)
+            } else {
+                (first, second)
+            }
+        };
+        let distance = (self.from + mine * at_mine).distance(other.from + theirs * at_theirs);
+        (at_mine, distance)
     }
 }
 
-/// The lines `dead` lies along now.
-pub(super) fn body_segments(_dead: &DeadBody, _model: Option<&Model>) -> Vec<Segment> {
-    Vec::new()
+/// The lines `dead` lies along now: the eleven bone lines of the pose it is drawn in, rooted as
+/// the renderer roots it, or one zero-length line at its point when it has no animator or `model`
+/// is `None`.
+///
+/// # Panics
+/// When `model` lacks a humanoid bone; [`crate::body::check`] refuses such a body at launch.
+pub(super) fn body_segments(dead: &DeadBody, model: Option<&Model>) -> Vec<Segment> {
+    let (Some(animator), Some(model)) = (dead.animator.as_ref(), model) else {
+        return vec![Segment {
+            from: dead.point,
+            to: dead.point,
+        }];
+    };
+    let humanoid = Humanoid::of(model).expect("the enemy body was checked for humanoid bones");
+    let pose = animator.pose(model);
+    let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(dead.yaw), dead.point);
+    let at = |bone| Vec3::from((root * humanoid.bone(&pose, bone)).translation);
+    LINES
+        .iter()
+        .map(|&(from, to)| Segment {
+            from: at(from),
+            to: at(to),
+        })
+        .collect()
 }
 
 #[cfg(test)]

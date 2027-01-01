@@ -14,5 +14,6 @@ pub const LOAD_TICKS: u32 = 45;
 /// point a body lies at, so this reaches about 1.9 m along the floor.
 pub const SEARCH_REACH: f32 = 2.5;
 
-/// How close to the use ray a body's point must pass for the body to be in view, in metres.
-pub const BODY_RADIUS: f32 = 0.8;
+/// How close to the use ray one of a body's lines must pass for the body to be in view, in metres:
+/// the skin is never more than 0.29 m from the nearest line.
+pub const BODY_RADIUS: f32 = 0.3;
