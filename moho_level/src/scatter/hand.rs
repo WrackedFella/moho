@@ -184,11 +184,7 @@ fn place_piece(
     if !(within(marker.position.x) && within(marker.position.z)) {
         return Err(HandMarkerReason::OutOfBounds);
     }
-    let heading = marker.rotation * Vec3::Z;
-    let mut yaw = heading.x.atan2(heading.z).rem_euclid(TAU);
-    if yaw >= TAU {
-        yaw = 0.0;
-    }
+    let yaw = upright_heading(marker.rotation);
     Ok(BakedPiece {
         rule: rule_number,
         piece,
@@ -200,4 +196,20 @@ fn place_piece(
         yaw,
         scale,
     })
+}
+
+/// Squared length of the quaternion's (y, w) part below which the marker is
+/// within about 0.1° of upside down and has no heading.
+const UPSIDE_DOWN_EPSILON: f32 = 1e-6;
+
+/// The heading left after the rotation is stood upright by the shortest turn:
+/// the twist about +Y, in `[0, TAU)`. A marker flipped upside down has none
+/// and gets 0.
+fn upright_heading(rotation: glam::Quat) -> f32 {
+    let q = rotation.normalize();
+    if q.y * q.y + q.w * q.w <= UPSIDE_DOWN_EPSILON {
+        return 0.0;
+    }
+    let yaw = (2.0 * q.y.atan2(q.w)).rem_euclid(TAU);
+    if yaw >= TAU { 0.0 } else { yaw }
 }

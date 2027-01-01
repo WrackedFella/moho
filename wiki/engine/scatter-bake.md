@@ -30,6 +30,10 @@ are ignored.
 | Place | `moho_scatter` = rule id; optional `moho_piece` = piece index (default 0) | Adds one piece at the node's position, with its yaw about Y and its largest scale axis |
 | Clear | `moho_scatter_clear` = `true` | The unit box, scaled and placed by the node's transform, keeps generated pieces out; its faces count as inside |
 
+A piece always stands upright: tipping a marker never tips the piece, and its heading is the
+marker's once stood upright by the shortest turn (the twist about +Y; a marker within about 0.1° of
+upside down gets heading 0). A rock on its side needs its own piece model.
+
 Hand pieces follow the generated ones in the bake, in marker order, and a clear never removes one.
 Only `solid`, `soft` and `loose` rules can be placed. A marker is refused, naming it, when it has
 both extras, names an unknown or cosmetic rule, has a `moho_piece` that is not a whole number up to
