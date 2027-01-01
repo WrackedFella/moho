@@ -18,7 +18,6 @@ const ROW_TEXT_SIZE: f32 = 18.0;
 /// same at every resolution, as the whole UI scales with the window.
 const LIST_WIDTH: f32 = 320.0;
 
-/// The ids of the shipped weapons.
 fn shipped_weapons(items: &moho_core::content::Definitions<ItemDef>) -> Vec<String> {
     let weapons: Vec<_> = items
         .iter()
