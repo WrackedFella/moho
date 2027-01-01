@@ -90,14 +90,14 @@ impl ArmPoints {
     }
 
     /// The unit direction of the forearm, elbow to wrist, with the hand lying along `hand`.
-    fn forearm(&self, hand: Vec3) -> Vec3 {
+    pub(super) fn forearm(&self, hand: Vec3) -> Vec3 {
         let wrist = self.grip - hand * self.hand_length;
         (wrist - self.elbow(wrist)).normalize_or_zero()
     }
 
     /// How much of the rule applies: 0 for a hold point that is not at a hand's own length from the
     /// wrist or a grip at the shoulder, 1 in the open, fading between.
-    fn weight(&self, tuning: &WristBend) -> f32 {
+    pub(super) fn weight(&self, tuning: &WristBend) -> f32 {
         if !(tuning.hold_least..=tuning.hold_most).contains(&self.hand_length) {
             return 0.0;
         }

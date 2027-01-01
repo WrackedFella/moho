@@ -9,6 +9,7 @@ use super::test_fixtures::{
     model_with_holds_at, moved, node,
 };
 use super::wrist_bend;
+use super::wrist_bend::ArmPoints;
 use super::*;
 use crate::tuning::{LowStance, SHIPPED_HELD_BODY, SHIPPED_LEAN, low_ready_for, low_stance_for};
 use searchlight_rules::Stance as Posture;
@@ -752,6 +753,277 @@ fn no_elbow_jumps_as_a_grip_passes_the_shoulder() {
     }
 
     assert!(biggest > 0.0, "the sweep moved no elbow");
+}
+
+fn all_finite(nodes: &[Affine3A]) -> bool {
+    nodes
+        .iter()
+        .all(|node| node.to_cols_array().iter().all(|part| part.is_finite()))
+}
+
+/// [`draw`] with the view leaning `lean`.
+fn draw_leaning(
+    model: &Model,
+    animator: &Animator,
+    setup: Setup,
+    degrees: f32,
+    lean: Lean,
+) -> Vec<Affine3A> {
+    let pose = setup.stand.rifle_at(setup.blend);
+    let drawn = looking(degrees, lean);
+    let hang = Hang {
+        pose: &pose,
+        anchor: setup.anchor,
+        raised: 1.0 - setup.blend,
+    };
+    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+    match setup.stand.low_stance() {
+        None => drawn_nodes_anchored(model, animator, &drawn, tuning, None, hang),
+        Some(stance) => {
+            let low = low_animator(model, stance);
+            let body = LowBody {
+                animator: &low,
+                place: LowPlace::at(stance, 1.0),
+            };
+            let ground = setup.stand.ground();
+            drawn_nodes_low_anchored_on(
+                model,
+                animator,
+                &body,
+                &drawn,
+                tuning,
+                (None, hang, &ground),
+            )
+        }
+    }
+}
+
+/// The five leans: none, full and two fifths of the way to each side.
+fn leans() -> [(&'static str, Lean); 5] {
+    let part = |side, share: f32| {
+        Lean::default().step(
+            Some(side),
+            LeanReach::FULL,
+            share * SHIPPED_LEAN.blend_seconds,
+            &SHIPPED_LEAN,
+        )
+    };
+    [
+        ("no lean", Lean::default()),
+        ("full left", Lean::full(LeanSide::Left)),
+        ("full right", Lean::full(LeanSide::Right)),
+        ("40 % left", part(LeanSide::Left, 0.4)),
+        ("40 % right", part(LeanSide::Right, 0.4)),
+    ]
+}
+
+#[test]
+fn every_drawn_node_is_finite_at_the_steepest_views_in_every_lean() {
+    let full = body_with_holds_at_hand_length(BODY);
+    let held = animator(&full);
+
+    for (name, stand, blend) in BODIES {
+        for &anchor in anchors(stand) {
+            let setup = Setup {
+                stand,
+                anchor,
+                blend,
+            };
+            for (lean_name, lean) in leans() {
+                for degrees in [-89.9, -88.0, 88.0, 89.9] {
+                    let nodes = draw_leaning(&full, &held, setup, degrees, lean);
+
+                    assert!(
+                        all_finite(&nodes),
+                        "{name}, {anchor:?}, {lean_name}, looking {degrees} degrees up: a node \
+                         is not finite"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// An arm from a shoulder at the origin, its grip `distance` ahead, its hand `length` from the wrist
+/// and lying along `hand`.
+fn arm_with(grip: Vec3, hand: Vec3, length: f32) -> ArmPoints {
+    ArmPoints {
+        shoulder: Vec3::ZERO,
+        grip,
+        hand,
+        hand_length: length,
+        bones: (0.28, 0.27),
+        rest: Vec3::new(0.05, -1.0, 0.25),
+        surface: None,
+    }
+}
+
+const SHIPPED: crate::tuning::WristBend = crate::tuning::SHIPPED_WRIST_BEND;
+
+#[test]
+fn the_fade_is_in_full_at_16_cm_gone_at_10_and_half_at_13() {
+    let weight =
+        |distance: f32| arm_with(Vec3::Z * distance, Vec3::Y, HAND_LENGTH).weight(&SHIPPED);
+
+    assert_eq!(weight(0.16), 1.0);
+    assert_eq!(weight(0.30), 1.0);
+    assert!((weight(0.13) - 0.5).abs() <= 1e-4, "{}", weight(0.13));
+    assert_eq!(weight(0.10), 0.0);
+    assert_eq!(weight(0.0), 0.0);
+}
+
+#[test]
+fn a_hold_point_from_1_mm_to_10_cm_from_the_wrist_acts_and_any_other_does_not() {
+    let weight = |length: f32| arm_with(Vec3::Z * 0.3, Vec3::Y, length).weight(&SHIPPED);
+
+    assert_eq!(weight(SHIPPED.hold_least), 1.0, "exactly 1 mm");
+    assert_eq!(weight(SHIPPED.hold_most), 1.0, "exactly 10 cm");
+    assert_eq!(weight(0.0009), 0.0, "0.9 mm");
+    assert_eq!(weight(0.101), 0.0, "10.1 cm");
+    assert_eq!(weight(0.0), 0.0, "on the wrist");
+    assert_eq!(SHIPPED.hold_least, 0.001);
+    assert_eq!(SHIPPED.hold_most, 0.10);
+}
+
+/// The angle, in degrees, between the forearm and the hand `turn` puts `arm`'s hand in.
+fn bend_after(arm: &ArmPoints, turn: Quat) -> f32 {
+    let hand = turn * arm.hand;
+    arm.forearm(hand).angle_between(hand).to_degrees()
+}
+
+#[test]
+fn a_grip_at_the_shoulder_or_a_hand_along_the_forearm_bends_finitely_and_within_the_limit() {
+    // Weights forced to 1 everywhere, so the passes run whatever the distance.
+    let open = crate::tuning::WristBend {
+        gone_at: -1.0,
+        full_from: -0.5,
+        ..SHIPPED
+    };
+    let straight_ahead = Vec3::Z * 0.72;
+    let cases = [
+        (
+            "the grip on the shoulder",
+            arm_with(Vec3::ZERO, Vec3::Z, HAND_LENGTH),
+        ),
+        (
+            "the wrist on the shoulder",
+            arm_with(Vec3::Y * HAND_LENGTH, Vec3::Y, HAND_LENGTH),
+        ),
+        (
+            "the hand along the forearm",
+            arm_with(straight_ahead, Vec3::Z, HAND_LENGTH),
+        ),
+        (
+            "the hand against the forearm",
+            arm_with(straight_ahead, Vec3::NEG_Z, HAND_LENGTH),
+        ),
+        (
+            "the hand across a bent forearm",
+            arm_with(Vec3::new(0.0, -0.1, 0.3), Vec3::Y, HAND_LENGTH),
+        ),
+    ];
+
+    for (what, arm) in cases {
+        let turn = wrist_bend::wrist_bend(&arm, &open);
+
+        assert!(turn.is_finite() && turn.is_normalized(), "{what}: {turn:?}");
+        let bend = bend_after(&arm, turn);
+        assert!(bend.is_finite(), "{what}: the bend is {bend}");
+        let natural = bend_after(&arm, Quat::IDENTITY);
+        assert!(
+            bend <= LIMIT_DEGREES.max(natural),
+            "{what}: the bend went from {natural} to {bend} degrees"
+        );
+        // A grip on the shoulder is where no arm can meet the limit, which is why the rule fades
+        // out there: it may not make the bend worse, and with the shipped fade it does not act.
+        if what == "the grip on the shoulder" {
+            let shipped = wrist_bend::wrist_bend(&arm, &SHIPPED);
+            assert_eq!(
+                shipped,
+                Quat::IDENTITY,
+                "{what}: the shipped fade still turns it"
+            );
+        } else {
+            assert!(bend <= LIMIT_DEGREES, "{what}: the bend is {bend} degrees");
+        }
+    }
+}
+
+#[test]
+fn a_hand_already_along_its_forearm_is_not_turned() {
+    let arm = arm_with(Vec3::Z * 0.72, Vec3::Z, HAND_LENGTH);
+
+    let turn = wrist_bend::wrist_bend(&arm, &SHIPPED);
+
+    assert!(
+        turn.angle_between(Quat::IDENTITY) <= 1e-5,
+        "the hand was turned {turn:?}"
+    );
+}
+
+#[test]
+fn drawing_the_same_pose_twice_gives_the_same_nodes() {
+    let full = body_with_holds_at_hand_length(BODY);
+    let held = animator(&full);
+
+    for (name, stand, blend) in BODIES {
+        for &anchor in anchors(stand) {
+            let setup = Setup {
+                stand,
+                anchor,
+                blend,
+            };
+            for (lean_name, lean) in leans() {
+                let first = draw_leaning(&full, &held, setup, -30.0, lean);
+                let second = draw_leaning(&full, &held, setup, -30.0, lean);
+
+                let bits = |nodes: &[Affine3A]| -> Vec<[u32; 12]> {
+                    nodes
+                        .iter()
+                        .map(|node| node.to_cols_array().map(f32::to_bits))
+                        .collect()
+                };
+                assert_eq!(
+                    bits(&first),
+                    bits(&second),
+                    "{name}, {anchor:?}, {lean_name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rifle_is_where_it_was_in_the_worst_pose_to_a_tenth_of_a_millimetre() {
+    let held = held_models_at_hand_length();
+    let full = &*held.full_body;
+    let idle = animator(full);
+    let lean = Lean::full(LeanSide::Left);
+
+    for anchor in [Anchor::View, Anchor::Shoulder] {
+        let setup = Setup {
+            stand: Stand::Standing,
+            anchor,
+            blend: 1.0,
+        };
+        let on = draw_leaning(full, &idle, setup, -45.0, lean);
+        let off = wrist_bend::without(|| draw_leaning(full, &idle, setup, -45.0, lean));
+
+        let rifle = |nodes: &[Affine3A]| {
+            let pose = FramePose::from_nodes(Affine3A::IDENTITY, nodes.to_vec());
+            rifle_transform(full, &pose, &held.rifle).expect("the rifle has grip_r")
+        };
+        let (with, without) = (rifle(&on), rifle(&off));
+
+        assert!(
+            turns(full, &on)[1] >= 2.0,
+            "{anchor:?}: the rule did not turn the hand, so the case tests nothing"
+        );
+        assert!(
+            with.abs_diff_eq(without, 1e-4),
+            "{anchor:?}: the rifle is at {with:?}, it was at {without:?}"
+        );
+    }
 }
 
 #[test]
