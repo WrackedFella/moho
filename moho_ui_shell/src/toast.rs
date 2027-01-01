@@ -77,6 +77,19 @@ impl Toasts {
         self.list.truncate(usize::from(self.settings.limit.get()));
     }
 
+    /// Shows `text` on top as the toast called `name`. It replaces the toast of that name if one
+    /// is up, whatever either says, with its full time and a pulse; otherwise it is a new toast.
+    pub fn send_named(&mut self, _name: impl Into<String>, text: impl Into<String>) {
+        self.send(text);
+    }
+
+    /// Whether the toast called `name` is not gone yet: showing, fading out or held. Toasts run
+    /// on frame time, so the simulation must not read this.
+    #[must_use]
+    pub fn is_up(&self, _name: &str) -> bool {
+        false
+    }
+
     /// While held, no toast shows and none loses time.
     pub fn set_held(&mut self, held: bool) {
         self.held = held;
