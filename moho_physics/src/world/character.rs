@@ -470,6 +470,37 @@ impl PhysicsWorld {
         Ok(())
     }
 
+    /// Whether the character fits with its feet at `feet` in `stance`.
+    ///
+    /// # Errors
+    /// [`UnknownCharacter`] if `handle` was removed.
+    pub fn character_fits(
+        &self,
+        _handle: CharacterHandle,
+        _stance: Stance,
+        _feet: Vec3,
+        _settings: &MoveSettings,
+    ) -> Result<bool, UnknownCharacter> {
+        // stub
+        Ok(false)
+    }
+
+    /// How far, in metres, the character gets from `feet` along `path` in `stance`.
+    ///
+    /// # Errors
+    /// [`UnknownCharacter`] if `handle` was removed.
+    pub fn character_reach(
+        &self,
+        _handle: CharacterHandle,
+        _stance: Stance,
+        _feet: Vec3,
+        _path: Vec3,
+        _settings: &MoveSettings,
+    ) -> Result<f32, UnknownCharacter> {
+        // stub
+        Ok(0.0)
+    }
+
     /// The character's current state, or `None` for an unknown handle.
     pub fn character(&self, handle: CharacterHandle) -> Option<CharacterState> {
         let character = self.characters.get(&handle)?;
