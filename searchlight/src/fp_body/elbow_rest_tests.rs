@@ -893,11 +893,21 @@ fn first_person_low(
         held,
         &body,
         &drawn,
-        (&SHIPPED_HELD_BODY, &SHIPPED_LEAN),
+        (&SHIPPED_HELD_BODY, &stance_lean(stand)),
         None,
         (&stand.rifle_at(blend), &ground),
     );
     (pose, drawn)
+}
+
+/// The lean tuning of the stance `stand` is settled in, as the game draws it.
+fn stance_lean(stand: Stand) -> LeanTuning {
+    let posture = match stand {
+        Stand::Standing => Posture::Standing,
+        Stand::Crouched => Posture::Crouched,
+        Stand::Prone => Posture::Prone,
+    };
+    SHIPPED_LEAN.view_in(posture, posture, 1.0)
 }
 
 #[test]
@@ -925,7 +935,7 @@ fn no_arm_comes_into_the_camera_at_any_lean() {
                     let (pose, drawn) =
                         first_person_low(&model, &held, stand, (blend, lean, degrees as f32));
                     let forward = view_forward(drawn.yaw, drawn.pitch);
-                    let view = View::new(drawn.eye, forward, drawn.lean.roll(&SHIPPED_LEAN));
+                    let view = View::new(drawn.eye, forward, drawn.lean.roll(&stance_lean(stand)));
 
                     let nearest = skin_in_view(&model, &pose, &view, &mut palette);
 
