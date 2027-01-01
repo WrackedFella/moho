@@ -20,7 +20,7 @@ Milestone names follow ISO 2145: FPS-M*n* delivers GDD Phase *n*; FPS-M1.1, FPS-
 | FPS-M4 Wounds and healing | 4 | Does limb damage create good downtime? | none new |
 | FPS-M4.1 Grenades (mocked) | 4.1 | Does a throwable fit the item model? | none beyond runtime spawn and positional audio |
 | FPS-M5 Time, survival, rest | 5 | Do survival stats add pressure, not chores? | game clock scaling; save and load |
-| FPS-M6 Hub and missions | 6 | Does profit-as-score change behavior? | level switching; save and load |
+| FPS-M6 Bases and jobs | 6 | Does profit-as-score change behavior? | level switching; save and load |
 | FPS-M7 Director | 7 | Does the world feel alive on little machinery? | headless sim; navigation |
 | Later: generated maps | Later | Does assembly add variety the hand-made pool lacks? | assemble a level from pieces (GDD §10 item 13) |
 
@@ -263,12 +263,12 @@ Which feature owns each inventory, rig and equipment concern (Justin, 2026-11-26
 - **Decisions due:** Q2 (co-op timing) and Q32 (breath and heart rate). Q8 (difficulty) is settled by GDD §4.15.
 - **Cut lines:** temperature, disease, spoilage.
 
-## 10 FPS-M6 Hub and missions (Phase 6)
+## 10 FPS-M6 Bases and jobs (Phase 6)
 
-- **Outcome:** trader hub, job board offering missions with their conditions shown, currency, full per-job ledger, each mission rated by Threat (GDD §4.13); the arena becomes the job site and waves and score retire from the default experience. Missions play on hand-made maps built on the modular kit, with random starts, exits, spawns and building slots, and loot by the GDD §4.13 rule (the place decides the pool, difficulty decides amount and ceiling).
-- **Entry gate:** level switching carrying player state (§10 item 10), save and load. Needs a hub and two mission maps, blocked out by hand on the kit in Blender, with their loot points and building slots added to the FPS-F16 add-on; the kit's metrics are fixed with the first map (GDD §9 Q31).
-- **Decisions due:** GDD §9 Q1 (setting), Q3 (pivot point), Q15 (starting backgrounds), Q28 (mission persistence), Q29 (failed mission cost), Q30 (hub upgrades).
-- **Cut lines:** generated geometry (the later phase below), free parameter sliders, hub upgrades that raise stats, bespoke art.
+- **Outcome:** a faction base with traders, a job board showing each job's conditions, currency, full per-job ledger, each level and job rated by Threat, and linked levels the player walks between, which remember what happened and change at the nightly reset (GDD §4.13); the arena becomes the job site and waves and score retire from the default experience. Levels are hand-made on the modular kit to the tenets of GDD §5.1, with random spawns and building slots, and loot by the GDD §4.13 rule (the place decides the pool, difficulty decides amount and ceiling).
+- **Entry gate:** level switching carrying player state (§10 item 10), save and load, including each level's state. Needs three linked levels, one built around a primary base, blocked out by hand on the kit in Blender, with their loot points and building slots added to the FPS-F16 add-on; the kit's metrics are fixed with the first map (GDD §9 Q31).
+- **Decisions due:** GDD §9 Q1 (setting), Q3 (pivot point), Q15 (starting backgrounds), Q28 (how much returns at the reset), Q29 (failed job cost), Q30 (base upgrades), Q62 (the way inward).
+- **Cut lines:** generated geometry (the later phase below), free parameter sliders, base upgrades that raise stats, bespoke art.
 - **Earliest playable game:** the first milestone that is a game rather than a prototype; the cross-line v1 gate in the [roadmap](../roadmap.md#milestone-gates-that-span-lines) uses it.
 
 ## 11 FPS-M7 Director (Phase 7)
@@ -279,7 +279,7 @@ Which feature owns each inventory, rig and equipment concern (Justin, 2026-11-26
 
 ## 11.1 Later: generated maps
 
-- **Outcome:** mission maps assembled at load from kit modules cut from the hand-made maps (GDD §4.13, §5).
+- **Outcome:** levels assembled at load from kit modules cut from the hand-made maps (GDD §4.13, §5).
 - **Entry gate:** FPS-M6 played with the hand-made pool. Before cards, a spike assembles a few hundred metres of modules, builds navigation, times the load and lists seam failures.
 - **Engine:** assemble a level from pieces (GDD §10 item 13), filed as an engine request when this is drafted.
 - **Cut lines:** generated terrain, free-form layout outside the kit's connection points.
@@ -359,7 +359,7 @@ Difficulty is a set of per-system complexity settings (FPS-F21, not yet filed). 
 | FPS-M1.3 ballistics | Hitscan already a toggle | The ballistics row |
 | FPS-M3 wear | Condition asked per effect; one jam formula over named inputs; broken and missing components; magazine wear and armor parts stubbed | Jams Off and Forgiving, repair None and Simple, magazine wear On |
 | FPS-M4 wounds | Hits resolve in two steps; meds as aid roles; med crafting stubbed | Damage Health bar and Limbs |
-| FPS-M6 hub | Run settings in the save; missions rated by Threat | — |
+| FPS-M6 bases | Run settings in the save; levels and jobs rated by Threat | — |
 | FPS-M5 survival | — | The survival stats row (Full, Light, Off) |
 | FPS-F21 | — | The Difficulty page (also the New Game screen, opening on Hard since GDD v0.40), presets in data, HUD preset row, permadeath toggle, the opt-in tier above Hard (rows added as their systems are built, magazine wear first) |
 
