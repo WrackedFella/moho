@@ -36,6 +36,10 @@ pub fn load_header(load_kg: f32, capacity_kg: f32, thresholds: &LoadThresholds) 
 }
 
 /// `lists` with the load on the inventory's header and `body_kg` on the body's.
+///
+/// The bar's fill takes the colour the HUD's load icon has for `state`: a span in `LOAD_YELLOW`
+/// or `LOAD_RED` over the whole fill, none while the load is fine. The span draws in those
+/// colours only once the palette has them set.
 pub fn with_weights(
     mut lists: ItemLists<MenuAction>,
     load: &LoadHeader,
