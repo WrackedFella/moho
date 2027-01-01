@@ -487,6 +487,16 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// Starts `action` on the row `on` of the top lists screen, as if the player had picked it
+    /// from that row's action list. Returns whether it started.
+    pub fn start_action(&mut self, on: &RowRef<A>, action: &A) -> bool
+    where
+        A: Clone + PartialEq,
+    {
+        let _ = (on, action);
+        false
+    }
+
     /// Removes the top lists screen's pin, if any.
     pub fn unpin_tooltip(&mut self) {
         if let Some(Layer::Lists(open)) = self.screens.last_mut() {

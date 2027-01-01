@@ -51,6 +51,8 @@ mod prompts;
 mod prompts_tests;
 mod replace;
 mod slots;
+#[cfg(test)]
+mod start_action_tests;
 mod tabs;
 #[cfg(test)]
 mod tabs_tests;
