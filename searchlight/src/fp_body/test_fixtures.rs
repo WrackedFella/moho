@@ -139,6 +139,69 @@ pub(super) fn body_with_holds_at_hand_length(name: &str) -> Model {
     model_with_holds_at(name, [HAND_LENGTH; 2])
 }
 
+/// The body `name` with both hold points [`HAND_LENGTH`] from their wrists as in
+/// [`body_with_holds_at_hand_length`], and the hold point of each side set in `on_finger` hung from
+/// the first finger bone of its hand instead of the hand, at the same place at rest.
+pub(super) fn body_with_holds_on_fingers(name: &str, on_finger: [bool; 2]) -> Model {
+    let path = assets_root().join(name);
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let mut gltf = crate::test_support::Gltf::parse(&bytes);
+    let wanted = HOLD_WAY.normalize() * HAND_LENGTH;
+    for ((hold, hand), on_finger) in [("hold_l", "hand_l"), ("hold_r", "hand_r")]
+        .into_iter()
+        .zip(on_finger)
+    {
+        let hold_at = gltf.node(hold);
+        let hand_at = gltf.node(hand);
+        let mut local = wanted;
+        if on_finger {
+            let children: Vec<usize> = gltf.json["nodes"][hand_at]["children"]
+                .as_array()
+                .expect("the hand has children")
+                .iter()
+                .map(|child| usize::try_from(child.as_u64().expect("a node index")).expect("small"))
+                .collect();
+            let finger_at = children
+                .iter()
+                .copied()
+                .find(|&child| {
+                    gltf.json["nodes"][child]["name"]
+                        .as_str()
+                        .is_some_and(|name| name.starts_with("digit_"))
+                })
+                .unwrap_or_else(|| panic!("{hand} has no finger bone"));
+            let part = |key: &str, default: &[f64]| -> Vec<f32> {
+                gltf.json["nodes"][finger_at][key].as_array().map_or_else(
+                    || default.iter().map(|&value| value as f32).collect(),
+                    |values| {
+                        values
+                            .iter()
+                            .map(|value| value.as_f64().expect("a number") as f32)
+                            .collect()
+                    },
+                )
+            };
+            let at = Vec3::from_slice(&part("translation", &[0.0; 3]));
+            let turn = Quat::from_slice(&part("rotation", &[0.0, 0.0, 0.0, 1.0]));
+            local = turn.inverse() * (wanted - at);
+            let kept: Vec<usize> = children.into_iter().filter(|&c| c != hold_at).collect();
+            gltf.json["nodes"][hand_at]["children"] = serde_json::json!(kept);
+            let mut under: Vec<usize> = gltf.json["nodes"][finger_at]["children"]
+                .as_array()
+                .map_or_else(Vec::new, |list| {
+                    list.iter()
+                        .map(|c| usize::try_from(c.as_u64().expect("a node index")).expect("small"))
+                        .collect()
+                });
+            under.push(hold_at);
+            gltf.json["nodes"][finger_at]["children"] = serde_json::json!(under);
+        }
+        gltf.json["nodes"][hold_at]["translation"] =
+            serde_json::json!([f64::from(local.x), f64::from(local.y), f64::from(local.z)]);
+    }
+    model_from(&gltf.pack(), "body.glb")
+}
+
 /// The held models with both bodies' hold points at [`HAND_LENGTH`] from the wrists.
 pub(super) fn held_models_at_hand_length() -> HeldModels {
     HeldModels {

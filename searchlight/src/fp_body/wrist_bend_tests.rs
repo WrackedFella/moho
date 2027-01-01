@@ -6,8 +6,8 @@ use std::num::NonZeroU32;
 
 use super::checks::check_low_wrists;
 use super::test_fixtures::{
-    HAND_LENGTH, animator, body_with_holds_at_hand_length, held_models_at_hand_length, load,
-    model_with_holds_at, moved, node,
+    HAND_LENGTH, animator, body_with_holds_at_hand_length, body_with_holds_on_fingers,
+    held_models_at_hand_length, load, model_with_holds_at, moved, node,
 };
 use super::wrist_bend;
 use super::wrist_bend::ArmPoints;
@@ -1227,4 +1227,133 @@ fn a_hold_point_far_from_the_wrist_is_left_alone() {
             "{name}: the drawn body differs from the one drawn without the rule"
         );
     }
+}
+
+/// A fist with every joint curled, so a hold point on a finger bone is carried by the fist pass.
+fn curled_fist() -> Fist {
+    Fist::new([40.0, 50.0, 30.0], [20.0; 3], Vec3::X, Vec::new()).expect("a valid fist")
+}
+
+/// `model` looking `degrees` up with its rifle shouldered, hung from `anchor`, the fist laid.
+fn draw_fisted(
+    model: &Model,
+    animator: &Animator,
+    anchor: Anchor,
+    degrees: f32,
+    fist: &Fist,
+) -> Vec<Affine3A> {
+    let hang = Hang {
+        pose: &HeldPose::SHOULDERED,
+        anchor,
+        raised: 1.0,
+    };
+    drawn_nodes_anchored(
+        model,
+        animator,
+        &looking(degrees, Lean::default()),
+        (&SHIPPED_HELD_BODY, &SHIPPED_LEAN),
+        Some(fist),
+        hang,
+    )
+}
+
+#[test]
+fn a_hold_point_on_a_finger_is_left_alone_with_a_fist_laid() {
+    let fist = curled_fist();
+    let control = body_with_holds_at_hand_length(BODY);
+    let control_animator = animator(&control);
+    let sides = [
+        ("left", [true, false]),
+        ("right", [false, true]),
+        ("both", [true, true]),
+    ];
+
+    for anchor in [Anchor::View, Anchor::Shoulder] {
+        let mut acted = [false; 2];
+        for degrees in pitches() {
+            let on = draw_fisted(&control, &control_animator, anchor, degrees, &fist);
+            let off = wrist_bend::without(|| {
+                draw_fisted(&control, &control_animator, anchor, degrees, &fist)
+            });
+            for (acted, hand) in acted.iter_mut().zip([Bone::HandL, Bone::HandR]) {
+                let at = bone(&control, hand);
+                *acted |= moved(on[at], off[at]);
+            }
+        }
+        assert_eq!(
+            acted, [true; 2],
+            "{anchor:?}: the rule turns no hand of the body with its holds on the hands, so the \
+             case tests nothing"
+        );
+    }
+
+    for (name, on_finger) in sides {
+        let full = body_with_holds_on_fingers(BODY, on_finger);
+        let held = animator(&full);
+        for anchor in [Anchor::View, Anchor::Shoulder] {
+            for degrees in pitches() {
+                let on = draw_fisted(&full, &held, anchor, degrees, &fist);
+                let off = wrist_bend::without(|| draw_fisted(&full, &held, anchor, degrees, &fist));
+
+                for (side, grip) in [("left", LEFT_HAND), ("right", RIFLE_HAND)] {
+                    let hold = hold_index(&full, grip);
+                    assert!(
+                        on[hold].abs_diff_eq(off[hold], 1e-3),
+                        "{name} on a finger, {anchor:?}, looking {degrees} degrees up: the {side} \
+                         hold node is at {:?}, it was at {:?}",
+                        on[hold],
+                        off[hold]
+                    );
+                }
+                let pose_on = FramePose::from_nodes(Affine3A::IDENTITY, on);
+                let pose_off = FramePose::from_nodes(Affine3A::IDENTITY, off);
+                let rifle = load(RIFLE);
+                let (drawn_at, was) = (
+                    rifle_transform(&full, &pose_on, &rifle).expect("the rifle has grip_r"),
+                    rifle_transform(&full, &pose_off, &rifle).expect("the rifle has grip_r"),
+                );
+                assert!(
+                    drawn_at.abs_diff_eq(was, 1e-3),
+                    "{name} on a finger, {anchor:?}, looking {degrees} degrees up: the rifle is \
+                     drawn at {drawn_at:?}, it was at {was:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn low_stance_check_leaves_a_hand_whose_hold_point_hangs_from_a_finger_alone() {
+    let setup = Setup {
+        stand: Stand::Crouched,
+        anchor: Anchor::View,
+        blend: 0.0,
+    };
+    let check = |model: &Model| {
+        let held = animator(model);
+        let pose_at = |pitch: i32| {
+            let nodes = draw(model, &held, setup, pitch as f32);
+            FramePose::from_nodes(Affine3A::IDENTITY, nodes)
+        };
+        wrist_bend::without(|| check_low_wrists(("crouched", "full body"), model, &pose_at))
+    };
+
+    let control = check(&body_with_holds_at_hand_length(BODY));
+    let both = check(&body_with_holds_on_fingers(BODY, [true; 2]));
+    let left = check(&body_with_holds_on_fingers(BODY, [true, false]));
+    let right = check(&body_with_holds_on_fingers(BODY, [false, true]));
+
+    assert!(
+        matches!(control, Err(LowStanceFault::WristBent { .. })),
+        "the body with its holds on the hands is not refused, so the case tests nothing: {control:?}"
+    );
+    assert_eq!(both, Ok(()));
+    assert!(
+        !matches!(left, Err(LowStanceFault::WristBent { hand: "left", .. })),
+        "the left hold point is on a finger, yet the left wrist is refused: {left:?}"
+    );
+    assert!(
+        !matches!(right, Err(LowStanceFault::WristBent { hand: "right", .. })),
+        "the right hold point is on a finger, yet the right wrist is refused: {right:?}"
+    );
 }
