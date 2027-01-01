@@ -8,7 +8,7 @@
 
 use std::f32::consts::TAU;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use thiserror::Error;
 
 use super::bake::{BakedPiece, gameplay_rules};
@@ -205,7 +205,7 @@ const UPSIDE_DOWN_EPSILON: f32 = 1e-6;
 /// The heading left after the rotation is stood upright by the shortest turn:
 /// the twist about +Y, in `[0, TAU)`. A marker flipped upside down has none
 /// and gets 0.
-fn upright_heading(rotation: glam::Quat) -> f32 {
+fn upright_heading(rotation: Quat) -> f32 {
     let q = rotation.normalize();
     if q.y * q.y + q.w * q.w <= UPSIDE_DOWN_EPSILON {
         return 0.0;
