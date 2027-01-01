@@ -4,7 +4,7 @@ The FPS line's milestones, in order. The phases and their questions are in the [
 
 **Rule from the GDD:** each phase becomes a feature only after the previous one is approved. So this plan fixes milestones and exit goals; cards live in the feature issues listed in [section 2](#2-features).
 
-Milestone names follow ISO 2145: FPS-M*n* delivers GDD Phase *n*; FPS-M1.1, FPS-M1.2 and FPS-M1.3 are bridges.
+Milestone names follow ISO 2145: FPS-M*n* delivers GDD Phase *n*; FPS-M1.1 to FPS-M1.4 are bridges.
 
 ## 1 Overview
 
@@ -14,6 +14,7 @@ Milestone names follow ISO 2145: FPS-M*n* delivers GDD Phase *n*; FPS-M1.1, FPS-
 | FPS-M1.1 Menus (FPS-F3) | 1 to 2 bridge | Can a player start, pause and tune the game without the console? | engine request #444, answered by ENG-F18-11 #695, -12 #696, -17 #697 |
 | FPS-M1.2 Stance and body (FPS-F4) | 1.2 | Does posture change where I stand and when I peek? | #544 with ENG-F33 #492; #543 for the rig; all by FPS-M2 |
 | FPS-M1.3 Bullets fly (FPS-F15) | 1.3 | Does a round in flight make distance a decision? | none; ENG-F40 #636 tracer following a game-owned position for presentation |
+| FPS-M1.4 Noise and detection (FPS-F37, proposed) | 1.4 | Can a player read a place by ear, and does moving slowly pay? | none for the yard; sounds with their own reach and paths across a large level (GDD §10 items 20, 21) for the first large map |
 | FPS-M2 Items and loadout | 2 | Does one item model carry everything? | ENG-F18-09 #407, ENG-F18-18 #698 item lists (base for the inventory and search screens), ENG-F19 #231, ENG-F26 #359; #600 loose objects (FPS-F9); #543 for reload animation (FPS-F8) |
 | FPS-M3 Wear, repair, ledger | 3 | Does wear drive scavenging? | none new |
 | FPS-M3.1 Attachments | 3.1 | Can a weapon be rebuilt in the field without special cases? | sockets, zoom and reticle, beam and dot (engine requests) |
@@ -26,7 +27,7 @@ Milestone names follow ISO 2145: FPS-M*n* delivers GDD Phase *n*; FPS-M1.1, FPS-
 
 Order is the GDD's: systems arrive in the order they create costs, so the ledger has something to measure. Enemy AI lands in slices alongside the phases (GDD §7).
 
-**Prototype gate:** FPS-M1 through FPS-M5 with FPS-M1.2, FPS-M1.3, FPS-M3.1 and FPS-M4.1, group tactics, placeholder art and animation, and test levels with scripted states ([section 13](#13-prototype-gate)). The systems are the deliverable; attachment and grenade items are mocked.
+**Prototype gate:** FPS-M1 through FPS-M5 with FPS-M1.2, FPS-M1.3, FPS-M1.4, FPS-M3.1 and FPS-M4.1, group tactics, placeholder art and animation, and test levels with scripted states ([section 13](#13-prototype-gate)). The systems are the deliverable; attachment and grenade items are mocked.
 
 ## 1.1 Sprints (work order)
 
@@ -89,6 +90,10 @@ Work runs in loose sprints (Justin, 2026-12-19). A sprint is capped twice: at ab
 
 **After sprint 8,** each sprint cut to 15 to 20 points when it is planned:
 - **The HUD tells the player what they would feel and know (Justin, 2027-01-01):** FPS-F36 [#1802](https://github.com/WrackedFella/moho/issues/1802), suggested as the next sprint by itself (19 points), because its five cards share the HUD code and run one at a time: first [#1803](https://github.com/WrackedFella/moho/issues/1803) the HUD fades at rest (3), then [#1804](https://github.com/WrackedFella/moho/issues/1804) the weight icon (3), [#1805](https://github.com/WrackedFella/moho/issues/1805) the stance silhouettes (5), [#1806](https://github.com/WrackedFella/moho/issues/1806) the body display (5) and [#1807](https://github.com/WrackedFella/moho/issues/1807) the stamina bar under it (3). First to cut: the weapon states of the silhouettes. The sprint 9 cards named above (#1219, #1549, #1618, #1218) then follow it.
+- **Noise and detection (Justin, 2027-01-01):** FPS-F37 (proposed, not filed; FPS-M1.4, GDD §4.11), a gate item, in two sprints after the HUD sprint. Control, movement and feel come first, so nothing above moves. Detection comes first, because footsteps do nothing without it.
+  - **First sprint, enemies notice (21 points):** FPS-F37-01 sight builds up (5); -02 one rule for every noise (5); -03 every step has a reach (3); -04 steps are heard where they fall (5); -05 a quiet yard to sneak through (3). Playtest: when you were noticed, did you know why, and does walking pay?
+  - **Second sprint, sound fills in (17 points):** FPS-F37-06 a group shot at with no answer breaks the line (3); -07 enemies say what they suspect (3); -08 the ground changes the step (5); -09 a thrown magazine draws them (3, after #626); -10 tall plants slow sight (3, after the engine's #1475, first to cut).
+  - **The first-sight standoff (#1135) follows FPS-F37-01,** because it starts where detection ends. #1732, an enemy staying in cover that no longer hides it, belongs just before FPS-F37-06.
 - **UI:** #1550 effect icons (5) and #1567 their colours (5), #1217 the equipment panel (5), #1226, #1227 comparing items, #1551, #1216, #1158 the screen queue, #1408 the observer view's clip index, [#1743](https://github.com/WrackedFella/moho/issues/1743) FPS-F19-25 what Load can use (3, needs the engine's #1738), [#1747](https://github.com/WrackedFella/moho/issues/1747) FPS-F17-06 pending settings (2, needs the engine's #1739).
 - **Looting and containers:** dropping and trashing, which open five cards at once: #1123, #626, #628, #1041, #632, #1157, then [#1744](https://github.com/WrackedFella/moho/issues/1744) FPS-F9-07 dropping from a body (2, after #626), with #1626 Take all (5) beside them; the remaining loading cards #1527 and #1348, then unloading: [#1774](https://github.com/WrackedFella/moho/issues/1774) FPS-F6-14 unloading a magazine (5), [#1775](https://github.com/WrackedFella/moho/issues/1775) FPS-F24-24 ejecting a magazine and clearing the chamber (5) and [#1776](https://github.com/WrackedFella/moho/issues/1776) FPS-F6-15 the same on a body (3, first to cut), then #1536, then (after #1527 and #1549) #1287 FPS-F19-13, a movement key closes the inventory and moves the player; #1627 Load on the key bar (3, needs the engine's #1622); #1532 the press check; the containers of FPS-F32 #1519.
 - **Behavioural systems:** the core features below, with [#1212](https://github.com/WrackedFella/moho/issues/1212) FPS-F24-10 enemies at low-ready (5), moved out of sprint 5, and [#1732](https://github.com/WrackedFella/moho/issues/1732) an enemy leaving cover that no longer hides it.
@@ -127,6 +132,7 @@ Work runs in loose sprints (Justin, 2026-12-19). A sprint is capped twice: at ab
 | P.19 | [FPS-F34](https://github.com/WrackedFella/moho/issues/1708) the player reads on screen why an action was refused (sprint 8, about 5 points; not a gate item) | ENG-F18-50 [#1714](https://github.com/WrackedFella/moho/issues/1714) toasts run by the engine (accepted from #1709) |
 | P.20 | [FPS-F35](https://github.com/WrackedFella/moho/issues/1748) the player vaults, climbs and slides past what is in the way, and climbs ladders (ladder in sprint 5, the rest in sprint 7; 39 points, 3 of them optional; not a gate item) | a character moved over, onto, under and up things: [#1757](https://github.com/WrackedFella/moho/issues/1757) (accepted: [#1779](https://github.com/WrackedFella/moho/issues/1779), [#1768](https://github.com/WrackedFella/moho/issues/1768)) |
 | P.21 | [FPS-F36](https://github.com/WrackedFella/moho/issues/1802) the HUD tells the player what they would feel and know, and nothing else (suggested after sprint 8, 19 points; not a gate item) | none yet; drawing one picture in several colours may need one (#1806) |
+| P.22 | FPS-F37 (proposed, not filed) the player hears and is heard: detection, noise and footsteps (FPS-M1.4; 38 points after the HUD sprint; a gate item) | [#1475](https://github.com/WrackedFella/moho/issues/1475) soft cover (cut line); sounds with their own reach and paths across a large level (not filed) |
 
 Beside every milestone, not a gate item: [FPS-F22](https://github.com/WrackedFella/moho/issues/1021) sim math, moving the Searchlight sim's call sites onto the engine's deterministic math one file per card (#1024 shot spread, #1025 enemy brain, #1026 sim, #1027 lean), so co-op prediction and scripted runs match on every OS. Engine side ENG-F45-04 [#1028](https://github.com/WrackedFella/moho/issues/1028) (`sim_math::tan`), which #1024 waits on.
 
@@ -345,6 +351,8 @@ The engine lane designs the answers.
 | [#1130](https://github.com/WrackedFella/moho/issues/1130) a character's feet meet uneven ground after its clip poses it | ENG-F39-12 [#1132](https://github.com/WrackedFella/moho/issues/1132) (row 3.4n, PR #1178, merged) | FPS-M3: FPS-F26 grounded feet [#1183](https://github.com/WrackedFella/moho/issues/1183), first card FPS-F26-01 [#1190](https://github.com/WrackedFella/moho/issues/1190) (beside the milestone); not fast-tracked |
 | [#1182](https://github.com/WrackedFella/moho/issues/1182) a character's upper body turns toward its aim while its legs keep their own facing | ENG-F39-13 [#1191](https://github.com/WrackedFella/moho/issues/1191), ENG-M2 row 2.22.1 (accepted and fast-tracked 2026-11-29): the aim chain takes a second angle, an aim yaw from the legs' facing, stacking with #964 pitch, #944 clips and #1132 feet | FPS-F8-14 [#1189](https://github.com/WrackedFella/moho/issues/1189) (blocked until #1191 merges) |
 | [#1589](https://github.com/WrackedFella/moho/issues/1589) ground painted with a brush: one layer decides look, growth and thickness | not yet answered | after FPS-M3's first large map; FPS-F16 [#790](https://github.com/WrackedFella/moho/issues/790), after FPS-F16-04 [#1564](https://github.com/WrackedFella/moho/issues/1564); not fast-tracked |
+| A sound carries as far as the game says, dulls behind walls, and can be placed above or below (GDD §10 item 20); not yet raised | none; the engine's audio research R.3 is the likely home | FPS-M1.4 second sprint (reach); the rest when it lands |
+| Paths across an 800 m level, for a few dozen moving enemies (GDD §10 item 21); not yet raised | ENG-F46 [#746](https://github.com/WrackedFella/moho/issues/746) is the likely home | the first large map with enemies, FPS-M3 entry |
 
 New requests come from FPS-M3 onward (workbench interaction, save kinds, level switching). File them when a milestone's feature is drafted.
 
@@ -365,7 +373,7 @@ Difficulty is a set of per-system complexity settings (FPS-F21, not yet filed). 
 
 ## 13 Prototype gate
 
-- **Scope:** FPS-M1 to FPS-M5, plus FPS-M1.2, FPS-M1.3, FPS-M3.1 and FPS-M4.1; enemy grades and group tactics; placeholder art and animation (weapons, magazines, gear, player and enemy models; stand, crouch, prone, walk, run, crawl, lean, a ground clip for the injured) from free or generated assets; test levels with scripted states (FPS-F9, FPS-F10, plus a debug action per milestone: set a limb, set a survival meter, advance the clock).
+- **Scope:** FPS-M1 to FPS-M5, plus FPS-M1.2, FPS-M1.3, FPS-M1.4, FPS-M3.1 and FPS-M4.1; enemy grades and group tactics; placeholder art and animation (weapons, magazines, gear, player and enemy models; stand, crouch, prone, walk, run, crawl, lean, a ground clip for the injured) from free or generated assets; test levels with scripted states (FPS-F9, FPS-F10, plus a debug action per milestone: set a limb, set a survival meter, advance the clock).
 - **Difficulty:** the prototype builds the Hard line of GDD §4.15 only; Easy, Medium and the FPS-F21 page come after the gate ([section 12.1](#121-difficulty-settings-gdd-415)).
 - **Beside the milestones, not gate items:** FPS-F22 sim math, FPS-F17 menu polish (except #812), FPS-F20 ammo readout, FPS-F19 grid inventory, FPS-F23 loot pips and look-at panel, and the FPS-F14 cut line (#723 to #725).
 - **Engine blockers are fast-tracked** (Justin, 2026-11-25): when a feature on the way to the gate meets an engine requirement, the Engine lane raises unblocking it in its own roadmap. This lane says so on the request and in a relay note.
