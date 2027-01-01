@@ -771,6 +771,26 @@ fn list_by_id<A>(lists: &[ItemList<A>], id: ListId) -> Option<(usize, &ItemList<
     lists.iter().enumerate().find(|(_, list)| list.id == id)
 }
 
+/// The index of the list and of the row that `at` names.
+fn find_row<A: PartialEq>(lists: &[ItemList<A>], at: &RowRef<A>) -> Option<(usize, usize)> {
+    let (index, list) = list_by_id(lists, at.list)?;
+    let row = list.rows.iter().position(|row| row.item == at.item)?;
+    Some((index, row))
+}
+
+/// Whether `list` shows `row`: a grid needs the row's cell, a slots panel a slot it has, and
+/// a rows list shows every row.
+fn row_shown<A>(list: &ItemList<A>, row: &ListRow<A>) -> bool {
+    if list.layout.is_slots() {
+        row.slot
+            .is_some_and(|id| list.layout.slot_named(id).is_some())
+    } else if list.layout.is_grid() {
+        row.cell.is_some()
+    } else {
+        true
+    }
+}
+
 /// The index one step on from `at` among `count`, wrapping at either end; `count` is not 0.
 fn wrap(at: usize, count: usize, forward: bool) -> usize {
     if forward {

@@ -121,7 +121,8 @@ pub enum MenuEvent<A> {
         to: ListId,
         at: Option<Place>,
     },
-    /// The player picked `action` on the row `item` of list `list`. `target` is the second row
+    /// The player picked `action` on the row `item` of list `list`, or the game started it with
+    /// [`MenuStack::start_action`]. `target` is the second row
     /// the player picked, `Some` exactly when the action needs another row. The game applies or
     /// refuses it and answers with [`MenuStack::set_lists`].
     ActionPicked {
@@ -493,8 +494,14 @@ impl<A> MenuStack<A> {
     where
         A: Clone + PartialEq,
     {
-        let _ = (on, action);
-        false
+        let Some(Layer::Lists(open)) = self.screens.last_mut() else {
+            return false;
+        };
+        let Some(events) = open.start_action(on, action) else {
+            return false;
+        };
+        self.events.extend(events);
+        true
     }
 
     /// Removes the top lists screen's pin, if any.
