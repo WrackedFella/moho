@@ -369,6 +369,73 @@ fn a_marker_flipped_upside_down_has_yaw_zero() {
     );
 }
 
+fn stored_yaw(x: f32, y: f32, z: f32, w: f32) -> f32 {
+    let solid = rule_of("solid", 0.25);
+    let hand = HandMarkers::from_markers(
+        &[level_marker(
+            "unnormalised",
+            Vec3::new(2.0, 0.0, 2.0),
+            Quat::from_xyzw(x, y, z, w),
+            Vec3::ONE,
+            &[("moho_scatter", "rock")],
+        )],
+        &[("rock", &solid)],
+    )
+    .expect("reads");
+    hand.pieces()[0].yaw
+}
+
+#[test]
+fn a_marker_rotation_stored_off_unit_length_gives_the_same_heading() {
+    let unit = Quat::from_rotation_y(1.0) * Quat::from_rotation_x(0.7);
+    let expected = yaw_of(unit);
+    let flipped = Quat::from_rotation_x(std::f32::consts::PI);
+
+    for factor in [2.5_f32, 0.01] {
+        near(
+            stored_yaw(
+                unit.x * factor,
+                unit.y * factor,
+                unit.z * factor,
+                unit.w * factor,
+            ),
+            expected,
+        );
+        near(
+            stored_yaw(
+                flipped.x * factor,
+                flipped.y * factor,
+                flipped.z * factor,
+                flipped.w * factor,
+            ),
+            0.0,
+        );
+    }
+}
+
+#[test]
+fn an_off_unit_rotation_is_judged_upside_down_by_its_unit_form() {
+    let turn = Quat::from_rotation_y(1.0);
+    let near_flat = turn * Quat::from_rotation_x(std::f32::consts::PI - 0.005);
+    let nearly_flat = turn * Quat::from_rotation_x(std::f32::consts::PI - 0.0005);
+
+    let shrunk = stored_yaw(
+        near_flat.x * 0.01,
+        near_flat.y * 0.01,
+        near_flat.z * 0.01,
+        near_flat.w * 0.01,
+    );
+    let grown = stored_yaw(
+        nearly_flat.x * 10.0,
+        nearly_flat.y * 10.0,
+        nearly_flat.z * 10.0,
+        nearly_flat.w * 10.0,
+    );
+
+    assert!((shrunk - 1.0).abs() < 1e-2, "{shrunk}");
+    near(grown, 0.0);
+}
+
 #[test]
 fn a_negative_heading_is_normalised_into_a_turn() {
     let solid = rule_of("solid", 0.25);
