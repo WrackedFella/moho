@@ -152,6 +152,23 @@ fn a_bar_over_capacity_is_red_to_its_end() {
 }
 
 #[test]
+fn a_bar_drops_its_red_when_the_load_falls_to_fine_with_the_screen_open() {
+    let (mut game, mut clock) = game_looting(weighed_loot_config(0.0, 30.0));
+    let red_at_first = weight_bar(&mut game).over_fill;
+
+    game.queue_move(0, crate::inventory::INVENTORY, crate::inventory::BODY, None);
+    let command = game.command();
+    tick_with(&mut game, &mut clock, &command);
+    HeadlessLoop::new(LoopConfig::new(60)).advance(&mut game, std::time::Duration::ZERO);
+    let texts = texts_painted_at(&mut game, SIZE);
+    let after = weight_bar(&mut game).over_fill;
+
+    assert_eq!(red_at_first, [red()], "30 kg of 30 cannot move");
+    assert!(is_painted(&texts, "0.0 of 30.0 kg"), "the load fell to 0");
+    assert_eq!(after, [], "no stale colour over the fill");
+}
+
+#[test]
 fn the_bar_changes_colour_as_the_load_does() {
     let (mut game, mut clock) = game_looting(weighed_loot_config(10.0, 15.0));
     let before = weight_bar(&mut game).over_fill;

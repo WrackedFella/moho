@@ -318,6 +318,48 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_span_leaves_the_two_marks_as_they_were() {
+        let load = load_header(25.0, 30.0, &THRESHOLDS);
+
+        let bar = bar_of(&with_weights(screen(), &load, LoadState::NoSprint, None));
+
+        assert_eq!(
+            bar.spans,
+            [BarSpan {
+                from: Fraction::ZERO,
+                to: load.fill,
+                role: crate::inventory::game_roles::LOAD_YELLOW,
+            }]
+        );
+        assert_eq!(
+            bar.marks,
+            [
+                BarMark {
+                    at: fraction(0.6),
+                    role: PaintRole::TextWarning
+                },
+                BarMark {
+                    at: fraction(0.8),
+                    role: PaintRole::StatWorse
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_red_load_puts_no_span_on_the_other_lists() {
+        let load = load_header(30.0, 30.0, &THRESHOLDS);
+
+        let lists = with_weights(screen(), &load, LoadState::CannotMove, Some(4.2));
+
+        assert_eq!(
+            value_of(&lists, BODY),
+            Some(HeaderValue::Text("4.2 kg".to_owned()))
+        );
+        assert_eq!(value_of(&lists, EQUIPMENT), None);
+    }
+
+    #[test]
     fn a_load_that_is_not_a_number_reads_an_empty_bar() {
         let load = load_header(f32::NAN, 30.0, &THRESHOLDS);
 
