@@ -648,7 +648,10 @@ impl<G, A: PartialEq> UiFrameSource for UiShell<G, A> {
         let pixels = self.window_pixels(size_in_pixels);
         let scale = self.apply_scale(pixels);
         let input = self.take_input(size_in_pixels, scale);
-        if let (Some(icon), Some(window)) = (self.pointer_change(), &self.window) {
+        // Without a window the change stays unrecorded, so a window attached later is told.
+        if let Some(window) = self.window.clone()
+            && let Some(icon) = self.pointer_change()
+        {
             window.set_cursor(icon);
         }
         if !self.console.is_open()
