@@ -4,75 +4,29 @@
 
 use std::sync::Arc;
 
-use glam::{Affine3A, Quat, Vec3};
-use moho_level::anim::{Animator, ClipPlayer, Playback};
-use moho_level::{Model, load_model};
+use glam::Vec3;
+use moho_level::Model;
 use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
 
 use crate::body::{PLAYER_BODY, RIFLE};
-use crate::fp_body::{Drawn, aim_chain, frame_pose_held, rifle_transform, view_forward};
+use crate::fp_body::{frame_pose_held, rifle_transform};
 use crate::held_pose::{HeldPose, HeldPoseEase};
+use crate::held_pose_tests::{
+    SETTLE_TICKS, animator, fields, held, idle, load, on_screen, player_body, press, reload,
+    requesting, settled, sprint, view_at, view_in_world,
+};
 use crate::input::SearchlightCommand;
 use crate::sim::{Feedback, SearchlightSim, SimConfig};
-use crate::test_support::{DT, long_floor, mag, measured_gaits, rifle_from, test_config};
-use crate::tuning::{
-    SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY, SHIPPED_SPRINT_POSE,
-};
-
-const SETTLE_TICKS: usize = 30;
-
-/// The game's vertical field of view, and the widest ordinary window's aspect.
-const FOV_DEGREES: f32 = 75.0;
-const ASPECT: f32 = 16.0 / 9.0;
-
-fn load(name: &str) -> Model {
-    load_model(&crate::assets_root().join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
-}
-
-fn player_body() -> Arc<Model> {
-    Arc::new(load(PLAYER_BODY))
-}
-
-fn animator(body: &Model) -> Animator {
-    let base = ClipPlayer::new(body, "rifle_idle", Playback::Loop).expect("the body idles");
-    let mut animator = Animator::new(base);
-    animator.set_aim_chain(aim_chain(body));
-    animator
-}
-
-/// A view turned and standing off the origin, looking level.
-fn level_view() -> Drawn {
-    Drawn {
-        yaw: 0.5,
-        pitch: 0.0,
-        eye: Vec3::new(1.0, SHIPPED_BODY.standing.eye_height, 2.0),
-        feet: Vec3::new(1.0, 0.0, 2.0),
-        lean: Lean::default(),
-        hold: VerticalHold::Floor,
-    }
-}
-
-/// The view's frame in the world: X to the view's left, Y up, Z ahead, the origin at the eye.
-fn view_in_world(drawn: &Drawn) -> Affine3A {
-    let right = Quat::from_rotation_y(drawn.yaw) * -Vec3::X;
-    let forward = view_forward(drawn.yaw, drawn.pitch);
-    let up = right.cross(forward);
-    let (sin, cos) = drawn.lean.roll(&SHIPPED_LEAN).sin_cos();
-    Affine3A::from_cols(
-        (up * sin - right * cos).into(),
-        (up * cos + right * sin).into(),
-        forward.into(),
-        drawn.eye.into(),
-    )
-}
+use crate::test_support::{DT, long_floor, mag, rifle_from, test_config};
+use crate::tuning::{SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY, SHIPPED_SPRINT_POSE};
 
 /// The drawn rifle's muzzle in the view's frame with the rifle held at `held`.
 fn muzzle_in_view(held: &HeldPose) -> Vec3 {
     let body = load(PLAYER_BODY);
     let rifle = load(RIFLE);
     let animator = animator(&body);
-    let drawn = level_view();
+    let drawn = view_at(0.0);
     let pose = frame_pose_held(
         &body,
         &animator,
@@ -85,16 +39,6 @@ fn muzzle_in_view(held: &HeldPose) -> Vec3 {
     view_in_world(&drawn)
         .inverse()
         .transform_point3((placed * muzzle.rest).translation.into())
-}
-
-/// Where a point in the view's frame lands on the screen: `(x, y)` from -1 to 1, 0 the centre,
-/// -1 the left and bottom edges.
-fn on_screen(point: Vec3) -> (f32, f32) {
-    let tan = (FOV_DEGREES.to_radians() / 2.0).tan();
-    (
-        -point.x / (point.z * tan * ASPECT),
-        point.y / (point.z * tan),
-    )
 }
 
 #[test]
@@ -119,50 +63,6 @@ fn the_shipped_sprint_pose_keeps_the_muzzle_on_screen_left_of_centre() {
     );
 }
 
-fn idle() -> SearchlightCommand {
-    SearchlightCommand::default()
-}
-
-fn requesting(request: CarryRequest) -> SearchlightCommand {
-    SearchlightCommand {
-        low_ready: Some(request),
-        ..idle()
-    }
-}
-
-fn press() -> SearchlightCommand {
-    SearchlightCommand {
-        fire: true,
-        fire_held: true,
-        ..idle()
-    }
-}
-
-fn held() -> SearchlightCommand {
-    SearchlightCommand {
-        fire_held: true,
-        ..idle()
-    }
-}
-
-fn sprint() -> SearchlightCommand {
-    SearchlightCommand {
-        movement: moho_physics::CharacterCommand {
-            forward: 1.0,
-            ..moho_physics::CharacterCommand::default()
-        },
-        sprint: true,
-        ..idle()
-    }
-}
-
-fn reload() -> SearchlightCommand {
-    SearchlightCommand {
-        reload: true,
-        ..idle()
-    }
-}
-
 /// A rifle holding `rounds` and `spares`, a lowering of `lower` ticks and a raise of `raise`.
 fn config(lower: u32, raise: u32, rounds: u32, spares: Vec<Magazine>) -> SimConfig {
     let mut config = test_config(rifle_from(mag(30, rounds)), spares);
@@ -171,17 +71,6 @@ fn config(lower: u32, raise: u32, rounds: u32, spares: Vec<Magazine>) -> SimConf
         raise_ticks: raise,
     };
     config
-}
-
-/// A sim over a long floor with the player holding the rifle shouldered, landed and at rest.
-fn settled(model: &Arc<Model>, config: SimConfig) -> SearchlightSim {
-    let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
-        .with_player_body(Arc::clone(model), measured_gaits(model));
-    for _ in 0..SETTLE_TICKS {
-        sim.tick(&idle(), DT);
-    }
-    sim.drain_feedback();
-    sim
 }
 
 /// A sim lowered to low-ready and settled there.
@@ -200,20 +89,11 @@ fn at_low_ready(model: &Arc<Model>, config: SimConfig) -> SearchlightSim {
     sim
 }
 
-fn fields(pose: &HeldPose) -> [f32; 6] {
-    [
-        pose.down, pose.back, pose.side, pose.pitch, pose.yaw, pose.roll,
-    ]
-}
-
 /// The most each field moves in one tick of a whole ease of `ticks` ticks, either way between
-/// low-ready and the sprint pose.
-fn steepest_fields(ticks: u32) -> [f32; 6] {
+/// the poses `a` and `b`.
+fn steepest_fields(a: HeldPose, b: HeldPose, ticks: u32) -> [f32; 6] {
     let mut steepest = [0.0_f32; 6];
-    for (from, to) in [
-        (SHIPPED_LOW_READY, SHIPPED_SPRINT_POSE),
-        (SHIPPED_SPRINT_POSE, SHIPPED_LOW_READY),
-    ] {
+    for (from, to) in [(a, b), (b, a)] {
         let mut ease = HeldPoseEase::new(from);
         ease.aim(to, ticks);
         for _ in 0..ticks {
@@ -279,7 +159,7 @@ fn a_sprint_from_low_ready_eases_there_and_back() {
     const SPRINT_TICKS: usize = 12;
     let model = player_body();
     let mut sim = at_low_ready(&model, config(LOWER, RAISE, 30, vec![]));
-    let bound = steepest_fields(LOWER);
+    let bound = steepest_fields(SHIPPED_LOW_READY, SHIPPED_SPRINT_POSE, LOWER);
     let mut script = vec![sprint(); SPRINT_TICKS];
     script.extend([idle(); 14]);
     let mut before = sim.held_pose();
@@ -337,8 +217,9 @@ fn a_sprint_from_low_ready_eases_there_and_back() {
 
 #[test]
 fn a_sprint_mid_reload_stops_it_and_lowers_the_rifle() {
+    const LOWER: u32 = 4;
     let model = player_body();
-    let mut sim = settled(&model, config(2, 3, 5, vec![mag(30, 30)]));
+    let mut sim = settled(&model, config(LOWER, 3, 5, vec![mag(30, 30)]));
     sim.tick(&reload(), DT);
     assert!(sim.is_reloading(), "the reload did not start");
     sim.drain_feedback();
@@ -346,9 +227,30 @@ fn a_sprint_mid_reload_stops_it_and_lowers_the_rifle() {
     sim.tick(&sprint(), DT);
 
     assert!(!sim.is_reloading(), "the reload runs on through the sprint");
+    let mut poses = vec![sim.held_pose()];
     for _ in 0..10 {
         sim.tick(&sprint(), DT);
+        poses.push(sim.held_pose());
     }
+    let from_shouldered =
+        |pose: &HeldPose| fields(pose).iter().map(|field| field.abs()).sum::<f32>();
+    for (index, pair) in poses.windows(2).enumerate() {
+        assert!(
+            from_shouldered(&pair[1]) >= from_shouldered(&pair[0]),
+            "tick {}: the rifle moved back toward the shoulder, from {:?} to {:?}",
+            index + 1,
+            pair[0],
+            pair[1]
+        );
+    }
+    let lowered_on = poses
+        .iter()
+        .position(|pose| *pose == SHIPPED_SPRINT_POSE)
+        .expect("the rifle reaches the sprint pose");
+    assert!(
+        lowered_on <= LOWER as usize,
+        "the rifle is on the sprint pose {lowered_on} ticks after the cut, not within {LOWER}"
+    );
     let feedback = sim.drain_feedback();
     assert!(
         !feedback.contains(&Feedback::ReloadDone),
@@ -362,39 +264,15 @@ fn a_sprint_mid_reload_stops_it_and_lowers_the_rifle() {
     );
 }
 
-/// The most each field moves in one tick of a whole ease of `ticks` ticks, either way between
-/// shouldered and the sprint pose.
-fn steepest_fields_from_shouldered(ticks: u32) -> [f32; 6] {
-    let mut steepest = [0.0_f32; 6];
-    for (from, to) in [
-        (HeldPose::SHOULDERED, SHIPPED_SPRINT_POSE),
-        (SHIPPED_SPRINT_POSE, HeldPose::SHOULDERED),
-    ] {
-        let mut ease = HeldPoseEase::new(from);
-        ease.aim(to, ticks);
-        for _ in 0..ticks {
-            let before = fields(&ease.pose());
-            ease.step();
-            for (most, (b, a)) in steepest
-                .iter_mut()
-                .zip(before.iter().zip(fields(&ease.pose())))
-            {
-                *most = most.max((a - b).abs());
-            }
-        }
-    }
-    steepest
-}
-
 #[test]
 fn a_sprint_started_again_part_way_through_the_raise_lowers_the_rifle_without_a_jump() {
     const LOWER: u32 = 4;
     const RAISE: u32 = 6;
     let model = player_body();
     let mut sim = settled(&model, config(LOWER, RAISE, 30, vec![]));
-    let bound: [f32; 6] = std::array::from_fn(|i| {
-        steepest_fields_from_shouldered(LOWER)[i].max(steepest_fields_from_shouldered(RAISE)[i])
-    });
+    let lowering = steepest_fields(HeldPose::SHOULDERED, SHIPPED_SPRINT_POSE, LOWER);
+    let raising = steepest_fields(HeldPose::SHOULDERED, SHIPPED_SPRINT_POSE, RAISE);
+    let bound: [f32; 6] = std::array::from_fn(|i| lowering[i].max(raising[i]));
     let mut script = vec![sprint(); 10];
     script.extend([idle(); 2]);
     let again = script.len();
