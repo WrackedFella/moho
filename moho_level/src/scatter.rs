@@ -5,16 +5,19 @@
 //! indexes surfaces by ground cell and places each cell's pieces as a pure function of the
 //! seed, the rule, the surface, the triangle and the cell, so a cell can be placed alone,
 //! in any order, and gives the same pieces every time on a build. Each instance draws its
-//! position, yaw, rank, piece and scale from its own stream, in that order. Placed pieces are
-//! presentation: nothing here reaches the sim, a save or a replay.
+//! position, yaw, rank, piece and scale from its own stream, in that order. Pieces placed at
+//! run time (`none` rules) are presentation: they never reach the sim, a save or a replay. Only
+//! the baked gameplay pieces of [`bake`] are stored, beside the level, and pinned by its hash.
 
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 use glam::{Affine3A, Quat, Vec3};
 use moho_render_api::WorldMesh;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+pub mod bake;
 
 /// The most pieces per m² a rule may ask for.
 pub const MAX_DENSITY: f32 = 100.0;
@@ -42,7 +45,7 @@ const STEEPEST_DEGREES: f64 = 1.0;
 const CELL_AREA_WITH_SLACK: f64 = (SCATTER_CELL_METRES * SCATTER_CELL_METRES) as f64 * 1.01;
 
 /// What a scatter piece does to the sim; only `None` is placed at run time.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Interaction {
@@ -58,7 +61,7 @@ pub enum Interaction {
 }
 
 /// One piece a rule places.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScatterPiece {
     /// Model path the game resolves.
@@ -128,7 +131,7 @@ struct RawRule {
 
 /// A scatter rule: which material, how dense, which pieces by weight, which size range and
 /// how steep a surface.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawRule")]
 pub struct ScatterRule {
     material: String,
@@ -214,7 +217,7 @@ impl ScatterRule {
 
 /// A cell of the ground grid: `floor(x / 16)`, `floor(z / 16)`. A cell covers
 /// `[16 * x, 16 * (x + 1))` on X and likewise on Z.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CellCoord {
     pub x: i32,
     pub z: i32,
@@ -263,8 +266,9 @@ pub struct PieceSet {
 
 /// Rules and surfaces indexed by cell; places pieces per cell.
 ///
-/// Placed pieces are presentation, never saved: neither [`PieceSet`] nor
-/// [`ScatterInstance`] implements `Serialize`.
+/// Pieces placed at run time are presentation, never saved: neither [`PieceSet`] nor
+/// [`ScatterInstance`] implements `Serialize`. The gameplay pieces a bake stores are
+/// [`bake::BakedPiece`]s.
 ///
 /// ```
 /// fn needs_serialize<T: serde::Serialize>() {}
@@ -367,11 +371,33 @@ impl ScatterField {
         seed: u64,
         density_scale: f32,
     ) -> Self {
+        Self::build(surfaces, rules, seed, density_scale, false)
+    }
+
+    /// The field a bake places: [`new`](Self::new) with the interaction filter inverted. Only
+    /// rules that are not [`Interaction::None`] are placed, at density scale 1; the cosmetic
+    /// rules are listed by [`skipped_rules`](Self::skipped_rules).
+    pub fn for_bake<'a>(
+        surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
+        rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
+        seed: u64,
+    ) -> Self {
+        Self::build(surfaces, rules, seed, 1.0, true)
+    }
+
+    /// Places the rules whose interaction is not `None` when `gameplay`, else those whose is.
+    fn build<'a>(
+        surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
+        rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
+        seed: u64,
+        density_scale: f32,
+        gameplay: bool,
+    ) -> Self {
         let by_id: BTreeMap<&str, &ScatterRule> = rules.into_iter().collect();
         let mut active = Vec::new();
         let mut skipped = Vec::new();
         for (id, rule) in by_id {
-            if rule.interaction() == Interaction::None {
+            if (rule.interaction() != Interaction::None) == gameplay {
                 active.push(ActiveRule::of(id, rule));
             } else {
                 skipped.push(id.to_owned());
@@ -475,8 +501,9 @@ impl ScatterField {
         self.sets_of(merged)
     }
 
-    /// Ids of the rules that are not placed at run time, ascending, for the game to warn
-    /// about.
+    /// Ids of the rules this field does not place, ascending: the cosmetic rules for a field
+    /// from [`ScatterField::for_bake`], the gameplay rules otherwise (for the game to warn
+    /// about).
     pub fn skipped_rules(&self) -> impl Iterator<Item = &str> + '_ {
         self.skipped.iter().map(String::as_str)
     }

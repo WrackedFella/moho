@@ -414,6 +414,7 @@ mod tests {
     fn a_level_with_only_a_player_spawn_loads_there_without_waves() {
         let spawn = Vec3::new(2.0, 0.0, -3.0);
         let level = Level {
+            scatter: None,
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 5.0)),
                 material: None,
@@ -534,6 +535,7 @@ mod tests {
     /// A 10 m floor, plus `names` as markers at the origin.
     fn floor_level(names: &[&str]) -> Level {
         Level {
+            scatter: None,
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 5.0)),
                 material: Some("floor".to_owned()),

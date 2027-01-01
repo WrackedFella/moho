@@ -85,6 +85,9 @@ pub enum LevelErrorKind {
         expected: LevelHash,
         found: LevelHash,
     },
+    /// The scatter bake beside the level is unreadable or of an unknown version.
+    #[error("scatter bake: {reason}")]
+    ScatterBake { reason: String },
     /// The model loaded but lacks bones a humanoid needs; see [`crate::humanoid`].
     #[error(transparent)]
     NotHumanoid(#[from] crate::humanoid::MissingBones),

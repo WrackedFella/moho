@@ -33,6 +33,7 @@ egui-winit = { version = "0.36.2", default-features = false, features = ["clipbo
 egui-wgpu = "0.36.2"
 egui_kittest = "0.36.2"
 rerecast = { version = "0.4", default-features = false, features = ["std"] }
+toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

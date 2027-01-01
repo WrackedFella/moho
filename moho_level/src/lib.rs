@@ -36,6 +36,8 @@ pub use nav::{
     AgentProfile, CellCost, CellMesh, CellMeshError, CostMultiplier, CostMultiplierError,
     NavBuildError, NavCell, NavMesh,
 };
+pub use scatter::bake;
+pub use scatter::bake::{BakeStamp, BakedPiece, BakedRule, ScatterBake};
 pub use scatter::{
     CellCoord, Interaction, MAX_DENSITY, MAX_DENSITY_SCALE, PieceSet, SCATTER_CELL_METRES,
     ScatterField, ScatterInstance, ScatterPiece, ScatterRule, ScatterRuleError, ScatterSurface,
@@ -49,6 +51,8 @@ pub struct Level {
     pub meshes: Vec<LevelMesh>,
     /// In scene-walk order: depth-first, parents before children, siblings in file order.
     pub markers: Vec<LevelMarker>,
+    /// The baked gameplay scatter beside the level, if it has one.
+    pub scatter: Option<ScatterBake>,
 }
 
 /// One world mesh with node transforms already applied.
@@ -64,18 +68,86 @@ pub struct LevelMesh {
 /// # Errors
 /// Returns a [`LevelError`] naming `path` when the file cannot be read, is not
 /// glTF, references an unreadable buffer, or holds a malformed mesh.
+///
+/// A scatter bake beside the level (`<level>.scatter.bake`) is loaded with it; one that is
+/// unreadable, of an unknown version or malformed is a [`LevelErrorKind::ScatterBake`].
 pub fn load(path: &Path) -> Result<Level, LevelError> {
+    let mut level = load_unbaked(path)?;
+    if let Some(bytes) = read_bake(path).map_err(|kind| LevelError::new(path, kind))? {
+        level.scatter = Some(parse_bake(&bytes).map_err(|kind| LevelError::new(path, kind))?);
+    }
+    Ok(level)
+}
+
+/// [`load`] without looking at the bake beside the level.
+pub(crate) fn load_unbaked(path: &Path) -> Result<Level, LevelError> {
     let (meshes, markers) = with_buffers(path, |document, buffers, _| build(document, buffers))?;
-    Ok(Level { meshes, markers })
+    Ok(Level {
+        meshes,
+        markers,
+        scatter: None,
+    })
+}
+
+/// The bytes of the bake beside the level at `path`; `None` when there is none.
+fn read_bake(path: &Path) -> Result<Option<Vec<u8>>, LevelErrorKind> {
+    let sidecar = scatter::bake::sidecar_path(path);
+    match std::fs::read(&sidecar) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(LevelErrorKind::ScatterBake {
+            reason: format!("{}: {error}", sidecar.display()),
+        }),
+    }
+}
+
+fn parse_bake(bytes: &[u8]) -> Result<ScatterBake, LevelErrorKind> {
+    ScatterBake::from_bytes(bytes).map_err(|reason| LevelErrorKind::ScatterBake { reason })
 }
 
 /// The hash a replayed switch to the level at `path` is pinned to, without building any mesh.
 ///
 /// # Errors
 /// Returns a [`LevelError`] naming `path` when the file or one of its buffers cannot be read
-/// or the file is not glTF.
+/// or the file is not glTF, and [`LevelErrorKind::ScatterBake`] when a scatter bake beside
+/// the level exists but cannot be read.
+///
+/// The hash covers the glTF file, its URI buffers and then the scatter bake beside it, if
+/// there is one.
 pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
-    with_sources(path, |sources, buffers| Ok(sources.hash(buffers)))
+    with_sources(path, |sources, buffers| {
+        let bake = read_bake(path)?;
+        Ok(sources.hash(buffers, bake.as_deref()))
+    })
+}
+
+/// The hash of the level's glTF file and URI buffers alone, without any scatter bake beside
+/// it: what a bake's stamp records.
+///
+/// # Errors
+/// Returns a [`LevelError`] naming `path` when the file or one of its buffers cannot be read
+/// or the file is not glTF.
+pub fn geometry_hash(path: &Path) -> Result<LevelHash, LevelError> {
+    with_sources(path, |sources, buffers| Ok(sources.hash(buffers, None)))
+}
+
+/// Whether the level at `path` can be read and its buffers resolved; reads no bake.
+pub(crate) fn check_readable(path: &Path) -> Result<(), LevelError> {
+    with_sources(path, |_, _| Ok(()))
+}
+
+/// The level at `path` without its bake, and its [`geometry_hash`], from one read.
+pub(crate) fn load_geometry(path: &Path) -> Result<(Level, LevelHash), LevelError> {
+    with_sources(path, |sources, buffers| {
+        let geometry = sources.hash(buffers, None);
+        let (meshes, markers) = build(&sources.gltf.document, buffers)?;
+        let level = Level {
+            meshes,
+            markers,
+            scatter: None,
+        };
+        Ok((level, geometry))
+    })
 }
 
 /// Load the level at `path` only if its content hashes to `expected`.
@@ -94,12 +166,20 @@ pub(crate) fn load_hashed(
     pin: Option<&LevelHash>,
 ) -> Result<(Level, LevelHash), LevelError> {
     with_sources(path, |sources, buffers| {
-        let found = sources.hash(buffers);
+        let bake = read_bake(path)?;
+        let found = sources.hash(buffers, bake.as_deref());
         if let Some(&expected) = pin.filter(|&&expected| expected != found) {
             return Err(LevelErrorKind::HashMismatch { expected, found });
         }
+        let scatter = bake.as_deref().map(parse_bake).transpose()?;
+        drop(bake);
         let (meshes, markers) = build(&sources.gltf.document, buffers)?;
-        Ok((Level { meshes, markers }, found))
+        let level = Level {
+            meshes,
+            markers,
+            scatter,
+        };
+        Ok((level, found))
     })
 }
 
@@ -125,16 +205,20 @@ impl Sources {
         resolve_buffers(&self.gltf, &self.dir)
     }
 
-    /// The main file, then each URI buffer in index order; the GLB blob is part of the
-    /// main file.
-    fn hash(&self, buffers: &[Cow<'_, [u8]>]) -> LevelHash {
+    /// The main file, then each URI buffer in index order, then the bake's bytes if given; the
+    /// GLB blob is part of the main file.
+    fn hash(&self, buffers: &[Cow<'_, [u8]>], bake: Option<&[u8]>) -> LevelHash {
         let uri_buffers = self
             .gltf
             .document
             .buffers()
             .filter(|buffer| matches!(buffer.source(), gltf::buffer::Source::Uri(_)))
             .map(|buffer| &*buffers[buffer.index()]);
-        LevelHash::of_sources(std::iter::once(self.main.as_slice()).chain(uri_buffers))
+        LevelHash::of_sources(
+            std::iter::once(self.main.as_slice())
+                .chain(uri_buffers)
+                .chain(bake),
+        )
     }
 }
 
@@ -144,8 +228,8 @@ fn with_sources<T>(
     path: &Path,
     f: impl FnOnce(&Sources, &[Cow<'_, [u8]>]) -> Result<T, LevelErrorKind>,
 ) -> Result<T, LevelError> {
-    let sources = Sources::read(path)?;
     let fail = |kind| LevelError::new(path, kind);
+    let sources = Sources::read(path)?;
     let buffers = sources.buffers().map_err(fail)?;
     f(&sources, &buffers).map_err(fail)
 }

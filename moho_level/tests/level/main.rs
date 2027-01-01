@@ -1,6 +1,8 @@
 //! Integration tests for loading glTF levels.
 
 mod animator;
+mod bake_bin;
+mod bake_cli;
 mod collide;
 mod detail_levels;
 mod eye;
@@ -13,6 +15,7 @@ mod load;
 mod marker;
 mod model;
 mod rig;
+mod scatter_bake;
 mod socket;
 mod support;
 mod texture;
