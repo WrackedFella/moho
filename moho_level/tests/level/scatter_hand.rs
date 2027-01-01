@@ -329,6 +329,21 @@ fn a_combined_tilt_matches_the_shortest_turn_to_upright() {
 }
 
 #[test]
+fn a_tiny_turn_and_a_turn_just_short_of_half_keep_their_heading() {
+    for turn in [0.001_f32, std::f32::consts::PI - 0.001, -0.001] {
+        near(yaw_of(Quat::from_rotation_y(turn)), turn.rem_euclid(TAU));
+    }
+}
+
+#[test]
+fn a_negated_quaternion_is_the_same_heading() {
+    for turn in [1.0_f32, -1.0, 3.0] {
+        let same = -Quat::from_rotation_y(turn);
+        near(yaw_of(same), turn.rem_euclid(TAU));
+    }
+}
+
+#[test]
 fn a_marker_flipped_upside_down_has_yaw_zero() {
     near(yaw_of(Quat::from_rotation_x(std::f32::consts::PI)), 0.0);
     near(
