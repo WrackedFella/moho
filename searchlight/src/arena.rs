@@ -32,6 +32,7 @@ const CONTROL_PREFIX: &str = "control_";
 const MENU_CAMERA_PREFIX: &str = "menu_camera_";
 const MIRROR_PREFIX: &str = "mirror_";
 const WATER_PREFIX: &str = "water_";
+const LADDER_PREFIX: &str = "ladder_";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
 /// Width, height and depth of a control's post, in metres.
@@ -98,6 +99,8 @@ pub struct ArenaMarkers {
     pub mirrors: Vec<LevelMarker>,
     /// `water_NN`: flat water surfaces the engine draws; optional.
     pub water: Vec<LevelMarker>,
+    /// `ladder_NN`: ladders the player can climb; optional.
+    pub ladders: Vec<LevelMarker>,
 }
 
 impl ArenaMarkers {
@@ -124,6 +127,7 @@ impl ArenaMarkers {
         let mut menu_cameras = Vec::new();
         let mut mirrors = Vec::new();
         let mut water = Vec::new();
+        let mut ladders = Vec::new();
         for marker in &level.markers {
             let name = marker.name.as_str();
             let kind = if name == PLAYER_SPAWN {
@@ -144,6 +148,8 @@ impl ArenaMarkers {
                 &mut mirrors
             } else if name.starts_with(WATER_PREFIX) {
                 &mut water
+            } else if name.starts_with(LADDER_PREFIX) {
+                &mut ladders
             } else {
                 continue;
             };
@@ -171,6 +177,7 @@ impl ArenaMarkers {
             menu_cameras,
             mirrors,
             water,
+            ladders,
         })
     }
 }
@@ -344,6 +351,8 @@ impl Arena {
     /// # Errors
     /// [`ArenaError::BadControl`] naming a control marker with no `action` on the list, or a
     /// give without an `item` or with a bad `count`;
+    /// [`ArenaError::BadLadder`] naming a ladder marker with no `height` of at least 1.5 m or
+    /// no level facing;
     /// [`ArenaError::Nav`] when the walkable area cannot be built and there are enemy spawns;
     /// [`ArenaError::NoReachableWaypoint`] when there are enemy spawns but no waypoint is
     /// reachable from any of them. A waypoint no enemy spawn reaches is dropped
@@ -415,7 +424,11 @@ impl Arena {
             menu_cameras: markers.menu_cameras(),
             mirrors: reflective_planes(&markers.mirrors, ReflectiveKind::Mirror)?,
             water: reflective_planes(&markers.water, ReflectiveKind::Water(WaterLook::default()))?,
-            ladders: Vec::new(),
+            ladders: markers
+                .ladders
+                .iter()
+                .map(Ladder::from_marker)
+                .collect::<Result<_, _>>()?,
         })
     }
 

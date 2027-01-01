@@ -292,8 +292,8 @@ pub fn search_prompt(key: &str) -> String {
 }
 
 /// The prompt for a ladder in reach: the `key` that gets on it and `Climb`.
-pub fn climb_prompt(_key: &str) -> String {
-    String::new()
+pub fn climb_prompt(key: &str) -> String {
+    bracketed(key, "Climb")
 }
 
 /// A prompt line: the `key` in brackets, then what it does.

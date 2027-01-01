@@ -140,13 +140,14 @@ impl ArenaMode {
     /// spawns. A restart of a dead player begins wave 1 again with no score.
     pub fn tick(&mut self, command: &SearchlightCommand, dt: f32) {
         let restarting = command.restart && self.sim.player_body().is_dead();
+        let began_on_a_ladder = self.sim.on_ladder().is_some();
         self.sim.tick(command, dt);
         self.return_pending = false;
         if restarting && let Some(waves) = self.waves.as_mut() {
             waves.state = WaveState::begin(&waves.tuning);
             waves.seen_kills = 0;
         }
-        if command.use_pressed {
+        if command.use_pressed && !began_on_a_ladder {
             self.use_control();
         }
         self.step_waves(command.forced_grade);

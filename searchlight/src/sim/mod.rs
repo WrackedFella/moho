@@ -19,6 +19,7 @@ use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::EnemyTuning;
 use crate::held_pose::{HeldPose, HeldPoseEase};
 use crate::input::SearchlightCommand;
+use crate::ladder::LadderTuning;
 use crate::round::RoundInFlight;
 use crate::tag::SurfaceTag;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_SPRINT_POSE, low_ready_for};
@@ -50,6 +51,7 @@ pub use self::hit_volumes::{dummy_hit_volumes, player_hit_volumes};
 use self::hit_volumes::{hip_piece, lean_volumes};
 use self::inventory::Loading;
 pub use self::inventory::{CarryConfig, CarrySheet};
+use self::ladder::OnLadder;
 use self::loot::LootState;
 pub use self::loot::{DeadBody, USE_REACH, UseTarget};
 pub use self::readout::{MagazineReadout, WeaponReadout};
@@ -142,6 +144,8 @@ pub struct SimConfig {
     pub lean: LeanTuning,
     /// How long the stance legs take and how much each stance slows walking.
     pub stance: StanceTuning,
+    /// How the player climbs a ladder and from where one can be got on.
+    pub ladder: LadderTuning,
     /// When the player's held body walks and how far it pitches with the view.
     pub held_body: HeldBodyTuning,
     /// How wide the player's shots scatter while moving and how quickly that settles.
@@ -321,6 +325,8 @@ pub struct SearchlightSim {
     origin: (Spawns, SimConfig),
     /// The body the player holds the rifle with, if the sim was given one.
     held_body: Option<PlayerBody>,
+    /// The ladder the player is on, if any. Simulation state: the running move (ADR-0051).
+    ladder: Option<OnLadder>,
 }
 
 impl SearchlightSim {
@@ -343,6 +349,7 @@ impl SearchlightSim {
             markers: Vec::new(),
             route: Vec::new(),
             covers: Vec::new(),
+            ladders: Vec::new(),
             nav: Arc::default(),
             bounds: FlightBounds::around(
                 std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
@@ -461,6 +468,7 @@ impl SearchlightSim {
             loading: None,
             origin: (spawns, config),
             held_body,
+            ladder: None,
         };
         // Full against the pool the start kit resolves to, not the bare baseline.
         sim.stamina = Stamina::full(sim.stat(Stat::Stamina));
@@ -505,30 +513,13 @@ impl SearchlightSim {
         self.advance_player_body(dt);
         self.advance_enemy_bodies(dt);
         let firing = self.move_enemies(dt);
-        self.leaning_held = command.lean.is_some();
-        let mut movement = self.stance_input.command(command, self.is_standing());
-        let before = self.player();
-        movement.yaw_delta = self.capped_turn(movement.yaw_delta, dt);
-        let sheet = self.carry_sheet();
-        let pool = sheet.stat(Stat::Stamina);
-        let sprinting = self.sprint_permitted(command.sprint, &movement, pool);
-        let gait = self.gait_speeds.speed(Gait::of(
-            movement.forward,
-            movement.right,
-            sprinting,
-            command.walk,
-        ));
-        let settings = MoveSettings {
-            max_speed: gait * sheet.stat(Stat::MovementSpeed),
-            ..self.move_settings
+        let began_on_a_ladder = self.ladder.is_some();
+        let sprinting = self.move_player(command, dt);
+        let command = &if began_on_a_ladder {
+            ladder::without_the_keys_of_a_climb(command)
+        } else {
+            *command
         };
-        self.stamina
-            .step(sprinting, pool, dt, &sheet.player.stamina_tuning());
-        self.world
-            .move_character(self.player, &movement, &settings, dt)
-            .expect("the sim never removes the player");
-        self.stance_input
-            .refuse(&before, posture(self.player().stance));
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();
@@ -594,6 +585,40 @@ impl SearchlightSim {
         } else {
             self.step_looting(command);
         }
+    }
+
+    /// The player's move for the tick: a ladder's if the player began it on one, otherwise the
+    /// stance command's, at the gait it asks for. Returns whether the player sprints.
+    fn move_player(&mut self, command: &SearchlightCommand, dt: f32) -> bool {
+        if self.ladder.is_some() {
+            self.move_on_ladder(command, dt);
+            return false;
+        }
+        self.leaning_held = command.lean.is_some();
+        let mut movement = self.stance_input.command(command, self.is_standing());
+        let before = self.player();
+        movement.yaw_delta = self.capped_turn(movement.yaw_delta, dt);
+        let sheet = self.carry_sheet();
+        let pool = sheet.stat(Stat::Stamina);
+        let sprinting = self.sprint_permitted(command.sprint, &movement, pool);
+        let gait = self.gait_speeds.speed(Gait::of(
+            movement.forward,
+            movement.right,
+            sprinting,
+            command.walk,
+        ));
+        let settings = MoveSettings {
+            max_speed: gait * sheet.stat(Stat::MovementSpeed),
+            ..self.move_settings
+        };
+        self.stamina
+            .step(sprinting, pool, dt, &sheet.player.stamina_tuning());
+        self.world
+            .move_character(self.player, &movement, &settings, dt)
+            .expect("the sim never removes the player");
+        self.stance_input
+            .refuse(&before, posture(self.player().stance));
+        sprinting
     }
 
     /// Puts every character back at its spawn in the same world, as a fresh sim would be.

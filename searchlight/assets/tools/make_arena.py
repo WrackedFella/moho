@@ -541,8 +541,69 @@ PARKOUR_SPAWN = (0.0, 0.0, -9.0)
 PARKOUR_MATERIALS = {**PROVING_MATERIALS, "mark_run": [0.3, 0.85, 0.35, 1.0]}
 
 
+# The ladder bay west of the course, its floor flush with the course floor. Each tower stands
+# against the bay's far wall with a ladder on its -Z face. A ladder marker stands on the floor at
+# the foot of the rungs and its +Z faces the climber, so it is turned half a round about Y.
+BAY_X = (-32.0, -15.0)
+BAY_Z = (11.0, 27.0)
+LADDER_FACE_Z = 22.0
+LADDER_DEPTH = 5.0
+TOWER_WIDTH = 4.0
+# (centre x, height, whether a crate stands on the platform where the climber would step).
+LADDERS = [
+    (-28.0, 4.0, False),
+    (-20.0, 2.5, True),
+]
+LADDER_FACING = [0.0, 1.0, 0.0, 0.0]
+RUNG_SPACING = 0.3
+RUNG_DEPTH = 0.08
+RUNG_THICKNESS = 0.04
+RUNG_WIDTH = 0.6
+PARAPET_HEIGHT = 1.2
+PARAPET_THICKNESS = 0.2
+CRATE_SIZE = 2.0
+CRATE_HEIGHT = 1.0
+
+
 def lane_centre(index, count, width):
     return (index - (count - 1) / 2) * width
+
+
+def ladder_solids():
+    """The bay's floor, and for each of LADDERS a tower, its rungs and maybe a crate on top."""
+    out = [block("bay_floor", "floor", BAY_X, (-FLOOR_THICKNESS, 0.0), BAY_Z)]
+    for index, (centre, height, blocked) in enumerate(LADDERS, start=1):
+        half = TOWER_WIDTH / 2
+        out.append(block(f"tower_{index:02d}", "wall", (centre - half, centre + half),
+                         (0.0, height), (LADDER_FACE_Z, LADDER_FACE_Z + LADDER_DEPTH)))
+        # A low wall along the platform's far edge, so a climber who keeps walking stops on it.
+        out.append(block(f"parapet_{index:02d}", "wall", (centre - half, centre + half),
+                         (height, height + PARAPET_HEIGHT),
+                         (LADDER_FACE_Z + LADDER_DEPTH - PARAPET_THICKNESS,
+                          LADDER_FACE_Z + LADDER_DEPTH)))
+        rung = 1
+        while rung * RUNG_SPACING < height:
+            y = rung * RUNG_SPACING
+            out.append(block(f"rung_{index:02d}_{rung:02d}", "cover",
+                             (centre - RUNG_WIDTH / 2, centre + RUNG_WIDTH / 2),
+                             (y - RUNG_THICKNESS / 2, y + RUNG_THICKNESS / 2),
+                             (LADDER_FACE_Z - RUNG_DEPTH, LADDER_FACE_Z)))
+            rung += 1
+        if blocked:
+            out.append(block(f"crate_{index:02d}", "cover",
+                             (centre - CRATE_SIZE / 2, centre + CRATE_SIZE / 2),
+                             (height, height + CRATE_HEIGHT),
+                             (LADDER_FACE_Z, LADDER_FACE_Z + CRATE_SIZE)))
+    return out
+
+
+def ladder_markers():
+    """A `ladder_NN` at the foot of each ladder, with its height in metres."""
+    return [
+        (f"ladder_{index:02d}", (centre, 0.0, LADDER_FACE_Z), {"height": height},
+         LADDER_FACING)
+        for index, (centre, height, _) in enumerate(LADDERS, start=1)
+    ]
 
 
 def ramp(name, material, x_range, height, run, z_start):
@@ -604,12 +665,14 @@ def parkour_solids():
             text = str(round(value * 100))
         out.extend(label_slabs(f"course_label_{number:02d}", text, centre,
                                COURSE_FOOT_Z - 1.0, LABEL_SCALE))
+    out.extend(ladder_solids())
     return out
 
 
 def parkour_markers():
     """The parkour level's markers: a spawn, a `gap_NN` at each take-off edge and a
-    `course_NN` at the foot of each piece, all on their floors and facing +Z."""
+    `course_NN` at the foot of each piece, all on their floors and facing +Z, and a `ladder_NN`
+    at the foot of each ladder."""
     out = [("player_spawn", PARKOUR_SPAWN, None)]
     for index, (width, clears) in enumerate(GAPS, start=1):
         centre = lane_centre(index - 1, len(GAPS), LANE_WIDTH)
@@ -619,6 +682,7 @@ def parkour_markers():
         centre = lane_centre(index - 1, len(COURSE), COURSE_LANE_WIDTH)
         out.append((f"course_{index:02d}", (centre, 0.0, COURSE_FOOT_Z),
                     {"kind": kind, "value": value, "passable": passable}))
+    out.extend(ladder_markers())
     return out
 
 

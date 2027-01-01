@@ -294,6 +294,7 @@ impl SearchlightGame {
         enum Prompt {
             Use(ControlAction),
             Search,
+            Climb,
         }
 
         let sim = self.mode.sim();
@@ -301,7 +302,8 @@ impl SearchlightGame {
         let prompt = match live.then(|| sim.use_target()).flatten() {
             Some(UseTarget::Control(index)) => self.mode.control_action(index).map(Prompt::Use),
             Some(UseTarget::Body(_)) => Some(Prompt::Search),
-            Some(UseTarget::Ladder(_)) | None => None,
+            Some(UseTarget::Ladder(_)) => Some(Prompt::Climb),
+            None => None,
         };
         let mut texts: Vec<ScreenText> = prompt
             .map(|prompt| {
@@ -322,6 +324,7 @@ impl SearchlightGame {
                     }
                     Prompt::Use(action) => hud::use_prompt(&key, action),
                     Prompt::Search => hud::search_prompt(&key),
+                    Prompt::Climb => hud::climb_prompt(&key),
                 }
             })
             .map(|text| ScreenText {

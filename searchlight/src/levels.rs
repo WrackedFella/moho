@@ -632,7 +632,11 @@ mod tests {
                 .iter()
                 .position(|ladder| (ladder.height() - height).abs() < 0.01)
                 .unwrap_or_else(|| {
-                    let heights: Vec<f32> = arena.ladders.iter().map(|l| l.height()).collect();
+                    let heights: Vec<f32> = arena
+                        .ladders
+                        .iter()
+                        .map(crate::ladder::Ladder::height)
+                        .collect();
                     panic!("no ladder {height} m tall among {heights:?}")
                 })
         };

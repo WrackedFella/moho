@@ -1,9 +1,26 @@
 //! Ladders: the geometry of one and the rule for where a climber heads along it.
+//!
+//! A climber's way is a path of three stretches: the climb line in front of the rungs, a short
+//! rise past the platform's edge, and a level step onto the platform. Every tick the sim heads
+//! for one point of it, and the engine's own collision does the blocking.
 
 use glam::Vec3;
 use moho_level::LevelMarker;
 
 use crate::arena::ArenaError;
+
+/// The fewest metres a ladder may be tall.
+const LEAST_HEIGHT: f32 = 1.5;
+/// How far off level a ladder's facing may be, as the vertical part of its unit direction.
+const LEVEL_TOLERANCE: f32 = 1e-3;
+/// How far the path rises above the platform so the body clears its edge, in metres.
+pub const EDGE_CLEARANCE: f32 = 0.06;
+/// How far under the platform's height the climb may turn to the landing, in metres.
+pub const ACROSS_WITHIN: f32 = 0.01;
+/// How far from the climb line, level, a climber still counts as on it, in metres.
+const ON_THE_LINE: f32 = 0.02;
+/// How far under the foot the way down aims, so a climber meets the floor with speed to spare.
+const BELOW_THE_FLOOR: f32 = 1.0;
 
 /// A ladder: the floor point under its rungs, the level direction it faces, and its height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,25 +62,39 @@ pub enum Want {
 
 impl Ladder {
     /// A ladder standing on the floor point `foot`, facing the level direction `out`, `height`
-    /// metres tall.
+    /// metres tall. Only the direction of `out` counts.
     ///
     /// # Errors
-    /// [`BadLadder`] when `height` is not a number of at least 1.5, or `out` is not level.
+    /// [`BadLadder`] when `height` is not a finite number of at least 1.5, or `out` is not
+    /// level.
     pub fn new(foot: Vec3, out: Vec3, height: f32) -> Result<Self, BadLadder> {
+        let facing = out.try_normalize().ok_or(BadLadder)?;
+        let level = facing.y.abs() <= LEVEL_TOLERANCE;
+        if !level || !height.is_finite() || height < LEAST_HEIGHT {
+            return Err(BadLadder);
+        }
+        let out = Vec3::new(facing.x, 0.0, facing.z)
+            .try_normalize()
+            .ok_or(BadLadder)?;
         Ok(Self { foot, out, height })
     }
 
-    /// The ladder a `ladder_NN` marker declares.
+    /// The ladder a `ladder_NN` marker declares: at its position, facing its +Z, as tall as its
+    /// `height` extra says. Roll is ignored.
     ///
     /// # Errors
     /// [`ArenaError::BadLadder`] naming the marker when it has no usable `height` extra or its
     /// +Z is not level.
     pub fn from_marker(marker: &LevelMarker) -> Result<Self, ArenaError> {
-        Ok(Self {
-            foot: marker.position,
-            out: marker.rotation * Vec3::Z,
-            height: 0.0,
-        })
+        let bad = || ArenaError::BadLadder {
+            marker: marker.name.clone(),
+        };
+        let height = marker
+            .properties
+            .get("height")
+            .and_then(|text| text.trim().parse::<f32>().ok())
+            .ok_or_else(bad)?;
+        Self::new(marker.position, marker.rotation * Vec3::Z, height).map_err(|_| bad())
     }
 
     /// The floor point under the rungs.
@@ -84,10 +115,59 @@ impl Ladder {
         self.height
     }
 
-    /// The point a climber whose feet are at `feet` heads for to do `want`.
+    /// The height of the platform's surface.
     #[must_use]
-    pub fn heading(&self, feet: Vec3, _want: Want, _tuning: &LadderTuning) -> Vec3 {
-        feet
+    pub fn platform(&self) -> f32 {
+        self.foot.y + self.height
+    }
+
+    /// The point on the climb line at height `y`.
+    #[must_use]
+    pub fn line_point(&self, y: f32, tuning: &LadderTuning) -> Vec3 {
+        let level = self.foot + self.out * tuning.standoff;
+        Vec3::new(level.x, y, level.z)
+    }
+
+    /// The point a climber steps to off the top, level with `y`.
+    #[must_use]
+    pub fn landing_point(&self, y: f32, tuning: &LadderTuning) -> Vec3 {
+        let level = self.foot - self.out * tuning.landing;
+        Vec3::new(level.x, y, level.z)
+    }
+
+    /// The point on the climb line, or on the way off the top, a climber at `feet` that wants to
+    /// `want` heads for.
+    ///
+    /// Up to `top_rest` under the platform the climber is on the line: up and down run along
+    /// it, and holding stays. Past that, going up runs along the line, then across to the
+    /// landing once within 1 cm of the platform's height (a test against the platform only, so
+    /// a target above the feet cannot send the climber back and forth over the edge); holding or
+    /// going down first goes back over the line, level, then down to the highest rung or on down.
+    #[must_use]
+    pub fn heading(&self, feet: Vec3, want: Want, tuning: &LadderTuning) -> Vec3 {
+        let platform = self.platform();
+        let rest = platform - tuning.top_rest;
+        let line = |y: f32| self.line_point(y, tuning);
+        let off_the_line = {
+            let on = line(feet.y);
+            Vec3::new(feet.x - on.x, 0.0, feet.z - on.z).length() > ON_THE_LINE
+        };
+        let down = line(self.foot.y - BELOW_THE_FLOOR);
+        if feet.y <= rest {
+            return match want {
+                Want::Up => line(platform + EDGE_CLEARANCE),
+                Want::Hold if off_the_line => line(feet.y),
+                Want::Hold => feet,
+                Want::Down => down,
+            };
+        }
+        match want {
+            Want::Up if feet.y >= platform - ACROSS_WITHIN => self.landing_point(feet.y, tuning),
+            Want::Up => line(platform + EDGE_CLEARANCE),
+            _ if off_the_line => line(feet.y),
+            Want::Hold => line(rest),
+            Want::Down => down,
+        }
     }
 }
 

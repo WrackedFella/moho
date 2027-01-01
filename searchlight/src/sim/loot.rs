@@ -91,10 +91,12 @@ impl SearchlightSim {
             Some(InventoryCommand::Equip { from }) => self.equip(from),
             None => self.step_loading(self.load_time(command)),
         }
-        if command.use_pressed
-            && let Some(UseTarget::Body(body)) = self.use_target()
-        {
-            self.open_body(body);
+        if command.use_pressed {
+            match self.use_target() {
+                Some(UseTarget::Body(body)) => self.open_body(body),
+                Some(UseTarget::Ladder(ladder)) => self.get_on_ladder(ladder),
+                Some(UseTarget::Control(_)) | None => {}
+            }
         }
         if !matches!(self.loot, LootState::Idle) {
             self.stop_loading();
@@ -141,17 +143,24 @@ impl SearchlightSim {
     /// The control the player is looking at within [`USE_REACH`], or `None` when none is, a wall
     /// or body is in front of it, or the player is dead.
     pub fn control_in_reach(&self) -> Option<u16> {
+        if self.ladder.is_some() {
+            return None;
+        }
         self.sight().control
     }
 
-    /// What a use press would act on: the control in reach, which has priority, else the body in
-    /// view.
+    /// What a use press would act on: the control in reach, which has priority, then the body in
+    /// view, then the ladder in reach. Nothing while on a ladder.
     pub fn use_target(&self) -> Option<UseTarget> {
+        if self.ladder.is_some() {
+            return None;
+        }
         let sight = self.sight();
         sight
             .control
             .map(UseTarget::Control)
             .or(sight.body.map(UseTarget::Body))
+            .or(self.ladder_in_reach().map(UseTarget::Ladder))
     }
 
     /// The control and the body the player looks at, from one ray as long as either's reach.

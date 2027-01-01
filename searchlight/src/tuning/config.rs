@@ -10,7 +10,8 @@ use moho_core::content::ContentRoots;
 use super::movement::leg_ticks;
 use super::{
     BODY_RADIUS, LOAD_TICKS, SEARCH_REACH, SHIPPED_BODY, SHIPPED_CONVERGENCE, SHIPPED_HELD_BODY,
-    SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE, SHIPPED_WALK_SPEED,
+    SHIPPED_JOG_SPEED, SHIPPED_LADDER, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE,
+    SHIPPED_WALK_SPEED,
 };
 #[cfg(test)]
 use super::{SHIPPED_CARRY, SHIPPED_PLAYER};
@@ -89,6 +90,7 @@ fn build(kit: Kit, carry: CarryConfig, rifle_carry: CarryTuning) -> SimConfig {
         enemy_aim_at: BodyPart::Torso,
         lean: SHIPPED_LEAN,
         stance: SHIPPED_STANCE,
+        ladder: SHIPPED_LADDER,
         held_body: SHIPPED_HELD_BODY,
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
