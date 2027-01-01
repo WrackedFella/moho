@@ -95,6 +95,7 @@ impl SearchlightGame {
     pub(super) fn hand_input_to_screen(&mut self) {
         self.input.release_all();
         self.latch_cleared_by_host = true;
+        self.low_ready_key.cleared();
         self.input.discard_edges();
         self.input.reset_look();
         self.stage.release_cursor();

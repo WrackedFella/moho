@@ -856,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn the_controls_page_lists_low_ready_on_b_with_its_toggle_mode() {
+    fn one_controls_row_reads_lower_weapon_more_and_shows_alt() {
         let draft = ControlsDraft::new(&crate::input::load_bindings(
             &BTreeMap::new(),
             &BTreeMap::new(),
@@ -864,19 +864,30 @@ mod tests {
 
         let screen = controls_screen(&draft);
 
-        let row = screen.items.iter().find_map(|item| match item {
-            MenuItem::Control {
-                label, slots, mode, ..
-            } if label == "Low-ready" => Some((*slots, *mode)),
-            _ => None,
-        });
+        let rows: Vec<_> = screen
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Control {
+                    label, slots, mode, ..
+                } if label == "Lower weapon / More" => Some((*slots, *mode)),
+                _ => None,
+            })
+            .collect();
+        let alt = Binding::key(moho_input::key::Key::Alt);
+        let rows_showing_alt: Vec<String> = control_rows(&screen)
+            .into_iter()
+            .filter(|(_, slots)| slots.contains(&Some(alt)))
+            .map(|(label, _)| label)
+            .collect();
         assert_eq!(
-            row,
-            Some((
-                [Some(Binding::key(moho_input::key::Key::B)), None],
+            rows,
+            [(
+                [Some(alt), None],
                 Some(moho_input::bindings::ActionMode::Toggle)
-            ))
+            )]
         );
+        assert_eq!(rows_showing_alt, ["Lower weapon / More"]);
     }
 
     #[test]
@@ -940,10 +951,10 @@ mod tests {
             "C",
             "Z",
             "Mouse Right",
-            "1",
-            "2",
             "3",
-            "B",
+            "4",
+            "2",
+            "Alt",
         ]
         .map(|text| Some(text.to_owned()))
         .to_vec();

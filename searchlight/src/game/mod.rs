@@ -78,6 +78,7 @@ mod console;
 mod hud_draw;
 mod inventory_screens;
 mod level_switch;
+mod low_ready_key;
 mod settings;
 mod staging;
 mod tracers;
@@ -302,6 +303,8 @@ pub struct SearchlightGame {
     /// The Walk and low-ready latch levels the last command saw. A toggle flips when the level
     /// differs, so an odd number of taps inside one tick flips and an even number does not.
     seen_latches: LatchLevels,
+    /// The low-ready key as pressed, so an Alt+Tab or Alt+Enter can take its toggle back.
+    low_ready_key: low_ready_key::LowReadyKey,
     /// Walk is on: a toggled Walk flips when its latch level changes and outlasts screens, a held
     /// one follows the key.
     walking: bool,
@@ -417,6 +420,7 @@ impl SearchlightGame {
             focused: true,
             latch_cleared_by_host: false,
             seen_latches: LatchLevels::default(),
+            low_ready_key: low_ready_key::LowReadyKey::default(),
             walking: false,
             stage: Stage::new(),
             menu_feed: MenuFeed::new(Vec::new()),
@@ -625,15 +629,31 @@ impl SearchlightGame {
         }
     }
 
-    /// Where one key or button press or release goes: the console sees it first, so a game
-    /// action bound to the console key never shadows it. The window-event path calls this once
-    /// it has an `Input`, so it is testable without a winit `KeyEvent`.
+    /// [`Self::route_key_event`] for a real (not made-up) event: the shorthand the tests use.
+    #[cfg(test)]
     fn route_input(
         &mut self,
         ctx: &mut EventContext<'_>,
         input: Input,
         pressed: bool,
         repeat: bool,
+    ) -> Routing {
+        self.route_key_event(ctx, input, pressed, repeat, false)
+    }
+
+    /// Where one key or button press or release goes: the console sees it first, so a game
+    /// action bound to the console key never shadows it. The window-event path calls this once
+    /// it has an `Input`, so it is testable without a winit `KeyEvent`. `is_synthetic` marks an
+    /// event the system made up: winit sends a release of every held key just before the window
+    /// loses focus, and a press of every key still held when it returns. It is a plain `bool`
+    /// for the same reason.
+    fn route_key_event(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        input: Input,
+        pressed: bool,
+        repeat: bool,
+        is_synthetic: bool,
     ) -> Routing {
         let routing = self.stage.shell().route(input, pressed, repeat);
         match routing {
@@ -643,6 +663,7 @@ impl SearchlightGame {
             Routing::Opened => {
                 self.input.release_all();
                 self.latch_cleared_by_host = true;
+                self.low_ready_key.cleared();
             }
             Routing::Console | Routing::Closed => {}
             Routing::Menu
@@ -675,6 +696,19 @@ impl SearchlightGame {
                 {
                     self.open_character();
                     return routing;
+                }
+                if self.is_bound(SearchlightAction::LowReady, input) {
+                    // A made-up or repeated press would toggle the weapon on coming back
+                    // with the key down; a made-up release is the system's, so the key's
+                    // state is left for the focus event that follows it.
+                    if pressed && (repeat || is_synthetic) {
+                        return routing;
+                    }
+                    if pressed {
+                        self.low_ready_key.pressed();
+                    } else if !is_synthetic {
+                        self.low_ready_key.released();
+                    }
                 }
                 match input {
                     Input::Key(key) => self.input.key(key, pressed),
@@ -747,6 +781,9 @@ impl SearchlightGame {
         if std::mem::take(&mut self.latch_cleared_by_host) || self.input_captured() {
             self.seen_latches = LatchLevels::default();
         }
+        if self.input_captured() {
+            self.low_ready_key.cleared();
+        }
         let walk_mode = self.input.bindings().mode(SearchlightAction::Walk);
         // The paused loop asks every frame and drops the command; ending the tick would
         // consume the look the frames showed and snap the view back. Edges are dropped
@@ -783,6 +820,14 @@ impl SearchlightGame {
         let seen = std::mem::replace(&mut self.seen_latches, latches);
         command.low_ready =
             low_ready_request(&frame, low_ready_mode, latches.low_ready != seen.low_ready);
+        // The take-back names the carry outright: a second `Toggle` would undo a raise the
+        // player made since, by firing.
+        if let Some(restore) = self.low_ready_key.take_restore() {
+            command.low_ready = Some(restore);
+        } else if command.low_ready == Some(CarryRequest::Toggle) {
+            self.low_ready_key
+                .sent_toggle(self.mode.sim().chosen_carry());
+        }
         self.walking = match walk_mode {
             ActionMode::Hold => latches.walk,
             ActionMode::Toggle => self.walking != (latches.walk != seen.walk),
@@ -921,9 +966,19 @@ impl Game for SearchlightGame {
             Event::Window(event) => {
                 if let WindowEvent::Focused(focused) = event {
                     self.focused = focused;
+                    if !focused {
+                        self.low_ready_key.window_left();
+                    }
                 }
                 if let Some((input, pressed, repeat)) = input_of(&event) {
-                    let routing = self.route_input(ctx, input, pressed, repeat);
+                    let is_synthetic = matches!(
+                        event,
+                        WindowEvent::KeyboardInput {
+                            is_synthetic: true,
+                            ..
+                        }
+                    );
+                    let routing = self.route_key_event(ctx, input, pressed, repeat, is_synthetic);
                     self.stage.shell().feed(&event, routing);
                 } else if self.stage.shell().on_window_event(&event) == Routing::Game
                     && self.screen == Screen::Playing

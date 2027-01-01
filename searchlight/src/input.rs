@@ -86,8 +86,10 @@ impl Action for SearchlightAction {
 
     fn states(self) -> &'static [SearchlightState] {
         match self {
-            // It closes the screen it opened.
-            SearchlightAction::Inventory => {
+            // Inventory closes the screen it opened. The low-ready key is one action with the
+            // inventory screens' contextual keys, so it lives in both states and the Controls
+            // page asks before a clash with an inventory-only action.
+            SearchlightAction::Inventory | SearchlightAction::LowReady => {
                 &[SearchlightState::Playing, SearchlightState::Container]
             }
             _ => &[SearchlightState::Playing],
@@ -145,10 +147,10 @@ impl Action for SearchlightAction {
             SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
             SearchlightAction::Prone => const { &[Binding::key(Key::Z)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
-            SearchlightAction::Primary => const { &[Binding::key(Key::Digit1)] },
-            SearchlightAction::Secondary => const { &[Binding::key(Key::Digit2)] },
-            SearchlightAction::Sidearm => const { &[Binding::key(Key::Digit3)] },
-            SearchlightAction::LowReady => const { &[Binding::key(Key::B)] },
+            SearchlightAction::Primary => const { &[Binding::key(Key::Digit3)] },
+            SearchlightAction::Secondary => const { &[Binding::key(Key::Digit4)] },
+            SearchlightAction::Sidearm => const { &[Binding::key(Key::Digit2)] },
+            SearchlightAction::LowReady => const { &[Binding::key(Key::Alt)] },
         }
     }
 
@@ -1164,25 +1166,25 @@ mod tests {
         (
             SearchlightAction::Primary,
             "primary",
-            Key::Digit1,
+            Key::Digit3,
             WeaponSlot::Primary,
         ),
         (
             SearchlightAction::Secondary,
             "secondary",
-            Key::Digit2,
+            Key::Digit4,
             WeaponSlot::Secondary,
         ),
         (
             SearchlightAction::Sidearm,
             "sidearm",
-            Key::Digit3,
+            Key::Digit2,
             WeaponSlot::Sidearm,
         ),
     ];
 
     #[test]
-    fn the_weapon_actions_are_named_and_default_to_the_keys_1_2_and_3() {
+    fn the_weapon_actions_are_named_and_default_to_the_keys_2_3_and_4() {
         let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
 
         assert_eq!(warnings, vec![]);
@@ -1227,19 +1229,19 @@ mod tests {
         map.key(Key::G, true);
         let on_g = SearchlightCommand::from_frame(&map.end_tick());
         map.key(Key::G, false);
-        map.key(Key::Digit3, true);
-        let on_three = SearchlightCommand::from_frame(&map.end_tick());
+        map.key(Key::Digit2, true);
+        let on_two = SearchlightCommand::from_frame(&map.end_tick());
 
         assert_eq!(warnings, vec![]);
         assert_eq!(on_g.switch, Some(WeaponSlot::Sidearm));
-        assert_eq!(on_three.switch, None);
+        assert_eq!(on_two.switch, None);
     }
 
     #[test]
     fn no_other_default_binding_uses_a_weapon_key() {
         for action in SearchlightAction::ALL {
             let on_a_digit = action.default_bindings().iter().any(|binding| {
-                [Key::Digit1, Key::Digit2, Key::Digit3]
+                [Key::Digit2, Key::Digit3, Key::Digit4]
                     .iter()
                     .any(|&key| binding.input == Input::Key(key))
             });
@@ -1279,7 +1281,7 @@ mod tests {
         (SearchlightAction::Primary, PLAYING),
         (SearchlightAction::Secondary, PLAYING),
         (SearchlightAction::Sidearm, PLAYING),
-        (SearchlightAction::LowReady, PLAYING),
+        (SearchlightAction::LowReady, BOTH),
     ];
 
     #[test]
@@ -1379,7 +1381,10 @@ mod tests {
             .filter(|(_, states)| states.len() == 2)
             .map(|(action, _)| *action)
             .collect();
-        assert_eq!(two_state, [SearchlightAction::Inventory]);
+        assert_eq!(
+            two_state,
+            [SearchlightAction::Inventory, SearchlightAction::LowReady]
+        );
         assert_eq!(STATE_TABLE.len(), SearchlightAction::ALL.len());
     }
 
@@ -1401,7 +1406,7 @@ mod tests {
     #[test]
     fn in_container_the_playing_only_default_keys_do_nothing_and_tab_opens_the_inventory() {
         for &action in SearchlightAction::ALL {
-            if action == SearchlightAction::Inventory {
+            if action.states().contains(&SearchlightState::Container) {
                 continue;
             }
             for &binding in action.default_bindings() {
@@ -1457,35 +1462,87 @@ mod tests {
     }
 
     #[test]
-    fn low_ready_is_bound_to_b_by_default() {
+    fn low_ready_is_bound_to_alt_by_default() {
         let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
 
         assert_eq!(warnings, vec![]);
         assert_eq!(SearchlightAction::LowReady.name(), "low_ready");
         assert_eq!(
             SearchlightAction::LowReady.default_bindings(),
-            [Binding::key(Key::B)]
+            [Binding::key(Key::Alt)]
         );
         assert_eq!(
             bindings.get(SearchlightAction::LowReady),
-            [Binding::key(Key::B)]
+            [Binding::key(Key::Alt)]
         );
         assert!(SearchlightAction::ALL.contains(&SearchlightAction::LowReady));
         assert_eq!(
             SearchlightAction::LowReady.states(),
-            [SearchlightState::Playing]
+            [SearchlightState::Playing, SearchlightState::Container]
         );
         for &other in SearchlightAction::ALL {
-            let binds_b = other
+            let binds_alt = other
                 .default_bindings()
                 .iter()
-                .any(|b| b.input == Input::Key(Key::B));
+                .any(|b| b.input == Input::Key(Key::Alt));
             assert_eq!(
-                binds_b,
+                binds_alt,
                 other == SearchlightAction::LowReady,
-                "{other:?} on B by default"
+                "{other:?} on Alt by default"
             );
         }
+    }
+
+    #[test]
+    fn b_and_1_are_bound_to_nothing_by_default() {
+        let (bindings, _) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
+
+        for &action in SearchlightAction::ALL {
+            for freed in [Key::B, Key::Digit1] {
+                let on_freed = |held: &[Binding]| held.iter().any(|b| b.input == Input::Key(freed));
+
+                assert!(
+                    !on_freed(action.default_bindings()),
+                    "{action:?} defaults to {freed:?}"
+                );
+                assert!(
+                    !on_freed(bindings.get(action)),
+                    "{action:?} loads on {freed:?}"
+                );
+            }
+        }
+        let mut map = fresh_map();
+        map.key(Key::B, true);
+        map.key(Key::Digit1, true);
+        let frame = map.end_tick();
+        let command = SearchlightCommand::from_frame(&frame);
+        assert!(
+            SearchlightAction::ALL
+                .iter()
+                .all(|&action| !frame.pressed(action) && !frame.held(action)),
+            "B and 1 act on nothing"
+        );
+        assert_eq!((command.switch, command.low_ready), (None, None));
+    }
+
+    #[test]
+    fn a_saved_low_ready_key_carries_over() {
+        let saved = BTreeMap::from([("low_ready".to_owned(), "B".to_owned())]);
+        let bindings = load_bindings(&saved, &BTreeMap::new());
+        let mut map = build_action_map(bindings.clone(), &Prefs::default());
+        map.key(Key::Alt, true);
+        let on_alt = map.end_tick();
+        map.key(Key::Alt, false);
+        let _up = map.end_tick();
+        map.key(Key::B, true);
+        let on_b = map.end_tick();
+
+        assert_eq!(
+            bindings.get(SearchlightAction::LowReady),
+            [Binding::key(Key::B)]
+        );
+        assert!(!on_alt.pressed(SearchlightAction::LowReady));
+        assert!(on_b.pressed(SearchlightAction::LowReady));
     }
 
     #[test]
