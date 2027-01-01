@@ -98,6 +98,17 @@ impl ElbowRest {
     pub fn direction(self, side: f32) -> Vec3 {
         Vec3::new(side * self.outward, -self.down, self.forward)
     }
+
+    /// This direction `fraction` of the way to `other`, part by part.
+    #[must_use]
+    pub fn lerp(self, other: Self, fraction: f32) -> Self {
+        let part = |from: f32, to: f32| from + (to - from) * fraction;
+        Self {
+            outward: part(self.outward, other.outward),
+            down: part(self.down, other.down),
+            forward: part(self.forward, other.forward),
+        }
+    }
 }
 
 /// Where the elbows close to: outward 0.05, down 1, forward 0.25. It does not turn with the view.

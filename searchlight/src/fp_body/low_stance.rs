@@ -48,15 +48,10 @@ impl LowPlace {
     pub fn lerp(self, other: Self, fraction: f32) -> Self {
         let fraction = fraction.clamp(0.0, 1.0);
         Self {
-            head_under_eye: self.head_under_eye
-                + (other.head_under_eye - self.head_under_eye) * fraction,
-            rifle_back: self.rifle_back + (other.rifle_back - self.rifle_back) * fraction,
+            head_under_eye: blend(self.head_under_eye, other.head_under_eye, fraction),
+            rifle_back: blend(self.rifle_back, other.rifle_back, fraction),
             hand_floor: self.hand_floor.or(other.hand_floor),
-            elbow_rest: ElbowRest {
-                outward: blend(self.elbow_rest.outward, other.elbow_rest.outward, fraction),
-                down: blend(self.elbow_rest.down, other.elbow_rest.down, fraction),
-                forward: blend(self.elbow_rest.forward, other.elbow_rest.forward, fraction),
-            },
+            elbow_rest: self.elbow_rest.lerp(other.elbow_rest, fraction),
         }
     }
 }
