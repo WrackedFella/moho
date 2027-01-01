@@ -395,3 +395,73 @@ fn a_start_replaces_an_open_action_list_and_a_waiting_pick() {
         "the pick now waiting is Flask's, not Magazine's"
     );
 }
+
+#[test]
+fn a_start_that_fails_leaves_a_held_item_a_waiting_pick_and_an_open_action_list_alone() {
+    use super::fixtures::{gear_parts, slots_list};
+
+    type Setup = fn(&mut MenuStack<u32>);
+    let on_rows: [(&str, Setup); 3] = [
+        ("a row held by key", |stack| hold(stack, over(0, 2, 1))),
+        ("a pick waiting", |stack| {
+            press(stack, Key::Space);
+            press(stack, Key::Enter);
+        }),
+        ("an action list open", |stack| press(stack, Key::Space)),
+    ];
+    let on_shown: [(&str, Setup); 3] = [
+        ("a row held by key", |stack| press(stack, Key::Enter)),
+        ("a pick waiting", |stack| {
+            press(stack, Key::Space);
+            press(stack, Key::Enter);
+        }),
+        ("an action list open", |stack| press(stack, Key::Space)),
+    ];
+    let unshown = || {
+        stack_of(vec![
+            grid_list(
+                10,
+                "Inventory",
+                8,
+                vec![acting(on_grid("Rifle", 1, gcell(0, 0, 4, 1)), vec![load()])],
+            ),
+            slots_list(
+                40,
+                "Gear",
+                gear_parts(),
+                vec![acting(row("Loose", None, None, 8), vec![load()])],
+            ),
+        ])
+    };
+    let failing = [
+        ("the row does not offer it", at(11, 7), LOAD),
+        ("the row offers other actions only", at(10, 7), 99),
+        ("the row is gone", at(99, 7), LOAD),
+        ("the row is in another list", at(10, 8), LOAD),
+    ];
+
+    for (state, setup) in on_rows {
+        let mut stack = stack_with(screen());
+        setup(&mut stack);
+        for (case, on, action) in &failing {
+            let before = look(&stack);
+
+            let started = stack.start_action(on, action);
+
+            assert!(!started, "{state}, {case}");
+            assert_eq!(look(&stack), before, "{state}, {case}");
+            assert_eq!(stack.take_events(), [], "{state}, {case}");
+        }
+    }
+    for (state, setup) in on_shown {
+        let mut stack = unshown();
+        setup(&mut stack);
+        let before = look(&stack);
+
+        let started = stack.start_action(&at(8, 40), &LOAD);
+
+        assert!(!started, "{state}, a row the screen does not show");
+        assert_eq!(look(&stack), before, "{state}, not shown");
+        assert_eq!(stack.take_events(), [], "{state}");
+    }
+}
