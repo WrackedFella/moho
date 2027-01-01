@@ -1291,6 +1291,7 @@ fn a_hold_point_on_a_finger_is_left_alone_with_a_fist_laid() {
         let full = body_with_holds_on_fingers(BODY, on_finger);
         let held = animator(&full);
         for anchor in [Anchor::View, Anchor::Shoulder] {
+            let mut still_acts = [false; 2];
             for degrees in pitches() {
                 let on = draw_fisted(&full, &held, anchor, degrees, &fist);
                 let off = wrist_bend::without(|| draw_fisted(&full, &held, anchor, degrees, &fist));
@@ -1305,6 +1306,12 @@ fn a_hold_point_on_a_finger_is_left_alone_with_a_fist_laid() {
                         off[hold]
                     );
                 }
+                for (index, hand) in [Bone::HandL, Bone::HandR].into_iter().enumerate() {
+                    let at = bone(&full, hand);
+                    if !on_finger[index] {
+                        still_acts[index] |= moved(on[at], off[at]);
+                    }
+                }
                 let pose_on = FramePose::from_nodes(Affine3A::IDENTITY, on);
                 let pose_off = FramePose::from_nodes(Affine3A::IDENTITY, off);
                 let rifle = load(RIFLE);
@@ -1316,6 +1323,13 @@ fn a_hold_point_on_a_finger_is_left_alone_with_a_fist_laid() {
                     drawn_at.abs_diff_eq(was, 1e-3),
                     "{name} on a finger, {anchor:?}, looking {degrees} degrees up: the rifle is \
                      drawn at {drawn_at:?}, it was at {was:?}"
+                );
+            }
+            for (index, side) in ["left", "right"].into_iter().enumerate() {
+                assert!(
+                    on_finger[index] || still_acts[index],
+                    "{name} on a finger, {anchor:?}: the rule no longer turns the {side} hand, \
+                     whose hold point is on the hand"
                 );
             }
         }
@@ -1349,11 +1363,13 @@ fn low_stance_check_leaves_a_hand_whose_hold_point_hangs_from_a_finger_alone() {
     );
     assert_eq!(both, Ok(()));
     assert!(
-        !matches!(left, Err(LowStanceFault::WristBent { hand: "left", .. })),
-        "the left hold point is on a finger, yet the left wrist is refused: {left:?}"
+        matches!(left, Err(LowStanceFault::WristBent { hand: "right", .. })),
+        "the left hold point is on a finger and the right on the hand: expected the right wrist \
+         refused and not the left: {left:?}"
     );
     assert!(
-        !matches!(right, Err(LowStanceFault::WristBent { hand: "right", .. })),
-        "the right hold point is on a finger, yet the right wrist is refused: {right:?}"
+        matches!(right, Err(LowStanceFault::WristBent { hand: "left", .. })),
+        "the right hold point is on a finger and the left on the hand: expected the left wrist \
+         refused and not the right: {right:?}"
     );
 }
