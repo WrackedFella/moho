@@ -20,6 +20,11 @@ fn role_fill(palette: &Palette, rect: Rect, role: PaintRole) -> Fill {
     }
 }
 
+/// A fill over `rect`, cut to `band`; `None` when `rect` is out of the band.
+pub(super) fn fill_in(rect: Rect, band: Rect) -> Option<FillPaint> {
+    crosses(rect, band).then_some(FillPaint { rect, clip: band })
+}
+
 impl<A> OpenLists<A> {
     /// What a framed screen paints behind its lists, in paint order: the frame, then each list's
     /// well; `None` without a frame.
@@ -593,16 +598,14 @@ impl<A> OpenLists<A> {
         if columns.covered[index] {
             return None;
         }
-        let boxed =
-            |rect: Rect, band: Rect| crosses(rect, band).then_some(FillPaint { rect, clip: band });
         if list.layout.is_slots() {
             let (_, place) = list.layout.slot_named(row.slot?)?;
             let rect = self.cell_box(index, &place.cell, &columns);
-            return boxed(rect, self.slots_band(index, &columns));
+            return fill_in(rect, self.slots_band(index, &columns));
         }
         if list.layout.is_grid() {
             let rect = self.cell_box(index, row.cell.as_ref()?, &columns);
-            return boxed(rect, self.grid_band(index, &columns));
+            return fill_in(rect, self.grid_band(index, &columns));
         }
         if !self.visible(index, &columns).contains(&selected.row) {
             return None;

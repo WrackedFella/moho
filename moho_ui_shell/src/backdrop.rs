@@ -165,6 +165,9 @@ pub(crate) fn paint_layers_with_images(
             .with_clip_rect(clip)
             .set(selection_slot, egui::Shape::Rect(fill));
     }
+    for cell in cells {
+        paint_cell(&painter, palette, images, cell);
+    }
     for fill in greyed {
         let clip = egui::Rect::from_min_max(fill.clip.min.into(), fill.clip.max.into());
         let rect = egui::Rect::from_min_max(fill.rect.min.into(), fill.rect.max.into());
@@ -173,9 +176,6 @@ pub(crate) fn paint_layers_with_images(
             0.0,
             color_of(palette, PaintRole::ItemGreyed),
         );
-    }
-    for cell in cells {
-        paint_cell(&painter, palette, images, cell);
     }
     for tooltip in tooltips {
         let fill = color_of(palette, tooltip.role);

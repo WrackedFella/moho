@@ -32,7 +32,7 @@ const USAGE: &str = "usage: frame_probe render --out <dir> [--iterations <n>]\n 
                      frame_probe compare <dir-a> <dir-b>";
 const SIZE: [f32; 2] = [1280.0, 720.0];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Choice {
     Play,
     Settings,

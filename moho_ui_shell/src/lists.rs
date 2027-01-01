@@ -31,6 +31,7 @@ mod fixtures;
 mod focus;
 #[cfg(test)]
 mod frame_tests;
+mod greyed;
 mod grid;
 #[cfg(test)]
 mod grid_look_tests;

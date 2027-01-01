@@ -130,8 +130,16 @@ impl<G, A> UiShell<G, A> {
     }
 
     /// The pointer the window should show now.
+    ///
+    /// A cross while an action waits for its second item on the top screen, and the usual one
+    /// otherwise, also while the console is open above that screen. The shell never shows or hides
+    /// the pointer; that stays the game's.
     fn wanted_pointer(&self) -> CursorIcon {
-        CursorIcon::Default
+        if !self.console.is_open() && self.menu.lists_picking() {
+            CursorIcon::Crosshair
+        } else {
+            CursorIcon::Default
+        }
     }
 
     /// The pointer to give the window this frame: `Some` only when it differs from the one last
@@ -351,7 +359,10 @@ impl<G, A> UiShell<G, A> {
         }
         self.kept_free.extend(output.textures_delta.free.drain());
     }
+}
 
+/// Painting greys the items that do not fit a waiting action, which compares the game's values.
+impl<G, A: PartialEq> UiShell<G, A> {
     /// Paints the queued shapes, images, screen text, menu, toasts and console into `ctx`, which the
     /// caller owns because a test or probe harness has its own egui context.
     ///
@@ -397,7 +408,9 @@ impl<G, A> UiShell<G, A> {
             self.console.show(ctx);
         }
     }
+}
 
+impl<G, A> UiShell<G, A> {
     fn feed_egui(&mut self, event: &WindowEvent) {
         if let (Some(state), Some(window)) = (&mut self.state, &self.window) {
             // Whether egui consumed the event is moot: the console already decided its routing.
@@ -629,7 +642,7 @@ pub fn input_of(event: &WindowEvent) -> Option<(Input, bool, bool)> {
     }
 }
 
-impl<G, A> UiFrameSource for UiShell<G, A> {
+impl<G, A: PartialEq> UiFrameSource for UiShell<G, A> {
     fn ui_frame(&mut self, size_in_pixels: [u32; 2]) -> Option<UiFrame> {
         // Taken even while closed, so events fed to egui do not pile up unread.
         let pixels = self.window_pixels(size_in_pixels);
