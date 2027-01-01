@@ -814,14 +814,7 @@ fn skin_leans() -> Vec<Lean> {
 
 /// `ready`, the rifle at low-ready, `share` of the way from shouldered.
 fn rifle_lowered(ready: &HeldPose, share: f32) -> HeldPose {
-    HeldPose {
-        down: ready.down * share,
-        back: ready.back * share,
-        side: ready.side * share,
-        pitch: ready.pitch * share,
-        yaw: ready.yaw * share,
-        roll: ready.roll * share,
-    }
+    HeldPose::SHOULDERED.toward(*ready, share)
 }
 
 /// [`low_stance_check`] of one stance, on both bodies.

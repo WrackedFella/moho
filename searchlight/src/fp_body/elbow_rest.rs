@@ -200,7 +200,8 @@ pub(super) fn direct_elbows(
     rest: ElbowRest,
 ) {
     animator.set_elbow_directions(None, None);
-    let nodes = animator.pose(model).nodes().to_vec();
+    let pose = animator.pose(model);
+    let nodes = pose.nodes();
     let at = |node: usize| laid.transform_point3(Vec3::from(nodes[node].translation));
     let arms = arms(model);
     let outward = if at(arms.left.upper).x >= at(arms.right.upper).x {
@@ -221,8 +222,9 @@ pub(super) fn direct_elbows(
         );
         unlean * leaned
     };
-    animator.set_elbow_directions(
-        Some(direction(&arms.left, outward, floor[0])),
-        Some(direction(&arms.right, -outward, floor[1])),
+    let (left, right) = (
+        direction(&arms.left, outward, floor[0]),
+        direction(&arms.right, -outward, floor[1]),
     );
+    animator.set_elbow_directions(Some(left), Some(right));
 }
