@@ -416,14 +416,9 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     let sidecar = sidecar_path(&level_path);
 
     let (level, geometry) = crate::load_geometry(&level_path).map_err(|e| Failure::level(&e))?;
-    let marker_failure = |error: HandMarkerError| {
-        Failure::bake(
-            level_path.display(),
-            format!("marker \"{}\": {}", error.marker, error.reason),
-        )
-    };
     if !rules.values().any(is_gameplay) {
-        HandMarkers::from_markers(&level.markers, &rule_refs).map_err(marker_failure)?;
+        HandMarkers::from_markers(&level.markers, &rule_refs)
+            .map_err(|e| Failure::bake(level_path.display(), e))?;
         return match fs::remove_file(&sidecar) {
             Ok(()) => say(out, format!("removed {}", sidecar.display())),
             Err(error) if error.kind() == ErrorKind::NotFound => say(out, "total 0"),
@@ -431,7 +426,8 @@ fn execute(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
         };
     }
 
-    let bake = ScatterBake::try_bake(&level, geometry, &rule_refs, seed).map_err(marker_failure)?;
+    let bake = ScatterBake::try_bake(&level, geometry, &rule_refs, seed)
+        .map_err(|e| Failure::bake(level_path.display(), e))?;
     fs::write(&sidecar, bake.to_bytes()).map_err(|e| Failure::bake(sidecar.display(), e))?;
 
     let mut counts = vec![0usize; bake.rules.len()];

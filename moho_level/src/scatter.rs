@@ -728,8 +728,12 @@ const LAST_CELL: i32 = (MAX_COORDINATE / SCATTER_CELL_METRES) as i32 - 1;
 
 /// The cells from `low` to `high` on one axis, kept inside the placement range.
 fn cell_span(low: f32, high: f32) -> std::ops::RangeInclusive<i32> {
-    let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
-    cell_of(low).max(FIRST_CELL)..=cell_of(high).min(LAST_CELL)
+    cell_index(low).max(FIRST_CELL)..=cell_index(high).min(LAST_CELL)
+}
+
+/// The index of the cell a coordinate falls in on one axis: `floor(value / 16)`.
+pub(super) fn cell_index(value: f32) -> i32 {
+    (value / SCATTER_CELL_METRES).floor() as i32
 }
 
 /// The axis-aligned box around a triangle's corners.

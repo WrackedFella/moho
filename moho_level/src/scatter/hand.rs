@@ -12,7 +12,7 @@ use glam::{Mat4, Vec3};
 use thiserror::Error;
 
 use super::bake::{BakedPiece, gameplay_rules};
-use super::{CellCoord, MAX_COORDINATE, SCATTER_CELL_METRES, ScatterRule};
+use super::{CellCoord, MAX_COORDINATE, ScatterRule, cell_index};
 use crate::LevelMarker;
 
 const PLACE_KEY: &str = "moho_scatter";
@@ -99,9 +99,7 @@ impl HandMarkers {
                     if value != "true" {
                         return Err(fail(HandMarkerReason::BadClear(value.clone())));
                     }
-                    if !(marker.scale.min_element() > 0.0 && is_finite_transform(marker)) {
-                        return Err(fail(HandMarkerReason::BadScale));
-                    }
+                    check_scale(marker, marker.scale.min_element()).map_err(fail)?;
                     hand.clears.push(
                         Mat4::from_scale_rotation_translation(
                             marker.scale,
@@ -133,9 +131,16 @@ impl HandMarkers {
     }
 }
 
-/// Whether the marker's position, rotation and scale are all finite.
-fn is_finite_transform(marker: &LevelMarker) -> bool {
-    marker.position.is_finite() && marker.rotation.is_finite() && marker.scale.is_finite()
+/// Refuses a marker whose `scale` (the smallest axis for a box, the largest for a piece) is
+/// not above zero, or whose position, rotation or scale is not finite.
+fn check_scale(marker: &LevelMarker, scale: f32) -> Result<(), HandMarkerReason> {
+    let finite =
+        marker.position.is_finite() && marker.rotation.is_finite() && marker.scale.is_finite();
+    if scale > 0.0 && finite {
+        Ok(())
+    } else {
+        Err(HandMarkerReason::BadScale)
+    }
 }
 
 fn place_piece(
@@ -170,9 +175,7 @@ fn place_piece(
         });
     }
     let scale = marker.scale.max_element();
-    if !(scale > 0.0 && is_finite_transform(marker)) {
-        return Err(HandMarkerReason::BadScale);
-    }
+    check_scale(marker, scale)?;
     let within = |value: f32| (-MAX_COORDINATE..MAX_COORDINATE).contains(&value);
     if !(within(marker.position.x) && within(marker.position.z)) {
         return Err(HandMarkerReason::OutOfBounds);
@@ -186,8 +189,8 @@ fn place_piece(
         rule: u16::try_from(rule_index).expect("a level has at most 65536 gameplay rules"),
         piece,
         cell: CellCoord {
-            x: (marker.position.x / SCATTER_CELL_METRES).floor() as i32,
-            z: (marker.position.z / SCATTER_CELL_METRES).floor() as i32,
+            x: cell_index(marker.position.x),
+            z: cell_index(marker.position.z),
         },
         position: marker.position,
         yaw,
