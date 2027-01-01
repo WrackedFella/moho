@@ -97,6 +97,9 @@ mod console_commands_level_tests;
 mod held_pose_tests;
 
 #[cfg(test)]
+mod sprint_pose_tests;
+
+#[cfg(test)]
 mod weapon_panel_cut_tests;
 
 #[cfg(test)]

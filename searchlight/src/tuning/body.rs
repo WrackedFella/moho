@@ -226,6 +226,17 @@ pub const SHIPPED_LOW_READY: HeldPose = HeldPose {
     roll: 15.0_f32.to_radians(),
 };
 
+/// Where the sprinting player's rifle sits: 7 cm lower, turned 20 degrees muzzle down and 30
+/// degrees muzzle left, across the body and still in view.
+pub const SHIPPED_SPRINT_POSE: HeldPose = HeldPose {
+    down: 0.07,
+    back: 0.0,
+    side: 0.0,
+    pitch: 20.0_f32.to_radians(),
+    yaw: 30.0_f32.to_radians(),
+    roll: 0.0,
+};
+
 /// The player's attribute sheet as `content/player.toml` ships it, for a config built with no
 /// content roots at hand.
 pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
