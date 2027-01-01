@@ -37,6 +37,7 @@ pub fn load_header(load_kg: f32, capacity_kg: f32, thresholds: &LoadThresholds) 
 pub fn with_weights(
     mut lists: ItemLists<MenuAction>,
     load: &LoadHeader,
+    _state: LoadState,
     body_kg: Option<f32>,
 ) -> ItemLists<MenuAction> {
     for list in &mut lists.lists {
@@ -66,7 +67,7 @@ pub fn with_weights(
 #[cfg(test)]
 mod tests {
     use moho_ui_shell::{
-        BarMark, Header, HeaderValue, ItemList, ListId, ListLayout, PaintRole, StatBar,
+        BarMark, BarSpan, Header, HeaderValue, ItemList, ListId, ListLayout, PaintRole, StatBar,
     };
 
     use super::*;
@@ -140,7 +141,7 @@ mod tests {
     fn the_inventory_header_shows_the_load_with_two_marks() {
         let load = load_header(20.0, 30.0, &THRESHOLDS);
 
-        let lists = with_weights(screen(), &load, None);
+        let lists = with_weights(screen(), &load, LoadState::Fine, None);
 
         let bar = bar_of(&lists);
         assert_eq!(bar.text.as_deref(), Some("20.0 of 30.0 kg"));
@@ -168,7 +169,7 @@ mod tests {
     fn a_load_over_capacity_fills_the_bar_and_keeps_its_number() {
         let load = load_header(33.0, 30.0, &THRESHOLDS);
 
-        let lists = with_weights(screen(), &load, None);
+        let lists = with_weights(screen(), &load, LoadState::Fine, None);
 
         let bar = bar_of(&lists);
         assert_eq!(bar.text.as_deref(), Some("33.0 of 30.0 kg"));
@@ -179,7 +180,7 @@ mod tests {
     fn the_body_header_shows_its_weight() {
         let load = load_header(20.0, 30.0, &THRESHOLDS);
 
-        let lists = with_weights(screen(), &load, Some(4.2));
+        let lists = with_weights(screen(), &load, LoadState::Fine, Some(4.2));
 
         assert_eq!(
             value_of(&lists, BODY),
@@ -191,7 +192,7 @@ mod tests {
     fn no_body_weight_leaves_the_other_headers_alone() {
         let load = load_header(20.0, 30.0, &THRESHOLDS);
 
-        let lists = with_weights(screen(), &load, None);
+        let lists = with_weights(screen(), &load, LoadState::Fine, None);
 
         assert_eq!(value_of(&lists, BODY), None);
         assert_eq!(value_of(&lists, EQUIPMENT), None);
@@ -206,7 +207,7 @@ mod tests {
     fn a_capacity_of_zero_draws_an_empty_bar() {
         let load = load_header(0.0, 0.0, &THRESHOLDS);
 
-        let lists = with_weights(screen(), &load, None);
+        let lists = with_weights(screen(), &load, LoadState::Fine, None);
 
         let bar = bar_of(&lists);
         assert_eq!(bar.text.as_deref(), Some("0.0 of 0.0 kg"));
@@ -241,7 +242,7 @@ mod tests {
             ..ItemLists::default()
         };
 
-        let after = with_weights(before.clone(), &load, Some(4.2));
+        let after = with_weights(before.clone(), &load, LoadState::Fine, Some(4.2));
 
         assert_eq!(after.lists[0], before.lists[0]);
         assert!(matches!(
@@ -262,16 +263,46 @@ mod tests {
             ..ItemLists::default()
         };
 
-        let after = with_weights(before.clone(), &load, Some(4.2));
+        let after = with_weights(before.clone(), &load, LoadState::Fine, Some(4.2));
 
         assert_eq!(after.lists[0], before.lists[0]);
+    }
+
+    #[test]
+    fn the_colour_span_runs_from_empty_to_the_fill() {
+        use crate::inventory::game_roles::{LOAD_RED, LOAD_YELLOW};
+
+        let cases = [
+            (LoadState::Fine, None),
+            (LoadState::Slowed, Some(LOAD_YELLOW)),
+            (LoadState::NoSprint, Some(LOAD_YELLOW)),
+            (LoadState::CannotMove, Some(LOAD_RED)),
+        ];
+
+        for (state, role) in cases {
+            for (kg, capacity) in [(20.0, 30.0), (33.0, 30.0)] {
+                let load = load_header(kg, capacity, &THRESHOLDS);
+
+                let bar = bar_of(&with_weights(screen(), &load, state, None));
+
+                let expected: Vec<BarSpan> = role
+                    .map(|role| BarSpan {
+                        from: Fraction::ZERO,
+                        to: load.fill,
+                        role,
+                    })
+                    .into_iter()
+                    .collect();
+                assert_eq!(bar.spans, expected, "{state:?} at {kg} of {capacity}");
+            }
+        }
     }
 
     #[test]
     fn a_load_that_is_not_a_number_reads_an_empty_bar() {
         let load = load_header(f32::NAN, 30.0, &THRESHOLDS);
 
-        let lists = with_weights(screen(), &load, None);
+        let lists = with_weights(screen(), &load, LoadState::Fine, None);
 
         assert_eq!(bar_of(&lists).value, Fraction::ZERO);
     }

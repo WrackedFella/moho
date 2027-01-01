@@ -32,7 +32,7 @@ impl SearchlightGame {
         lists.bar = inventory::key_bar_entries(self.input.bindings(), default);
         let sheet = sim.carry_sheet();
         let load = inventory::load_header(sheet.load_kg, sheet.capacity, sheet.thresholds());
-        inventory::with_weights(lists, &load, sim.looted_weight())
+        inventory::with_weights(lists, &load, sheet.state, sim.looted_weight())
     }
 
     /// Opens the character screen over play, the world still running behind it.
@@ -378,6 +378,9 @@ impl SearchlightGame {
         }
     }
 }
+
+#[cfg(test)]
+mod load_bar_tests;
 
 #[cfg(test)]
 mod tests {
