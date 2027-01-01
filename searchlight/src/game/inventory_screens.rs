@@ -1,5 +1,6 @@
 //! inventory_screens
 
+use super::hud_draw::load_icon_color;
 use super::{
     InventoryCommand, ItemLists, ListId, MenuAction, RowRef, Screen, SearchlightCommand,
     SearchlightGame, Source, TICK_HZ, character, inventory,
@@ -32,7 +33,7 @@ impl SearchlightGame {
         lists.bar = inventory::key_bar_entries(self.input.bindings(), default);
         let sheet = sim.carry_sheet();
         let load = inventory::load_header(sheet.load_kg, sheet.capacity, sheet.thresholds());
-        inventory::with_weights(lists, &load, sim.looted_weight())
+        inventory::with_weights(lists, &load, sheet.state, sim.looted_weight())
     }
 
     /// Opens the character screen over play, the world still running behind it.
@@ -64,7 +65,20 @@ impl SearchlightGame {
         self.selected = None;
         let lists = self.inventory_lists();
         self.shown_inventory = self.mode.sim().loadout().inventory().to_vec();
-        self.stage.shell().menu_mut().push_lists(lists);
+        {
+            let mut shell = self.stage.shell();
+            let menu = shell.menu_mut();
+            for (role, icon) in [
+                (
+                    inventory::game_roles::LOAD_YELLOW,
+                    crate::hud::LoadIcon::Yellow,
+                ),
+                (inventory::game_roles::LOAD_RED, crate::hud::LoadIcon::Red),
+            ] {
+                menu.palette_mut().set(role, load_icon_color(icon));
+            }
+            menu.push_lists(lists);
+        }
         self.hand_input_to_screen();
     }
 
@@ -378,6 +392,9 @@ impl SearchlightGame {
         }
     }
 }
+
+#[cfg(test)]
+mod load_bar_tests;
 
 #[cfg(test)]
 mod tests {

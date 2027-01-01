@@ -5,6 +5,7 @@ use moho_ui_shell::ListId;
 
 mod bar;
 mod commands;
+pub mod game_roles;
 mod gear;
 mod header;
 mod loot;
