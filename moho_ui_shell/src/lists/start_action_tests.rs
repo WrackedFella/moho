@@ -6,9 +6,9 @@ use moho_input::key::Key;
 
 use super::fixtures::{
     LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, UNLOAD, acting, action_picked, bandage,
-    focused_labels, gcell, gear_stack_with, grid_list, hold, in_slot, is_shown, list, lists_of,
-    load, magazine, marked, marked_cells, moves, on_grid, over, press, rig, row, selected,
-    stack_of, unload,
+    carried, dropped, focused_labels, gcell, gear_stack_with, grid_list, hold, in_slot, is_shown,
+    list, lists_of, load, magazine, marked, marked_cells, moves, on_grid, over, press, rig, row,
+    selected, stack_of, unload,
 };
 use super::{ItemLists, ListId, ListRow, RowAction, RowRef};
 use crate::key_bar::KeyBarEntry;
@@ -325,7 +325,15 @@ fn a_start_lets_go_of_a_held_item_and_the_drag_behind_it() {
         (vec![], vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()]),
         "the release ends no move and the pick goes on"
     );
-    assert_eq!(key_events, [action_picked(LOAD, 10, 7, Some((20, 8)))]);
+    assert_eq!(
+        key_events,
+        [
+            carried(11, 7),
+            dropped(),
+            action_picked(LOAD, 10, 7, Some((20, 8)))
+        ],
+        "the hold's start and end are told, the end before the action"
+    );
     assert_eq!(drag_events, [action_picked(LOAD, 10, 7, Some((20, 8)))]);
 }
 
@@ -443,6 +451,13 @@ fn a_start_that_fails_leaves_a_held_item_a_waiting_pick_and_an_open_action_list_
     for (state, setup) in on_rows {
         let mut stack = stack_with(screen());
         setup(&mut stack);
+        let set_up = stack.take_events();
+        let expected = if state == "a row held by key" {
+            vec![carried(11, 7)]
+        } else {
+            vec![]
+        };
+        assert_eq!(set_up, expected, "{state}: only a carry is told");
         for (case, on, action) in &failing {
             let before = look(&stack);
 
@@ -456,6 +471,13 @@ fn a_start_that_fails_leaves_a_held_item_a_waiting_pick_and_an_open_action_list_
     for (state, setup) in on_shown {
         let mut stack = unshown();
         setup(&mut stack);
+        let set_up = stack.take_events();
+        let expected = if state == "a row held by key" {
+            vec![carried(1, 10)]
+        } else {
+            vec![]
+        };
+        assert_eq!(set_up, expected, "{state}: only a carry is told");
         let before = look(&stack);
 
         let started = stack.start_action(&at(8, 40), &LOAD);

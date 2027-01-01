@@ -67,6 +67,21 @@ fn selected(item: Choice, list: u32) -> MenuEvent<Choice> {
     }
 }
 
+/// The event for `item` of list `list` becoming the carried row.
+fn carried(item: Choice, list: u32) -> MenuEvent<Choice> {
+    MenuEvent::CarryChanged {
+        carried: Some(crate::lists::RowRef {
+            item,
+            list: ListId(list),
+        }),
+    }
+}
+
+/// The event for the carry ending.
+fn dropped() -> MenuEvent<Choice> {
+    MenuEvent::CarryChanged { carried: None }
+}
+
 #[test]
 fn two_presses_within_300_ms_on_one_row_select_it_once_and_pick_its_first_action() {
     let left = Input::Mouse(MouseButton::Left);
@@ -136,6 +151,8 @@ fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
         events(&mut shell),
         [
             selected(Choice::Play, 1),
+            carried(Choice::Play, 1),
+            dropped(),
             MenuEvent::MoveRequested {
                 item: Choice::Play,
                 from: ListId(1),
@@ -187,6 +204,8 @@ fn a_double_click_does_not_span_a_move_that_changed_the_row_under_the_cursor() {
         moved,
         [
             selected(Choice::Play, 1),
+            carried(Choice::Play, 1),
+            dropped(),
             MenuEvent::MoveRequested {
                 item: Choice::Play,
                 from: ListId(1),
@@ -226,7 +245,14 @@ fn a_press_after_a_drag_is_not_a_double_click() {
 
     assert_eq!(
         (events(&mut shell), held_marks(&mut shell)),
-        (vec![selected(Choice::Play, 1)], vec![]),
+        (
+            vec![
+                selected(Choice::Play, 1),
+                carried(Choice::Play, 1),
+                dropped()
+            ],
+            vec![]
+        ),
         "the drag let go on the bandage; the next press on the medkit is a click, \
          not a double click, and the medkit is already selected"
     );
@@ -277,6 +303,8 @@ fn a_press_that_placed_a_held_item_does_not_start_a_double_click() {
     assert_eq!(
         events(&mut shell),
         [
+            carried(Choice::Play, 1),
+            dropped(),
             MenuEvent::MoveRequested {
                 item: Choice::Play,
                 from: ListId(1),

@@ -15,6 +15,7 @@ use crate::tooltip::{self, Compared, Role, Shown, Side, Tooltip, TooltipPaint};
 
 mod actions;
 mod bar;
+mod carry;
 #[cfg(test)]
 mod carry_tests;
 mod columns;

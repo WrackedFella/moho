@@ -14,8 +14,9 @@ mod tests {
     use moho_input::key::{Key, MouseButton};
 
     use super::super::fixtures::{
-        COLOR, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, focused_labels, is_shown, list,
-        lists_of, marked, over, press, pressed_empty, presses, rig_and_backpack, row, rows_named,
+        COLOR, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, carried, focused_labels, is_shown,
+        list, lists_of, marked, over, press, pressed_empty, presses, rig_and_backpack, row,
+        rows_named,
     };
     use super::super::{ItemList, ItemLists, ListId, Rect, RowRef};
     use crate::menu::{MenuEvent, MenuStack, RowNode, RowRole};
@@ -317,6 +318,7 @@ mod tests {
         assert_eq!(
             stack.take_events(),
             [
+                carried(10, 1),
                 bar_chosen(DETAILS, Some((11, 1))),
                 bar_chosen(DETAILS, Some((11, 1)))
             ],

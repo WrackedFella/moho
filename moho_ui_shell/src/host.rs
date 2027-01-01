@@ -160,28 +160,6 @@ impl<G, A> UiShell<G, A> {
         &mut self.toasts
     }
 
-    /// The cursor moved to `physical` pixels from the window's top left, on a window the system
-    /// scales by `scale`; hovers the menu, or drags its slider, in points unless the console is
-    /// open over it. With a design size the points follow the design's scale and `scale` is
-    /// used only while a side of the window is 0.
-    /// `on_window_event` delegates here with the attached window's scale factor, or 1 when none
-    /// is attached.
-    pub fn cursor_moved(&mut self, physical: [f64; 2], scale: f64) {
-        let per_point = pixels_per_point(self.design, self.window_pixels(STAND_IN_PIXELS), scale);
-        self.cursor = [
-            (physical[0] / per_point) as f32,
-            (physical[1] / per_point) as f32,
-        ];
-        if !self.console.is_open() {
-            let size = self.screen_points();
-            if self.menu.is_dragging() {
-                self.menu.drag(self.cursor, size);
-            } else {
-                self.menu.hover(self.cursor, size);
-            }
-        }
-    }
-
     /// Lays the UI out for a screen `width` by `height` points and scales it to the window.
     /// Without it the UI follows the system's display scaling.
     pub fn set_design_size(&mut self, width: NonZeroU16, height: NonZeroU16) {
@@ -442,6 +420,28 @@ impl<G, A> UiShell<G, A> {
 
 /// Routing chooses actions, so it clones them out of the screen.
 impl<G, A: Clone> UiShell<G, A> {
+    /// The cursor moved to `physical` pixels from the window's top left, on a window the system
+    /// scales by `scale`; hovers the menu, or drags its slider, in points unless the console is
+    /// open over it. With a design size the points follow the design's scale and `scale` is
+    /// used only while a side of the window is 0.
+    /// `on_window_event` delegates here with the attached window's scale factor, or 1 when none
+    /// is attached.
+    pub fn cursor_moved(&mut self, physical: [f64; 2], scale: f64) {
+        let per_point = pixels_per_point(self.design, self.window_pixels(STAND_IN_PIXELS), scale);
+        self.cursor = [
+            (physical[0] / per_point) as f32,
+            (physical[1] / per_point) as f32,
+        ];
+        if !self.console.is_open() {
+            let size = self.screen_points();
+            if self.menu.is_dragging() {
+                self.menu.drag(self.cursor, size);
+            } else {
+                self.menu.hover(self.cursor, size);
+            }
+        }
+    }
+
     /// Routes one key or button through the console, then through the open menu screen, which
     /// takes every input, releases included, except the inputs a lists screen marked
     /// `InputPassing::PassUnused` does not use: those are `Game`, and a release goes where its

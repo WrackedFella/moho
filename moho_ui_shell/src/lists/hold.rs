@@ -22,7 +22,7 @@ impl<A> OpenLists<A> {
 
     /// Holds row `row` of list `list` to move it, with the place marker on its top-left cell;
     /// nothing happens when the list or row is not there.
-    fn hold_to_move(&mut self, list: ListId, row: usize) {
+    pub(super) fn hold_to_move(&mut self, list: ListId, row: usize) {
         let Some((_, found)) = list_by_id(&self.data.lists, list) else {
             return;
         };
@@ -343,12 +343,13 @@ mod tests {
     use super::super::fixtures::{
         CELL, COLOR, FOCUS, LOAD, LOAD_LABEL, Moved, PICKING_LOAD_FROM_MAGAZINE, SIZE, TOP, UNLOAD,
         acting, action_picked, backpack, bandage, box_of, boxes, caption_part,
-        captioned_gear_stack, cell_of, cleared, corner_text, drag, drag_in, find, focused,
-        focused_cells, focused_labels, gcell, gear_parts, gear_stack, gear_stack_with, grid_list,
-        hold, in_slot, is_shown, list, lists_of, load, magazine, marked, marked_cells, marker,
-        marker_box, moves, on_grid, over, over_cell, over_in, over_slot, placements, placing_stack,
-        pos, press, pressed_empty, presses, quiet, rb_stack, rect, rig, row, row_y, rows_named,
-        selected, slot_part, slots_list, stack_of, unload, with_back, with_corners, y_of,
+        captioned_gear_stack, carried, cell_of, cleared, corner_text, drag, drag_in, dropped, find,
+        focused, focused_cells, focused_labels, gcell, gear_parts, gear_stack, gear_stack_with,
+        grid_list, hold, in_slot, is_shown, list, lists_of, load, magazine, marked, marked_cells,
+        marker, marker_box, moves, on_grid, over, over_cell, over_in, over_slot, placements,
+        placing_stack, pos, press, pressed_empty, presses, quiet, rb_stack, rect, rig, row, row_y,
+        rows_named, selected, slot_part, slots_list, stack_of, unload, with_back, with_corners,
+        y_of,
     };
     use super::super::{
         CellPaint, Corners, ItemList, ItemLists, ListId, ListRow, PanelPart, Pin, SlotId,
@@ -531,7 +532,17 @@ mod tests {
         for (case, (was_held, still_marked, events)) in after.iter().enumerate() {
             assert_eq!(*was_held, 1, "case {case} held a row");
             assert_eq!(*still_marked, Vec::<String>::new(), "case {case}");
-            assert_eq!(*events, [], "case {case} requests nothing");
+            assert!(
+                matches!(
+                    &events[..],
+                    [
+                        MenuEvent::CarryChanged { carried: Some(_) },
+                        MenuEvent::CarryChanged { carried: None }
+                    ]
+                ),
+                "case {case} requests nothing: the game hears only of the carry and its end, got \
+                 {events:?}"
+            );
         }
         assert_eq!(nothing_held, (vec![], vec![]));
         assert_eq!(right_click_with_nothing_held, (vec![], vec![]));
@@ -1359,8 +1370,8 @@ mod tests {
         assert_eq!(idle, (vec![], vec![]));
         assert_eq!(
             held_by_key,
-            (vec![], vec!["» Rifle".to_owned()]),
-            "a hold made with the keyboard is not a drag"
+            (vec![carried(1, 10)], vec!["» Rifle".to_owned()]),
+            "a hold made with the keyboard is not a drag: only its start is told"
         );
     }
 
@@ -2093,6 +2104,8 @@ mod tests {
             stack.take_events(),
             [
                 selected(11, 7),
+                carried(11, 7),
+                dropped(),
                 MenuEvent::MoveRequested {
                     item: 11,
                     from: ListId(7),
@@ -2453,8 +2466,14 @@ mod tests {
 
         assert_eq!(grid_held, ["» Medkit"], "the drag began");
         assert_eq!(rows_held, ["» Magazine"], "the drag began");
-        assert_eq!(grid.take_events(), [selected(2, 10)]);
-        assert_eq!(rows.take_events(), [selected(10, 7)]);
+        assert_eq!(
+            grid.take_events(),
+            [selected(2, 10), carried(2, 10), dropped()]
+        );
+        assert_eq!(
+            rows.take_events(),
+            [selected(10, 7), carried(10, 7), dropped()]
+        );
         assert_eq!(marked_cells(&grid), Vec::<String>::new());
         assert_eq!(marked(&rows), Vec::<String>::new());
         assert_eq!(marker_box(&grid), None);
@@ -2525,6 +2544,8 @@ mod tests {
             stack.take_events(),
             [
                 selected(11, 7),
+                carried(10, 7),
+                dropped(),
                 MenuEvent::MoveRequested {
                     item: 10,
                     from: ListId(7),
@@ -2780,13 +2801,16 @@ mod tests {
 
         assert_eq!(
             placing,
-            [MenuEvent::MoveRequested {
-                item: 10,
-                from: ListId(7),
-                to: ListId(8),
-                at: None,
-                onto: None,
-            }],
+            [
+                dropped(),
+                MenuEvent::MoveRequested {
+                    item: 10,
+                    from: ListId(7),
+                    to: ListId(8),
+                    at: None,
+                    onto: None,
+                }
+            ],
             "the press placed the row there"
         );
         assert_eq!(after, [pressed_empty(Some(8))], "nothing is held any more");

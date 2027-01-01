@@ -56,13 +56,15 @@ impl<A> OpenLists<A> {
     /// Replaces the data. Each list keeps its focused row (clamped) and scroll by id, the focus
     /// stays on its list while the id is present, and the hold stays while its list and a row
     /// with the held item remain. The selection follows its item within its own list; when the
-    /// item is gone from it, the selection clears and the event says so.
+    /// item is gone from it, the selection clears and the events say so; a carried item that is
+    /// gone ends the carry, told before the selection's end.
     #[expect(clippy::too_many_lines, reason = "existing debt")]
-    pub(crate) fn replace(&mut self, data: ItemLists<A>) -> Option<MenuEvent<A>>
+    pub(crate) fn replace(&mut self, data: ItemLists<A>) -> Vec<MenuEvent<A>>
     where
         A: PartialEq,
     {
         debug_assert!(ids_are_unique(&data), "list ids are unique on a screen");
+        let was_carrying = self.carry_key().is_some();
         let old = std::mem::replace(&mut *self.data, data);
         let was_selected = self.selected.take();
         self.selected = was_selected.and_then(|selected| {
@@ -195,8 +197,16 @@ impl<A> OpenLists<A> {
                 aim: keep(self.marker.aim),
             };
         }
-        (was_selected.is_some() && self.selected.is_none())
-            .then_some(MenuEvent::SelectionChanged { selected: None })
+        // The carried row follows its item as the selection does, so new lists say only that the
+        // item is gone, and before the selection's end.
+        let mut events = Vec::new();
+        if was_carrying && self.carry_key().is_none() {
+            events.push(MenuEvent::CarryChanged { carried: None });
+        }
+        if was_selected.is_some() && self.selected.is_none() {
+            events.push(MenuEvent::SelectionChanged { selected: None });
+        }
+        events
     }
 }
 

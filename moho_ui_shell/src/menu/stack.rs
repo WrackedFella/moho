@@ -258,13 +258,22 @@ mod tests {
         assert!(open);
         assert_eq!(
             first_row_was_focused,
-            [MenuEvent::MoveRequested {
-                item: Act::Play,
-                from: ListId(10),
-                to: ListId(20),
-                at: None,
-                onto: Some(Act::Quit),
-            }]
+            [
+                MenuEvent::CarryChanged {
+                    carried: Some(crate::lists::RowRef {
+                        item: Act::Play,
+                        list: ListId(10),
+                    }),
+                },
+                MenuEvent::CarryChanged { carried: None },
+                MenuEvent::MoveRequested {
+                    item: Act::Play,
+                    from: ListId(10),
+                    to: ListId(20),
+                    at: None,
+                    onto: Some(Act::Quit),
+                }
+            ]
         );
         assert_eq!(menu_over_lists, (false, true));
         assert_eq!(lists_again, Some(lists));
