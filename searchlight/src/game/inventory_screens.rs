@@ -1,5 +1,6 @@
 //! inventory_screens
 
+use super::hud_draw::load_icon_color;
 use super::{
     InventoryCommand, ItemLists, ListId, MenuAction, RowRef, Screen, SearchlightCommand,
     SearchlightGame, Source, TICK_HZ, character, inventory,
@@ -64,7 +65,19 @@ impl SearchlightGame {
         self.selected = None;
         let lists = self.inventory_lists();
         self.shown_inventory = self.mode.sim().loadout().inventory().to_vec();
-        self.stage.shell().menu_mut().push_lists(lists);
+        let mut shell = self.stage.shell();
+        let menu = shell.menu_mut();
+        let palette = menu.palette_mut();
+        palette.set(
+            inventory::game_roles::LOAD_YELLOW,
+            load_icon_color(crate::hud::LoadIcon::Yellow),
+        );
+        palette.set(
+            inventory::game_roles::LOAD_RED,
+            load_icon_color(crate::hud::LoadIcon::Red),
+        );
+        menu.push_lists(lists);
+        drop(shell);
         self.hand_input_to_screen();
     }
 

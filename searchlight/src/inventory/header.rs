@@ -1,9 +1,11 @@
 //! The load line above the inventory.
 
-use moho_ui_shell::{BarMark, Fraction, HeaderValue, ItemLists, PaintRole, StatBar};
+use moho_ui_shell::{BarMark, BarSpan, Fraction, HeaderValue, ItemLists, PaintRole, StatBar};
 use searchlight_rules::prelude::*;
 
+use super::game_roles::{LOAD_RED, LOAD_YELLOW};
 use super::{BODY, INVENTORY};
+use crate::hud;
 use crate::menu::MenuAction;
 
 /// The load line above the inventory: carried kilograms against capacity, and where each
@@ -37,14 +39,27 @@ pub fn load_header(load_kg: f32, capacity_kg: f32, thresholds: &LoadThresholds) 
 pub fn with_weights(
     mut lists: ItemLists<MenuAction>,
     load: &LoadHeader,
-    _state: LoadState,
+    state: LoadState,
     body_kg: Option<f32>,
 ) -> ItemLists<MenuAction> {
+    let fill_role = match hud::load_icon(state) {
+        hud::LoadIcon::White => None,
+        hud::LoadIcon::Yellow => Some(LOAD_YELLOW),
+        hud::LoadIcon::Red => Some(LOAD_RED),
+    };
     for list in &mut lists.lists {
         if list.id == INVENTORY {
             list.header.value = Some(HeaderValue::Bar(StatBar {
                 value: load.fill,
                 text: Some(load.text.clone()),
+                spans: fill_role
+                    .map(|role| BarSpan {
+                        from: Fraction::ZERO,
+                        to: load.fill,
+                        role,
+                    })
+                    .into_iter()
+                    .collect(),
                 marks: vec![
                     BarMark {
                         at: load.marks[0],
