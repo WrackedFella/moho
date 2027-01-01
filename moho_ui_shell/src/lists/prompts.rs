@@ -7,8 +7,8 @@
 
 use moho_input::bindings::{Input, Modifiers};
 
-use super::grid::title_line;
 use super::header::{HeaderText, screen_rect};
+use super::tabs;
 use super::tooltips::own_shown;
 use super::{
     Anchor, Columns, Element, MenuEvent, OpenLists, PaintRole, Palette, Prompt, Rect, ScreenText,
@@ -74,6 +74,7 @@ impl<A> OpenLists<A> {
         match element {
             Element::List(id) => list_by_id(&self.data.lists, id).is_some(),
             Element::Details => self.card_header().is_some(),
+            Element::Frame => false,
         }
     }
 
@@ -87,16 +88,16 @@ impl<A> OpenLists<A> {
             .filter(move |(_, prompt)| on_screen && prompt.on == element)
     }
 
-    /// Whether list `index`'s header has a prompt the player could choose: one that is not greyed,
-    /// hidden or not.
+    /// Whether list `index`'s header has something the player could choose: a prompt that is not
+    /// greyed, hidden or not, or a tab that is not greyed or current.
     ///
-    /// This is the one place that says what a header offers; a header that offers something else
-    /// (tabs) adds its case here.
+    /// This is the one place that says what a header offers.
     fn header_offers(&self, index: usize) -> bool {
-        self.data.lists.get(index).is_some_and(|list| {
-            self.prompts_on(Element::List(list.id))
-                .any(|(_, prompt)| !prompt.entry.greyed)
-        })
+        self.header_has_pickable_tab(index)
+            || self.data.lists.get(index).is_some_and(|list| {
+                self.prompts_on(Element::List(list.id))
+                    .any(|(_, prompt)| !prompt.entry.greyed)
+            })
     }
 
     /// Whether the header of list `index` can take the focus: it offers something to choose, can
@@ -131,6 +132,7 @@ impl<A> OpenLists<A> {
             self.set_focus_list(index);
         }
         self.header_focus = true;
+        self.reset_tab_focus();
     }
 
     /// Whether `point` is on a pin that floats over the lists, which reaches nothing beneath it.
@@ -331,12 +333,15 @@ impl<A: Clone> OpenLists<A> {
         let columns = self.columns(size);
         let (element, line) = match live {
             element @ Element::List(_) => {
-                (element, title_line(columns.areas.get(self.focus)?.title))
+                let band = columns.areas.get(self.focus)?.title;
+                let list = self.data.lists.get(self.focus)?;
+                (element, tabs::title_line(band, &list.header))
             }
             Element::Details => (
                 Element::Details,
                 foot_line(self.card_prompt_target(&columns)?),
             ),
+            Element::Frame => return None,
         };
         let under = self
             .placed(element, line)

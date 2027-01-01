@@ -23,6 +23,8 @@ pub struct Header {
     /// What the title is inside, outermost first; drawn dimmer on a line above it.
     pub within: Vec<String>,
     pub value: Option<HeaderValue>,
+    /// A row of tabs under the title. Boxed so that `ColumnPart::Details(Header)` stays small.
+    pub tabs: Option<Box<super::Tabs>>,
 }
 
 impl Header {
@@ -41,12 +43,12 @@ impl Header {
 
     /// Whether the header has nothing to show and so takes no space.
     pub(crate) fn is_empty(&self) -> bool {
-        self.title.is_empty() && !self.has_within() && self.value.is_none()
+        self.title.is_empty() && !self.has_within() && self.value.is_none() && !self.has_tabs()
     }
 
-    /// Whether the header is its title alone: no name it is within and no value.
+    /// Whether the header is its title alone: no name it is within, no value and no tabs.
     pub(crate) fn is_title_alone(&self) -> bool {
-        !self.has_within() && self.value.is_none()
+        !self.has_within() && self.value.is_none() && !self.has_tabs()
     }
 }
 
@@ -105,15 +107,17 @@ pub(crate) struct HeaderPaint {
 }
 
 /// The height a header takes over a title line `line` points tall: nothing when empty, else the
-/// line plus the within line when it has one.
+/// line plus the within line when it has one and the line of tabs when it has some.
 pub(crate) fn height(header: &Header, line: f32) -> f32 {
     if header.is_empty() {
-        0.0
-    } else if header.has_within() {
-        line + WITHIN_LINE
-    } else {
-        line
+        return 0.0;
     }
+    let within = if header.has_within() {
+        WITHIN_LINE
+    } else {
+        0.0
+    };
+    line + within + super::tabs::row_height(header)
 }
 
 /// `rect` as the clip of a text.

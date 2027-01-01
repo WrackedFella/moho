@@ -86,6 +86,7 @@ fn chosen(shell: &mut UiShell<Cmd, Choice>) -> Vec<Choice> {
             | MenuEvent::ModeChosen { .. }
             | MenuEvent::BarChosen { .. }
             | MenuEvent::PromptChosen { .. }
+            | MenuEvent::TabChosen { .. }
             | MenuEvent::SelectionChanged { .. }
             | MenuEvent::PressedEmpty { .. }
             | MenuEvent::Cleared { .. } => None,

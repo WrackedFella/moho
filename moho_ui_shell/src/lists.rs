@@ -2,7 +2,7 @@
 //! side by side, with a move action between them. The shell owns focus, keys, layout and drawing;
 //! the game decides what a move does and answers with new data.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::image::ScreenImageId;
 use crate::key_bar::KeyBarEntry;
@@ -51,7 +51,11 @@ mod prompts;
 mod prompts_tests;
 mod replace;
 mod slots;
+mod tabs;
+#[cfg(test)]
+mod tabs_tests;
 mod tooltips;
+pub use tabs::{Tab, Tabs};
 
 /// The name of a list on a lists screen. The game picks it (normally its container id) and keeps
 /// it for as long as that container is shown; ids are unique on a screen.
@@ -103,6 +107,8 @@ pub struct Prompt<A> {
 pub enum Element {
     List(ListId),
     Details,
+    /// The frame's header. It offers tabs only, no prompts.
+    Frame,
 }
 
 /// The size of a framed item screen. Its width follows from its lists.
@@ -504,6 +510,12 @@ pub(crate) struct OpenLists<A> {
     /// Whether the focused list's header has the focus rather than one of its rows. Only read
     /// through `header_has_focus`, which also checks the header still has something to choose.
     header_focus: bool,
+    /// The tab the focused header's focus is on; `None` until moved, which means the tab the
+    /// focus starts on. Only read through `focused_tab`.
+    tab_focus: Option<usize>,
+    /// Where each tab was last painted, for clicks and pointing; the painter knows the text
+    /// widths, so only it can lay a row out.
+    tab_boxes: RefCell<Vec<tabs::TabBox>>,
     held: Option<Held<A>>,
     /// Set by a left press on an item; ends at the next release.
     grab: Option<Grab>,
@@ -782,6 +794,8 @@ impl<A> OpenLists<A> {
             views,
             focus: 0,
             header_focus: false,
+            tab_focus: None,
+            tab_boxes: RefCell::new(Vec::new()),
             held: None,
             grab: None,
             selected: None,

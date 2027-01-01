@@ -158,6 +158,8 @@ pub enum MenuEvent<A> {
         on: Element,
         focused: Option<RowRef<A>>,
     },
+    /// The player picked tab `tab`, an index into the tabs of `on`'s header.
+    TabChosen { on: Element, tab: usize },
     /// The selected row of the open item lists changed: `Some` names the row now selected, `None`
     /// means nothing is. Sent for every change, whatever caused it (a press, an arrow, or
     /// `set_lists` moving or dropping the selected item); never for a change of index alone.

@@ -18,6 +18,7 @@ fn framed_with_headers() -> MenuStack<u32> {
         header: Header {
             title: "Base".to_owned(),
             within: Vec::new(),
+            tabs: None,
             value: Some(HeaderValue::Bar(StatBar {
                 value: fraction(0.45),
                 text: Some("45 %".to_owned()),
@@ -37,6 +38,7 @@ fn framed_with_headers() -> MenuStack<u32> {
             header: Header {
                 title: LONG.to_owned(),
                 within: Vec::new(),
+                tabs: None,
                 value: Some(HeaderValue::Text("1.8 / 3.0 kg".to_owned())),
             },
             layout: ListLayout::Rows,

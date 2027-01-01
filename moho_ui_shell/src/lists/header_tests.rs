@@ -218,6 +218,7 @@ fn the_names_a_list_is_within_show_in_order_above_its_brighter_title() {
     let one = Header {
         title: "Ammo case".to_owned(),
         within: vec!["Inventory".to_owned()],
+        tabs: None,
         value: None,
     };
     let two = Header {
@@ -493,6 +494,7 @@ fn a_strip_draws_a_lone_title_as_before_and_a_value_in_the_band() {
         header: Header {
             title: "Carried".to_owned(),
             within: vec!["Pack".to_owned()],
+            tabs: None,
             value: Some(HeaderValue::Text("12 kg".to_owned())),
         },
         ..list(1, "", vec![row("Bandage", None, None, 1)])
@@ -531,6 +533,7 @@ fn a_framed_list_and_a_strip_draw_their_header_title_and_value_at_14_points() {
     let header = || Header {
         title: "Carried".to_owned(),
         within: Vec::new(),
+        tabs: None,
         value: Some(HeaderValue::Text("12 kg".to_owned())),
     };
     let list = || ItemList {
@@ -608,6 +611,7 @@ fn titles_and_within_lines_are_cut_but_values_are_never() {
     let header = Header {
         title: "Ammo case".to_owned(),
         within: vec!["Inventory".to_owned()],
+        tabs: None,
         value: Some(bar(0.5, "1.8 kg", Vec::new())),
     };
     let text_value = Header {
