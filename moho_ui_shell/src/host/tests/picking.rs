@@ -181,3 +181,39 @@ fn the_open_console_has_the_usual_pointer() {
         );
     }
 }
+
+#[test]
+fn new_lists_that_end_the_pick_give_the_usual_pointer_and_ones_that_keep_it_keep_the_cross() {
+    let fitting = waiting_targets()[1].1.clone();
+    let lists_with = |target| {
+        picking_shell(target)
+            .menu_mut()
+            .top_lists()
+            .cloned()
+            .expect("a lists screen")
+    };
+    let mut without_action = lists_with(fitting.clone());
+    without_action.lists[0].rows[0].actions.clear();
+    let cases = [
+        (
+            "the action is gone",
+            without_action,
+            Some(CursorIcon::Default),
+        ),
+        (
+            "the action needs another row only",
+            lists_with(ActionTarget::AnotherRow),
+            None,
+        ),
+    ];
+
+    for (case, lists, expected) in cases {
+        let mut shell = picking_shell(fitting.clone());
+        start_from_the_key_bar(&mut shell);
+        shell.pointer_change();
+
+        shell.menu_mut().set_lists(lists);
+
+        assert_eq!(shell.pointer_change(), expected, "{case}");
+    }
+}

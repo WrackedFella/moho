@@ -467,3 +467,174 @@ fn rows_out_of_view_are_not_greyed() {
         );
     }
 }
+
+/// "Pack" (list 1: Rifle 1, Medkit 2) with the Details card under it, and "Crate" (list 2:
+/// Magazine 4 whose Load fits the bandage 6 only, Stone 5, Bandage 6), in a frame.
+fn framed_loading() -> MenuStack<u32> {
+    let mut stack = MenuStack::new();
+    stack.push_lists(ItemLists {
+        frame: Some(super::Frame {
+            columns: vec![
+                super::Column {
+                    parts: vec![
+                        super::ColumnPart::List(ListId(1)),
+                        super::ColumnPart::Details(super::Header::from("Details")),
+                    ],
+                },
+                super::Column {
+                    parts: vec![super::ColumnPart::List(ListId(2))],
+                },
+            ],
+            ..super::Frame::default()
+        }),
+        ..lists_of(vec![
+            list(
+                1,
+                "Pack",
+                vec![row("Rifle", None, None, 1), row("Medkit", None, None, 2)],
+            ),
+            list(
+                2,
+                "Crate",
+                vec![
+                    acting(
+                        row("Magazine", None, None, 4),
+                        vec![load_fitting(vec![fits(6, 2)])],
+                    ),
+                    row("Stone", None, None, 5),
+                    row("Bandage", None, None, 6),
+                ],
+            ),
+        ])
+    });
+    stack
+}
+
+#[test]
+fn a_list_covered_by_the_pin_card_is_not_greyed_but_an_uncovered_one_is() {
+    let mut open = framed_loading();
+    let mut pinned = framed_loading();
+    pinned.pin_tooltip(super::Pin {
+        at: fits(1, 1),
+        caption: Some("Rifle".to_owned()),
+        tooltip: "Long note.".into(),
+    });
+
+    assert!(open.start_action(&fits(4, 2), &LOAD));
+    assert!(pinned.start_action(&fits(4, 2), &LOAD));
+    let all = greyed_rects(&open);
+    let under_the_pin = greyed_rects(&pinned);
+
+    assert_eq!(all.len(), 3, "the rifle, the medkit and the stone: {all:?}");
+    let crate_left = all.iter().map(|rect| rect.min[0]).fold(f32::MIN, f32::max);
+    assert_eq!(under_the_pin.len(), 1, "{under_the_pin:?}");
+    assert_eq!(
+        under_the_pin[0].min[0], crate_left,
+        "only the stone of the uncovered crate"
+    );
+}
+
+#[test]
+fn new_lists_without_the_action_end_the_pick_but_with_another_target_keep_it() {
+    let mut gone = loading_stack(load_fitting_the_ammo_box());
+    let mut row_gone = loading_stack(load_fitting_the_ammo_box());
+    let mut plain = loading_stack(load_fitting_the_ammo_box());
+    for stack in [&mut gone, &mut row_gone, &mut plain] {
+        start_from_the_action_list(stack);
+        assert!(stack.lists_picking());
+    }
+
+    gone.set_lists(lists_of(vec![
+        rig(vec![magazine(vec![unload()]), bandage()]),
+        list(8, "Backpack", vec![row("Ammo box", None, None, 30)]),
+    ]));
+    row_gone.set_lists(lists_of(vec![rig(vec![bandage()])]));
+    plain.set_lists(loading_lists(load()));
+
+    for (case, stack) in [("no action", &gone), ("no source row", &row_gone)] {
+        assert!(!stack.lists_picking(), "{case}: the pick ended");
+        assert_eq!(greyed_rects(stack), [], "{case}: no stale marks");
+    }
+    assert!(
+        plain.lists_picking(),
+        "a plain second-item action still waits"
+    );
+    assert_eq!(greyed_rects(&plain), []);
+}
+
+#[test]
+fn only_rows_named_under_the_held_action_fit() {
+    let source = acting(
+        row("Source", None, None, 1),
+        vec![
+            load_fitting(vec![fits(2, 1), fits(3, 1)]),
+            action("Dump", 7, ActionTarget::FittingRow(vec![fits(3, 1)])),
+        ],
+    );
+    let build = || {
+        stack_of(vec![list(
+            1,
+            "A",
+            vec![
+                source.clone(),
+                row("A", None, None, 2),
+                row("B", None, None, 3),
+                row("C", None, None, 4),
+            ],
+        )])
+    };
+    let (mut load, mut dump) = (build(), build());
+
+    assert!(load.start_action(&fits(1, 1), &LOAD));
+    assert!(dump.start_action(&fits(1, 1), &7));
+
+    assert_eq!(
+        greyed_rects(&load),
+        [row_box(0, 1, 3)],
+        "A and B fit; only C is greyed, not the source"
+    );
+    assert_eq!(
+        greyed_rects(&dump),
+        sorted([row_box(0, 1, 1), row_box(0, 1, 3)]),
+        "the held action's own names: B only"
+    );
+}
+
+#[test]
+fn a_grid_scrolled_greys_what_crosses_its_band_and_nothing_wholly_outside() {
+    let mut rows = vec![
+        on_grid("Tall", 2, gcell(0, 0, 1, 3)),
+        acting(
+            on_grid("Source", 1, gcell(1, 0, 1, 1)),
+            vec![load_fitting(vec![])],
+        ),
+    ];
+    rows.extend((0..20).map(|i| on_grid("Filler", 10 + i, gcell(0, 3 + i as u16, 1, 1))));
+    let mut stack = stack_of(vec![grid_list(1, "Pack", 8, rows)]);
+    assert!(stack.start_action(&fits(1, 1), &LOAD));
+    let _ = stack.cells(SIZE);
+
+    stack.scroll(1.0, [0.0, 0.0], SIZE);
+    let fills = stack.greyed_paint(SIZE);
+
+    // The tall item starts one row above the band; fillers run from row 3 down to the row that
+    // the band's foot cuts (row 13); the next (row 14) is wholly below.
+    assert_eq!(fills.len(), 1 + 11, "{fills:?}");
+    assert_eq!(fills[0].rect.min[1], 56.0 - 48.0);
+    for fill in &fills {
+        assert_eq!(fill.clip, fills[0].clip, "one band");
+        assert_eq!((fill.clip.min[1], fill.clip.max[1]), (56.0, 664.0));
+        assert!(
+            fill.rect.max[1] > fill.clip.min[1] && fill.rect.min[1] < fill.clip.max[1],
+            "{fill:?} crosses the band"
+        );
+    }
+    let last = fills
+        .iter()
+        .map(|fill| fill.rect.max[1])
+        .fold(f32::MIN, f32::max);
+    assert!(
+        last > 664.0,
+        "the last box is cut by the band's foot: {last}"
+    );
+}
