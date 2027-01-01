@@ -6,7 +6,9 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use super::test_fixtures::*;
 use super::*;
 use crate::ladder::Ladder;
-use crate::test_support::{DT, arena_with, carrying, test_config, with_ladders};
+use crate::test_support::{
+    DT, arena_with, arena_with_controls, carrying, test_config, with_ladders,
+};
 
 fn feet(sim: &SearchlightSim) -> Vec3 {
     feet_of(sim.character_body(), &sim.player())
@@ -137,4 +139,92 @@ fn a_ladder_facing_west_on_a_raised_floor_climbs_up_and_down() {
         (floor.x - 3.45).abs() < 0.15 && (floor.z + 3.0).abs() < 0.1,
         "not at the foot of the ladder: {floor:?}"
     );
+}
+
+#[test]
+fn a_character_on_the_climb_line_makes_the_climber_give_up_and_stand_on_the_floor() {
+    let tower = (Vec3::new(-2.0, 0.0, 5.0), Vec3::new(2.0, 4.0, 9.0));
+    let player = Vec3::new(0.0, 0.0, 3.0);
+    let in_the_way = Vec3::new(0.0, 0.0, 4.6);
+    let ladder = Ladder::new(Vec3::new(0.0, 0.0, 5.0), Vec3::NEG_Z, 4.0).expect("a ladder");
+    let mut config = test_config(rifle_with(30), vec![]);
+    config.enemy.sight_range = 0.1;
+    config.enemy.patrol_speed = 0.0;
+    // The character's hull keeps the player well back from the line, beyond the shipped reach.
+    config.ladder.reach = 1.6;
+    let route = [Vec3::new(0.0, 0.0, -10.0)];
+    let arena = with_ladders(
+        arena_with(&[tower], player, &[in_the_way], &route),
+        &[ladder],
+    );
+    let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+    sim.spawn_enemy(0, Grade::Rookie).expect("room for it");
+    hold(&mut sim, &idle(), SETTLE_TICKS);
+    until(&mut sim, &forward(1.0), 300, "walking up to it", |s| {
+        feet(s).z >= 3.7
+    });
+    hold(&mut sim, &idle(), SETTLE_TICKS);
+    assert_eq!(
+        sim.ladder_in_reach(),
+        Some(0),
+        "a character does not stop the offer"
+    );
+
+    sim.tick(&using(), DT);
+    assert_eq!(sim.on_ladder(), Some(0), "F got on");
+    for tick in 0..10 {
+        sim.tick(&idle(), DT);
+        assert_eq!(sim.on_ladder(), Some(0), "gave up early, on tick {tick}");
+    }
+    until(&mut sim, &idle(), 10, "giving up", |s| {
+        s.on_ladder().is_none()
+    });
+    hold(&mut sim, &idle(), 30);
+
+    let after = feet(&sim);
+    assert!(sim.player().grounded, "not on the floor: {after:?}");
+    assert!(sim.is_standing());
+    assert!(after.y.abs() < 0.02, "left the floor: {after:?}");
+    assert!(after.z < 4.2, "got past the character: {after:?}");
+}
+
+/// The ladder of a tower beside the player, with every view counting as looking at it, so what
+/// a use press names is down to the order of the targets alone.
+fn ladder_to_the_left_of_the_player(
+    enemies: &[Vec3],
+    controls: &[(Vec3, Vec3)],
+) -> (Arc<Arena>, SimConfig) {
+    let wall = (Vec3::new(-3.0, 0.0, -1.0), Vec3::new(-1.0, 4.0, 2.0));
+    let ladder = Ladder::new(Vec3::new(-1.0, 0.0, 0.5), Vec3::X, 4.0).expect("a ladder");
+    let mut config = loot_config(two_magazines());
+    config.ladder.view_cos = -1.0;
+    let route = [Vec3::new(0.0, 0.0, 10.0)];
+    let arena = arena_with_controls(&[wall], Vec3::ZERO, enemies, &route, controls);
+    (with_ladders(arena, &[ladder]), config)
+}
+
+#[test]
+fn a_body_in_view_is_the_use_target_over_a_ladder_in_reach() {
+    let (arena, config) = ladder_to_the_left_of_the_player(&[BODY_AT], &[]);
+    let mut sim = SearchlightSim::start(arena, config);
+    sim.tick(&idle(), DT);
+    sim.kill_enemy(0);
+    sim.tick(&idle(), DT);
+    look_down_at_the_body(&mut sim);
+    hold(&mut sim, &idle(), 2);
+
+    assert_eq!(sim.ladder_in_reach(), Some(0), "the ladder is in reach");
+    assert_eq!(sim.body_in_view(), Some(0), "the body is in view");
+    assert_eq!(sim.use_target(), Some(UseTarget::Body(0)));
+}
+
+#[test]
+fn a_control_in_view_is_the_use_target_over_a_ladder_in_reach() {
+    let (arena, config) = ladder_to_the_left_of_the_player(&[], &[post_at(1.0)]);
+    let mut sim = SearchlightSim::start(arena, config);
+    hold(&mut sim, &idle(), 3);
+
+    assert_eq!(sim.ladder_in_reach(), Some(0), "the ladder is in reach");
+    assert_eq!(sim.control_in_reach(), Some(0), "the post is in reach");
+    assert_eq!(sim.use_target(), Some(UseTarget::Control(0)));
 }

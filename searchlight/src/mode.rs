@@ -293,6 +293,10 @@ impl ArenaMode {
 }
 
 #[cfg(test)]
+#[path = "mode_ladder_tests.rs"]
+mod ladder_tests;
+
+#[cfg(test)]
 mod tests {
     use glam::{Vec2, Vec3};
 
