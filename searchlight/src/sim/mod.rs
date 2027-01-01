@@ -29,6 +29,7 @@ mod enemies;
 mod enemy_bodies;
 mod hit_volumes;
 mod inventory;
+mod ladder;
 mod loot;
 mod movement;
 mod readout;
@@ -796,6 +797,9 @@ mod feet_tests;
 
 #[cfg(test)]
 mod walk_tests;
+
+#[cfg(test)]
+mod ladder_tests;
 
 #[cfg(test)]
 mod load_follow_tests;

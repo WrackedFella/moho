@@ -291,6 +291,11 @@ pub fn search_prompt(key: &str) -> String {
     bracketed(key, "Search")
 }
 
+/// The prompt for a ladder in reach: the `key` that gets on it and `Climb`.
+pub fn climb_prompt(_key: &str) -> String {
+    String::new()
+}
+
 /// A prompt line: the `key` in brackets, then what it does.
 fn bracketed(key: &str, what: &str) -> String {
     format!("[{key}] {what}")
@@ -406,6 +411,17 @@ mod tests {
             Some("click, the service pistol is empty")
         );
         assert_eq!(rifle.as_deref(), Some("click, the rifle is empty"));
+    }
+
+    #[test]
+    fn climb_prompt_names_the_key() {
+        let bound = climb_prompt("F");
+        let rebound = climb_prompt("Mouse Right");
+        let unbound = climb_prompt("unbound");
+
+        assert_eq!(bound, "[F] Climb");
+        assert_eq!(rebound, "[Mouse Right] Climb");
+        assert_eq!(unbound, "[unbound] Climb");
     }
 
     #[test]

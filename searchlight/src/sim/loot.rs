@@ -40,6 +40,8 @@ pub enum UseTarget {
     Control(u16),
     /// The dead enemy with this target number.
     Body(u16),
+    /// The ladder with this index.
+    Ladder(u16),
 }
 
 /// What the player looks at within reach of using it.

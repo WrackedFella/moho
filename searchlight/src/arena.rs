@@ -11,6 +11,7 @@ use moho_render_api::{ReflectiveKind, ReflectivePlane, WaterLook, WorldMesh, Wor
 use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
+use crate::ladder::Ladder;
 use crate::menu_feed::MenuCamera;
 use crate::sim::CAPSULE_RADIUS;
 use crate::tag::SurfaceTag;
@@ -71,6 +72,9 @@ pub enum ArenaError {
     /// positive number, or a pose or look the engine refuses.
     #[error("level reflective marker `{marker}` needs a positive numeric `width` and `height`")]
     BadReflectiveMarker { marker: String },
+    /// A `ladder_NN` marker has no `height` extra of at least 1.5 m, or does not face level.
+    #[error("level ladder `{marker}` needs a `height` of at least 1.5 m and a level facing")]
+    BadLadder { marker: String },
 }
 
 /// The level's markers, grouped by kind. Within a kind, markers keep file order.
@@ -310,6 +314,8 @@ pub struct Arena {
     pub mirrors: Vec<ReflectivePlane>,
     /// The water surfaces, in file order.
     pub water: Vec<ReflectivePlane>,
+    /// The ladders, in file order; an index is the ladder's id.
+    pub ladders: Vec<Ladder>,
     /// Where an enemy of [`nav_profile`] size can walk.
     pub nav: Arc<NavMesh>,
     /// Whether the navmesh could not be built and `nav` is empty (levels without enemy spawns only).
@@ -409,6 +415,7 @@ impl Arena {
             menu_cameras: markers.menu_cameras(),
             mirrors: reflective_planes(&markers.mirrors, ReflectiveKind::Mirror)?,
             water: reflective_planes(&markers.water, ReflectiveKind::Water(WaterLook::default()))?,
+            ladders: Vec::new(),
         })
     }
 

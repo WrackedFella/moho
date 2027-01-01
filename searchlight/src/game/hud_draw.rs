@@ -301,7 +301,7 @@ impl SearchlightGame {
         let prompt = match live.then(|| sim.use_target()).flatten() {
             Some(UseTarget::Control(index)) => self.mode.control_action(index).map(Prompt::Use),
             Some(UseTarget::Body(_)) => Some(Prompt::Search),
-            None => None,
+            Some(UseTarget::Ladder(_)) | None => None,
         };
         let mut texts: Vec<ScreenText> = prompt
             .map(|prompt| {

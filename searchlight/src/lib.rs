@@ -19,6 +19,7 @@ pub mod hud;
 pub mod input;
 pub mod inventory;
 pub mod kit;
+pub mod ladder;
 pub mod launch;
 pub mod lean;
 pub mod levels;
