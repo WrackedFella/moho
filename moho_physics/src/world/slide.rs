@@ -235,6 +235,42 @@ pub(super) struct WorldQueries<'a> {
     pub own_shape: &'a dyn Shape,
 }
 
+impl WorldQueries<'_> {
+    /// How far, in metres, the hull `pose` with its centre at `centre` travels along `path`
+    /// before it is a skin from what it meets: the length of `path` when nothing is met, 0 when
+    /// the hull starts overlapping something.
+    ///
+    /// The hull is swept at its true size, like [`CharacterQueries::fits`] tests it: a grounded
+    /// character rests a skin above the floor, so a hull grown by the skin would catch on the
+    /// floor it stands on.
+    pub(super) fn reach(&self, pose: HullPose, centre: Vec3, yaw: f32, path: Vec3) -> f32 {
+        let length = path.length();
+        if length == 0.0 || !self.fits(pose, centre, yaw) {
+            return 0.0;
+        }
+        let built;
+        let shape = if pose == self.own_pose {
+            self.own_shape
+        } else {
+            built = shape_of(pose);
+            built.as_ref()
+        };
+        let hit = self.queries.cast_shape(
+            &Pose::from_parts(centre, Quat::from_rotation_y(yaw)),
+            path / length,
+            shape,
+            ShapeCastOptions {
+                stop_at_penetration: true,
+                compute_impact_geometry_on_penetration: false,
+                ..cast_within(length)
+            },
+        );
+        hit.map_or(length, |(_, hit)| {
+            (hit.time_of_impact - SKIN).clamp(0.0, length)
+        })
+    }
+}
+
 impl CharacterQueries for WorldQueries<'_> {
     /// Slides the `pose` given, which differs from the collider's shape on the tick the stance
     /// changed it, before the adapter reshapes the collider.
