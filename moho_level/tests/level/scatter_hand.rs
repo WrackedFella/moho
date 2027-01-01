@@ -344,6 +344,14 @@ fn a_negated_quaternion_is_the_same_heading() {
 }
 
 #[test]
+fn every_turn_round_the_circle_keeps_its_heading() {
+    for step in 0..48 {
+        let turn = TAU * (step as f32 + 0.5) / 48.0;
+        near(yaw_of(Quat::from_rotation_y(turn)), turn);
+    }
+}
+
+#[test]
 fn a_marker_flipped_upside_down_has_yaw_zero() {
     near(yaw_of(Quat::from_rotation_x(std::f32::consts::PI)), 0.0);
     near(
