@@ -695,3 +695,105 @@ fn the_shipped_arena_has_no_paint() {
     }
     assert!(!log.contains("Custom Properties"), "log was: {log}");
 }
+
+#[test]
+fn an_emissive_image_without_a_texcoord_is_refused_with_five_grounds() {
+    let mut model = eight_grounds();
+    model.materials[0]["extras"]["moho_grounds"] = grounds_json(5);
+    model.materials[0]["emissiveTexture"] = json!({ "index": 1 });
+    let (_dir, path) = write_glb(&model);
+
+    let err = load(&path).expect_err("the emissive image is on the first uv set");
+
+    let (material, reason) = bad_paint(&err);
+    assert_eq!(material, "ground");
+    assert!(reason.contains("TEXCOORD_1"), "reason was `{reason}`");
+}
+
+#[test]
+fn two_painted_materials_keep_their_own_paint_around_an_unpainted_mesh() {
+    let ash = [0, 255, 0, 0];
+    let basalt = [255, 0, 0, 0];
+    let model = PaintModel {
+        prims: vec![
+            PaintPrim::painted(0),
+            PaintPrim {
+                uv1: None,
+                ..PaintPrim::painted(2)
+            },
+            PaintPrim::painted(1),
+        ],
+        materials: vec![
+            paint_material("meadow", grounds_json(3), Some((0, 1)), None),
+            paint_material("rock", json!(["basalt", "ash"]), Some((1, 1)), None),
+            json!({ "name": "bare" }),
+        ],
+        images: vec![
+            embedded([2, 1], &[GRASS, DIRT]),
+            embedded([2, 1], &[ash, basalt]),
+        ],
+    };
+    let (_dir, path) = write_glb(&model);
+
+    let level = load_ok(&path);
+
+    assert_eq!(painted(&level, 0).grounds(), ["grass", "dirt", "stone"]);
+    assert_eq!(painted(&level, 2).grounds(), ["basalt", "ash"]);
+    assert!(!Arc::ptr_eq(painted(&level, 0), painted(&level, 2)));
+    assert!(matches!(level.meshes[1].paint, MeshPaint::Unpainted));
+    assert_eq!(level.meshes[1].material.as_deref(), Some("bare"));
+    assert!(level.meshes[1].mesh.paint_uvs().is_none());
+    let meadow = weights(&level, 0, 0, [0.95, 0.0, 0.1]);
+    assert_weights(&meadow, &[("grass", 0.0), ("dirt", 1.0), ("stone", 0.0)]);
+    let rock_left = weights(&level, 2, 0, [4.05, 0.0, 0.0]);
+    assert_weights(&rock_left, &[("basalt", 0.0), ("ash", 1.0)]);
+    let rock_right = weights(&level, 2, 0, [4.95, 0.0, 0.1]);
+    assert_weights(&rock_right, &[("basalt", 1.0), ("ash", 0.0)]);
+}
+
+#[test]
+fn a_mesh_without_paint_uvs_has_no_weights_from_a_loaded_paint() {
+    let (_dir, path) = write_glb(&three_grounds());
+    let level = load_ok(&path);
+    let bare = moho_render_api::WorldMesh::new(
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        vec![[0.0, 1.0, 0.0]; 3],
+        vec![1.0; 3],
+        vec![[1.0; 3]; 3],
+        vec![1.0; 3],
+        vec![0; 3],
+        vec![0, 1, 2],
+    )
+    .expect("well-formed triangle");
+
+    let paint = painted(&level, 0);
+
+    assert!(
+        paint
+            .weights_at(&bare, 0, Vec3::new(0.2, 0.0, 0.2))
+            .is_none()
+    );
+    assert!(
+        paint
+            .weights_at(&level.meshes[0].mesh, 0, Vec3::new(0.2, 0.0, 0.1))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_loaded_single_ground_paint_gives_that_ground_all_the_weight() {
+    let mut model = three_grounds();
+    model.materials[0]["extras"]["moho_grounds"] = json!(["only"]);
+    let (_dir, path) = write_glb(&model);
+    let level = load_ok(&path);
+
+    let paint = painted(&level, 0);
+    let at = paint
+        .weights_at(&level.meshes[0].mesh, 0, Vec3::new(0.95, 0.0, 0.1))
+        .expect("weights");
+
+    assert_eq!(paint.grounds(), ["only"]);
+    assert_eq!(at.strongest(), "only");
+    assert_eq!(at.weight("only"), Some(1.0));
+    assert_eq!(at.iter().collect::<Vec<_>>(), [("only", 1.0)]);
+}

@@ -461,3 +461,139 @@ proptest! {
         prop_assert_eq!(weights.strongest(), top.0);
     }
 }
+
+#[track_caller]
+fn assert_a_whole_share(weights: &GroundWeights<'_>, count: usize) {
+    let listed: Vec<f32> = weights.iter().map(|(_, weight)| weight).collect();
+    assert_eq!(listed.len(), count);
+    for weight in &listed {
+        assert!(
+            weight.is_finite() && (0.0..=1.0).contains(weight),
+            "{listed:?}"
+        );
+    }
+    let sum: f32 = listed.iter().sum();
+    assert!(
+        (sum - 1.0).abs() <= 1e-4,
+        "weights add up to {sum}: {listed:?}"
+    );
+}
+
+#[test]
+fn a_point_that_is_not_finite_still_gives_whole_weights() {
+    let paint = GroundPaint::from_maps(
+        names(4),
+        map(
+            [2, 2],
+            &[
+                [255, 0, 0, 0],
+                [0, 255, 0, 0],
+                [0, 0, 255, 0],
+                [0, 0, 0, 255],
+            ],
+        ),
+        None,
+    );
+    let normal = quad(0.0, 1.0);
+    let corner_nan = mesh_from(
+        vec![[f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+        vec![0, 1, 2],
+    );
+    let all_nan = mesh_from(
+        vec![[f32::NAN; 3]; 3],
+        vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+        vec![0, 1, 2],
+    );
+    let points = [
+        Vec3::NAN,
+        Vec3::INFINITY,
+        Vec3::NEG_INFINITY,
+        Vec3::new(f32::INFINITY, 0.0, f32::NAN),
+        Vec3::new(0.3, f32::INFINITY, 0.2),
+        Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+    ];
+
+    for mesh in [&normal, &corner_nan, &all_nan] {
+        for point in points {
+            let weights = paint
+                .weights_at(mesh, 0, point)
+                .expect("the triangle exists");
+
+            assert_a_whole_share(&weights, 4);
+        }
+    }
+}
+
+/// A triangle whose corners carry the paint coordinates `uvs`, at (0,0,0), (1,0,0), (0,0,1).
+fn corner_triangle(uvs: [[f32; 2]; 3]) -> WorldMesh {
+    mesh_from(
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        uvs.to_vec(),
+        vec![0, 1, 2],
+    )
+}
+
+const CORNERS: [Vec3; 3] = [
+    Vec3::new(0.0, 0.0, 0.0),
+    Vec3::new(1.0, 0.0, 0.0),
+    Vec3::new(0.0, 0.0, 1.0),
+];
+
+#[test]
+fn a_one_pixel_map_reads_the_same_everywhere() {
+    let paint = GroundPaint::from_maps(names(3), flat([1, 1], [0, 255, 0, 0]), None);
+    let mesh = corner_triangle([[-3.0, -3.0], [7.5, 1.0], [0.0, 7.5]]);
+
+    for corner in CORNERS {
+        let weights = paint.weights_at(&mesh, 0, corner).expect("weights");
+
+        assert_eq!(weights.strongest(), "dirt");
+        assert!((weights.weight("dirt").expect("listed") - 1.0).abs() <= TOLERANCE);
+    }
+}
+
+#[test]
+fn a_map_one_pixel_wide_or_high_holds_its_border_outside_the_unit_square() {
+    let pixels = [
+        [255, 0, 0, 0],
+        [0, 255, 0, 0],
+        [0, 0, 255, 0],
+        [0, 0, 0, 255],
+    ];
+    let wide = GroundPaint::from_maps(names(4), map([4, 1], &pixels), None);
+    let tall = GroundPaint::from_maps(names(4), map([1, 4], &pixels), None);
+    let outside = corner_triangle([[-3.0, -3.0], [7.5, 1.0], [0.0, 7.5]]);
+    let on_the_edges = corner_triangle([[1.0, 1.0], [0.0, 0.0], [1.0, 0.0]]);
+    let strongest = |paint: &GroundPaint, mesh: &WorldMesh, corner: Vec3| {
+        paint
+            .weights_at(mesh, 0, corner)
+            .expect("weights")
+            .strongest()
+            .to_owned()
+    };
+
+    let wide_outside = CORNERS.map(|corner| strongest(&wide, &outside, corner));
+    let tall_outside = CORNERS.map(|corner| strongest(&tall, &outside, corner));
+    let wide_edges = CORNERS.map(|corner| strongest(&wide, &on_the_edges, corner));
+    let tall_edges = CORNERS.map(|corner| strongest(&tall, &on_the_edges, corner));
+
+    assert_eq!(wide_outside, ["grass", "sand", "grass"]);
+    assert_eq!(tall_outside, ["grass", "sand", "sand"]);
+    assert_eq!(wide_edges, ["sand", "grass", "sand"]);
+    assert_eq!(tall_edges, ["sand", "grass", "grass"]);
+}
+
+#[test]
+fn a_single_ground_paint_gives_that_ground_all_the_weight() {
+    let paint = GroundPaint::from_maps(names(1), flat([1, 1], [0, 255, 255, 255]), None);
+    let mesh = quad(0.0, 1.0);
+
+    let weights = paint
+        .weights_at(&mesh, 0, Vec3::new(0.6, 0.0, 0.3))
+        .expect("weights");
+
+    assert_eq!(weights.strongest(), "grass");
+    assert_eq!(weights.weight("grass"), Some(1.0));
+    assert_eq!(weights.iter().collect::<Vec<_>>(), [("grass", 1.0)]);
+}
