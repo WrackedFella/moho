@@ -50,17 +50,30 @@ fn grass_quad() -> WorldMesh {
     .expect("the grass quad is well formed")
 }
 
+/// The heights of a slab's underside and top over the grass.
+#[derive(Copy, Clone)]
+struct Slab {
+    underside: f32,
+    top: f32,
+}
+
+/// A slab buried in the ground and 5 cm over it.
+const LOW_SLAB: Slab = Slab {
+    underside: -0.5,
+    top: SLAB_TOP,
+};
+
 /// A level of one grass square, with a slab over part of it and a water surface over all of
 /// it when asked.
-fn level(slab: bool, water: bool) -> Arc<Arena> {
+fn level(slab: Option<Slab>, water: bool) -> Arc<Arena> {
     let mut arena = Arc::unwrap_or_clone(arena_with(&[], SPAWN, &[], &[]));
     arena.meshes = vec![grass_quad()];
     arena.material_names = vec![Some("grass".to_owned())];
-    if slab {
+    if let Some(Slab { underside, top }) = slab {
         let ((x0, z0), (x1, z1)) = SLAB_FOOTPRINT;
         arena.meshes.push(crate::test_support::box_mesh(
-            Vec3::new(x0, -0.5, z0),
-            Vec3::new(x1, SLAB_TOP, z1),
+            Vec3::new(x0, underside, z0),
+            Vec3::new(x1, top, z1),
         ));
         arena.material_names.push(None);
     }
@@ -185,10 +198,21 @@ fn under_the_slab(at: Vec3) -> bool {
     at.x > x0 && at.x < x1 && at.z > z0 && at.z < z1
 }
 
+/// The clumps not under the slab, in a fixed order.
+fn outside_the_slab(clumps: &[Vec3]) -> Vec<Vec3> {
+    let mut outside: Vec<Vec3> = clumps
+        .iter()
+        .copied()
+        .filter(|&at| !under_the_slab(at))
+        .collect();
+    outside.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.z.total_cmp(&b.z)));
+    outside
+}
+
 #[test]
 fn a_staged_level_draws_no_grass_under_a_low_slab() {
-    let open = clumps_drawn(&level(false, false));
-    let with_slab = clumps_drawn(&level(true, false));
+    let open = clumps_drawn(&level(None, false));
+    let with_slab = clumps_drawn(&level(Some(LOW_SLAB), false));
 
     assert!(
         open.iter().any(|&at| under_the_slab(at)),
@@ -198,19 +222,83 @@ fn a_staged_level_draws_no_grass_under_a_low_slab() {
         !with_slab.iter().any(|&at| under_the_slab(at)),
         "grass shows through the slab"
     );
-    let outside = |clumps: &[Vec3]| clumps.iter().filter(|&&at| !under_the_slab(at)).count();
-    assert!(outside(&with_slab) > 0, "the slab left no grass at all");
+    assert!(
+        !outside_the_slab(&with_slab).is_empty(),
+        "the slab left no grass at all"
+    );
     assert_eq!(
-        outside(&with_slab),
-        outside(&open),
+        outside_the_slab(&with_slab),
+        outside_the_slab(&open),
+        "grass outside the slab changed"
+    );
+}
+
+/// The highest point of the shipped grass clump at the rule's largest size: the height the
+/// game must measure from the real model.
+fn tallest_clump() -> f32 {
+    let rules = shipped_rules();
+    let grass = rules.require("grass").expect("the `grass` rule");
+    let model = &grass.pieces()[0].model;
+    let path = placeholder_assets()
+        .resolve(std::path::Path::new(model))
+        .expect("the clump model resolves");
+    let loaded = moho_level::load_model(&path).expect("the clump model loads");
+    let highest = loaded
+        .placements(glam::Affine3A::IDENTITY)
+        .flat_map(|(index, transform)| {
+            loaded.meshes()[index]
+                .mesh
+                .positions()
+                .iter()
+                .map(move |corner| transform.transform_point3(Vec3::from(*corner)).y)
+                .collect::<Vec<_>>()
+        })
+        .fold(f32::MIN, f32::max);
+    highest * *grass.size().end()
+}
+
+#[test]
+fn a_slab_cuts_the_real_clump_model_only_when_under_its_highest_vertex() {
+    let tallest = tallest_clump();
+    let open = clumps_drawn(&level(None, false));
+    assert!(tallest > 0.1, "the clump model is only {tallest} m tall");
+    assert!(
+        open.iter().any(|&at| under_the_slab(at)),
+        "the open level grows no grass where the slab will be"
+    );
+    let slab_at = |underside: f32| Slab {
+        underside,
+        top: underside + 0.1,
+    };
+
+    let above = clumps_drawn(&level(Some(slab_at(tallest + 0.01)), false));
+    let below = clumps_drawn(&level(Some(slab_at(tallest - 0.01)), false));
+
+    let sorted = |clumps: &[Vec3]| {
+        let mut all = clumps.to_vec();
+        all.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.z.total_cmp(&b.z)));
+        all
+    };
+    assert_eq!(
+        sorted(&above),
+        sorted(&open),
+        "a slab just above the tallest clump cut some"
+    );
+    assert!(
+        !below.iter().any(|&at| under_the_slab(at)),
+        "a slab just under the tallest clump leaves grass under it"
+    );
+    assert_eq!(
+        outside_the_slab(&below),
+        outside_the_slab(&open),
         "grass outside the slab changed"
     );
 }
 
 #[test]
 fn water_over_the_ground_cuts_nothing() {
-    let dry = clumps_drawn(&level(false, false));
-    let wet = clumps_drawn(&level(false, true));
+    let dry = clumps_drawn(&level(None, false));
+    let wet = clumps_drawn(&level(None, true));
 
     assert!(!dry.is_empty(), "the level grows no grass");
     assert_eq!(wet, dry, "the water cut or moved grass");

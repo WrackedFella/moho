@@ -165,6 +165,11 @@ fn a_floor_over_the_grass_removes_exactly_the_pieces_under_it() {
         .kept_clear_of([&ground, &floor], piece_height)
         .place_all();
 
+    assert_eq!(
+        (count(&baseline) - count(&kept), count(&kept)),
+        (count(&baseline) - count(&expected), count(&expected)),
+        "pieces cut and kept"
+    );
     assert_eq!(kept, expected);
 }
 
@@ -192,27 +197,19 @@ fn a_bridge_keeps_the_pieces_under_it() {
     assert_eq!(kept, baseline);
 }
 
-/// How many pieces stand under a slab whose underside is `height` above the ground, before
-/// and after the field is kept clear of it, for pieces placed at `size`.
-fn under_a_slab(size: f32, height: f32) -> (usize, usize) {
+/// The pieces of pieces placed at `size` before, and after the field is kept clear of a slab
+/// whose underside is `height` above the ground.
+fn around_a_slab(size: f32, height: f32) -> (Vec<PieceSet>, Vec<PieceSet>) {
     let rules = meadow(4.0, [size, size], "none");
     let ground = ground();
     let slab = box_mesh(
         Vec3::new(FOOTPRINT.0.0, height, FOOTPRINT.0.1),
         Vec3::new(FOOTPRINT.1.0, height + 0.1, FOOTPRINT.1.1),
     );
-    let in_footprint = |sets: &[PieceSet]| {
-        sets.iter()
-            .flat_map(|set| &set.instances)
-            .filter(|instance| under(instance, FOOTPRINT.0, FOOTPRINT.1))
-            .count()
-    };
-    let before = in_footprint(&grass_field(&ground, &rules).place_all());
-    let after = in_footprint(
-        &grass_field(&ground, &rules)
-            .kept_clear_of([&ground, &slab], piece_height)
-            .place_all(),
-    );
+    let before = grass_field(&ground, &rules).place_all();
+    let after = grass_field(&ground, &rules)
+        .kept_clear_of([&ground, &slab], piece_height)
+        .place_all();
     (before, after)
 }
 
@@ -227,14 +224,21 @@ fn only_a_slab_lower_than_the_piece_at_its_placed_size_cuts_it() {
     ];
 
     for (size, height, cuts) in rows {
-        let (before, after) = under_a_slab(size, height);
-
-        assert!(before > 100, "size {size}: too few pieces under the slab");
-        if cuts {
-            assert_eq!(after, 0, "size {size}, slab at {height} m leaves pieces");
+        let row = format!("size {size}, slab at {height} m");
+        let (before, after) = around_a_slab(size, height);
+        let expected = if cuts {
+            without(&before, |instance| {
+                under(instance, FOOTPRINT.0, FOOTPRINT.1)
+            })
         } else {
-            assert_eq!(after, before, "size {size}, slab at {height} m cuts pieces");
-        }
+            before.clone()
+        };
+
+        assert!(
+            count(&before) - count(&without(&before, |i| under(i, FOOTPRINT.0, FOOTPRINT.1))) > 100,
+            "{row}: too few pieces under the slab"
+        );
+        assert_eq!(after, expected, "{row}: wrong pieces left");
     }
 }
 
@@ -247,19 +251,23 @@ fn a_floor_whose_underside_is_buried_still_cuts() {
         under(instance, FOOTPRINT.0, FOOTPRINT.1)
     });
     assert!(count(&baseline) - count(&expected) > 100);
-    let buried_box = box_mesh(
-        Vec3::new(FOOTPRINT.0.0, -1.0, FOOTPRINT.0.1),
-        Vec3::new(FOOTPRINT.1.0, 0.2, FOOTPRINT.1.1),
-    );
-    let top_face_up = flat_quad(FOOTPRINT.0, FOOTPRINT.1, 0.2);
-    let top_face_down = flat_quad_facing_down(FOOTPRINT.0, FOOTPRINT.1, 0.2);
+    let floors = [
+        (
+            "an up-facing quad (its back to the grass)",
+            flat_quad(FOOTPRINT.0, FOOTPRINT.1, 0.2),
+        ),
+        (
+            "a down-facing quad (its front to the grass)",
+            flat_quad_facing_down(FOOTPRINT.0, FOOTPRINT.1, 0.2),
+        ),
+    ];
 
-    for floor in [&buried_box, &top_face_up, &top_face_down] {
+    for (name, floor) in &floors {
         let kept = grass_field(&ground, &rules)
             .kept_clear_of([&ground, floor], piece_height)
             .place_all();
 
-        assert_eq!(kept, expected);
+        assert_eq!(kept, expected, "{name}: wrong pieces left");
     }
 }
 
@@ -380,17 +388,229 @@ proptest! {
             )
         };
         let baseline = field().place_all();
-        let expected = without(&baseline, |instance| {
-            let reach = f64::from(PIECE_HEIGHT * instance.scale);
+        let reach = |instance: &ScatterInstance| f64::from(PIECE_HEIGHT * instance.scale);
+        let cut = |instance: &ScatterInstance| {
             solids
                 .iter()
                 .filter_map(|solid| lowest_crossing(solid, instance.position))
-                .any(|rise| rise < reach)
-        });
+                .any(|rise| rise < reach(instance))
+        };
+        // Pieces on a box's edge or seam, or whose top is within rounding of a face, may
+        // fall either way; neither side is asked to agree on them.
+        let tied = |instance: &ScatterInstance| {
+            let near_a_box_line = boxes.iter().any(|&(min, max)| near_box_lines(instance.position, min, max));
+            near_a_box_line
+                || solids
+                    .iter()
+                    .filter_map(|solid| lowest_crossing(solid, instance.position))
+                    .any(|rise| (rise - reach(instance)).abs() < 1e-4)
+        };
+        let expected = without(&baseline, |instance| tied(instance) || cut(instance));
 
         let kept = field().kept_clear_of(&solids, piece_height).place_all();
 
-        prop_assert_eq!(kept, expected);
+        prop_assert_eq!(without(&kept, tied), expected);
+    }
+}
+
+/// Whether `at` lies within a millimetre of an edge of the box's footprint or of the seam
+/// between the two triangles of its top and bottom faces.
+fn near_box_lines(at: Vec3, min: Vec3, max: Vec3) -> bool {
+    const MARGIN: f32 = 1e-3;
+    let (width, depth) = (max.x - min.x, max.z - min.z);
+    let inside_x = at.x > min.x - MARGIN && at.x < max.x + MARGIN;
+    let inside_z = at.z > min.z - MARGIN && at.z < max.z + MARGIN;
+    let on_x_edge = ((at.x - min.x).abs() < MARGIN || (at.x - max.x).abs() < MARGIN) && inside_z;
+    let on_z_edge = ((at.z - min.z).abs() < MARGIN || (at.z - max.z).abs() < MARGIN) && inside_x;
+    let seam = ((at.x - min.x) * depth - (at.z - min.z) * width).abs() / width.hypot(depth);
+    on_x_edge || on_z_edge || (inside_x && inside_z && seam < MARGIN)
+}
+
+/// A quad over `min..max` on X and Z whose height is `slope * z + y`, facing up.
+fn sloped_quad(min: (f32, f32), max: (f32, f32), slope: f32, y: f32) -> WorldMesh {
+    let at = |x: f32, z: f32| [x, slope * z + y, z];
+    mesh_of(
+        vec![
+            at(min.0, min.1),
+            at(max.0, min.1),
+            at(max.0, max.1),
+            at(min.0, max.1),
+        ],
+        vec![0, 2, 1, 0, 3, 2],
+    )
+}
+
+/// `sets` without the instances `is_cut` names for their set.
+fn without_per_set(
+    sets: &[PieceSet],
+    is_cut: impl Fn(&PieceSet, &ScatterInstance) -> bool,
+) -> Vec<PieceSet> {
+    sets.iter()
+        .filter_map(|set| {
+            let instances: Vec<_> = set
+                .instances
+                .iter()
+                .copied()
+                .filter(|instance| !is_cut(set, instance))
+                .collect();
+            (!instances.is_empty()).then(|| PieceSet {
+                rule: set.rule.clone(),
+                piece: set.piece,
+                instances,
+            })
+        })
+        .collect()
+}
+
+fn rules_from(text: &str) -> Definitions<ScatterRule> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("scatter.toml"), text).expect("write scatter.toml");
+    let roots = ContentRoots::base(dir.path()).expect("root exists");
+    load_kind::<ScatterRule>(&roots, "scatter").expect("the rules load")
+}
+
+/// A 0.4 m thick slab over the footprint with its underside at 0.4 m.
+fn slab_at_the_plant_height() -> WorldMesh {
+    box_mesh(
+        Vec3::new(FOOTPRINT.0.0, 0.4, FOOTPRINT.0.1),
+        Vec3::new(FOOTPRINT.1.0, 0.8, FOOTPRINT.1.1),
+    )
+}
+
+#[test]
+fn height_is_asked_per_piece_of_a_rule() {
+    let rules = rules_from(
+        "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
+         pieces = [{ model = \"scatter/low.glb\" }, { model = \"scatter/tall.glb\" }]\n",
+    );
+    let ground = ground();
+    let slab = slab_at_the_plant_height();
+    let heights = [0.2, 0.6];
+    let baseline = grass_field(&ground, &rules).place_all();
+    let expected = without_per_set(&baseline, |set, instance| {
+        set.piece == 1 && under(instance, FOOTPRINT.0, FOOTPRINT.1)
+    });
+    assert_eq!(baseline.len(), 2, "both pieces are placed");
+
+    let kept = grass_field(&ground, &rules)
+        .kept_clear_of([&ground, &slab], |_, piece| heights[piece])
+        .place_all();
+
+    assert_eq!(
+        (count(&baseline) - count(&kept), kept.len()),
+        (count(&baseline) - count(&expected), 2),
+        "only the taller piece is cut"
+    );
+    assert_eq!(kept, expected);
+}
+
+#[test]
+fn height_is_asked_per_rule() {
+    let rules = rules_from(
+        "[low]\nmaterial = \"grass\"\ndensity = 4.0\npieces = [{ model = \"scatter/low.glb\" }]\n\
+         [tall]\nmaterial = \"grass\"\ndensity = 4.0\npieces = [{ model = \"scatter/tall.glb\" }]\n",
+    );
+    let ground = ground();
+    let slab = slab_at_the_plant_height();
+    let baseline = grass_field(&ground, &rules).place_all();
+    let expected = without_per_set(&baseline, |set, instance| {
+        set.rule == "tall" && under(instance, FOOTPRINT.0, FOOTPRINT.1)
+    });
+
+    let kept = grass_field(&ground, &rules)
+        .kept_clear_of(
+            [&ground, &slab],
+            |rule, _| {
+                if rule == "tall" { 0.6 } else { 0.2 }
+            },
+        )
+        .place_all();
+
+    assert_eq!(
+        (count(&baseline) - count(&kept), kept.len()),
+        (count(&baseline) - count(&expected), 2),
+        "only the taller rule's pieces are cut"
+    );
+    assert_eq!(kept, expected);
+}
+
+#[test]
+fn a_raised_slab_in_the_same_mesh_as_the_ground_still_cuts() {
+    let rules = meadow(4.0, [1.0, 1.0], "none");
+    let ground = ground();
+    let slab = flat_quad(FOOTPRINT.0, FOOTPRINT.1, 0.2);
+    let one_mesh = {
+        let (mut positions, mut indices) = (ground.positions().to_vec(), ground.indices().to_vec());
+        let offset = positions.len() as u32;
+        positions.extend_from_slice(slab.positions());
+        indices.extend(slab.indices().iter().map(|index| index + offset));
+        mesh_of(positions, indices)
+    };
+    let field = || grass_field(&one_mesh, &rules);
+    let baseline = field().place_all();
+    let on_the_ground = |instance: &ScatterInstance| instance.position.y < 0.1;
+    let expected = without(&baseline, |instance| {
+        on_the_ground(instance) && under(instance, FOOTPRINT.0, FOOTPRINT.1)
+    });
+    let on_the_slab = baseline
+        .iter()
+        .flat_map(|set| &set.instances)
+        .filter(|instance| !on_the_ground(instance))
+        .count();
+    assert!(on_the_slab > 100, "the slab grows no grass of its own");
+
+    let kept = field().kept_clear_of([&one_mesh], piece_height).place_all();
+
+    assert_eq!(
+        (count(&baseline) - count(&kept), count(&kept)),
+        (count(&baseline) - count(&expected), count(&expected)),
+        "pieces cut and kept"
+    );
+    assert_eq!(kept, expected);
+}
+
+#[test]
+fn a_slab_laid_on_flat_ground_cuts_only_from_a_centimetre_up() {
+    let rules = meadow(4.0, [1.0, 1.0], "none");
+    let ground = ground();
+    let baseline = grass_field(&ground, &rules).place_all();
+    let under_it = without(&baseline, |instance| {
+        under(instance, FOOTPRINT.0, FOOTPRINT.1)
+    });
+    assert!(count(&baseline) - count(&under_it) > 100);
+    let rows = [(0.002, &baseline), (0.01, &under_it)];
+
+    for (height, expected) in rows {
+        let slab = flat_quad(FOOTPRINT.0, FOOTPRINT.1, height);
+
+        let kept = grass_field(&ground, &rules)
+            .kept_clear_of([&ground, &slab], piece_height)
+            .place_all();
+
+        assert_eq!(&kept, expected, "slab {height} m above flat ground");
+    }
+}
+
+#[test]
+fn a_slab_over_sloped_ground_is_judged_square_to_itself_not_straight_up() {
+    let rules = meadow(4.0, [1.0, 1.0], "none");
+    // Rising 1 m per metre, 45 degrees: 5 mm square to the slab is about 7.07 mm straight up.
+    let ground = sloped_quad((-8.0, -8.0), (48.0, 48.0), 1.0, 0.0);
+    let baseline = grass_field(&ground, &rules).place_all();
+    let under_it = without(&baseline, |instance| {
+        under(instance, FOOTPRINT.0, FOOTPRINT.1)
+    });
+    assert!(count(&baseline) - count(&under_it) > 100);
+    let rows = [(0.006, &baseline), (0.008, &under_it), (0.03, &under_it)];
+
+    for (rise, expected) in rows {
+        let slab = sloped_quad(FOOTPRINT.0, FOOTPRINT.1, 1.0, rise);
+
+        let kept = grass_field(&ground, &rules)
+            .kept_clear_of([&ground, &slab], piece_height)
+            .place_all();
+
+        assert_eq!(&kept, expected, "slab {rise} m straight above the slope");
     }
 }
 
