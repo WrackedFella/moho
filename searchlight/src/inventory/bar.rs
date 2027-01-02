@@ -20,11 +20,17 @@ pub fn key_bar_entries(
             MenuAction::UseSelected,
         )
     };
+    // Never greyed: a greyed Shift+X would fall through to plain X.
+    let quick_move = KeyBarEntry {
+        bindings: bindings.get(SearchlightAction::QuickMove).to_vec(),
+        hidden: true,
+        ..KeyBarEntry::new("Quick move", MenuAction::QuickMove)
+    };
     let close = KeyBarEntry {
         bindings: bindings.get(SearchlightAction::Inventory).to_vec(),
         ..KeyBarEntry::new("Close", MenuAction::Back)
     };
-    vec![item, close]
+    vec![item, quick_move, close]
 }
 
 /// The first action of row `row` on `lists` that needs no second row, so the label, the key

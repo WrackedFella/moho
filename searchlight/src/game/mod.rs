@@ -368,6 +368,10 @@ pub struct SearchlightGame {
     shown_inventory: Vec<searchlight_rules::Item>,
     /// The row selected on the inventory screen, which the key bar's first entry acts on.
     selected: Option<RowRef<MenuAction>>,
+    /// The list the last quick move took a row from. While nothing is selected, the next quick
+    /// move takes the focused row of this list, so pressing on empties it; a new selection or a
+    /// newly opened screen clears it.
+    quick_moved_from: Option<ListId>,
     /// The bindings being edited while the Controls page is open.
     controls: Option<ControlsDraft>,
     /// The action whose details the Controls page shows; at most one.
@@ -449,6 +453,7 @@ impl SearchlightGame {
             queued_inventory: None,
             shown_inventory: Vec::new(),
             selected: None,
+            quick_moved_from: None,
             controls: None,
             open_action: None,
             refused: None,

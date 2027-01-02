@@ -209,7 +209,17 @@ impl SearchlightGame {
                     selected,
                     ..
                 } => self.use_selected(selected.as_ref()),
-                MenuEvent::SelectionChanged { selected } => self.selected = selected,
+                MenuEvent::BarChosen {
+                    action: MenuAction::QuickMove,
+                    selected,
+                    focused,
+                } => self.quick_move(selected.as_ref(), focused.as_ref()),
+                MenuEvent::SelectionChanged { selected } => {
+                    if selected.is_some() {
+                        self.quick_moved_from = None;
+                    }
+                    self.selected = selected;
+                }
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
                 | MenuEvent::BarChosen { .. }

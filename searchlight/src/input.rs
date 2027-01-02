@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use moho_core::prefs::Prefs;
 use moho_input::action_map::{ActionFrame, ActionMap, source_look_per_count};
-use moho_input::bindings::{ActionBindings, ActionMode, Binding};
+use moho_input::bindings::{ActionBindings, ActionMode, Binding, Modifiers};
 use moho_input::key::{Key, MouseButton};
 use moho_input::{Action, ActionState, LookSettings};
 use moho_physics::CharacterCommand;
@@ -89,10 +89,11 @@ impl Action for SearchlightAction {
 
     fn states(self) -> &'static [SearchlightState] {
         match self {
-            // Inventory closes the screen it opened. The low-ready key is one action with the
-            // inventory screens' contextual keys, so it lives in both states and the Controls
-            // page asks before a clash with an inventory-only action.
-            SearchlightAction::Inventory | SearchlightAction::LowReady => {
+            // Inventory closes the screen it opened. Use runs the selected item's action there,
+            // and the low-ready key is one action with the inventory screens' contextual keys,
+            // so they live in both states and the Controls page asks before a clash with an
+            // inventory-only action such as Quick move.
+            SearchlightAction::Use | SearchlightAction::Inventory | SearchlightAction::LowReady => {
                 &[SearchlightState::Playing, SearchlightState::Container]
             }
             SearchlightAction::QuickMove => &[SearchlightState::Container],
@@ -146,7 +147,9 @@ impl Action for SearchlightAction {
             SearchlightAction::Inventory => {
                 const { &[Binding::key(Key::Tab), Binding::key(Key::I)] }
             }
-            SearchlightAction::QuickMove => const { &[] },
+            SearchlightAction::QuickMove => {
+                const { &[Binding::key(Key::X).with(Modifiers::SHIFT)] }
+            }
             SearchlightAction::Character => const { &[Binding::key(Key::K)] },
             SearchlightAction::Sprint => const { &[Binding::key(Key::Shift)] },
             SearchlightAction::Walk => const { &[Binding::key(Key::Slash)] },
