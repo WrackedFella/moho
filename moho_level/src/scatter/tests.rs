@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Level, LevelMarker, LevelMesh};
-use glam::{Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use moho_core::content::{ContentError, ContentRoots, Definitions, load_kind};
 use moho_physics::{HitTag, PhysicsWorld, RayQuery};
 use moho_render_api::{WorldMesh, WorldMeshId};
@@ -789,6 +789,7 @@ fn placement_leaves_the_level_unchanged() {
             position: Vec3::new(1.0, 0.0, 2.0),
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
+            world: Mat4::from_translation(Vec3::new(1.0, 0.0, 2.0)),
             properties: BTreeMap::new(),
         }],
     };

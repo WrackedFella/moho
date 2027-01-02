@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub mod bake;
+pub mod hand;
 
 /// The most pieces per m² a rule may ask for.
 pub const MAX_DENSITY: f32 = 100.0;
@@ -27,7 +28,7 @@ pub const SCATTER_CELL_METRES: f32 = 16.0;
 
 /// Pieces land only within this distance of the origin on X and Z, which bounds the cells one
 /// triangle can span; the part of a triangle beyond it is cut off.
-const MAX_COORDINATE: f32 = 8_192.0;
+pub(super) const MAX_COORDINATE: f32 = 8_192.0;
 
 /// The largest `density_scale` a field applies; a larger one is treated as this, which keeps
 /// a rule's density at or under `MAX_DENSITY * MAX_DENSITY_SCALE` pieces per m².
@@ -727,8 +728,12 @@ const LAST_CELL: i32 = (MAX_COORDINATE / SCATTER_CELL_METRES) as i32 - 1;
 
 /// The cells from `low` to `high` on one axis, kept inside the placement range.
 fn cell_span(low: f32, high: f32) -> std::ops::RangeInclusive<i32> {
-    let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
-    cell_of(low).max(FIRST_CELL)..=cell_of(high).min(LAST_CELL)
+    cell_index(low).max(FIRST_CELL)..=cell_index(high).min(LAST_CELL)
+}
+
+/// The index of the cell a coordinate falls in on one axis: `floor(value / 16)`.
+pub(super) fn cell_index(value: f32) -> i32 {
+    (value / SCATTER_CELL_METRES).floor() as i32
 }
 
 /// The axis-aligned box around a triangle's corners.

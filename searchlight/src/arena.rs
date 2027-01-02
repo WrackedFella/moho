@@ -570,7 +570,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    use glam::{Quat, Vec3};
+    use glam::{Mat4, Quat, Vec3};
     use moho_level::LevelMesh;
     use moho_physics::RayQuery;
     use moho_render_api::{ReflectiveKind, WaterLook};
@@ -585,6 +585,7 @@ mod tests {
             position,
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
+            world: Mat4::from_translation(position),
             properties: BTreeMap::new(),
         }
     }
@@ -1791,6 +1792,7 @@ mod tests {
     ) -> LevelMarker {
         let mut mirror = marker(name, position);
         mirror.rotation = rotation;
+        mirror.world = Mat4::from_rotation_translation(rotation, position);
         for (key, value) in [("width", width), ("height", height)] {
             if let Some(value) = value {
                 mirror.properties.insert(key.to_owned(), value.to_owned());

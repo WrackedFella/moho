@@ -59,7 +59,7 @@ fn written_level() -> (TempDir, PathBuf) {
 fn bake_of(path: &Path, rules: &[(&str, &ScatterRule)], seed: u64) -> ScatterBake {
     let geometry = level_hash(path).expect("hashes");
     let level = load(path).expect("loads");
-    ScatterBake::bake(&level, geometry, rules, seed)
+    ScatterBake::bake(&level, geometry, rules, seed).expect("bakes")
 }
 
 fn bytes_of(bake: &ScatterBake) -> Vec<u8> {
@@ -513,7 +513,8 @@ fn a_loaded_bake_is_stale_only_when_the_rules_changed() {
         geometry,
         &[("rocks", &solid)],
         SEED,
-    );
+    )
+    .expect("bakes");
     store(&path, &baked);
 
     let level = load(&path).expect("loads");
