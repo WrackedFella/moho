@@ -73,7 +73,7 @@ impl Effect for NoiseFloor {
 /// The world track and the room track under `manager`, the first sending a copy to the second.
 ///
 /// The world track's own sub-tracks have the manager's whole capacity, since every blocked
-/// sound now plays under it.
+/// sound plays under it.
 fn add_tracks<B: Backend>(manager: &mut AudioManager<B>) -> AudioResult<(TrackHandle, Room)> {
     let mut room = SendTrackBuilder::new().volume(Decibels::SILENCE);
     room.add_built_effect(Box::new(NoiseFloor));
