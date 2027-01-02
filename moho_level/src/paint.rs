@@ -5,7 +5,7 @@
 //! grounds 5 to 8, both on `TEXCOORD_1`.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map};
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
@@ -214,17 +214,11 @@ fn share_out(mut raw: [f32; MAX_GROUNDS], count: usize) -> [f32; MAX_GROUNDS] {
     raw
 }
 
-/// A material's paint, read once and shared by every mesh that uses the material.
-enum Entry {
-    Unpainted,
-    Lost,
-    Painted(Arc<GroundPaint>),
-}
-
-/// Reads the paint of each material a triangle mesh uses, once.
+/// Reads the paint of each material a triangle mesh uses, once; meshes that share a material
+/// share its decoded paint.
 pub(crate) struct PaintReader<'a> {
     buffers: &'a [Cow<'a, [u8]>],
-    materials: HashMap<usize, Entry>,
+    materials: HashMap<usize, MeshPaint>,
 }
 
 impl<'a> PaintReader<'a> {
@@ -251,26 +245,22 @@ impl<'a> PaintReader<'a> {
         let Some(index) = material.index() else {
             return Ok((converted, MeshPaint::Unpainted));
         };
-        if !self.materials.contains_key(&index) {
-            let entry = self.load(&material)?;
-            self.materials.insert(index, entry);
+        let paint = match self.materials.entry(index) {
+            hash_map::Entry::Occupied(cached) => cached.get().clone(),
+            hash_map::Entry::Vacant(slot) => slot.insert(load(self.buffers, &material)?).clone(),
+        };
+        if !matches!(paint, MeshPaint::Painted(_)) {
+            return Ok((converted, paint));
         }
-        match &self.materials[&index] {
-            Entry::Unpainted => Ok((converted, MeshPaint::Unpainted)),
-            Entry::Lost => Ok((converted, MeshPaint::PossiblyLost)),
-            Entry::Painted(paint) => {
-                let paint = Arc::clone(paint);
-                let bad = |reason: String| LevelErrorKind::BadPaint {
-                    material: label(&material),
-                    reason,
-                };
-                let uvs = self.paint_uvs(mesh, primitive).map_err(bad)?;
-                let converted = converted
-                    .with_paint_uvs(uvs)
-                    .map_err(|e| bad(e.to_string()))?;
-                Ok((converted, MeshPaint::Painted(paint)))
-            }
-        }
+        let bad = |reason: String| LevelErrorKind::BadPaint {
+            material: label(&material),
+            reason,
+        };
+        let uvs = self.paint_uvs(mesh, primitive).map_err(bad)?;
+        let converted = converted
+            .with_paint_uvs(uvs)
+            .map_err(|e| bad(e.to_string()))?;
+        Ok((converted, paint))
     }
 
     /// `TEXCOORD_1` of `primitive`, which every value of must be finite.
@@ -296,118 +286,131 @@ impl<'a> PaintReader<'a> {
         }
         Ok(uvs)
     }
+}
 
-    fn load(&self, material: &gltf::Material<'_>) -> Result<Entry, LevelErrorKind> {
-        let name = label(material);
-        let Some(list) = grounds_value(material) else {
-            let on_second_set = material
-                .pbr_metallic_roughness()
-                .base_color_texture()
-                .is_some_and(|info| info.tex_coord() == 1);
-            if on_second_set {
-                tracing::warn!(
-                    material = name,
-                    "material looks painted (its base colour image uses TEXCOORD_1) but has no \
-                     `{GROUNDS_KEY}` list; loading it unpainted. In Blender's glTF export, \
-                     turn on Include > Custom Properties"
-                );
-                return Ok(Entry::Lost);
-            }
-            return Ok(Entry::Unpainted);
-        };
-        self.read_paint(material, &list)
-            .map(|paint| Entry::Painted(Arc::new(paint)))
-            .map_err(|reason| LevelErrorKind::BadPaint {
-                material: name,
-                reason,
-            })
-    }
-
-    fn read_paint(
-        &self,
-        material: &gltf::Material<'_>,
-        list: &Value,
-    ) -> Result<GroundPaint, String> {
-        let grounds = ground_names(list)?;
-        let base = material
+/// The paint of `material`: read when it lists grounds, reported when it looks painted
+/// without a list, and otherwise none.
+fn load(
+    buffers: &[Cow<'_, [u8]>],
+    material: &gltf::Material<'_>,
+) -> Result<MeshPaint, LevelErrorKind> {
+    let name = label(material);
+    let Some(list) = grounds_value(material) else {
+        let on_second_set = material
             .pbr_metallic_roughness()
             .base_color_texture()
-            .ok_or("the material has no base colour image")?;
-        if base.tex_coord() != 1 {
-            return Err("the base colour image must use TEXCOORD_1".into());
+            .is_some_and(|info| info.tex_coord() == 1);
+        if on_second_set {
+            tracing::warn!(
+                material = name,
+                "material looks painted (its base colour image uses TEXCOORD_1) but has no \
+                 `{GROUNDS_KEY}` list; loading it unpainted. In Blender's glTF export, \
+                 turn on Include > Custom Properties"
+            );
+            return Ok(MeshPaint::PossiblyLost);
         }
-        let first = self.weight_map("base colour", &base.texture(), grounds.len() >= 4)?;
-        let second = if grounds.len() > 4 {
-            let emissive = material
-                .emissive_texture()
-                .ok_or("more than 4 grounds need an emissive image for grounds 5 to 8")?;
-            if emissive.tex_coord() != 1 {
-                return Err("the emissive image must use TEXCOORD_1".into());
-            }
-            Some(self.weight_map("emissive", &emissive.texture(), grounds.len() >= 8)?)
-        } else {
-            None
-        };
-        Ok(GroundPaint::from_maps(grounds, first, second))
-    }
+        return Ok(MeshPaint::Unpainted);
+    };
+    read_paint(buffers, material, &list)
+        .map(|paint| MeshPaint::Painted(Arc::new(paint)))
+        .map_err(|reason| LevelErrorKind::BadPaint {
+            material: name,
+            reason,
+        })
+}
 
-    /// Decode the PNG of `texture`, which must sit in a buffer view of the level.
-    fn weight_map(
-        &self,
-        which: &str,
-        texture: &gltf::Texture<'_>,
-        needs_alpha: bool,
-    ) -> Result<Rgba8Image, String> {
-        let gltf::image::Source::View { view, .. } = texture.source().source() else {
-            return Err(format!(
-                "the {which} image must be embedded in the level, not a file or uri"
-            ));
-        };
-        let bytes = view
-            .offset()
-            .checked_add(view.length())
-            .and_then(|end| {
-                self.buffers
-                    .get(view.buffer().index())
-                    .and_then(|buffer| buffer.get(view.offset()..end))
-            })
-            .ok_or_else(|| format!("the {which} image's buffer view runs past its buffer"))?;
-        let not_png = |detail: String| format!("the {which} image must be a PNG: {detail}");
-        let format = image::guess_format(bytes).map_err(|e| not_png(e.to_string()))?;
-        if format != image::ImageFormat::Png {
-            return Err(not_png(format!("it is {format:?}")));
-        }
-        let decoded = image::load_from_memory_with_format(bytes, format)
-            .map_err(|e| not_png(e.to_string()))?;
-        let (size, pixels) = match decoded {
-            image::DynamicImage::ImageRgba8(rgba) => (
-                [rgba.width(), rgba.height()],
-                rgba.pixels().map(|pixel| pixel.0).collect(),
-            ),
-            image::DynamicImage::ImageRgb8(_) if needs_alpha => {
-                return Err(format!(
-                    "the {which} image needs an alpha channel to hold its fourth ground"
-                ));
-            }
-            image::DynamicImage::ImageRgb8(rgb) => (
-                [rgb.width(), rgb.height()],
-                rgb.pixels()
-                    .map(|pixel| [pixel.0[0], pixel.0[1], pixel.0[2], 0])
-                    .collect(),
-            ),
-            image::DynamicImage::ImageRgb16(_) | image::DynamicImage::ImageRgba16(_) => {
-                return Err(format!(
-                    "the {which} image has 16 bits per channel, it needs 8"
-                ));
-            }
-            _ => {
-                return Err(format!(
-                    "the {which} image must be RGB or RGBA with 8 bits per channel"
-                ));
-            }
-        };
-        Rgba8Image::new(size, pixels).map_err(|e| e.to_string())
+fn read_paint(
+    buffers: &[Cow<'_, [u8]>],
+    material: &gltf::Material<'_>,
+    list: &Value,
+) -> Result<GroundPaint, String> {
+    let grounds = ground_names(list)?;
+    let first = weight_map(
+        buffers,
+        "base colour",
+        material.pbr_metallic_roughness().base_color_texture(),
+        "the material has no base colour image",
+        grounds.len() >= 4,
+    )?;
+    let second = if grounds.len() > 4 {
+        Some(weight_map(
+            buffers,
+            "emissive",
+            material.emissive_texture(),
+            "more than 4 grounds need an emissive image for grounds 5 to 8",
+            grounds.len() >= 8,
+        )?)
+    } else {
+        None
+    };
+    Ok(GroundPaint::from_maps(grounds, first, second))
+}
+
+/// Decode the PNG of `info`, which must be present, use `TEXCOORD_1` and sit in a buffer
+/// view of the level. `missing` is the error when there is no texture at all.
+fn weight_map(
+    buffers: &[Cow<'_, [u8]>],
+    which: &str,
+    info: Option<gltf::texture::Info<'_>>,
+    missing: &str,
+    needs_alpha: bool,
+) -> Result<Rgba8Image, String> {
+    let info = info.ok_or(missing)?;
+    if info.tex_coord() != 1 {
+        return Err(format!("the {which} image must use TEXCOORD_1"));
     }
+    let gltf::image::Source::View { view, .. } = info.texture().source().source() else {
+        return Err(format!(
+            "the {which} image must be embedded in the level, not a file or uri"
+        ));
+    };
+    let bytes = view
+        .offset()
+        .checked_add(view.length())
+        .and_then(|end| {
+            buffers
+                .get(view.buffer().index())
+                .and_then(|buffer| buffer.get(view.offset()..end))
+        })
+        .ok_or_else(|| format!("the {which} image's buffer view runs past its buffer"))?;
+    let not_png = |detail: String| format!("the {which} image must be a PNG: {detail}");
+    let format = image::guess_format(bytes).map_err(|e| not_png(e.to_string()))?;
+    if format != image::ImageFormat::Png {
+        return Err(not_png(format!("it is {format:?}")));
+    }
+    let decoded =
+        image::load_from_memory_with_format(bytes, format).map_err(|e| not_png(e.to_string()))?;
+    let (size, pixels) = match decoded {
+        image::DynamicImage::ImageRgba8(rgba) => (
+            [rgba.width(), rgba.height()],
+            // Reuses the decoder's allocation; copies only if its capacity is not whole
+            // pixels.
+            bytemuck::try_cast_vec(rgba.into_raw())
+                .unwrap_or_else(|(_, raw)| raw.as_chunks::<4>().0.to_vec()),
+        ),
+        image::DynamicImage::ImageRgb8(_) if needs_alpha => {
+            return Err(format!(
+                "the {which} image needs an alpha channel to hold its fourth ground"
+            ));
+        }
+        image::DynamicImage::ImageRgb8(rgb) => (
+            [rgb.width(), rgb.height()],
+            rgb.pixels()
+                .map(|pixel| [pixel.0[0], pixel.0[1], pixel.0[2], 0])
+                .collect(),
+        ),
+        image::DynamicImage::ImageRgb16(_) | image::DynamicImage::ImageRgba16(_) => {
+            return Err(format!(
+                "the {which} image has 16 bits per channel, it needs 8"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "the {which} image must be RGB or RGBA with 8 bits per channel"
+            ));
+        }
+    };
+    Rgba8Image::new(size, pixels).map_err(|e| e.to_string())
 }
 
 /// What errors and logs call `material`: its name, or `#<index>` without one.
