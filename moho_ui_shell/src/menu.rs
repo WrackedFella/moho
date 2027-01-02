@@ -512,8 +512,9 @@ impl<A> MenuStack<A> {
     }
 
     /// Runs `call` on the top lists screen, if it is one, and queues what it made. Every call
-    /// that can change what is carried goes through here, so the game is told of each change
-    /// once, and before the events of what caused it (a move, an action, a cleared selection):
+    /// that can change what is carried goes through here, except `set_lists`: new lists move
+    /// rows to new indexes, so `replace` follows the item and reports only that it is gone. The
+    /// game is told of each change once, and before the events of what caused it (a move, an action, a cleared selection):
     /// the game answers those with new lists, which it must not build while it still thinks the
     /// item is carried.
     pub(crate) fn through_lists<R>(
