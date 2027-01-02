@@ -459,6 +459,10 @@ impl Slider<'_> {
             };
             planes[met] = plane;
             remaining = clip_motion(remaining, &planes[..=met]) + normal * NUDGE;
+            // On a slight crest the snapped face normal differs from the true contact normal, so
+            // motion the clip passed can still enter the contact and the next cast starts at
+            // distance 0. Push it off along `normal` by as much as it still enters the contact.
+            remaining += normal * (-remaining.dot(hit.normal1)).max(0.0);
         }
         moved
     }
