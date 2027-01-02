@@ -19,6 +19,7 @@ use thiserror::Error;
 
 pub mod bake;
 pub mod hand;
+mod overhead;
 pub mod solids;
 
 /// The most pieces per m² a rule may ask for.
@@ -299,6 +300,8 @@ pub struct ScatterField {
     skipped: Vec<String>,
     cells: BTreeMap<CellCoord, Vec<Patch>>,
     skipped_triangles: usize,
+    /// The solids the placed pieces are kept clear of, once asked for.
+    overhead: Option<overhead::Overhead>,
 }
 
 struct ActiveRule {
@@ -388,12 +391,33 @@ impl ScatterField {
     }
 
     /// Leaves out every piece that one of `solids` would cut; moves no other piece.
+    ///
+    /// A piece is cut when a solid triangle, either side, crosses the vertical line up from
+    /// its foot lower than `height_of(rule id, piece index)` times the piece's scale; a point
+    /// on a triangle's edge is on it. `height_of` gives metres above the model's origin at
+    /// scale 1. A triangle within 5 mm of the foot, measured square to it, is the ground the
+    /// piece stands on and cuts nothing, so `solids` may include the ground itself. The
+    /// width of a piece is not considered.
+    ///
+    /// Only what [`place_cell`](Self::place_cell) and [`place_all`](Self::place_all) return
+    /// changes; a field from [`for_bake`](Self::for_bake) is not meant for this.
     #[must_use]
     pub fn kept_clear_of<'a>(
-        self,
-        _solids: impl IntoIterator<Item = &'a WorldMesh>,
-        _height_of: impl Fn(&str, usize) -> f32,
+        mut self,
+        solids: impl IntoIterator<Item = &'a WorldMesh>,
+        height_of: impl Fn(&str, usize) -> f32,
     ) -> Self {
+        let heights = self
+            .rules
+            .iter()
+            .map(|rule| {
+                (0..rule.cumulative_weights.len())
+                    .map(|piece| height_of(&rule.id, piece))
+                    .collect()
+            })
+            .collect();
+        let holds_pieces = |cell| self.cells.contains_key(&cell);
+        self.overhead = Some(overhead::Overhead::new(solids, holds_pieces, heights));
         self
     }
 
@@ -474,6 +498,7 @@ impl ScatterField {
             skipped,
             cells,
             skipped_triangles,
+            overhead: None,
         }
     }
 
@@ -534,10 +559,20 @@ impl ScatterField {
         let Some(patches) = self.cells.get(&cell) else {
             return;
         };
+        let columns = self
+            .overhead
+            .as_ref()
+            .and_then(|overhead| overhead.columns(cell));
         let mut placed = Vec::new();
         for patch in patches {
             self.place_patch(cell, patch, &mut placed);
             for (piece, instance) in placed.drain(..) {
+                let cut = columns.as_ref().is_some_and(|columns| {
+                    columns.cuts(patch.rule, piece, instance.position, instance.scale)
+                });
+                if cut {
+                    continue;
+                }
                 merged
                     .entry((patch.rule, piece))
                     .or_default()

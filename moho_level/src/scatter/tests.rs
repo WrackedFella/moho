@@ -1348,6 +1348,7 @@ fn rounding_up_needs_the_draw_strictly_below_the_fraction() {
         skipped: Vec::new(),
         cells: BTreeMap::new(),
         skipped_triangles: 0,
+        overhead: None,
     };
     let patch = Patch {
         rule: 0,
@@ -1395,6 +1396,7 @@ fn rounding_up_places_one_piece_when_the_fraction_exceeds_the_draw() {
         skipped: Vec::new(),
         cells: BTreeMap::new(),
         skipped_triangles: 0,
+        overhead: None,
     };
     let patch = Patch {
         rule: 0,
@@ -1439,6 +1441,7 @@ fn a_polygon_larger_than_its_cell_places_only_a_whole_cells_pieces() {
         skipped: Vec::new(),
         cells: BTreeMap::new(),
         skipped_triangles: 0,
+        overhead: None,
     };
     let patch = Patch {
         rule: 0,

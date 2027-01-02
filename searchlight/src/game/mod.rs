@@ -247,13 +247,13 @@ pub struct ScatterSetupError {
 
 /// Loads the piece `model` of rule `id`'s piece number `piece` from `assets`, uploads each of
 /// its meshes as a movable mesh under the ids from `next_mesh` and returns how the layer draws
-/// it.
+/// it, and the piece's height: the highest vertex of its parts above the origin.
 fn stage_scatter_piece(
     scene: &mut Scene,
     (id, piece, model): (&str, usize, &str),
     assets: &moho_core::assets::AssetRoots,
     next_mesh: &mut u64,
-) -> Result<moho_renderer::ScatterPieceDraw, ScatterSetupError> {
+) -> Result<(moho_renderer::ScatterPieceDraw, f32), ScatterSetupError> {
     let refused = |reason: String| ScatterSetupError {
         model: model.to_owned(),
         reason,
@@ -264,6 +264,7 @@ fn stage_scatter_piece(
     let loaded = moho_level::load_model(&path).map_err(|error| refused(error.to_string()))?;
     let mut parts = Vec::new();
     let mut radius = 0.0_f32;
+    let mut height = 0.0_f32;
     for (index, transform) in loaded.placements(Affine3A::IDENTITY) {
         let mesh = &loaded.meshes()[index];
         let material = scene.material_table.find_or_push(loaded.material_of(mesh));
@@ -273,16 +274,19 @@ fn stage_scatter_piece(
             .world_meshes_mut()
             .upsert_movable(mesh_id, mesh.mesh.clone());
         for corner in mesh.mesh.positions() {
-            radius = radius.max(transform.transform_point3(Vec3::from(*corner)).length());
+            let placed = transform.transform_point3(Vec3::from(*corner));
+            radius = radius.max(placed.length());
+            height = height.max(placed.y);
         }
         parts.push((mesh_id, transform, material));
     }
-    Ok(moho_renderer::ScatterPieceDraw {
+    let draw = moho_renderer::ScatterPieceDraw {
         rule: id.to_owned(),
         piece,
         parts,
         radius,
-    })
+    };
+    Ok((draw, height))
 }
 
 /// The FPS prototype's game: one level's rules and the input that drives it.
@@ -558,6 +562,7 @@ impl SearchlightGame {
 
         let mut next_mesh = SCATTER_MESH_BASE;
         let mut pieces = Vec::new();
+        let mut heights: BTreeMap<&str, Vec<f32>> = BTreeMap::new();
         let mut refused = None;
         'rules: for (id, rule) in rules
             .iter()
@@ -570,7 +575,10 @@ impl SearchlightGame {
                     assets,
                     &mut next_mesh,
                 ) {
-                    Ok(draw) => pieces.push(draw),
+                    Ok((draw, height)) => {
+                        pieces.push(draw);
+                        heights.entry(id).or_default().push(height);
+                    }
                     Err(error) => {
                         refused = Some(error);
                         break 'rules;
@@ -587,6 +595,13 @@ impl SearchlightGame {
             scatter.clear();
             return Err(error);
         }
+        let field = field.kept_clear_of(&arena.meshes, |id, piece| {
+            heights
+                .get(id)
+                .and_then(|rule| rule.get(piece))
+                .copied()
+                .expect("every placed rule's pieces were staged and measured above")
+        });
         scatter.set_reference_fov(self.stage.fov_degrees.to_radians());
         scatter.set_field(Arc::new(field), pieces);
         Ok(())
