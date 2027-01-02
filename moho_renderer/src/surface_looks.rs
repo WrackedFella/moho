@@ -23,7 +23,6 @@ pub(crate) struct LookRow {
 }
 
 impl LookRow {
-    /// A look of `colour` with no texture.
     fn untextured(colour: [f32; 3]) -> Self {
         Self {
             colour,
