@@ -691,7 +691,7 @@ fn a_focused_header_reports_no_focused_row_and_clears_the_selection() {
             .all(|text| text.text != "Semi-auto."),
         "the short card is empty: {card:?}"
     );
-    assert!(!held && !opened, "Enter and Space do nothing");
+    assert!(!held && !opened, "Enter and opening the actions do nothing");
     assert_eq!(after_keys, []);
     assert_eq!(choice, [chosen_on(on_list(1), None)], "no row is focused");
 }
