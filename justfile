@@ -242,6 +242,29 @@ review-decision-test:
     false	reviews	. + [{submitted_at: "2026-01-01T12:00:00Z", body: "Verdict: approve"}]
     true	reviews	. + [{submitted_at: "2026-01-01T12:00:00Z", body: "Verdict: approve\n\nCarried from review 1 on abc"}]
     CASES
+    jq -n '[{submitted_at: "2026-01-01T10:00:00Z", body: "Verdict: reject\nRoute: fix\nSign-off: agent"}]' > "$tmp/r.json"
+    jq -n '[{user: {login: "claude[bot]"}, created_at: "2026-01-01T11:00:00Z", body: "Deviation: ..."}]' > "$tmp/i.json"
+    jq -n '[{user: {login: "claude[bot]"}, created_at: "2026-01-01T11:00:00Z", body: "X1 fixed with no code change"}]' > "$tmp/p.json"
+    while IFS=$'\t' read -r want file edit; do
+        [[ -z $want || $want == \#* ]] && continue
+        cp "$tmp/r.json" "$tmp/reviews.json"; cp "$tmp/i.json" "$tmp/issue.json"; cp "$tmp/p.json" "$tmp/pr.json"
+        jq "${edit%$'\r'}" "$tmp/$file.json" > "$tmp/edited.json"
+        case $file in r) mv "$tmp/edited.json" "$tmp/reviews.json" ;; i) mv "$tmp/edited.json" "$tmp/issue.json" ;; p) mv "$tmp/edited.json" "$tmp/pr.json" ;; esac
+        got="$(scripts/review-decision.sh noted "$tmp/reviews.json" "$tmp/issue.json" "$tmp/pr.json" | tr -d '\r')"
+        [[ $got == "$want" ]] || { echo "review-decision noted [$file: $edit]: expected $want, got $got" >&2; exit 1; }
+    done <<'CASES'
+    true	r	.
+    false	r	.[0].body = "Verdict: reject\nRoute: human"
+    false	r	.[0].body = "Verdict: approve\nRoute: none"
+    false	r	[]
+    false	r	. + [{submitted_at: "2026-01-01T12:00:00Z", body: "Verdict: reject\nRoute: human"}]
+    false	i	[]
+    false	i	.[0].created_at = "2026-01-01T09:00:00Z"
+    false	i	.[0].user.login = "github-actions[bot]"
+    false	p	.[0].body = "Declined: the fix breaks a test"
+    false	p	.[0].body = "Re X2: **Declined**, out of scope"
+    true	p	[]
+    CASES
     echo "review-decision: OK"
     scripts/fixtures/comment-hint/test.sh
 
