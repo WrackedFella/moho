@@ -264,17 +264,22 @@ impl<A: Clone> OpenLists<A> {
 }
 
 impl<A: Clone + PartialEq> OpenLists<A> {
+    /// The list and row index of the row `on`, when the screen has it and its list shows it.
+    pub(super) fn shown_row(&self, on: &RowRef<A>) -> Option<(usize, usize)> {
+        let (list, row) = find_row(&self.data.lists, on)?;
+        let shown = &self.data.lists[list];
+        row_shown(shown, &shown.rows[row]).then_some((list, row))
+    }
+
     /// Opens the action list of the row `on` as a right click on it does: the row takes the focus,
     /// an open list is replaced, a press still down is forgotten and the selection stays. `false`,
     /// with the screen unchanged, when the row is not there, is not shown, offers no actions, or
     /// something is held.
     pub(crate) fn open_actions_on(&mut self, on: &RowRef<A>) -> bool {
-        let Some((list, row)) = find_row(&self.data.lists, on) else {
+        let Some((list, row)) = self.shown_row(on) else {
             return false;
         };
-        let shown = &self.data.lists[list];
-        let item = &shown.rows[row];
-        if self.held.is_some() || item.actions.is_empty() || !row_shown(shown, item) {
+        if self.held.is_some() || self.data.lists[list].rows[row].actions.is_empty() {
             return false;
         }
         self.grab = None;
@@ -288,12 +293,11 @@ impl<A: Clone + PartialEq> OpenLists<A> {
     /// it. `None` when nothing started: the row or the action is not there, or the screen does
     /// not show the row. Otherwise the events the pick gives.
     pub(crate) fn start_action(&mut self, on: &RowRef<A>, action: &A) -> Option<Vec<MenuEvent<A>>> {
-        let (list, row) = find_row(&self.data.lists, on)?;
-        let item = &self.data.lists[list].rows[row];
-        if !row_shown(&self.data.lists[list], item) {
-            return None;
-        }
-        let focus = item.actions.iter().position(|a| a.action == *action)?;
+        let (list, row) = self.shown_row(on)?;
+        let focus = self.data.lists[list].rows[row]
+            .actions
+            .iter()
+            .position(|a| a.action == *action)?;
         self.grab = None;
         self.held = None;
         self.set_focus(list, row);

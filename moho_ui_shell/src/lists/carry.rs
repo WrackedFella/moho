@@ -1,7 +1,7 @@
 //! Carrying an item: what the game can ask (pick up, place, put back) through the same paths as
 //! the keys, and the way the carried row is named so that `MenuStack` can tell when it changed.
 
-use super::{ListId, MenuEvent, OpenLists, Place, Purpose, RowRef, find_row, row_shown};
+use super::{ListId, MenuEvent, OpenLists, Place, Purpose, RowRef};
 
 impl<A> OpenLists<A> {
     /// The list and row index of the row carried to move, if any. A waiting action holds a row
@@ -70,13 +70,9 @@ impl<A: Clone + PartialEq> OpenLists<A> {
     /// a waiting action or another carry is replaced, and the selection stays. `false`, with the
     /// screen unchanged, when the row is not there or its list does not show it.
     pub(crate) fn pick_up(&mut self, on: &RowRef<A>) -> bool {
-        let Some((list, row)) = find_row(&self.data.lists, on) else {
+        let Some((list, row)) = self.shown_row(on) else {
             return false;
         };
-        let shown = &self.data.lists[list];
-        if !row_shown(shown, &shown.rows[row]) {
-            return false;
-        }
         self.grab = None;
         self.actions = None;
         self.set_focus(list, row);
