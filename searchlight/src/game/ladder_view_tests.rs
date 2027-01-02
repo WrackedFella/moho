@@ -209,7 +209,6 @@ fn a_ladder_hides_the_weapon_its_panel_rows_and_the_crosshair() {
     assert_eq!(guns_placed(&on_ladder), 0, "a gun is drawn on the ladder");
 }
 
-/// Runs the console's observer command: the camera orbits behind the player.
 fn run_observer(game: &mut SearchlightGame) {
     type_into_console(game, "observer");
     game.command();

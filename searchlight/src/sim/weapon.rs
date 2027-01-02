@@ -427,7 +427,7 @@ impl SearchlightSim {
         matches!(self.weapon, Weapon::Reloading { .. })
     }
 
-    /// Whether the weapon is put away.
+    /// Whether the weapon is put away, as while the player's hands are on a ladder.
     pub fn is_away(&self) -> bool {
         matches!(self.weapon, Weapon::Away)
     }
