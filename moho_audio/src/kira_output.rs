@@ -2,6 +2,7 @@
 
 use crate::error::{AudioError, AudioResult};
 use crate::output::{AudioOutput, Playback};
+use crate::reverb::Reverb;
 use crate::spatial::StereoGain;
 use kira::backend::{Backend, DefaultBackend};
 use kira::effect::filter::FilterBuilder;
@@ -66,6 +67,7 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
             looped,
             pan,
             low_pass_hz,
+            echoes: _,
         } = playback;
         let load_failed =
             |e: FromFileError| AudioError::LoadFailed(format!("Failed to decode {path}: {e}"));
@@ -139,6 +141,10 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
 
     fn detach(&mut self, _voice: KiraVoice) {
         // Dropping a Kira handle lets its sound play to the end.
+    }
+
+    fn set_reverb(&mut self, _reverb: Option<Reverb>) {
+        // Stub: the tracks and the reverb are not built yet.
     }
 }
 

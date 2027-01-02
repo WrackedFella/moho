@@ -7,6 +7,7 @@ use crate::error::AudioError;
 use crate::error::AudioResult;
 use crate::kira_output::KiraOutput;
 use crate::output::{AudioOutput, Playback};
+use crate::reverb::Reverb;
 use crate::spatial::{Listener, distance_gain, rear_gain, stereo_pan};
 use glam::Vec3;
 use std::path::{Path, PathBuf};
@@ -74,6 +75,11 @@ impl<O: AudioOutput> AudioSystem<O> {
         self.listener = listener;
     }
 
+    /// The place the listener is in; `None` is a place without an echo, such as outdoors.
+    pub fn set_reverb(&mut self, _reverb: Option<Reverb>) {
+        // Stub: the place is not passed on yet.
+    }
+
     /// Get current audio settings
     pub fn settings(&self) -> &AudioSettings {
         &self.settings
@@ -132,6 +138,7 @@ impl<O: AudioOutput> AudioSystem<O> {
             looped: source.looped(),
             pan,
             low_pass_hz,
+            echoes: false,
         })?;
 
         if *source.category() == AudioCategory::Music && source.looped() {
@@ -924,4 +931,5 @@ mod tests {
 
     mod blockage;
     mod reach;
+    mod reverb;
 }

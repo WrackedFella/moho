@@ -31,6 +31,9 @@ pub enum AudioError {
     #[error("A blockage must be between 0 and 1, got {0}")]
     InvalidBlockage(f32),
 
+    #[error("The reverb setting {setting} is out of range, got {value}")]
+    InvalidReverb { setting: &'static str, value: f32 },
+
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
 }
