@@ -6,12 +6,16 @@ use crate::audio_source::{AudioCategory, AudioSource};
 use crate::error::AudioError;
 use crate::error::AudioResult;
 use crate::kira_output::KiraOutput;
+use crate::long_sound::LongSounds;
 use crate::output::{AudioOutput, Playback};
+use crate::reach::Reach;
 use crate::reverb::Reverb;
 use crate::spatial::{Listener, distance_gain, rear_gain, stereo_pan};
 use glam::Vec3;
 use std::path::{Path, PathBuf};
-use tracing::{debug, warn};
+use tracing::debug;
+
+mod long_sound;
 
 /// Main audio system for the Moho engine.
 ///
@@ -36,6 +40,9 @@ pub struct AudioSystem<O: AudioOutput = KiraOutput> {
 
     /// The place the listener is in, as last passed to the output.
     reverb: Option<Reverb>,
+
+    /// Long sounds, kept so they follow the listener and the settings.
+    long: LongSounds<O>,
 }
 
 impl AudioSystem {
@@ -70,13 +77,15 @@ impl<O: AudioOutput> AudioSystem<O> {
             music_voice: None,
             listener: Listener::default(),
             reverb: None,
+            long: LongSounds::new(),
         }
     }
 
-    /// Moves the listener that positioned sounds are measured from. Sounds already
-    /// playing keep the gain they started with.
+    /// Moves the listener that positioned sounds are measured from. Short sounds already
+    /// playing keep the gain they started with; long sounds follow the listener.
     pub fn set_listener(&mut self, listener: Listener) {
         self.listener = listener;
+        self.relevel_long_sounds();
     }
 
     /// The place the listener is in; `None` is a place without an echo, such as outdoors.
@@ -105,6 +114,7 @@ impl<O: AudioOutput> AudioSystem<O> {
             let music_volume = self.settings.effective_volume(&AudioCategory::Music);
             self.output.set_volume(voice, music_volume);
         }
+        self.relevel_long_sounds();
     }
 
     /// Play a sound from an AudioSource with optimized loading
@@ -178,16 +188,20 @@ impl<O: AudioOutput> AudioSystem<O> {
     /// to silence at it instead of by `distance_gain`.
     fn spatial_gain_for(&self, source: &AudioSource) -> Option<f32> {
         match Self::world_position(source) {
-            Some(position) => {
-                let distance = self.listener.position.distance(position);
-                let gain = match source.reach() {
-                    Some(reach) => reach.gain(distance),
-                    None => distance_gain(distance),
-                };
-                gain.map(|gain| gain * rear_gain(&self.listener, position))
-            }
+            Some(position) => self.gain_at(position, source.reach()),
             None => Some(1.0),
         }
+    }
+
+    /// Distance attenuation times the rear cue for a sound at `position`, `None` when it is
+    /// out of range or out of its reach.
+    fn gain_at(&self, position: Vec3, reach: Option<Reach>) -> Option<f32> {
+        let distance = self.listener.position.distance(position);
+        let gain = match reach {
+            Some(reach) => reach.gain(distance),
+            None => distance_gain(distance),
+        };
+        gain.map(|gain| gain * rear_gain(&self.listener, position))
     }
 
     /// Position of a sound heard in space: only positioned sound effects and voices.
@@ -258,22 +272,15 @@ impl<O: AudioOutput> AudioSystem<O> {
         self.play_audio_source(&source)
     }
 
-    /// Stop audio based on category
+    /// Stop the music and the long sounds of `category`, or all of them for `None`. Short
+    /// sounds can't be stopped once started.
     pub fn stop_audio(&mut self, category: Option<AudioCategory>) {
-        match category {
-            None | Some(AudioCategory::Music) => {
-                // Individual sound effects can't be stopped once detached
-                if let Some(voice) = self.music_voice.take() {
-                    self.output.stop(voice);
-                }
-            }
-            Some(
-                AudioCategory::SoundEffect | AudioCategory::UserInterface | AudioCategory::Voice,
-            ) => {
-                // Individual sound effects auto-cleanup when finished
-                warn!("Cannot stop individual sound effects once started");
-            }
+        if matches!(category, None | Some(AudioCategory::Music))
+            && let Some(voice) = self.music_voice.take()
+        {
+            self.output.stop(voice);
         }
+        self.stop_long_sounds(category.as_ref());
     }
 }
 
@@ -282,6 +289,7 @@ impl<O: AudioOutput> Drop for AudioSystem<O> {
         if let Some(voice) = self.music_voice.take() {
             self.output.stop(voice);
         }
+        self.stop_long_sounds(None);
         debug!("Audio system shutdown");
     }
 }
@@ -944,6 +952,7 @@ mod tests {
     }
 
     mod blockage;
+    mod long_sound;
     mod reach;
     mod reverb;
 }

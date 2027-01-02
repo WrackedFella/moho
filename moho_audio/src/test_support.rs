@@ -1,11 +1,11 @@
 //! Test doubles and fixtures for the audio system: a recording [`AudioOutput`] and an
 //! in-memory WAV builder, so no test needs a sound device or a file under `assets/`.
 
-use crate::error::AudioResult;
-use crate::output::{AudioOutput, Playback};
+use crate::error::{AudioError, AudioResult};
+use crate::output::{AudioOutput, Heard, LongPlayback, Playback};
 use crate::reverb::Reverb;
 use crate::spatial::StereoGain;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Sample rate of every WAV built by [`wav_bytes`].
@@ -25,6 +25,40 @@ pub struct VoiceRecord {
     pub detached: bool,
 }
 
+/// One layer of a recorded long sound.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerRecord {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub volume: f32,
+}
+
+/// What the system did with one started long sound.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LongRecord {
+    pub layers: Vec<LayerRecord>,
+    pub looped: bool,
+    /// How it is heard now; `None` when unheard or stopped.
+    pub heard: Option<Heard>,
+    /// Whether the system let go of the voice.
+    pub dropped: bool,
+    /// Whether the test declared the sound over.
+    pub ended: bool,
+}
+
+/// The handle to a recorded long sound: its index in the record. Dropping it is recorded.
+#[derive(Debug)]
+pub struct RecordedLong {
+    index: usize,
+    longs: Rc<RefCell<Vec<LongRecord>>>,
+}
+
+impl Drop for RecordedLong {
+    fn drop(&mut self) {
+        self.longs.borrow_mut()[self.index].dropped = true;
+    }
+}
+
 /// An [`AudioOutput`] that plays nothing and records every call.
 ///
 /// Clones share one record, so a test keeps a clone as its inspection handle after
@@ -33,12 +67,29 @@ pub struct VoiceRecord {
 pub struct RecordingOutput {
     voices: Rc<RefCell<Vec<VoiceRecord>>>,
     places: Rc<RefCell<Vec<Option<Reverb>>>>,
+    longs: Rc<RefCell<Vec<LongRecord>>>,
+    refuse_hearing: Rc<Cell<bool>>,
 }
 
 impl RecordingOutput {
     /// Snapshot of every voice started so far, in start order.
     pub fn voices(&self) -> Vec<VoiceRecord> {
         self.voices.borrow().clone()
+    }
+
+    /// Snapshot of every long sound started so far, in start order.
+    pub fn longs(&self) -> Vec<LongRecord> {
+        self.longs.borrow().clone()
+    }
+
+    /// Declares long sound `index` over, as its files running out would.
+    pub fn end_long(&self, index: usize) {
+        self.longs.borrow_mut()[index].ended = true;
+    }
+
+    /// Makes the next [`AudioOutput::set_heard`] that would play the sound fail, once.
+    pub fn refuse_next_hearing(&self) {
+        self.refuse_hearing.set(true);
     }
 
     /// Every place passed to [`AudioOutput::set_reverb`], in call order.
@@ -49,6 +100,48 @@ impl RecordingOutput {
 
 impl AudioOutput for RecordingOutput {
     type Voice = usize;
+    type LongVoice = RecordedLong;
+
+    fn start_long(&mut self, playback: LongPlayback) -> AudioResult<RecordedLong> {
+        let mut longs = self.longs.borrow_mut();
+        longs.push(LongRecord {
+            layers: playback
+                .layers
+                .into_iter()
+                .map(|layer| LayerRecord {
+                    path: layer.path,
+                    bytes: layer.bytes,
+                    volume: layer.volume,
+                })
+                .collect(),
+            looped: playback.looped,
+            heard: playback.heard,
+            dropped: false,
+            ended: false,
+        });
+        Ok(RecordedLong {
+            index: longs.len() - 1,
+            longs: Rc::clone(&self.longs),
+        })
+    }
+
+    fn set_heard(&mut self, voice: &mut RecordedLong, heard: Option<Heard>) -> AudioResult<()> {
+        if heard.is_some() && self.refuse_hearing.replace(false) {
+            return Err(AudioError::PlaybackFailed(
+                "the recording output refuses".to_owned(),
+            ));
+        }
+        self.longs.borrow_mut()[voice.index].heard = heard;
+        Ok(())
+    }
+
+    fn set_layer_volume(&mut self, voice: &mut RecordedLong, layer: usize, volume: f32) {
+        self.longs.borrow_mut()[voice.index].layers[layer].volume = volume;
+    }
+
+    fn has_ended(&self, voice: &RecordedLong) -> bool {
+        self.longs.borrow()[voice.index].ended
+    }
 
     fn start(&mut self, playback: Playback) -> AudioResult<usize> {
         let mut voices = self.voices.borrow_mut();
@@ -86,6 +179,11 @@ impl AudioOutput for RecordingOutput {
 /// A mono 16-bit PCM WAV of `samples` samples, every one equal to `amplitude`.
 pub fn wav_bytes(samples: u32, amplitude: i16) -> Vec<u8> {
     pcm_wav(1, &vec![amplitude; samples as usize])
+}
+
+/// A mono 16-bit PCM WAV holding exactly `samples`.
+pub fn wav_from_samples(samples: &[i16]) -> Vec<u8> {
+    pcm_wav(1, samples)
 }
 
 /// A stereo 16-bit PCM WAV of `frames` frames, every frame `(left, right)`.

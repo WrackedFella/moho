@@ -34,6 +34,12 @@ pub enum AudioError {
     #[error("The reverb setting {setting} is out of range, got {value}")]
     InvalidReverb { setting: &'static str, value: f32 },
 
+    #[error("Audio source {0} has no place in the world, so it cannot play as a long sound")]
+    NoPlace(String),
+
+    #[error("A long sound has no layer {0}")]
+    NoSuchLayer(usize),
+
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
 }
