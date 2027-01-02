@@ -790,6 +790,26 @@ impl<'a> Renderer<'a> {
         self.queue_draw(key, instances);
     }
 
+    /// Queue a previously-registered mesh for drawing with `texture` bound everywhere but in
+    /// the main view itself: reflections and shadows draw it, the main pass does not.
+    pub fn enqueue_hidden_in_main_view_draw(
+        &mut self,
+        mesh: u32,
+        texture: u32,
+        instances: &[moho_render_api::InstanceGpu],
+    ) {
+        if !MeshRenderer::validate_mesh(mesh, &self.mesh_table) {
+            return;
+        }
+        let key = DrawKey {
+            mesh,
+            texture,
+            source: VertexSource::Mesh,
+            passes: Passes::HiddenInMainView,
+        };
+        self.queue_draw(key, instances);
+    }
+
     /// Queue a registered skinned mesh for drawing this frame in the pose `palette` gives
     /// (3 rows per joint, `[m_r0, m_r1, m_r2, t_r]`), placed by `instance`. The mesh is
     /// skinned into the frame arena in `submit_frame`, before any pass.

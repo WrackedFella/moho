@@ -1,7 +1,7 @@
 # Scatter bake
 
 **Source:** `moho_level/src/scatter/bake.rs`, `moho_level/src/bin/bake_scatter.rs`,
-`moho_level/src/hash.rs`, the `bake-scatter` recipe in the `justfile`.
+`moho_level/src/scatter/hand.rs`, `moho_level/src/hash.rs`, the `bake-scatter` recipe in the `justfile`.
 **Decisions:** [ADR-0048](../../_todo/adr/0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md).
 
 Gameplay scatter (the `solid`, `soft` and `loose` rules of `scatter.toml`) is placed once, ahead of
@@ -18,6 +18,27 @@ a bake that is unreadable, of an unknown version or malformed is a `LevelErrorKi
 `level_hash` covers the glTF file, its URI buffers and then the bake's bytes, so a replay pinned to
 a level pins its gameplay pieces too. `geometry_hash` is the same hash without the bake; the stamp
 holds it so a stale bake (changed geometry, or a changed rule) is detectable.
+
+## 1.1 Hand markers
+
+Marker nodes in the level adjust the bake (`moho_level/src/scatter/hand.rs`, `HandMarkers`;
+`ScatterBake::bake` applies them). Markers without these extras are ignored.
+
+| Marker | Extras | Effect |
+|---|---|---|
+| Place | `moho_scatter` = rule id; optional `moho_piece` = piece index (default 0) | Adds one piece at the node's position, with its yaw about Y and its largest scale axis |
+| Clear | `moho_scatter_clear` = `true` | The unit box, placed by the node's whole transform (a stretched parent slants it), keeps generated pieces out; its faces count as inside |
+
+A piece always stands upright: tipping a marker never tips the piece, and its heading is the
+marker's once stood upright by the shortest turn (the twist about +Y; a marker within about 0.1° of
+upside down gets heading 0). A rock on its side needs its own piece model.
+
+Hand pieces follow the generated ones in the bake, in marker order, and a clear never removes one.
+Only `solid`, `soft` and `loose` rules can be placed. A marker is refused, naming it, when it has
+both extras, names an unknown or cosmetic rule, has a `moho_piece` that is not a whole number up to
+65 535 or is past the rule's pieces, has a non-finite or non-positive scale (or a non-finite
+position or rotation), is a clear box its parents flatten, lies outside ±8 192 m on X or Z, or has a
+`moho_scatter_clear` other than `true`. The markers are checked even when `scatter.toml` has no gameplay rule left.
 
 ## 2 Bake program
 
@@ -50,7 +71,7 @@ program exits 1 on any other id.
 | Code | Meaning |
 |---|---|
 | `0` | Baked, or an existing bake removed, or nothing to do; also `--help` and `--version` |
-| `1` | A bake error: unreadable level or rules file, malformed rules, more than 65 536 gameplay rules, a write failure |
+| `1` | A bake error: unreadable level or rules file, malformed rules, more than 65 536 gameplay rules, a refused hand marker (section 1.1), a write failure |
 | `2` | A usage error: a missing or unknown argument, a bad seed |
 
 **stderr.** On failure it holds exactly one line, newline-terminated and nothing else:

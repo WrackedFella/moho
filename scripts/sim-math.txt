@@ -28,3 +28,5 @@ searchlight/src/lean.rs
 searchlight/src/sim/readout.rs
 searchlight/src/held_pose.rs
 searchlight/src/sim/loot/body_shape.rs
+searchlight/src/ladder.rs
+searchlight/src/sim/ladder.rs

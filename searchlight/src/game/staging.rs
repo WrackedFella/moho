@@ -16,6 +16,7 @@ use crate::tuning::{SHIPPED_ELBOW_DROP_SPEED, SHIPPED_LOW_STANCE};
 /// in metres.
 const ELBOW_DROP: f32 = 1.0;
 
+use super::grounds::{GroundMeshes, LevelGround};
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
     FOV_DEGREES, Feedback, FramePose, GrabOffset, HeldModels, HitVolume, InstanceGpu, LeanTuning,
@@ -502,6 +503,7 @@ impl Stage {
             scene,
             backdrop: Scene::new(),
             segments: Vec::new(),
+            grounds: GroundMeshes::default(),
             dummy_material,
             struck_material,
             tracer_material,
@@ -841,8 +843,8 @@ impl Stage {
 
     /// Draws `meshes` as the arena, the one named `floor` in the glossy [`Paint::ArenaFloor`],
     /// those named `mark` in [`Paint::ArenaMark`], those named `mark_run` in
-    /// [`Paint::ArenaMarkRun`] and the rest, or any past the end of `material_names`, in
-    /// [`Paint::Arena`]. The `mirrors` are declared under ids from 0 and the `water` under the
+    /// [`Paint::ArenaMarkRun`], those named after a [`LevelGround`] as that ground and the rest,
+    /// or any past the end of `material_names`, in [`Paint::Arena`]. The `mirrors` are declared under ids from 0 and the `water` under the
     /// ids after them.
     pub(super) fn add_named_arena(
         &mut self,
@@ -861,18 +863,23 @@ impl Stage {
         let floor_material = self.scene.material_table.find_or_push(&Paint::ArenaFloor);
         let mark_material = self.scene.material_table.find_or_push(&Paint::ArenaMark);
         let mark_run_material = self.scene.material_table.find_or_push(&Paint::ArenaMarkRun);
+        self.grounds.clear();
         for (index, mesh) in meshes.into_iter().enumerate() {
-            let material = match material_names.get(index).and_then(Option::as_deref) {
+            let id = crate::arena::arena_mesh_id(index);
+            let name = material_names.get(index).and_then(Option::as_deref);
+            if let Some(ground) = name.and_then(LevelGround::of) {
+                let material = self.scene.material_table.find_or_push(&ground);
+                self.grounds
+                    .add(self.scene.world_meshes_mut(), id, &mesh, (ground, material));
+                continue;
+            }
+            let material = match name {
                 Some(FLOOR_MATERIAL) => floor_material,
                 Some(MARK_MATERIAL) => mark_material,
                 Some(MARK_RUN_MATERIAL) => mark_run_material,
                 _ => arena_material,
             };
-            self.scene.world_meshes_mut().upsert(
-                crate::arena::arena_mesh_id(index),
-                mesh,
-                material,
-            );
+            self.scene.world_meshes_mut().upsert(id, mesh, material);
         }
         self.dummy_count = dummy_spawns.len();
         self.segments = dummy_segments(&self.body, dummy_spawns);
@@ -1049,6 +1056,7 @@ impl Stage {
         eye: (Mat4, Vec3),
         fov_degrees: f32,
     ) {
+        self.grounds.place(self.scene.world_meshes_mut());
         draw_scene(&mut self.scene, renderer, eye, fov_degrees);
     }
 
@@ -1580,6 +1588,9 @@ mod mutation_tests {
         materials: Vec<MaterialGpu>,
         camera: Option<(Mat4, Mat4, Vec3)>,
         draws: Vec<(u32, InstanceGpu)>,
+        /// The texture of each textured-path draw of the last frame; 0 is the white default.
+        drawn_textures: Vec<u32>,
+        next_texture: u32,
     }
 
     impl FakeRenderer {
@@ -1616,7 +1627,17 @@ mod mutation_tests {
         fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), FrameError> {
             self.camera = Some((camera.view, camera.lens.projection(16.0 / 9.0), camera.eye));
             self.draws.clear();
+            self.drawn_textures.clear();
             Ok(())
+        }
+        fn register_texture(&mut self, _image: &moho_render_api::Rgba8Image) -> u32 {
+            self.next_texture += 1;
+            self.next_texture
+        }
+        fn enqueue_textured_draw(&mut self, mesh: u32, texture: u32, instances: &[InstanceGpu]) {
+            self.drawn_textures
+                .extend(std::iter::repeat_n(texture, instances.len()));
+            self.enqueue_draw(mesh, instances);
         }
         fn enqueue_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
             self.draws
@@ -1884,6 +1905,44 @@ mod mutation_tests {
         assert_material(drawn[2], Paint::Arena);
         let (mark, plain) = (Paint::ArenaMark.to_gpu(), Paint::Arena.to_gpu());
         assert_ne!((mark.albedo, mark.params), (plain.albedo, plain.params));
+    }
+
+    #[test]
+    fn each_ground_draws_in_a_texture_of_its_own_every_frame() {
+        let names = ["grass", "dirt", "stone", "reeds", "rock", "grass", "wall"];
+        let mut stage = Stage::new();
+        let meshes = (0..names.len())
+            .map(|i| box_mesh(Vec3::X * 5.0 * i as f32, Vec3::ONE))
+            .collect();
+        let names = names.map(|name| Some(name.to_owned()));
+        stage.add_named_arena(meshes, &names, &[], &[], &[]);
+        let mut renderer = FakeRenderer::default();
+
+        draw_once(&mut stage, &mut renderer);
+        draw_once(&mut stage, &mut renderer);
+
+        // The plain wall is drawn first, then the grounds in the level's order.
+        let drawn = &renderer.drawn_textures;
+        assert_eq!(drawn.len(), names.len());
+        assert_eq!(drawn[0], 0, "the wall has no texture");
+        assert_eq!(drawn[1], drawn[6], "both grass meshes share one");
+        let distinct: std::collections::BTreeSet<u32> = drawn.iter().copied().collect();
+        assert_eq!(distinct.len(), 6);
+    }
+
+    #[test]
+    fn a_new_arena_drops_the_old_ones_grounds() {
+        let mut stage = Stage::new();
+        let grass = [Some("grass".to_owned())];
+        let mesh = || vec![box_mesh(Vec3::ZERO, Vec3::ONE)];
+        stage.add_named_arena(mesh(), &grass, &[], &[], &[]);
+        let mut renderer = FakeRenderer::default();
+        draw_once(&mut stage, &mut renderer);
+
+        stage.add_named_arena(mesh(), &[], &[], &[], &[]);
+        draw_once(&mut stage, &mut renderer);
+
+        assert_eq!(renderer.drawn_textures, [0]);
     }
 
     #[test]

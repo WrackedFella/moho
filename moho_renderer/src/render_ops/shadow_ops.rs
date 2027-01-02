@@ -103,7 +103,7 @@ pub(crate) fn render_shadow_passes(encoder: &mut CommandEncoder, draws: &SceneDr
         shadow_pass.set_immediates(0, bytemuck::bytes_of(&layer));
 
         for (i, (key, insts)) in pending_draws.iter().enumerate() {
-            if !key.passes.in_shadow_pass() {
+            if !key.passes.drawn_in(DrawPass::Shadow) {
                 continue;
             }
             let idx = key.mesh as usize;

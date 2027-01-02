@@ -1,6 +1,6 @@
 # 0046 — A character's view is read from its posed body
 
-**Status:** Accepted on merge of this ADR's PR (approved by Justin 2026-11-29; applied by ENG-F56 [#1199](https://github.com/WrackedFella/moho/issues/1199)); amended by [0050](0050-in-first-person-the-eye-leads-and-the-drawn-body-follows.md)
+**Status:** Accepted on merge of this ADR's PR (approved by Justin 2026-11-29; applied by ENG-F56 [#1199](https://github.com/WrackedFella/moho/issues/1199)); amended by [0050](0050-in-first-person-the-eye-leads-and-the-drawn-body-follows.md) and [0052](0052-a-placed-mesh-can-be-left-out-of-one-view.md)
 
 **Applies to:** `searchlight/src/fp_body/**`, `searchlight/src/game/staging.rs`, `searchlight/src/held_pose.rs`, `searchlight/src/aim.rs`, `searchlight/src/player.rs`
 

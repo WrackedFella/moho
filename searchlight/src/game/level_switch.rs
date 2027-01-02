@@ -294,6 +294,7 @@ impl SearchlightGame {
         // the next level stages none, or fails to.
         self.stage.scene.scatter_mut().clear();
         self.stage.segments.clear();
+        self.stage.grounds.clear();
         self.stage.enemies.clear();
         self.stage.end_tracers();
         // Impact marks and flashes belong to the old level's walls; quality off drops every

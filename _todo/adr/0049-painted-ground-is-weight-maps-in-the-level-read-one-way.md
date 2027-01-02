@@ -1,6 +1,6 @@
 # 0049 — Painted ground is weight maps in the level file, read one way for looks and growth
 
-**Status:** Accepted (Justin, 2026-12-27; ENG-F57 [#1602](https://github.com/WrackedFella/moho/issues/1602)); extends [0012](0012-engine-crate-map-for-m2.md) (scene import carries paint; seam 14, ground looks) and [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (scatter rules match painted grounds)
+**Status:** Accepted (Justin, 2026-12-27; ENG-F57 [#1602](https://github.com/WrackedFella/moho/issues/1602)); extends [0012](0012-engine-crate-map-for-m2.md) (scene import carries paint; seam 14, ground looks) and [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (scatter rules match painted grounds). Amended 2027-01-02 (Justin): looks also cover unpainted level surfaces that stay still ([ENG-F58](https://github.com/WrackedFella/moho/issues/1856))
 
 **Applies to:** `moho_level/src/image.rs`, `moho_level/src/mesh.rs`, `moho_level/src/scatter/**`, `moho_level/src/loaded.rs`
 
@@ -56,3 +56,8 @@ that the level hash has to pin. ADR-0012 makes a new or changed seam an ADR-leve
 - A weight map stays in memory at 4 bytes a pixel: 64 MiB at 4,096 px a side, 256 MiB at 8,192. A large
   map keeps detail by splitting its ground into several painted meshes.
 - More than 8 grounds on one mesh needs a new image slot, and so a new ADR.
+- *Amended 2027-01-02:* a look belongs to a surface name, painted or not, so level ground, walls and
+  rock use the same looks as paint. The engine lays a look's texture from world position, so looks are
+  for surfaces that stay still. An unpainted surface whose name has no look draws with its own material
+  and is not reported. A look may gain optional settings, each off by default, without amending this
+  ADR.
