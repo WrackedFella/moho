@@ -112,6 +112,61 @@ fn bounds_box_has_12_triangles() {
 }
 
 #[test]
+fn the_fallback_box_has_its_eight_corners_and_faces_outward() {
+    // A unit cube stretched to 2 x 1 x 3 and moved: an asymmetric, off-centre box.
+    let model = model_of(vec![node(
+        "rock",
+        Xform::Trs {
+            t: [1.0, 5.0, -2.0],
+            r: [0.0, 0.0, 0.0, 1.0],
+            s: [2.0, 1.0, 3.0],
+        },
+        Some(0),
+        vec![],
+    )]);
+    let (min, max) = (Vec3::new(0.0, 4.5, -3.5), Vec3::new(2.0, 5.5, -0.5));
+    let centre = (min + max) / 2.0;
+
+    let collision = piece_collision(&model);
+
+    let positions: Vec<Vec3> = collision
+        .positions()
+        .iter()
+        .copied()
+        .map(Vec3::from)
+        .collect();
+    assert_eq!(positions.len(), 8, "{positions:?}");
+    let mut uses = [0_usize; 8];
+    for corner in 0..8_usize {
+        let expected = Vec3::new(
+            if corner & 1 == 0 { min.x } else { max.x },
+            if corner & 2 == 0 { min.y } else { max.y },
+            if corner & 4 == 0 { min.z } else { max.z },
+        );
+        let matches: Vec<usize> = (0..8)
+            .filter(|&at| positions[at].distance(expected) < EPS)
+            .collect();
+        assert_eq!(matches.len(), 1, "corner {expected:?} in {positions:?}");
+        for index in collision.indices() {
+            uses[corner] += usize::from(*index as usize == matches[0]);
+        }
+    }
+    assert_eq!(collision.indices().len(), 36);
+    assert!(uses.iter().all(|&count| count >= 3), "{uses:?}");
+    assert_eq!(uses.iter().sum::<usize>(), 36);
+    for triangle in collision.indices().chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|i| positions[triangle[i] as usize]);
+        let normal = (b - a).cross(c - a);
+        let outward = (a + b + c) / 3.0 - centre;
+        assert!(normal.length() > EPS, "a degenerate triangle {triangle:?}");
+        assert!(
+            normal.dot(outward) > 0.0,
+            "{triangle:?} faces inward: {a:?} {b:?} {c:?}"
+        );
+    }
+}
+
+#[test]
 fn a_collider_node_wins_over_bounds() {
     for name in ["collider", "rock_collider"] {
         // The drawn cube is 1 m wide; the collider node shrinks the same cube to half that.
