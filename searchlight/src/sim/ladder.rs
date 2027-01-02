@@ -57,41 +57,36 @@ enum Phase {
     },
 }
 
-impl SearchlightSim {
-    /// `command` without what a climb clears for the tick, for the rest of a tick that began on a
-    /// ladder: sprint, lean, crouch, prone and use, so the press that lets go opens and crouches
-    /// nothing, and everything the hands do with the weapon (fire, reload, check, switch,
-    /// low ready, aim, and the inventory's load and hand-reload requests), since a climb takes
-    /// both. A magazine load under way stops.
-    pub(super) fn without_busy_hands(
-        &mut self,
-        command: &SearchlightCommand,
-    ) -> SearchlightCommand {
-        self.stop_loading();
-        let inventory = command.inventory.filter(|asked| {
-            !matches!(
-                asked,
-                InventoryCommand::Load { .. } | InventoryCommand::HandReload { .. }
-            )
-        });
-        SearchlightCommand {
-            sprint: false,
-            lean: None,
-            crouch: false,
-            prone: false,
-            use_pressed: false,
-            fire: false,
-            fire_held: false,
-            reload: false,
-            check: false,
-            switch: None,
-            low_ready: None,
-            aiming: false,
-            inventory,
-            ..*command
-        }
+/// `command` without what a climb clears for the tick, for the rest of a tick that began on a
+/// ladder: sprint, lean, crouch, prone and use, so the press that lets go opens and crouches
+/// nothing, and everything the hands do with the weapon (fire, reload, check, switch, low ready,
+/// aim, and the inventory's load and hand-reload requests), since a climb takes both.
+pub(super) fn without_busy_hands(command: &SearchlightCommand) -> SearchlightCommand {
+    let inventory = command.inventory.filter(|asked| {
+        !matches!(
+            asked,
+            InventoryCommand::Load { .. } | InventoryCommand::HandReload { .. }
+        )
+    });
+    SearchlightCommand {
+        sprint: false,
+        lean: None,
+        crouch: false,
+        prone: false,
+        use_pressed: false,
+        fire: false,
+        fire_held: false,
+        reload: false,
+        check: false,
+        switch: None,
+        low_ready: None,
+        aiming: false,
+        inventory,
+        ..*command
     }
+}
 
+impl SearchlightSim {
     /// The ladder the player could get on with a use press now, the same answer the prompt and
     /// the press read.
     ///

@@ -529,7 +529,9 @@ impl SearchlightSim {
         let began_on_a_ladder = self.ladder.is_some();
         let sprinting = self.move_player(command, dt);
         let command = &if began_on_a_ladder {
-            self.without_busy_hands(command)
+            // A climb takes both hands: a magazine load under way stops.
+            self.stop_loading();
+            ladder::without_busy_hands(command)
         } else {
             *command
         };
