@@ -1,7 +1,7 @@
 use crate::MeshRenderer;
 use crate::shadow::ShadowSystem;
 use crate::types::{
-    DrawKey, GpuInstance, MeshEntry, NO_VERTEX_MATERIAL, Passes, Vertex, VertexSource,
+    DrawKey, GpuInstance, MeshEntry, NO_VERTEX_MATERIAL, Passes, Shading, Vertex, VertexSource,
 };
 use moho_render_api::{ViewCamera, WorldMesh};
 use wgpu::util::DeviceExt;
@@ -17,6 +17,9 @@ pub struct Renderer<'a> {
     pipeline: wgpu::RenderPipeline,
     /// The main pipeline with clockwise front faces, for the planar passes.
     mirrored_pipeline: wgpu::RenderPipeline,
+    surface_pipeline: wgpu::RenderPipeline,
+    mirrored_surface_pipeline: wgpu::RenderPipeline,
+    surface_looks: crate::surface_looks::SurfaceLookTable,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     camera_bind_group_layout: wgpu::BindGroupLayout,
@@ -175,6 +178,11 @@ impl<'a> Renderer<'a> {
             &device_setup.queue,
             pipeline_setup.texture_bind_group_layout().clone(),
         );
+        let surface_looks = crate::surface_looks::SurfaceLookTable::new(
+            &device_setup.device,
+            &device_setup.queue,
+            pipeline_setup.looks_bind_group_layout().clone(),
+        );
         let planar = crate::planar::PlanarSystem::new(
             &device_setup.device,
             &device_setup.queue,
@@ -196,6 +204,9 @@ impl<'a> Renderer<'a> {
             present_modes: device_setup.present_modes,
             pipeline: pipeline_setup.main_pipeline().clone(),
             mirrored_pipeline: pipeline_setup.mirrored_main_pipeline().clone(),
+            surface_pipeline: pipeline_setup.surface_pipeline().clone(),
+            mirrored_surface_pipeline: pipeline_setup.mirrored_surface_pipeline().clone(),
+            surface_looks,
             camera_buffer: resources.camera_buffer,
             camera_bind_group: resources.camera_bind_group,
             camera_bind_group_layout: pipeline_setup.camera_bind_group_layout().clone(),
@@ -748,8 +759,39 @@ impl<'a> Renderer<'a> {
             texture,
             source: VertexSource::Mesh,
             passes: Passes::Both,
+            shading: Shading::Material,
         };
         self.queue_draw(key, instances);
+    }
+
+    /// Replace every surface look on the GPU.
+    pub fn set_surface_looks(&mut self, looks: &moho_render_api::SurfaceLooks) {
+        self.surface_looks.set(&self.device, &self.queue, looks);
+    }
+
+    /// Queue a previously-registered mesh for drawing this frame with the surface look at
+    /// index `look`.
+    pub fn enqueue_surface_draw(
+        &mut self,
+        mesh: u32,
+        look: u32,
+        instances: &[moho_render_api::InstanceGpu],
+    ) {
+        if !MeshRenderer::validate_mesh(mesh, &self.mesh_table) {
+            return;
+        }
+        let key = DrawKey {
+            mesh,
+            texture: crate::textures::WHITE_TEXTURE,
+            source: VertexSource::Mesh,
+            passes: Passes::Both,
+            shading: Shading::SurfaceLook,
+        };
+        let marked: Vec<_> = instances
+            .iter()
+            .map(|instance| crate::surface_looks::with_look(*instance, look))
+            .collect();
+        self.queue_draw(key, &marked);
     }
 
     /// Queue a previously-registered mesh for drawing this frame in the main pass only: it
@@ -767,6 +809,7 @@ impl<'a> Renderer<'a> {
             texture: crate::textures::WHITE_TEXTURE,
             source: VertexSource::Mesh,
             passes: Passes::MainOnly,
+            shading: Shading::Material,
         };
         self.queue_draw(key, instances);
     }
@@ -786,6 +829,7 @@ impl<'a> Renderer<'a> {
             texture: crate::textures::WHITE_TEXTURE,
             source: VertexSource::Mesh,
             passes: Passes::ShadowOnly,
+            shading: Shading::Material,
         };
         self.queue_draw(key, instances);
     }
@@ -1110,6 +1154,7 @@ impl<'a> Renderer<'a> {
             instance_buffer: ibuf,
             pending_draws: &self.pending_draws,
             textures: &self.textures,
+            looks: self.surface_looks.bind_group(),
             mesh_table: &self.mesh_table,
             offsets: &offsets,
             arena,
@@ -1120,7 +1165,10 @@ impl<'a> Renderer<'a> {
         crate::render_ops::planar_pass_ops::render_planar_passes(
             &mut encoder,
             self.planar.pass_targets(),
-            &self.mirrored_pipeline,
+            crate::render_ops::main_pass_ops::ScenePipelines {
+                material: &self.mirrored_pipeline,
+                surface: &self.mirrored_surface_pipeline,
+            },
             &planar_draws,
         );
 
@@ -1129,7 +1177,10 @@ impl<'a> Renderer<'a> {
             &mut encoder,
             [self.hdr_target.view(), surface_a, surface_b],
             &self.depth_texture_view,
-            &self.pipeline,
+            crate::render_ops::main_pass_ops::ScenePipelines {
+                material: &self.pipeline,
+                surface: &self.surface_pipeline,
+            },
             &self.camera_bind_group,
             &crate::render_ops::planar_pass_ops::SceneDraws {
                 skybox_pipeline: &self.skybox_pipeline,

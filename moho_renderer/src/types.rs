@@ -62,6 +62,15 @@ impl VertexSource {
     }
 }
 
+/// How the main and planar passes colour a draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shading {
+    /// The instance's or vertex's material times the draw's base-colour texture.
+    Material,
+    /// The surface look whose index the instance's `object_type` carries.
+    SurfaceLook,
+}
+
 /// Which passes a draw is in. An enum rather than two flags, so "in no pass" cannot be
 /// expressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +161,7 @@ pub struct DrawKey {
     pub(crate) texture: u32,
     pub(crate) source: VertexSource,
     pub(crate) passes: Passes,
+    pub(crate) shading: Shading,
 }
 
 impl DrawKey {
@@ -162,6 +172,7 @@ impl DrawKey {
             texture,
             source: VertexSource::Arena { first_vertex },
             passes: Passes::Both,
+            shading: Shading::Material,
         }
     }
 

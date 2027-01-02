@@ -35,7 +35,7 @@ pub use shaders::{
     water_surface_shader_source,
 };
 
-use crate::types::{GpuInstance, Vertex};
+use crate::types::{GpuInstance, Shading, Vertex};
 
 /// Format of the main depth texture: 32-bit float, reversed (near at 1, infinity at 0).
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -155,6 +155,7 @@ pub(crate) struct PipelineSetup {
     camera_bgl: wgpu::BindGroupLayout,
     shadow_bgl: wgpu::BindGroupLayout,
     texture_bgl: wgpu::BindGroupLayout,
+    looks_bgl: wgpu::BindGroupLayout,
 
     // Pipeline layouts (kept for potential future use - additional pipelines)
     #[allow(dead_code)]
@@ -165,6 +166,8 @@ pub(crate) struct PipelineSetup {
     // Render pipelines
     main_pipeline: wgpu::RenderPipeline,
     mirrored_main_pipeline: wgpu::RenderPipeline,
+    surface_pipeline: wgpu::RenderPipeline,
+    mirrored_surface_pipeline: wgpu::RenderPipeline,
     skybox_pipeline: wgpu::RenderPipeline,
     planar_skybox_pipeline: wgpu::RenderPipeline,
     marker_pipeline: wgpu::RenderPipeline,
@@ -205,10 +208,15 @@ impl PipelineSetup {
         let camera_bgl = layouts::create_camera_bind_group_layout(device)?;
         let shadow_bgl = layouts::create_shadow_bind_group_layout(device)?;
         let texture_bgl = layouts::create_texture_bind_group_layout(device);
+        let looks_bgl = layouts::create_looks_bind_group_layout(device);
 
         // 3. Create pipeline layouts
         let main_pipeline_layout =
             layouts::create_main_pipeline_layout(device, &camera_bgl, &shadow_bgl, &texture_bgl);
+        let surface_pipeline_layout = layouts::create_surface_pipeline_layout(
+            device,
+            [&camera_bgl, &shadow_bgl, &texture_bgl, &looks_bgl],
+        );
         let skybox_pipeline_layout = layouts::create_skybox_pipeline_layout(device, &camera_bgl);
 
         // 4. Create render pipelines
@@ -218,14 +226,28 @@ impl PipelineSetup {
             &main_shader,
             &main_pipeline_layout,
             depth_format,
-            ScenePass::Main,
+            (ScenePass::Main, Shading::Material),
         );
         let mirrored_main_pipeline = Self::create_main_render_pipeline(
             device,
             &main_shader,
             &main_pipeline_layout,
             depth_format,
-            ScenePass::Planar,
+            (ScenePass::Planar, Shading::Material),
+        );
+        let surface_pipeline = Self::create_main_render_pipeline(
+            device,
+            &main_shader,
+            &surface_pipeline_layout,
+            depth_format,
+            (ScenePass::Main, Shading::SurfaceLook),
+        );
+        let mirrored_surface_pipeline = Self::create_main_render_pipeline(
+            device,
+            &main_shader,
+            &surface_pipeline_layout,
+            depth_format,
+            (ScenePass::Planar, Shading::SurfaceLook),
         );
         let skybox_pipeline = Self::create_skybox_render_pipeline(
             device,
@@ -260,10 +282,13 @@ impl PipelineSetup {
             camera_bgl,
             shadow_bgl,
             texture_bgl,
+            looks_bgl,
             main_pipeline_layout,
             skybox_pipeline_layout,
             main_pipeline,
             mirrored_main_pipeline,
+            surface_pipeline,
+            mirrored_surface_pipeline,
             skybox_pipeline,
             planar_skybox_pipeline,
             marker_pipeline,
@@ -272,7 +297,7 @@ impl PipelineSetup {
         })
     }
 
-    /// Create the main render pipeline for `pass`.
+    /// Create the main render pipeline for `pass`, colouring by `shading`.
     ///
     /// This pipeline:
     /// - Uses vertex and instance buffers (positions, normals, model matrices, materials)
@@ -285,11 +310,15 @@ impl PipelineSetup {
         shader: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
         depth_format: wgpu::TextureFormat,
-        pass: ScenePass,
+        (pass, shading): (ScenePass, Shading),
     ) -> wgpu::RenderPipeline {
-        let (label, fragment_entry) = match pass {
-            ScenePass::Main => ("render-pipeline", "fs_main"),
-            ScenePass::Planar => ("mirrored-render-pipeline", "fs_planar"),
+        let (label, fragment_entry) = match (pass, shading) {
+            (ScenePass::Main, Shading::Material) => ("render-pipeline", "fs_main"),
+            (ScenePass::Planar, Shading::Material) => ("mirrored-render-pipeline", "fs_planar"),
+            (ScenePass::Main, Shading::SurfaceLook) => ("surface-pipeline", "fs_surface"),
+            (ScenePass::Planar, Shading::SurfaceLook) => {
+                ("mirrored-surface-pipeline", "fs_surface_planar")
+            }
         };
         let colour = wgpu::ColorTargetState {
             format: crate::tone_map::HDR_FORMAT,
@@ -440,6 +469,21 @@ impl PipelineSetup {
     /// Get the main render pipeline with clockwise front faces, for the planar passes.
     pub fn mirrored_main_pipeline(&self) -> &wgpu::RenderPipeline {
         &self.mirrored_main_pipeline
+    }
+
+    /// Get the pipeline of surfaces with a look.
+    pub fn surface_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.surface_pipeline
+    }
+
+    /// Get the surface pipeline with clockwise front faces, for the planar passes.
+    pub fn mirrored_surface_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.mirrored_surface_pipeline
+    }
+
+    /// Get the surface-looks bind group layout (group 3 of the surface pipelines).
+    pub fn looks_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.looks_bgl
     }
 
     /// Get the skybox render pipeline.

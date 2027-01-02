@@ -1,5 +1,6 @@
 //! Planar reflection passes: the main pass's scene drawn again from each mirrored camera.
 
+use crate::render_ops::main_pass_ops::ScenePipelines;
 use crate::resources::RetainedSets;
 use crate::shadow::ShadowSystem;
 use crate::textures::TextureTable;
@@ -18,6 +19,7 @@ pub(crate) struct SceneDraws<'a> {
     pub instance_buffer: &'a Buffer,
     pub pending_draws: &'a [(DrawKey, Vec<GpuInstance>)],
     pub textures: &'a TextureTable,
+    pub looks: &'a BindGroup,
     pub mesh_table: &'a [Option<MeshEntry>],
     pub offsets: &'a [usize],
     pub arena: Option<&'a Buffer>,
@@ -33,11 +35,11 @@ pub(crate) struct PlanarTarget<'a> {
 }
 
 /// Record one pass per target, clearing its colour and depth and drawing `draws` with
-/// `mirrored_pipeline` (the main pipeline with clockwise front faces).
+/// `mirrored` (the main pass's pipelines with clockwise front faces).
 pub(crate) fn render_planar_passes<'a>(
     encoder: &mut CommandEncoder,
     targets: impl Iterator<Item = PlanarTarget<'a>>,
-    mirrored_pipeline: &RenderPipeline,
+    mirrored: ScenePipelines,
     draws: &SceneDraws,
 ) {
     for target in targets {
@@ -45,7 +47,7 @@ pub(crate) fn render_planar_passes<'a>(
             encoder,
             target.colour,
             target.depth,
-            mirrored_pipeline,
+            mirrored,
             target.camera_bind_group,
             draws,
         );

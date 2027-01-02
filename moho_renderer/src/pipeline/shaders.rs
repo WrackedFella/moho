@@ -1,8 +1,8 @@
 //! Shader loading and compilation for the pipeline.
 //!
 //! This module handles loading and compiling shader modules:
-//! - Main shader: common, sky, normal, vertex, shadow filter, reflection, octahedral and
-//!   fragment sources concatenated
+//! - Main shader: common, sky, normal, vertex, shadow filter, reflection, octahedral,
+//!   fragment and surface look sources concatenated
 //! - Skybox shader: 2 WGSL files concatenated (sky, skybox)
 //! - SSR trace shader: 2 WGSL files concatenated (octahedral, ssr_trace)
 //! - SSR composite shader: sky, reflection, octahedral and ssr_composite sources concatenated
@@ -18,6 +18,7 @@ pub fn main_shader_source() -> String {
         include_str!("../../../shaders/reflection.wgsl"),
         include_str!("../../../shaders/octahedral.wgsl"),
         include_str!("../../../shaders/fragment.wgsl"),
+        include_str!("../../../shaders/surface_look.wgsl"),
     ]
     .join("\n\n")
 }

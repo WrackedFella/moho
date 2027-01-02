@@ -220,6 +220,59 @@ pub fn create_texture_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGrou
     })
 }
 
+/// Create the surface-looks bind group layout (group 3 of the surface pipelines).
+///
+/// This layout has 3 bindings, all fragment-only:
+/// - Binding 0: The looks (read-only storage, `SurfaceLookGpu`)
+/// - Binding 1: Their textures (2D array, filterable float; `Rgba8UnormSrgb`)
+/// - Binding 2: The textures' filtering sampler
+pub fn create_looks_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty,
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("surface-looks-bgl"),
+        entries: &[
+            entry(
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+            entry(
+                1,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+            ),
+            entry(
+                2,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ],
+    })
+}
+
+/// Create the surface pipelines' layout: the main pipeline's three groups, then the looks, so
+/// switching between the two pipelines keeps groups 0 to 2 bound.
+pub fn create_surface_pipeline_layout(
+    device: &wgpu::Device,
+    groups: [&wgpu::BindGroupLayout; 4],
+) -> wgpu::PipelineLayout {
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("surface-pipeline-layout"),
+        bind_group_layouts: &groups.map(Some),
+        immediate_size: 0,
+    })
+}
+
 /// Create the main render pipeline layout.
 ///
 /// This layout uses 3 bind groups:
