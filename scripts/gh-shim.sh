@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stands in for `gh` on a headless run's PATH and covers what the action's token can no longer
-# do once it expires, an hour into a run. Every call reaches the real `gh` unchanged.
+# do once it expires, an hour into a run, or may never do. Every call reaches the real `gh`
+# unchanged, except the one held back under CI_LATER.
 #
 # - `gh issue view`: keeps each successful output, and serves the kept copy of the same call
 #   when it fails on the expired token.
@@ -9,6 +10,8 @@
 # - a pause comment (`gh issue comment` whose body starts `Paused:`) that fails on the expired
 #   token: records it for `post-run-pause.sh` to post. The first record is kept, so the Stop
 #   hook's generic pause doesn't replace the run's own question.
+# - `gh workflow run CI --ref <branch>` under CI_LATER: records the branch and sends nothing,
+#   because the action's token may not start a workflow. `post-run-ci.sh` starts it.
 #
 # The workflows install it as `gh`. GH_SPOOL names the directory the records are kept in;
 # without it every call passes straight through.
@@ -25,6 +28,11 @@ done < <(type -aP gh)
 [[ -n $real ]] || { echo "gh: command not found" >&2; exit 127; }
 
 [[ -n ${GH_SPOOL-} ]] || exec "$real" "$@"
+if [[ -n ${CI_LATER-} && $# -eq 5 && "$1 $2 $3 $4" == "workflow run CI --ref" ]]; then
+    mkdir -p "$GH_SPOOL" && printf '%s' "$5" >"$GH_SPOOL/ci-ref" || exit 1
+    echo "gh: the CI run on all three OSes for '$5' is queued, not started: the workflow starts it when this run ends and comments the link on the pull request. Push the branch and report this in the PR."
+    exit 0
+fi
 call="${1-} ${2-}"
 case $call in
     "issue view" | "issue comment" | "pr create") ;;
