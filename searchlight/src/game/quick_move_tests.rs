@@ -567,3 +567,83 @@ fn the_quick_move_entry_is_not_drawn_on_the_bar() {
         "the player sees no Quick move on the bar"
     );
 }
+
+#[test]
+fn a_gear_screen_reopened_after_walking_from_a_body_says_nothing_about_reach() {
+    let (mut game, mut clock) = looting(vec![magazine()], vec![bandage()]);
+    back_away_from_the_body(&mut game, &mut clock);
+    tap_key(&mut game, Key::Tab);
+    tick_and_show(&mut game, &mut clock);
+    assert_eq!(game.sim().looting(), None, "the setup: the body is closed");
+    tap_key(&mut game, Key::Tab);
+    assert_eq!(game.screen, Screen::Inventory, "the setup: the gear screen");
+    select(&mut game, INVENTORY, 0);
+    game.stage.status.clear();
+
+    shift_x(&mut game);
+    let command = tick_and_show(&mut game, &mut clock);
+
+    assert_eq!(command.inventory, None);
+    assert_eq!(game.stage.status, "", "no word about a body out of reach");
+    assert_eq!(in_the_pack(&game), vec![bandage()]);
+}
+
+#[test]
+fn one_press_moves_one_item_of_a_run_of_boxes_and_bandages_and_the_next_press_the_next() {
+    let full_box = || ammo_box("test_round", 20);
+    let body = vec![full_box(), full_box(), bandage(), bandage(), bandage()];
+    let (mut game, mut clock) = looting(body, vec![]);
+    select(&mut game, BODY, 0);
+    let first_from = source_at(&game, BODY, 0);
+    let first_item = item_at(&game, first_from);
+
+    shift_x(&mut game);
+    let first = tick_and_show(&mut game, &mut clock);
+    let after_one = (in_the_pack(&game), on_the_body(&game).len());
+    let next_from = source_at(&game, BODY, 0);
+    let next_item = item_at(&game, next_from);
+    shift_x(&mut game);
+    let second = tick_and_show(&mut game, &mut clock);
+
+    assert_eq!(first.inventory, move_of(first_from, Place::Inventory));
+    assert_eq!(
+        after_one,
+        (vec![first_item.clone()], 4),
+        "one item, not all"
+    );
+    assert_eq!(second.inventory, move_of(next_from, Place::Inventory));
+    assert_eq!(in_the_pack(&game), vec![first_item, next_item]);
+    assert_eq!(on_the_body(&game).len(), 3);
+}
+
+#[test]
+fn reopening_the_gear_screen_after_the_last_row_left_moves_nothing_on_a_press() {
+    let (mut game, mut clock) = looting(vec![bandage(), rag()], vec![]);
+    select(&mut game, BODY, 1);
+    shift_x(&mut game);
+    tick_and_show(&mut game, &mut clock);
+    tap_key(&mut game, Key::Tab);
+    tick_and_show(&mut game, &mut clock);
+    tap_key(&mut game, Key::Tab);
+    assert_eq!(game.screen, Screen::Inventory, "the setup: reopened");
+
+    shift_x(&mut game);
+    let command = tick_and_show(&mut game, &mut clock);
+
+    assert_eq!(command.inventory, None);
+    assert_eq!(in_the_pack(&game), vec![rag()]);
+}
+
+#[test]
+fn plain_x_leaves_the_status_line_alone() {
+    let (mut game, mut clock) = looting(vec![bandage()], vec![]);
+    select(&mut game, BODY, 0);
+    "Something said before".clone_into(&mut game.stage.status);
+
+    tap_x(&mut game);
+    let command = tick_and_show(&mut game, &mut clock);
+
+    assert_eq!(command.inventory, None);
+    assert_eq!(game.stage.status, "Something said before");
+    assert_eq!(on_the_body(&game), vec![bandage()]);
+}
