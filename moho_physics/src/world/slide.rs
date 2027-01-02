@@ -251,28 +251,34 @@ impl WorldQueries<'_> {
         if scale == 0.0 || !self.fits(pose, centre, yaw) {
             return 0.0;
         }
-        let direction = (path / scale).normalize();
-        let length = (scale * (path / scale).length()).min(f32::MAX);
-        let built;
-        let shape = if pose == self.own_pose {
-            self.own_shape
-        } else {
-            built = shape_of(pose);
-            built.as_ref()
-        };
-        let hit = self.queries.cast_shape(
-            &Pose::from_parts(centre, Quat::from_rotation_y(yaw)),
-            direction,
-            shape,
-            ShapeCastOptions {
-                stop_at_penetration: true,
-                compute_impact_geometry_on_penetration: false,
-                ..cast_within(length)
-            },
-        );
+        let unit = path / scale;
+        let direction = unit.normalize();
+        let length = (scale * unit.length()).min(f32::MAX);
+        let hit = self.with_shape(pose, |shape| {
+            self.queries.cast_shape(
+                &Pose::from_parts(centre, Quat::from_rotation_y(yaw)),
+                direction,
+                shape,
+                ShapeCastOptions {
+                    stop_at_penetration: true,
+                    compute_impact_geometry_on_penetration: false,
+                    ..cast_within(length)
+                },
+            )
+        });
         hit.map_or(length, |(_, hit)| {
             (hit.time_of_impact - SKIN).clamp(0.0, length)
         })
+    }
+
+    /// Run `read` on the shape of the hull `pose`: the character's own collider shape while
+    /// `pose` is the one it was built from, a fresh one otherwise.
+    fn with_shape<R>(&self, pose: HullPose, read: impl FnOnce(&dyn Shape) -> R) -> R {
+        if pose == self.own_pose {
+            read(self.own_shape)
+        } else {
+            read(shape_of(pose).as_ref())
+        }
     }
 }
 
@@ -280,35 +286,25 @@ impl CharacterQueries for WorldQueries<'_> {
     /// Slides the `pose` given, which differs from the collider's shape on the tick the stance
     /// changed it, before the adapter reshapes the collider.
     fn slide(&self, from: &CharacterState, pose: HullPose, asked: Vec3) -> Slide {
-        let built;
-        let shape = if pose == self.own_pose {
-            self.own_shape
-        } else {
-            built = shape_of(pose);
-            built.as_ref()
-        };
-        let slider = Slider {
-            queries: self.queries,
-            shape,
-            footing: Footing::of(pose),
-            dt: self.dt,
-        };
-        let start = Pose::from_parts(from.position, Quat::from_rotation_y(from.yaw));
-        slider.slide(&start, asked, from.grounded)
+        self.with_shape(pose, |shape| {
+            let slider = Slider {
+                queries: self.queries,
+                shape,
+                footing: Footing::of(pose),
+                dt: self.dt,
+            };
+            let start = Pose::from_parts(from.position, Quat::from_rotation_y(from.yaw));
+            slider.slide(&start, asked, from.grounded)
+        })
     }
 
     /// The hull at its true size: a grounded character rests a skin above the floor, so
     /// growing it by the skin would make every crouch in the open touch the floor.
     fn fits(&self, pose: HullPose, centre: Vec3, yaw: f32) -> bool {
         let at = Pose::from_parts(centre, Quat::from_rotation_y(yaw));
-        let built;
-        let shape = if pose == self.own_pose {
-            self.own_shape
-        } else {
-            built = shape_of(pose);
-            built.as_ref()
-        };
-        let hit = self.queries.intersect_shape(at, shape).next().is_some();
+        let hit = self.with_shape(pose, |shape| {
+            self.queries.intersect_shape(at, shape).next().is_some()
+        });
         !hit
     }
 

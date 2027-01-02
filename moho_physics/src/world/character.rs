@@ -3,8 +3,8 @@ use super::query::{encode_tag, HitTag};
 use super::slide::{shape_of, WorldQueries};
 use super::PhysicsWorld;
 use crate::movement::{
-    self, Anchor, CharacterBody, CharacterCommand, CharacterEffect, CharacterQueries, Impact,
-    MoveSettings, Push, Stance, Tuning,
+    self, Anchor, CharacterBody, CharacterCommand, CharacterEffect, CharacterQueries, HullPose,
+    Impact, MoveSettings, Push, Stance, Tuning,
 };
 use glam::{Quat, Vec3};
 use rapier3d::prelude::{
@@ -498,16 +498,17 @@ impl PhysicsWorld {
         feet: Vec3,
         settings: &MoveSettings,
     ) -> Result<bool, UnknownCharacter> {
-        let character = self.characters.get(&handle).ok_or(UnknownCharacter)?;
         if !feet.is_finite() {
+            self.characters.get(&handle).ok_or(UnknownCharacter)?;
             return Ok(false);
         }
-        let pose = character.body.pose(stance);
-        let centre = feet + Vec3::Y * character.body.centre_above_feet(stance);
-        Ok(self.with_blocking_queries(handle, settings, |queries| {
-            self.own_queries(character, queries)
-                .fits(pose, centre, character.yaw)
-        }))
+        self.probe(
+            handle,
+            stance,
+            feet,
+            settings,
+            |world, pose, centre, yaw| world.fits(pose, centre, yaw),
+        )
     }
 
     /// How far, in metres, the character gets from `feet` along `path` in `stance` before
@@ -531,30 +532,41 @@ impl PhysicsWorld {
         path: Vec3,
         settings: &MoveSettings,
     ) -> Result<f32, UnknownCharacter> {
-        let character = self.characters.get(&handle).ok_or(UnknownCharacter)?;
         if !feet.is_finite() || !path.is_finite() {
+            self.characters.get(&handle).ok_or(UnknownCharacter)?;
             return Ok(0.0);
         }
+        self.probe(
+            handle,
+            stance,
+            feet,
+            settings,
+            |world, pose, centre, yaw| world.reach(pose, centre, yaw, path),
+        )
+    }
+
+    /// Ask `question` about the hull the character has in `stance` with its feet at `feet`,
+    /// facing as it does now, on the world as its step sees it but moving nothing.
+    fn probe<R>(
+        &self,
+        handle: CharacterHandle,
+        stance: Stance,
+        feet: Vec3,
+        settings: &MoveSettings,
+        question: impl FnOnce(&WorldQueries<'_>, HullPose, Vec3, f32) -> R,
+    ) -> Result<R, UnknownCharacter> {
+        let character = self.characters.get(&handle).ok_or(UnknownCharacter)?;
         let pose = character.body.pose(stance);
         let centre = feet + Vec3::Y * character.body.centre_above_feet(stance);
         Ok(self.with_blocking_queries(handle, settings, |queries| {
-            self.own_queries(character, queries)
-                .reach(pose, centre, character.yaw, path)
+            let world = WorldQueries {
+                queries,
+                dt: 0.0,
+                own_pose: character.body.pose(character.stance),
+                own_shape: self.collider_set[character.collider].shape(),
+            };
+            question(&world, pose, centre, character.yaw)
         }))
-    }
-
-    /// `queries` as `character`'s step sees them, for a question that moves nothing.
-    fn own_queries<'q>(
-        &'q self,
-        character: &Character,
-        queries: &'q QueryPipeline<'q>,
-    ) -> WorldQueries<'q> {
-        WorldQueries {
-            queries,
-            dt: 0.0,
-            own_pose: character.body.pose(character.stance),
-            own_shape: self.collider_set[character.collider].shape(),
-        }
     }
 
     /// The character's current state, or `None` for an unknown handle.
