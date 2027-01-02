@@ -110,7 +110,7 @@ pub(crate) fn paint_layers_with_images(
         headers,
         cells,
         greyed,
-        marks: _,
+        marks,
         tooltips,
         bar,
     } = *layers;
@@ -173,15 +173,8 @@ pub(crate) fn paint_layers_with_images(
     for cell in cells {
         paint_cell(&painter, palette, images, cell);
     }
-    for fill in greyed {
-        let clip = egui::Rect::from_min_max(fill.clip.min.into(), fill.clip.max.into());
-        let rect = egui::Rect::from_min_max(fill.rect.min.into(), fill.rect.max.into());
-        painter.with_clip_rect(clip).rect_filled(
-            rect,
-            0.0,
-            color_of(palette, PaintRole::ItemGreyed),
-        );
-    }
+    paint_greyed(&painter, palette, greyed);
+    paint_marks(&painter, palette, marks);
     for tooltip in tooltips {
         let fill = color_of(palette, tooltip.role);
         let rect = egui::Rect::from_min_max(tooltip.panel.min.into(), tooltip.panel.max.into());
@@ -208,6 +201,32 @@ pub(crate) fn paint_layers_with_images(
     }
     for cell in bar {
         paint_cell(&painter, palette, images, cell);
+    }
+}
+
+/// Covers each of `greyed` with the see-through fill, cut to its clip.
+fn paint_greyed(painter: &egui::Painter, palette: &Palette, greyed: &[FillPaint]) {
+    for fill in greyed {
+        let clip = egui::Rect::from_min_max(fill.clip.min.into(), fill.clip.max.into());
+        let rect = egui::Rect::from_min_max(fill.rect.min.into(), fill.rect.max.into());
+        painter.with_clip_rect(clip).rect_filled(
+            rect,
+            0.0,
+            color_of(palette, PaintRole::ItemGreyed),
+        );
+    }
+}
+
+/// Paints a dot in each of `marks`. They sit in the panel's margin and are painted after the
+/// panel is sized, so they never grow it.
+fn paint_marks(painter: &egui::Painter, palette: &Palette, marks: &[Rect]) {
+    for mark in marks {
+        let rect = egui::Rect::from_min_max(mark.min.into(), mark.max.into());
+        painter.circle_filled(
+            rect.center(),
+            rect.width().min(rect.height()) / 2.0,
+            color_of(palette, PaintRole::SettingChanged),
+        );
     }
 }
 

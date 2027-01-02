@@ -11,6 +11,9 @@ impl<A: Clone> Open<A> {
     /// What choosing `row` does: a button chooses its action, a settings row flips or cycles
     /// its staged value, Apply hands over the staged values and makes them the baseline.
     pub(super) fn choose(&mut self, row: usize) -> Vec<MenuEvent<A>> {
+        if self.is_greyed(row) {
+            return Vec::new();
+        }
         match self.screen.items.get(row) {
             Some(MenuItem::Button { action, .. }) => vec![MenuEvent::Chosen(action.clone())],
             Some(MenuItem::Setting(setting)) => {
@@ -91,19 +94,26 @@ impl<A> Open<A> {
     /// The value staged under `key`, else the start value of the first game row with that key
     /// in item order (`own` when no row has it).
     fn staged_or_start(&self, key: &str, own: i32) -> i32 {
-        self.game_staged.get(key).copied().unwrap_or_else(|| {
-            self.screen
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    MenuItem::GameSlider(slider) if slider.key == key => Some(slider.value),
-                    MenuItem::GameChoice(choice) if choice.key == key => {
-                        Some(choice.position(choice.value))
-                    }
-                    _ => None,
-                })
-                .unwrap_or(own)
-        })
+        self.game_staged
+            .get(key)
+            .copied()
+            .unwrap_or_else(|| self.applied_value(key, own))
+    }
+
+    /// The value last applied under `key`: the start value of the first game row with that key
+    /// in item order (`own` when no row has it).
+    pub(super) fn applied_value(&self, key: &str, own: i32) -> i32 {
+        self.screen
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::GameSlider(slider) if slider.key == key => Some(slider.value),
+                MenuItem::GameChoice(choice) if choice.key == key => {
+                    Some(choice.position(choice.value))
+                }
+                _ => None,
+            })
+            .unwrap_or(own)
     }
 
     /// Moves the staged value of the settings row `row` one step towards `direction`.
