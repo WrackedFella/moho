@@ -910,4 +910,6 @@ mod tests {
             assert_eq!(voices[0].pan, None, "{:?}", source.category());
         }
     }
+
+    mod reach;
 }

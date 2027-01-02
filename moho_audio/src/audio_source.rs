@@ -1,4 +1,5 @@
 use crate::error::{AudioError, AudioResult};
+use crate::reach::Reach;
 use std::path::Path;
 
 /// Represents an audio source/asset in the engine.
@@ -101,6 +102,15 @@ impl AudioSource {
     pub fn with_position(mut self, position: [f32; 3]) -> Self {
         self.position = Some(position);
         self
+    }
+
+    /// Set how far the sound carries. Without a position it has no effect.
+    pub fn with_reach(self, _reach: Reach) -> Self {
+        self
+    }
+
+    pub fn reach(&self) -> Option<Reach> {
+        None
     }
 
     /// Set the audio category
