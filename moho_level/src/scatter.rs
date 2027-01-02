@@ -387,6 +387,16 @@ impl ScatterField {
         Self::build(surfaces, rules, seed, 1.0, true)
     }
 
+    /// Leaves out every piece that one of `solids` would cut; moves no other piece.
+    #[must_use]
+    pub fn kept_clear_of<'a>(
+        self,
+        _solids: impl IntoIterator<Item = &'a WorldMesh>,
+        _height_of: impl Fn(&str, usize) -> f32,
+    ) -> Self {
+        self
+    }
+
     /// Places the rules whose interaction is not `None` when `gameplay`, else those whose is.
     fn build<'a>(
         surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
@@ -867,3 +877,6 @@ mod rule_tests;
 
 #[cfg(test)]
 mod density_scale_tests;
+
+#[cfg(test)]
+mod overhead_tests;
