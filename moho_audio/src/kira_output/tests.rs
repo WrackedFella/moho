@@ -576,6 +576,26 @@ fn a_placed_looped_voice_muted_and_raised_is_heard_again() {
 }
 
 #[test]
+fn set_volume_keeps_the_balance_of_a_placed_voice() {
+    let mut room = Room::new();
+    let request = Playback {
+        pan: Some(StereoGain {
+            left: 0.2,
+            right: 0.8,
+        }),
+        ..playback(40_000, 1.0, false)
+    };
+    let mut voice = room.output.start(request).expect("start");
+    room.skip(SETTLE_FRAMES);
+    room.assert_frame(0.1, 0.4);
+
+    room.output.set_volume(&mut voice, 0.5);
+
+    room.skip(SETTLE_FRAMES);
+    room.assert_frame(0.05, 0.2);
+}
+
+#[test]
 fn a_looping_unplaced_wav_is_streamed() {
     let mut room = Room::new();
 

@@ -18,9 +18,17 @@ pub struct KiraOutput<B: Backend = DefaultBackend> {
 /// One sound playing on a [`KiraOutput`].
 pub enum KiraVoice {
     /// Decoded in full before it started.
-    Decoded(StaticSoundHandle),
-    /// Decoded on its own thread while it plays.
+    Decoded(Decoded),
+    /// Decoded on its own thread while it plays. Only unplaced sounds stream, so it has no
+    /// ear gains to keep.
     Streamed(StreamingSoundHandle<FromFileError>),
+}
+
+/// A decoded sound's Kira handle and the factor its ear gains put into the volume.
+pub struct Decoded {
+    handle: StaticSoundHandle,
+    /// 1.0 for an unplaced sound; a later volume is multiplied by it to keep the balance.
+    ear_scale: f32,
 }
 
 impl KiraOutput {
@@ -62,6 +70,7 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
         // Kira 0.12.6 cannot return a FLAC stream to its start, so a looping FLAC would stop
         // after one pass; it is decoded in full instead.
         let streamed = looped && pan.is_none() && !is_flac(&bytes);
+        let ear_scale = pan.map_or(1.0, ear_scale);
         let (volume, panning) = match pan {
             Some(gain) => ear_levels(volume, gain),
             None => (volume, Panning::CENTER),
@@ -87,7 +96,7 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
             let data = data.volume(decibels).panning(panning);
             self.manager
                 .play(data)
-                .map(KiraVoice::Decoded)
+                .map(|handle| KiraVoice::Decoded(Decoded { handle, ear_scale }))
                 .map_err(|e| {
                     play_error(e, playback_failed, |()| {
                         playback_failed("the sound could not be built")
@@ -97,16 +106,17 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
     }
 
     fn set_volume(&mut self, voice: &mut KiraVoice, volume: f32) {
-        let decibels = to_decibels(volume);
         match voice {
-            KiraVoice::Decoded(handle) => handle.set_volume(decibels, Tween::default()),
-            KiraVoice::Streamed(handle) => handle.set_volume(decibels, Tween::default()),
+            KiraVoice::Decoded(decoded) => decoded
+                .handle
+                .set_volume(to_decibels(volume * decoded.ear_scale), Tween::default()),
+            KiraVoice::Streamed(handle) => handle.set_volume(to_decibels(volume), Tween::default()),
         }
     }
 
     fn stop(&mut self, voice: KiraVoice) {
         match voice {
-            KiraVoice::Decoded(mut handle) => handle.stop(Tween::default()),
+            KiraVoice::Decoded(mut decoded) => decoded.handle.stop(Tween::default()),
             KiraVoice::Streamed(mut handle) => handle.stop(Tween::default()),
         }
     }
@@ -153,10 +163,12 @@ fn ear_levels(volume: f32, gain: StereoGain) -> (f32, Panning) {
     if total <= 0.0 {
         return (0.0, Panning::CENTER);
     }
-    (
-        volume * (total / 2.0).sqrt(),
-        Panning((right - left) / total),
-    )
+    (volume * ear_scale(gain), Panning((right - left) / total))
+}
+
+/// The factor `ear_levels` puts into a volume: `sqrt((l² + r²) / 2)`.
+fn ear_scale(gain: StereoGain) -> f32 {
+    ((gain.left * gain.left + gain.right * gain.right) / 2.0).sqrt()
 }
 
 #[cfg(test)]
