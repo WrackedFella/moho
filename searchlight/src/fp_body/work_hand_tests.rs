@@ -587,9 +587,9 @@ fn a_cut_reload_eases_the_hand_back_to_the_handguard() {
 /// the check long enough to see, on shipped crouch and prone legs, settled.
 fn player_sim(rounds: u32, spares: Vec<Magazine>) -> SearchlightSim {
     let mut config = test_config(rifle_from(mag(30, rounds)), spares);
-    config.remove_ticks = 8;
+    config.remove_ticks = 16;
     config.seat_ticks = 8;
-    config.charge_ticks = 24;
+    config.charge_ticks = 48;
     config.check_ticks = 24;
     config.move_settings.crouch_ticks = 18;
     config.move_settings.prone_ticks = 42;

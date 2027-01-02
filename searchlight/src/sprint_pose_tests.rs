@@ -234,12 +234,18 @@ fn a_sprint_mid_reload_stops_it_and_lowers_the_rifle() {
         sim.tick(&sprint(), DT);
         poses.push(sim.held_pose());
     }
-    let from_shouldered =
-        |pose: &HeldPose| fields(pose).iter().map(|field| field.abs()).sum::<f32>();
+    let sprint_fields = fields(&SHIPPED_SPRINT_POSE);
+    let from_sprint = |pose: &HeldPose| {
+        fields(pose)
+            .iter()
+            .zip(sprint_fields)
+            .map(|(field, sprint)| (field - sprint).abs())
+            .sum::<f32>()
+    };
     for (index, pair) in poses.windows(2).enumerate() {
         assert!(
-            from_shouldered(&pair[1]) >= from_shouldered(&pair[0]),
-            "tick {}: the rifle moved back toward the shoulder, from {:?} to {:?}",
+            from_sprint(&pair[1]) <= from_sprint(&pair[0]) + 1e-6,
+            "tick {}: the rifle moved away from the sprint pose, from {:?} to {:?}",
             index + 1,
             pair[0],
             pair[1]
