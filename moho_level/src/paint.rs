@@ -80,9 +80,10 @@ impl GroundPaint {
 
         let count = self.grounds.len().min(MAX_GROUNDS);
         let mut raw = [0.0; MAX_GROUNDS];
-        sample(&self.first, uv, &mut raw[..count.min(4)]);
-        if let Some(second) = self.second.as_ref().filter(|_| count > 4) {
-            sample(second, uv, &mut raw[4..count]);
+        let split = count.min(4);
+        sample(&self.first, uv, &mut raw[..split]);
+        if let Some(second) = &self.second {
+            sample(second, uv, &mut raw[split..count]);
         }
         Some(GroundWeights {
             names: &self.grounds,
@@ -157,8 +158,9 @@ fn barycentric(corners: [Vec3; 3], target: Vec3) -> [f32; 3] {
         return [1.0 - along, 0.0, along];
     }
     let va = d3 * d6 - d5 * d4;
-    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
-        let along = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    if va <= 0.0 && d4 - d3 >= 0.0 {
+        // Past C the corner test above has already answered; the clamp only absorbs rounding.
+        let along = ((d4 - d3) / ((d4 - d3) + (d5 - d6))).clamp(0.0, 1.0);
         return [0.0, 1.0 - along, along];
     }
     let total = va + vb + vc;
@@ -203,13 +205,13 @@ fn sample(map: &Rgba8Image, uv: Vec2, out: &mut [f32]) {
 /// Make the first `count` raw values add up to 1: divide a sum over 1, and give a shortfall
 /// to the first ground. Channels past `count` are zero.
 fn share_out(mut raw: [f32; MAX_GROUNDS], count: usize) -> [f32; MAX_GROUNDS] {
-    let sum: f32 = raw[..count].iter().sum();
-    if sum > 1.0 {
-        for weight in &mut raw[..count] {
-            *weight /= sum;
-        }
-    } else if count > 0 {
-        raw[0] = (raw[0] + (1.0 - sum)).min(1.0);
+    let named = &mut raw[..count];
+    let sum: f32 = named.iter().sum();
+    for weight in named.iter_mut() {
+        *weight /= sum.max(1.0);
+    }
+    if let Some(first) = named.first_mut() {
+        *first = (*first + (1.0 - sum).max(0.0)).min(1.0);
     }
     raw
 }

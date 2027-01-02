@@ -597,3 +597,65 @@ fn a_single_ground_paint_gives_that_ground_all_the_weight() {
     assert_eq!(weights.weight("grass"), Some(1.0));
     assert_eq!(weights.iter().collect::<Vec<_>>(), [("grass", 1.0)]);
 }
+
+/// A scalene triangle in the XZ plane: A at the origin, B four along X, C at (1, 3).
+const SCALENE: [Vec3; 3] = [
+    Vec3::new(0.0, 0.0, 0.0),
+    Vec3::new(4.0, 0.0, 0.0),
+    Vec3::new(1.0, 0.0, 3.0),
+];
+
+#[track_caller]
+fn assert_shares(target: Vec3, expected: [f32; 3]) {
+    let got = barycentric(SCALENE, target);
+    for (share, want) in got.iter().zip(expected) {
+        assert!(
+            (share - want).abs() <= 1e-4,
+            "at {target}: got {got:?}, expected {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn the_vertex_and_edge_regions_give_hand_computed_shares() {
+    // Beyond each corner, and beyond each edge at a point whose nearest spot is not its middle.
+    assert_shares(Vec3::new(-1.0, 0.0, -1.0), [1.0, 0.0, 0.0]);
+    assert_shares(Vec3::new(6.0, 0.0, -1.0), [0.0, 1.0, 0.0]);
+    assert_shares(Vec3::new(0.0, 0.0, 5.0), [0.0, 0.0, 1.0]);
+    assert_shares(Vec3::new(1.0, 0.0, -1.0), [0.75, 0.25, 0.0]);
+    assert_shares(Vec3::new(-1.0, 0.0, 1.0), [0.8, 0.0, 0.2]);
+    assert_shares(Vec3::new(3.0, 0.0, 3.0), [0.0, 1.0 / 3.0, 2.0 / 3.0]);
+    assert_shares(Vec3::new(2.0, 0.0, 2.5), [0.0, 0.25, 0.75]);
+}
+
+#[test]
+fn a_point_on_the_face_gives_its_own_barycentric_shares() {
+    assert_shares(Vec3::new(2.0, 0.0, 1.0), [0.25, 60.0 / 144.0, 48.0 / 144.0]);
+    assert_shares(Vec3::new(2.0, 5.0, 1.0), [0.25, 60.0 / 144.0, 48.0 / 144.0]);
+}
+
+#[test]
+fn a_target_that_is_not_a_number_reads_the_first_corner() {
+    assert_eq!(barycentric(SCALENE, Vec3::NAN), [1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn bilinear_sampling_blends_both_rows_by_their_own_fractions() {
+    // A 2x3 map. At u = 0.6, v = 0.7 the pixel coordinates are 0.7 and 1.6: columns 0 and 1
+    // at 0.3 and 0.7, rows 1 and 2 at 0.4 and 0.6.
+    let pixels = [
+        [255, 255, 0, 0],
+        [255, 255, 0, 0],
+        [100, 0, 0, 0],
+        [200, 255, 0, 0],
+        [50, 255, 0, 0],
+        [150, 0, 0, 0],
+    ];
+    let mut out = [0.0; 4];
+
+    sample(&map([2, 3], &pixels), Vec2::new(0.6, 0.7), &mut out);
+
+    assert!((out[0] - 140.0 / 255.0).abs() <= 1e-4, "{out:?}");
+    assert!((out[1] - 117.3 / 255.0).abs() <= 1e-4, "{out:?}");
+    assert_eq!(out[2..], [0.0, 0.0]);
+}
