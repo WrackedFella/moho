@@ -110,6 +110,11 @@ impl Scene {
                 .textured_draws()
                 .map(|(mesh, texture, instance)| ((mesh, texture), instance)),
         );
+        let surface_draws = group_by_mesh(
+            self.world_meshes
+                .surface_draws()
+                .map(|(mesh, look, instance)| ((mesh, look), instance)),
+        );
         let skinned_draws: Vec<_> = self
             .world_meshes
             .skinned_draws()
@@ -136,6 +141,10 @@ impl Scene {
 
         for ((mesh, texture), instances) in &world_draws {
             renderer.enqueue_textured_draw(*mesh, *texture, instances);
+        }
+
+        for ((mesh, look), instances) in &surface_draws {
+            renderer.enqueue_surface_draw(*mesh, *look, instances);
         }
 
         for (mesh, texture, instance, palette) in skinned_draws {

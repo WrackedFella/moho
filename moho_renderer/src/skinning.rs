@@ -617,6 +617,7 @@ mod tests {
             texture: 9,
             source: VertexSource::Mesh,
             passes: Passes::Both,
+            shading: crate::types::Shading::Material,
         };
 
         assert_eq!(posed.source, VertexSource::Arena { first_vertex: 10 });

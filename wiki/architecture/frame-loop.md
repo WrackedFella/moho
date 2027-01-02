@@ -93,7 +93,10 @@ The tick drains one channel per event family, in this order:
 Audio events are drained in `Game::frame` and forwarded to `AudioSystem`, since the runner
 owns it. `AudioEvent::PlaySoundAt` carries a world position: `AudioSystem` attenuates
 sound-effect and voice sources by distance from its `Listener` (full volume within 2 m,
-inverse distance beyond, not played past 100 m; `moho_audio/src/spatial.rs`). They are also
+inverse distance beyond, not played past 100 m; `moho_audio/src/spatial.rs`). An
+`AudioSource` that names a `Reach` instead fades from full volume at 2 m (or half the reach,
+if nearer) to exactly silence at the reach, as `(1 - t) / (1 + 9t)` (`moho_audio/src/reach.rs`);
+`PlaySoundAt` has none. Both are also
 constant-power panned by direction relative to the listener's facing (centred sounds play
 3 dB quieter per ear; stereo files are folded to mono). A rear cue scales volume by 1.0 at
 or in front of the listener's side, falling linearly to half straight behind. Why channels instead of handling inside bus handlers: [events](events.md#the-channel-hand-off).

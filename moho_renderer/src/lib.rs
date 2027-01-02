@@ -18,7 +18,7 @@ mod gpu_types;
 mod sky;
 pub use gpu_types::{LightingGpu, ShadowGpu};
 pub use moho_render_api::{InstanceGpu, MaterialGpu};
-use moho_render_api::{Rgba8Image, WorldMesh};
+use moho_render_api::{Rgba8Image, SurfaceLooks, WorldMesh};
 mod block_on;
 mod bloom;
 mod exposure;
@@ -54,6 +54,7 @@ mod shadow;
 mod skinning;
 mod ssao;
 mod ssr;
+mod surface_looks;
 mod textures;
 mod types;
 
@@ -151,6 +152,17 @@ pub trait RendererBackend {
         instances: &[InstanceGpu],
     ) {
         let _ = (mesh, texture, instances);
+    }
+    /// Replace every surface look with `looks`. No-op by default.
+    fn set_surface_looks(&mut self, looks: &SurfaceLooks) {
+        let _ = looks;
+    }
+    /// Queue a previously-registered mesh for drawing with the look at index `look` of the
+    /// set last given to [`set_surface_looks`](Self::set_surface_looks). The default ignores
+    /// the look and calls `enqueue_draw`.
+    fn enqueue_surface_draw(&mut self, mesh: u32, look: u32, instances: &[InstanceGpu]) {
+        let _ = look;
+        self.enqueue_draw(mesh, instances);
     }
     /// Upload the skin (four joints and weights per vertex) of the mesh under `mesh`,
     /// registered by [`register_world_mesh`](Self::register_world_mesh). No-op by default.
@@ -339,6 +351,12 @@ impl RendererBackend for Renderer<'_> {
     }
     fn enqueue_textured_draw(&mut self, mesh: u32, texture: u32, instances: &[InstanceGpu]) {
         self.enqueue_textured_draw(mesh, texture, instances);
+    }
+    fn set_surface_looks(&mut self, looks: &SurfaceLooks) {
+        self.set_surface_looks(looks);
+    }
+    fn enqueue_surface_draw(&mut self, mesh: u32, look: u32, instances: &[InstanceGpu]) {
+        self.enqueue_surface_draw(mesh, look, instances);
     }
     fn enqueue_unshadowed_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
         self.enqueue_unshadowed_draw(mesh, instances);

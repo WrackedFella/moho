@@ -18,6 +18,7 @@ pub fn main_shader_source() -> String {
         include_str!("../../../shaders/reflection.wgsl"),
         include_str!("../../../shaders/octahedral.wgsl"),
         include_str!("../../../shaders/fragment.wgsl"),
+        include_str!("../../../shaders/surface_look.wgsl"),
     ]
     .join("\n\n")
 }
