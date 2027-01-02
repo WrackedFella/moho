@@ -8,7 +8,6 @@ publish = false
 moho_core = { path = "../moho_core" }
 glam = { workspace = true }
 kira = { workspace = true }
-rodio = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 

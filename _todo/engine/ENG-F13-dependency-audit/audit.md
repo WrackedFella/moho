@@ -15,7 +15,7 @@ declarations are follow-ups, not verdicts. Evidence: appendices A–D.
 | `egui-winit` | keep | keep | Green light; `ttf-parser` advisory handled by ENG-F2-03 | — | ENG-F2-03 | keep (accepted 2026-10-07) |
 | `egui-wgpu` | keep | keep | Green light; 0.36.2 out, re-check the wgpu-30 block | — | 0.34→0.36 | keep (accepted 2026-10-07) |
 | `rapier3d` | keep | keep | Green light; no realistic homebrew for physics | — | 0.32→0.36; may unpin glam and clear `paste` (ENG-F2-04) | keep (accepted 2026-10-07) |
-| `rodio` | keep | keep | Green light; MPL-2.0 codecs fine unmodified | — | Own gain/pan math lands with ENG-F16 | keep (accepted 2026-10-07) |
+| `rodio` | keep | keep | Green light; MPL-2.0 codecs fine unmodified | — | Own gain/pan math lands with ENG-F16 | replaced by `kira` (2027-01-02, #1872) |
 | `glam` | keep | keep | Green light: 156M dl | — | 0.30→0.34 after rapier3d | keep (accepted 2026-10-07) |
 | `serde` | keep | keep | Green light | — | Remove from moho_ui only; ENG-F2-03 wrongly lists moho_core | keep (accepted 2026-10-07) |
 | `bytemuck` | keep | keep | Green light; GPU layouts | — | Remove from root, moho_core (ENG-F2-03) | keep (accepted 2026-10-07) |
@@ -44,7 +44,7 @@ declarations are follow-ups, not verdicts. Evidence: appendices A–D.
 | Scene format (ENG-F14) | glTF via `gltf` 1.4 | same | Confirms glTF 2.0; 0 unsafe; note: one owner, last release 2024-05, repo active | glTF via `gltf` 1.4 (accepted 2026-10-07) |
 | Image decoding (ENG-F14) | `image` (png) | same | Already in tree; KTX2/Basis deferred, no consumer | `image` (png) (accepted 2026-10-07) |
 | Logging (engine-wide) | `tracing` + `tracing-subscriber` | same | Spans and structured fields; already in tree | `tracing` + `tracing-subscriber` (accepted 2026-10-07) |
-| Positional audio (ENG-F16) | keep `rodio` | `rodio` + own gain/pan (~150–250 lines) | rodio's spatial model is crude; `kira` is the fallback (duplicates glam/cpal/symphonia) | `rodio` + own gain/pan (2026-10-07) |
+| Positional audio (ENG-F16) | keep `rodio` | `rodio` + own gain/pan (~150–250 lines) | rodio's spatial model is crude; `kira` is the fallback (duplicates glam/cpal/symphonia) | `kira` + own gain/pan (2027-01-02, #1872): radios, machines, layered sounds and reverb need sounds that change while they play |
 | Data/mod format (ENG-F19) | `toml` | same | Override-by-id is a table merge; `ron` if enum-heavy | `toml` (accepted 2026-10-07) |
 
 ## Where each call is carried out

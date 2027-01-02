@@ -10,7 +10,7 @@ The audio system is built around five core components:
 - **`AudioSource`** - Individual audio file representation with category metadata
 - **`AudioEvent`** - Event types for triggering UI and game sounds
 - **`AudioSettings`** - User-configurable volume controls per category
-- **`AudioOutput`** - The port `AudioSystem` plays through: rodio on the default device in game, a recording fake in tests
+- **`AudioOutput`** - The port `AudioSystem` plays through: Kira on the default device in game, a recording fake in tests
 
 ## 2 Quick Start
 
@@ -101,11 +101,12 @@ Audio sources are categorized for volume control:
 - **UI Sound Latency**: <5ms (pre-loaded)
 - **Other Sound Latency**: 10-50ms (loaded on-demand)
 - **Memory Usage**: ~1-5MB for cached UI sounds
-- **Background Music**: Streamed (minimal memory overhead)
+- **Background Music**: Streamed, decoded on its own thread while it plays (a looping FLAC is decoded in full, because Kira 0.12.6 cannot return a FLAC stream to its start)
+- **Other sounds**: Decoded in full when they start
 
 ## 8 Thread Safety
 
-`AudioSystem` is **not** `Send` or `Sync` because `rodio` requires staying on the same thread. Always create and use `AudioSystem` on the main thread.
+`AudioSystem` is **not** `Send` or `Sync` because Kira's audio device handle stays on the thread that opened it. Always create and use `AudioSystem` on the main thread.
 
 ## 9 Testing
 

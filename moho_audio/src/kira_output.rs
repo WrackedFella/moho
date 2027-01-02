@@ -1,12 +1,14 @@
 //! [`AudioOutput`] backed by Kira and the default audio device.
 
-use crate::error::AudioResult;
+use crate::error::{AudioError, AudioResult};
 use crate::output::{AudioOutput, Playback};
-use kira::AudioManager;
+use crate::spatial::StereoGain;
 use kira::backend::{Backend, DefaultBackend};
 use kira::sound::FromFileError;
-use kira::sound::static_sound::StaticSoundHandle;
-use kira::sound::streaming::StreamingSoundHandle;
+use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
+use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
+use kira::{AudioManager, AudioManagerSettings, Decibels, Panning, PlaySoundError, Tween};
+use std::io::Cursor;
 
 /// Plays voices on Kira's main track.
 pub struct KiraOutput<B: Backend = DefaultBackend> {
@@ -26,16 +28,17 @@ impl KiraOutput {
     ///
     /// # Errors
     ///
-    /// Returns [`AudioError::InitializationFailed`](crate::AudioError::InitializationFailed)
-    /// if no device can be opened.
+    /// Returns [`AudioError::InitializationFailed`] if no device can be opened.
     pub fn open_default() -> AudioResult<Self> {
-        todo!("open Kira's default backend")
+        let manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
+            .map_err(|e| AudioError::InitializationFailed(e.to_string()))?;
+        Ok(Self { manager })
     }
 }
 
+#[cfg(test)]
 impl<B: Backend> KiraOutput<B> {
     /// An output on a manager the test built, with its own backend and main-track effects.
-    #[cfg(test)]
     pub(crate) fn with_manager(manager: AudioManager<B>) -> Self {
         Self { manager }
     }
@@ -44,21 +47,99 @@ impl<B: Backend> KiraOutput<B> {
 impl<B: Backend> AudioOutput for KiraOutput<B> {
     type Voice = KiraVoice;
 
-    fn start(&mut self, _playback: Playback) -> AudioResult<KiraVoice> {
-        todo!("start a Kira sound")
+    fn start(&mut self, playback: Playback) -> AudioResult<KiraVoice> {
+        let Playback {
+            path,
+            bytes,
+            volume,
+            looped,
+            pan,
+        } = playback;
+        let load_failed =
+            |e: FromFileError| AudioError::LoadFailed(format!("Failed to decode {path}: {e}"));
+        let playback_failed = |e: &str| AudioError::PlaybackFailed(format!("{path}: {e}"));
+
+        // Kira 0.12.6 cannot return a FLAC stream to its start, so a looping FLAC would stop
+        // after one pass; it is decoded in full instead.
+        let streamed = looped && pan.is_none() && !is_flac(&bytes);
+        let (volume, panning) = match pan {
+            Some(gain) => ear_levels(volume, gain),
+            None => (volume, Panning::CENTER),
+        };
+        let decibels = to_decibels(volume);
+
+        if streamed {
+            let data = StreamingSoundData::from_cursor(Cursor::new(bytes))
+                .map_err(load_failed)?
+                .loop_region(..)
+                .volume(decibels)
+                .panning(panning);
+            match self.manager.play(data) {
+                Ok(handle) => Ok(KiraVoice::Streamed(handle)),
+                Err(PlaySoundError::SoundLimitReached) => Err(playback_failed("too many sounds")),
+                Err(PlaySoundError::IntoSoundError(e)) => Err(load_failed(e)),
+            }
+        } else {
+            let mut data = StaticSoundData::from_cursor(Cursor::new(bytes)).map_err(load_failed)?;
+            if pan.is_some() {
+                data.frames = data.frames.iter().map(|frame| frame.as_mono()).collect();
+            }
+            let data = if looped { data.loop_region(..) } else { data };
+            let data = data.volume(decibels).panning(panning);
+            match self.manager.play(data) {
+                Ok(handle) => Ok(KiraVoice::Decoded(handle)),
+                Err(PlaySoundError::SoundLimitReached) => Err(playback_failed("too many sounds")),
+                Err(PlaySoundError::IntoSoundError(())) => {
+                    Err(playback_failed("the sound could not be built"))
+                }
+            }
+        }
     }
 
-    fn set_volume(&mut self, _voice: &mut KiraVoice, _volume: f32) {
-        todo!("set a Kira sound's volume")
+    fn set_volume(&mut self, voice: &mut KiraVoice, volume: f32) {
+        let decibels = to_decibels(volume);
+        match voice {
+            KiraVoice::Decoded(handle) => handle.set_volume(decibels, Tween::default()),
+            KiraVoice::Streamed(handle) => handle.set_volume(decibels, Tween::default()),
+        }
     }
 
-    fn stop(&mut self, _voice: KiraVoice) {
-        todo!("stop a Kira sound")
+    fn stop(&mut self, voice: KiraVoice) {
+        match voice {
+            KiraVoice::Decoded(mut handle) => handle.stop(Tween::default()),
+            KiraVoice::Streamed(mut handle) => handle.stop(Tween::default()),
+        }
     }
 
     fn detach(&mut self, _voice: KiraVoice) {
-        todo!("detach a Kira sound")
+        // Dropping a Kira handle lets its sound play to the end.
     }
+}
+
+fn is_flac(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"fLaC")
+}
+
+/// Volume in decibels, held at Kira's floor so a silent volume never reaches minus infinity.
+fn to_decibels(volume: f32) -> Decibels {
+    if volume <= 0.0 {
+        return Decibels::SILENCE;
+    }
+    Decibels((20.0 * volume.log10()).max(Decibels::SILENCE.0))
+}
+
+/// One volume and a panning that make Kira's `sqrt(1 -/+ p)` ear factors equal `gain`.
+fn ear_levels(volume: f32, gain: StereoGain) -> (f32, Panning) {
+    let left = gain.left * gain.left;
+    let right = gain.right * gain.right;
+    let total = left + right;
+    if total <= 0.0 {
+        return (0.0, Panning::CENTER);
+    }
+    (
+        volume * (total / 2.0).sqrt(),
+        Panning((right - left) / total),
+    )
 }
 
 #[cfg(test)]

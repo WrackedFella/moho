@@ -125,7 +125,7 @@ bus.process_deferred();  // Future: will execute deferred events
 
 ### 2.4 ✅ Pattern 4: Non-Send Types (Audio System)
 
-**Problem**: `AudioSystem` is not `Send + Sync` (rodio limitation).
+**Problem**: `AudioSystem` is not `Send + Sync` (the audio device handle stays on the thread that opened it).
 
 **Solution**: Keep on main thread, use channels for events.
 
