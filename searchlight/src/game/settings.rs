@@ -65,6 +65,20 @@ impl SearchlightGame {
     pub(super) fn answer_menu(&mut self, ctx: &mut EventContext<'_>) {
         let events = self.stage.shell().menu_mut().take_events();
         for event in events {
+            // The focus follows the mouse, so it may stand in for a selection only while the
+            // quick move itself emptied that selection; anything else the player does ends it.
+            if matches!(
+                event,
+                MenuEvent::PressedEmpty { .. }
+                    | MenuEvent::MoveRequested { .. }
+                    | MenuEvent::ActionPicked { .. }
+                    | MenuEvent::BarChosen {
+                        action: MenuAction::UseSelected,
+                        ..
+                    }
+            ) {
+                self.quick_moved_from = None;
+            }
             match event {
                 MenuEvent::Chosen(MenuAction::Resume) => self.enter_play(),
                 MenuEvent::Chosen(MenuAction::Play | MenuAction::Levels) => {
