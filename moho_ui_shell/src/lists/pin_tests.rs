@@ -341,7 +341,7 @@ fn an_open_action_list_hides_the_pin_reads_no_popup_and_closing_it_shows_the_pin
         if let Some(key) = step {
             press(&mut stack, key);
         }
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let texts = stack.texts(SIZE);
         opened.push((
             shown(&stack),
@@ -365,7 +365,7 @@ fn an_open_action_list_hides_the_pin_reads_no_popup_and_closing_it_shows_the_pin
 #[test]
 fn a_pin_set_while_the_action_list_is_open_shows_when_it_closes() {
     let mut stack = carried_and_crate();
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
 
     stack.pin_tooltip(details());
     let open = (shown(&stack), stack.popup());
@@ -562,7 +562,7 @@ fn a_stale_pin_rect_does_not_swallow_pointer_input_while_an_action_list_is_open(
         let mut stack = carried_and_crate();
         stack.pin_tooltip(wide());
         paints(&stack);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         stack
     };
     let unload_shown =

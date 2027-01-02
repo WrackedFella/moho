@@ -1024,6 +1024,27 @@ pub(super) fn tap_keys(game: &mut SearchlightGame, ctx: &mut EventContext<'_>, k
     }
 }
 
+/// Opens the action list of the selected item as the game will with a key of its own, then
+/// presses `keys` on it. The selection follows the focus once an arrow has been pressed; with
+/// nothing selected yet, Right and Left select the focused row again and leave the focus where
+/// it was.
+pub(super) fn open_the_selected_list_and_press(game: &mut SearchlightGame, keys: &[Key]) {
+    let events_clock = GameClock::default();
+    let mut ctx = EventContext::new(&events_clock, None, None);
+    if game.selected.is_none() {
+        tap_keys(game, &mut ctx, &[Key::ArrowRight, Key::ArrowLeft]);
+    }
+    let selected = game
+        .selected
+        .clone()
+        .expect("an arrow key selects the focused row");
+    assert!(
+        game.stage.shell().menu_mut().open_actions(&selected),
+        "the selected item has an action list to open"
+    );
+    tap_keys(game, &mut ctx, keys);
+}
+
 /// A game on the gear screen carrying `inventory`, knowing the test rounds, with the focus on
 /// the inventory list's first row.
 pub(super) fn gear_screen_carrying(inventory: Vec<Item>) -> (SearchlightGame, GameClock) {

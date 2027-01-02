@@ -430,7 +430,7 @@ mod tests {
         });
         let closed = stack.visible_rows(SIZE);
 
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let open = stack.visible_rows(SIZE);
         press(&mut stack, Key::Escape);
         let closed_again = stack.visible_rows(SIZE);

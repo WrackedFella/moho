@@ -264,7 +264,7 @@ fn cases() -> Vec<Case> {
             bar: shift_bar(),
             act: |stack| {
                 stack.hover(over(0, 2, 0), SIZE);
-                press(stack, Key::Space);
+                stack.open_focused_actions();
                 holding(stack, &[Key::Shift]);
                 stack.click(over(1, 2, 0), SIZE, false);
             },

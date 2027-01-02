@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn the_bar_takes_no_key_or_click_while_actions_are_open() {
         let mut stack = barred_stack(rig_and_backpack(), details_and_close());
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
 
         press(&mut stack, Key::D);
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn a_bar_choice_during_a_target_pick_keeps_the_pick() {
         let mut stack = barred_stack(rig_and_backpack(), details_and_close());
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::Enter);
         let picking = is_shown(&stack.texts(SIZE), PICKING_LOAD_FROM_MAGAZINE);
 
@@ -345,29 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn space_bound_on_the_bar_still_opens_the_rows_actions() {
-        let bar = vec![
-            bar_entry("Sort", vec![Binding::key(Key::Space)], DETAILS),
-            bar_entry("Close", vec![Binding::key(Key::Tab)], CLOSE),
-        ];
-        let mut stack = barred_stack(rig_and_backpack(), bar);
-
-        press(&mut stack, Key::Space);
-        let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
-        let by_space = bar_choices(&mut stack);
-        press(&mut stack, Key::Space);
-        press(&mut stack, Key::Tab);
-
-        assert!(opened, "Space opened the row's action list");
-        assert_eq!(by_space, [], "Sort is not chosen");
-        assert_eq!(
-            stack.take_events(),
-            [bar_chosen(CLOSE, Some((10, 7)))],
-            "the bar works once the actions are closed"
-        );
-    }
-
-    #[test]
     fn the_screens_own_keys_win_over_the_bar_on_a_lists_screen() {
         let reserved = [
             Input::Key(Key::ArrowUp),
@@ -376,7 +353,6 @@ mod tests {
             Input::Key(Key::ArrowRight),
             Input::Key(Key::Enter),
             Input::Key(Key::Escape),
-            Input::Key(Key::Space),
             Input::Mouse(MouseButton::Left),
             Input::Mouse(MouseButton::Right),
         ];

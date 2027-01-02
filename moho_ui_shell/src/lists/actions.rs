@@ -159,7 +159,7 @@ impl<A> OpenLists<A> {
     }
 
     /// Opens the actions of the focused row, if it has any.
-    pub(super) fn open_actions(&mut self) {
+    pub(crate) fn open_actions(&mut self) {
         let Some(list) = self.data.lists.get(self.focus) else {
             return;
         };
@@ -318,7 +318,7 @@ mod tests {
         let mut by_space = rb_stack();
         let closed = by_space.texts(SIZE);
         let closed_tips = tip_texts(&by_space);
-        press(&mut by_space, Key::Space);
+        by_space.open_focused_actions();
         let by_space_texts = by_space.texts(SIZE);
         let mut by_click = rb_stack();
         by_click.right_click(over(0, 2, 0), SIZE);
@@ -378,7 +378,7 @@ mod tests {
         press(&mut stack, Key::ArrowDown);
         let on_bandage = stack.texts(SIZE);
 
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let after_space = stack.texts(SIZE);
         stack.right_click(over(0, 2, 1), SIZE);
         let after_right_click = stack.texts(SIZE);
@@ -387,13 +387,13 @@ mod tests {
         let after_no_row = stack.texts(SIZE);
         press(&mut stack, Key::ArrowRight);
         let on_empty = stack.texts(SIZE);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         stack.right_click(over(1, 2, 0), SIZE);
         let after_empty = stack.texts(SIZE);
         let silent = quiet(stack.take_events());
         press(&mut stack, Key::ArrowLeft);
         press(&mut stack, Key::ArrowUp);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let on_magazine = stack.texts(SIZE);
 
         assert_eq!(after_space, on_bandage);
@@ -412,7 +412,7 @@ mod tests {
         let data = lists_of(rig_and_backpack());
         let mut by_key = MenuStack::new();
         by_key.push_lists(data.clone());
-        press(&mut by_key, Key::Space);
+        by_key.open_focused_actions();
         press(&mut by_key, Key::ArrowDown);
         let on_unload = find(&by_key.texts(SIZE), "Unload").color;
         by_key.on_key(Input::Key(Key::Enter), true, true);
@@ -454,7 +454,7 @@ mod tests {
         let data = lists_of(rig_and_backpack());
         let mut by_key = MenuStack::new();
         by_key.push_lists(data.clone());
-        press(&mut by_key, Key::Space);
+        by_key.open_focused_actions();
         press(&mut by_key, Key::Enter);
         let started = (
             by_key.take_events(),
@@ -489,7 +489,7 @@ mod tests {
         let cancelled_by = |cancel: &dyn Fn(&mut MenuStack<u32>)| {
             let mut stack = MenuStack::new();
             stack.push_lists(with_back(rig_and_backpack(), 99));
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             press(&mut stack, Key::Enter);
             press(&mut stack, Key::ArrowRight);
             press(&mut stack, Key::ArrowDown);
@@ -585,7 +585,7 @@ mod tests {
             stack.push_lists(acting_lists(&sizes, &before));
             presses(&mut stack, Key::ArrowRight, source_list);
             presses(&mut stack, Key::ArrowDown, source_row);
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             press(&mut stack, Key::ArrowDown);
             let mut pick_focus = None;
             if picking {
@@ -649,7 +649,7 @@ mod tests {
     fn set_lists_without_the_source_row_or_its_action_ends_the_pick_and_sends_nothing() {
         let picking = || {
             let mut stack = rb_stack();
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             press(&mut stack, Key::Enter);
             stack
         };
@@ -704,7 +704,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(",")
         };
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let mut seen = vec![on_action(&stack)];
 
         for key in [Key::ArrowUp, Key::ArrowDown, Key::ArrowDown, Key::ArrowDown] {
@@ -732,7 +732,7 @@ mod tests {
                 .map(|i| acting(row(&format!("r{i:02}"), None, None, i), vec![unload()]))
                 .collect(),
         )]));
-        press(&mut long, Key::Space);
+        long.open_focused_actions();
         long.scroll(5.0, [0.0, 0.0], SIZE);
         let after_wheel = long.texts(SIZE);
 
@@ -760,7 +760,7 @@ mod tests {
         let closed_by = |close: &dyn Fn(&mut MenuStack<u32>)| {
             let mut stack = MenuStack::new();
             stack.push_lists(with_back(rig_and_backpack(), 99));
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             let was_open = is_shown(&stack.texts(SIZE), LOAD_LABEL);
             close(&mut stack);
             let texts = stack.texts(SIZE);
@@ -781,14 +781,12 @@ mod tests {
         );
 
         let by_escape = closed_by(&|stack| press(stack, Key::Escape));
-        let by_space = closed_by(&|stack| press(stack, Key::Space));
         let by_right_click = closed_by(&|stack| stack.right_click(over(0, 2, 0), SIZE));
         let by_right_click_elsewhere = closed_by(&|stack| stack.right_click(over(1, 2, 1), SIZE));
         let by_click_on_a_row = closed_by(&|stack| stack.click(over(1, 2, 0), SIZE, false));
         let by_click_on_nothing = closed_by(&|stack| stack.click([5.0, 5.0], SIZE, false));
 
         assert_eq!(by_escape, expected);
-        assert_eq!(by_space, expected);
         assert_eq!(by_right_click, expected);
         assert_eq!(by_right_click_elsewhere, expected);
         assert_eq!(by_click_on_a_row, expected);
@@ -799,7 +797,7 @@ mod tests {
     fn set_lists_keeps_the_focused_action_by_value_and_closes_when_the_row_loses_its_actions() {
         let colour_of = |stack: &MenuStack<u32>, label: &str| find(&stack.texts(SIZE), label).color;
         let mut stack = rb_stack();
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::ArrowDown);
 
         stack.set_lists(rig_with(vec![magazine(vec![unload(), load()]), bandage()]));
@@ -820,7 +818,7 @@ mod tests {
         let mut closed_by_the_data = Vec::new();
         for data in [lists_of(vec![backpack()]), rig_with(vec![bandage()])] {
             let mut other = rb_stack();
-            press(&mut other, Key::Space);
+            other.open_focused_actions();
             other.set_lists(data);
             closed_by_the_data.push((
                 is_shown(&other.texts(SIZE), LOAD_LABEL),
@@ -841,7 +839,7 @@ mod tests {
         let data = lists_of(rig_and_backpack());
         let mut by_key = MenuStack::new();
         by_key.push_lists(data.clone());
-        press(&mut by_key, Key::Space);
+        by_key.open_focused_actions();
         press(&mut by_key, Key::Enter);
         press(&mut by_key, Key::ArrowDown);
         press(&mut by_key, Key::Enter);
@@ -861,7 +859,7 @@ mod tests {
     fn picking_the_source_row_itself_releases_and_sends_nothing() {
         let released_by = |release: &dyn Fn(&mut MenuStack<u32>)| {
             let mut stack = rb_stack();
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             press(&mut stack, Key::Enter);
             let was = marked(&stack);
             release(&mut stack);
@@ -892,7 +890,7 @@ mod tests {
             rig(vec![magazine(vec![load()]), bandage()]),
             list(9, "Ground", Vec::new()),
         ]);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::Enter);
         let started = marked(&stack);
         press(&mut stack, Key::ArrowRight);
@@ -931,7 +929,7 @@ mod tests {
         press(&mut stack, Key::Enter);
         let held = marked(&stack);
 
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let after_space = (
             marked(&stack),
             is_shown(&stack.texts(SIZE), LOAD_LABEL),
@@ -943,7 +941,7 @@ mod tests {
             is_shown(&stack.texts(SIZE), LOAD_LABEL),
             stack.take_events(),
         );
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let reopened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
 
         assert_eq!(held, ["» Magazine"]);
@@ -963,7 +961,7 @@ mod tests {
         press(&mut stack, Key::Enter);
         let moving = marked(&stack);
         press(&mut stack, Key::Enter);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::Enter);
         let picking = marked(&stack);
         let texts = stack.texts(SIZE);
@@ -996,11 +994,11 @@ mod tests {
         // A single list starts at 480: 480 - 16 - 1280.
         let left = -816.0;
         presses(&mut stack, Key::ArrowDown, 16);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let fits = stack.texts(SIZE);
         press(&mut stack, Key::Escape);
         presses(&mut stack, Key::ArrowDown, 2);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let too_low = stack.texts(SIZE);
 
         assert_eq!(
@@ -1023,7 +1021,7 @@ mod tests {
     #[test]
     fn hover_focuses_an_action_and_elsewhere_changes_nothing_while_open() {
         let mut stack = rb_stack();
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let colours = |stack: &MenuStack<u32>| {
             let texts = stack.texts(SIZE);
             (
@@ -1065,7 +1063,7 @@ mod tests {
         };
         let mut stack = stack_of(vec![list(1, "A", rows((0..40).collect()))]);
         presses(&mut stack, Key::ArrowDown, 39);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         stack.texts(SIZE);
         let moved: Vec<u32> = std::iter::once(39).chain(0..39).collect();
 
@@ -1088,7 +1086,7 @@ mod tests {
     #[test]
     fn renaming_the_pending_action_changes_the_held_rows_mark() {
         let mut stack = rb_stack();
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::Enter);
         let renamed = action("Load rounds", LOAD, ActionTarget::AnotherRow);
 
@@ -1104,7 +1102,7 @@ mod tests {
     #[test]
     fn a_row_inserted_before_the_magazine_keeps_its_actions_open_on_the_magazine() {
         let mut stack = rb_stack();
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
 
         stack.set_lists(rig_with(vec![
             new_row(),
@@ -1132,14 +1130,14 @@ mod tests {
     fn a_row_inserted_before_the_source_row_keeps_the_target_pick_on_the_magazine() {
         let inserted = || rig_with(vec![new_row(), magazine(vec![load(), unload()]), bandage()]);
         let mut cancelled = rb_stack();
-        press(&mut cancelled, Key::Space);
+        cancelled.open_focused_actions();
         press(&mut cancelled, Key::Enter);
         cancelled.set_lists(inserted());
         let still_picking = marked(&cancelled);
         press(&mut cancelled, Key::Escape);
         let after_escape = (focused_labels(&cancelled), cancelled.take_events());
         let mut placed = rb_stack();
-        press(&mut placed, Key::Space);
+        placed.open_focused_actions();
         press(&mut placed, Key::Enter);
         placed.set_lists(inserted());
         press(&mut placed, Key::ArrowRight);
@@ -1156,7 +1154,7 @@ mod tests {
     #[test]
     fn a_right_click_over_another_list_during_a_target_pick_focuses_the_source_row() {
         let mut stack = rb_stack();
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::Enter);
         let picking = marked(&stack);
 
@@ -1174,9 +1172,7 @@ mod tests {
         let repeat = |stack: &mut MenuStack<u32>, key| stack.on_key(Input::Key(key), true, true);
         let mut stack = rb_stack();
 
-        repeat(&mut stack, Key::Space);
-        let repeat_space = is_shown(&stack.texts(SIZE), LOAD_LABEL);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         repeat(&mut stack, Key::Enter);
         let open_after_repeat = (
             is_shown(&stack.texts(SIZE), LOAD_LABEL),
@@ -1189,7 +1185,6 @@ mod tests {
         let picking_after_repeat = (marked(&stack), stack.take_events());
         press(&mut stack, Key::Enter);
 
-        assert!(!repeat_space);
         assert_eq!(open_after_repeat, (true, vec![], vec![]));
         assert_eq!(
             picking_after_repeat,
@@ -1241,7 +1236,7 @@ mod tests {
         let mut extras = Vec::new();
         for visible_row in [0, 9, 18] {
             stack.hover(over(0, 1, visible_row), SIZE);
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             let open = stack.visible_rows(SIZE);
             press(&mut stack, Key::Escape);
             let added: Vec<Rect> = open
@@ -1289,7 +1284,7 @@ mod tests {
         let closed = by_space.visible_rows(SIZE);
         by_space.hover(over_slot(1, 0), SIZE);
 
-        press(&mut by_space, Key::Space);
+        by_space.open_focused_actions();
         by_click.right_click(over_slot(1, 0), SIZE);
 
         for (how, stack) in [("Space", &mut by_space), ("right click", &mut by_click)] {

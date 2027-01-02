@@ -1440,7 +1440,7 @@ mod tests {
     fn a_release_while_the_action_list_is_open_does_nothing() {
         let mut stack = rb_stack();
         stack.hover(over(0, 2, 0), SIZE);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
 
         stack.left_release(over(1, 2, 0), SIZE);
@@ -1633,7 +1633,7 @@ mod tests {
         let mut stack = stack_of(vec![grid_list(1, "Pack", 4, vec![hidden])]);
         let at = over_cell(544.0, CELL, 0, 0);
 
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let after_space = is_shown(&stack.texts(SIZE), "Unload");
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Enter);

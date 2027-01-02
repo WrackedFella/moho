@@ -1356,7 +1356,7 @@ mod tests {
         let fill = stack.selection_paint(SIZE);
         stack.take_events();
 
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Escape);

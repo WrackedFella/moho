@@ -502,7 +502,6 @@ fn enter_escape_arrows_space_and_every_mouse_button_stay_with_a_screen_over_play
         Input::Key(Key::ArrowDown),
         Input::Key(Key::ArrowLeft),
         Input::Key(Key::ArrowRight),
-        Input::Key(Key::Space),
         Input::Mouse(MouseButton::Left),
         Input::Mouse(MouseButton::Right),
         Input::Mouse(MouseButton::Middle),

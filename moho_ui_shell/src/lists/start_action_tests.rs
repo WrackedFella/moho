@@ -372,10 +372,10 @@ fn a_start_on_a_menu_screen_or_no_screen_says_so() {
 #[test]
 fn a_start_replaces_an_open_action_list_and_a_waiting_pick() {
     let mut open = stack_with(screen());
-    press(&mut open, Key::Space);
+    open.open_focused_actions();
     let opened = is_shown(&open.texts(SIZE), LOAD_LABEL);
     let mut waiting = stack_with(screen_with(vec![load(), unload()]));
-    press(&mut waiting, Key::Space);
+    waiting.open_focused_actions();
     press(&mut waiting, Key::Enter);
     let was_waiting = marked(&waiting);
 
@@ -412,18 +412,18 @@ fn a_start_that_fails_leaves_a_held_item_a_waiting_pick_and_an_open_action_list_
     let on_rows: [(&str, Setup); 3] = [
         ("a row held by key", |stack| hold(stack, over(0, 2, 1))),
         ("a pick waiting", |stack| {
-            press(stack, Key::Space);
+            stack.open_focused_actions();
             press(stack, Key::Enter);
         }),
-        ("an action list open", |stack| press(stack, Key::Space)),
+        ("an action list open", |stack| stack.open_focused_actions()),
     ];
     let on_shown: [(&str, Setup); 3] = [
         ("a row held by key", |stack| press(stack, Key::Enter)),
         ("a pick waiting", |stack| {
-            press(stack, Key::Space);
+            stack.open_focused_actions();
             press(stack, Key::Enter);
         }),
-        ("an action list open", |stack| press(stack, Key::Space)),
+        ("an action list open", |stack| stack.open_focused_actions()),
     ];
     let unshown = || {
         stack_of(vec![

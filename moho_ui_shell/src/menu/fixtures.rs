@@ -56,6 +56,19 @@ pub(super) fn stack_of(screen: MenuScreen<Act>) -> MenuStack<Act> {
     stack
 }
 
+impl<A: Clone> MenuStack<A> {
+    /// Opens the focused row's action list without a key, as the game's own key will: nothing
+    /// happens while a row is held or a list is already open.
+    pub(crate) fn open_focused_actions(&mut self) {
+        self.through_lists(|open| {
+            if !open.is_holding() && !open.actions_open() {
+                open.open_actions();
+            }
+            ((), Vec::new())
+        });
+    }
+}
+
 pub(super) fn press(stack: &mut MenuStack<Act>, key: Key) {
     stack.on_key(Input::Key(key), true, false);
 }

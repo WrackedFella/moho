@@ -48,6 +48,8 @@ pub(crate) use header::HeaderPaint;
 pub use header::{Header, HeaderValue};
 pub(crate) use hold::moved_far;
 mod layout;
+#[cfg(test)]
+mod open_actions_tests;
 pub(crate) mod overlay;
 #[cfg(test)]
 mod overlay_tests;
