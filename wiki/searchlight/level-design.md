@@ -115,7 +115,8 @@ for fighting, and they give a slow trip its rests and its detours.
   (20 m), and smaller than every fight place in the level. A new player can't say from outside which small places are
   safe.
 - **Justin** for the empty places and their size against fights; **Proposed** for the rest. STALKER 2 players complained
-  of a large building site with nobody in it (excerpt), which supports keeping them small. In
+  of large sites and bases with nobody in them, and of finds not worth the trip (excerpts): keep these small, and the find
+  useful. In
   DayZ an empty house is tense because another player may come. Here only people walking in from the edge do that (GDD
   §4.10), so until they exist these places may feel flat
 
@@ -123,7 +124,7 @@ for fighting, and they give a slow trip its rests and its detours.
 
 **O1. Big landforms first, small bumps last.** A level has two to four landforms a player could name: an escarpment,
 a valley, a river, a field of rocks. Each one does a job: it closes a route, funnels it, hides it or looks over it.
-- *Check (ground):* a player can tell the sub-zones apart by their ground alone. The same rolling hills in different
+- *Check (ground):* a player can tell the named places apart by their ground alone. The same rolling hills in different
   colours fail.
 - **Justin** for the landforms and the failure; **Approved** for the count and the jobs
 
@@ -147,7 +148,8 @@ far as an enemy shoots (GDD §4.11). Bridges, heights and safe places are exempt
 - *Check (plan):* every 20 m along such a route, look in eight directions. Something blocks the view within about 50 m
   in at least three. Mend a failure with one landform or a cluster of cover (G6), never with a scatter of walls.
 - **Proposed.** [DICE on Battlefield 2042's maps](https://www.ea.com/games/battlefield/battlefield-2042/community/battlefield-core-feedback-maps-kick-off)
-  (excerpt); the numbers are ours. Held to
+  (excerpt): they also found their largest maps too big and the walk between goals too long, but for a game about
+  constant battle, so we take their rule for fights and not their spacing. The numbers are ours. Held to
   every route in Lowwater it failed 102 of 289 samples and cost about 80 extra walls, so it was narrowed
 
 **O4. The ground hides the next place, then shows it.** Big landforms are seen from afar and steer the player.
@@ -161,12 +163,18 @@ unequally: evenly spread towers felt like a guided tour in Nintendo's tests. O2 
 **O5. Quiet stretches hold something to notice.** Not a fight: a wreck, a view, tracks, a far sound, a choice of
 path. Quiet is wanted (GDD §5.1, Pace); empty is not.
 - *Check (contents):* on each route, no more than about 200 m (105 s at a walk, 33 s at a jog) passes without
-  one. Most are cheap scenery, not places.
-- **Proposed.** [The Witcher 3's 40 s rule](https://www.tweaktown.com/news/59420/witcher-3s-40-second-rule-kept-players-engaged/index.html)
-  (excerpt), which is 75 m at our walk and 240 m at our jog, and STALKER 2 players' complaints about empty walks
-  (excerpts). Justin wants it sparser than the faster games it comes from; the distance is ours. DayZ agrees: from one
-  building or cluster to the nearest other is 190 to 330 m (median), and from one village to the next 400 to 630 m in
-  Chernarus and 410 to 730 m in Livonia, which players call too empty (excerpts)
+  one. Most are cheap scenery, not places. The way back from the farthest place can be a different way.
+- **Proposed.** Rests most on STALKER 2, the closest game to ours. Its named places stand only about 160 to 230 m from the
+  nearest other (ours, measured on a fan map), yet players call it
+  [beautiful but empty](https://steamcommunity.com/app/1643320/discussions/0/809099128025113259/), and
+  [Shacknews](https://www.shacknews.com/article/142276/stalker-2-heart-of-chornobyl-review-score) disliked the
+  walks back (excerpts). So closer places don't cure emptiness; something on the way does. Some players
+  [defend the quiet](https://www.gamepressure.com/newsroom/stalker-2s-late-game-content-struggles-is-the-zone-too-empty-many/z9793f)
+  for its loneliness, and because it makes a sudden fight hit harder (excerpts). Also
+  [The Witcher 3's 40 s rule](https://www.tweaktown.com/news/59420/witcher-3s-40-second-rule-kept-players-engaged/index.html)
+  (excerpt), which is 75 m at our walk and 240 m at our jog. Justin wants it sparser; the distance is ours. DayZ, a niche
+  game, supports the spacing only: 190 to 330 m from one building or cluster to the nearest other, 400 to 730 m from
+  village to village (medians)
 
 **O6. Plants follow water, shade and the level's history.** Reeds and thickets where it is wet, patches with bare
 ground between them where it is dry, old trees only where trees could stand before the change, and a belt of shrubs
@@ -174,6 +182,20 @@ and young trees at a wood's edge.
 - *Check (plan):* the plant map has a reason for each zone. None is an even spread.
 - **Proposed.** [Plant research](https://claude.ai/artifact/8D654HGozFhxPDhdyDzyZw), from studies of drained lake
   beds and forest edges
+
+**O7. Roads are for meeting people.** NPCs and the player walk the same roads (GDD §4.10), so a long walk can end in a
+talk, a trade or a fight. Each main road has one or two spots where that would go well: a crossroads, a bridge, a
+shelter.
+- At such a spot the player sees a walker coming from more than about 100 m, where being noticed takes about 30 s (GDD
+  §4.11), and can get off the road and out of sight within about 5 s. To meet, hide or go around is then a choice.
+- Nobody appears close by. People walk in from the edge, in view or already on their way.
+- *Check (ground):* from each spot, measure the view along the road (over 100 m) and the distance to the nearest place
+  out of sight (10 m at a walk).
+- **Proposed**, from Justin's wish for chance encounters on the road. STALKER 2 was criticised for
+  [enemies appearing close behind the player](https://noisypixel.net/stalker-2-heart-of-chornobyl-review/) (excerpt), and
+  its [first big patch](https://www.shacknews.com/article/142610/stalker-2-patch-notes-1-1) fixed that, kept people
+  walking to their goals out of sight and showed them from farther off (excerpt). It can't be tried until NPCs walk the
+  roads
 
 Trunks are not cover in a sight check. In the tree trial, 88% of a standing person was still visible through 50 m of
 old wood on flat ground. Low crowns, young edges and uneven ground hide people.
