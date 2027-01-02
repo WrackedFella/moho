@@ -139,7 +139,8 @@ fn every_change_glides() {
         ))
         .expect("start");
     room.skip(SETTLE_FRAMES);
-    let steady_step = largest_step(&capture(&mut room, 2_000));
+    let steady = capture(&mut room, 2_000);
+    let steady_step = largest_step(&steady);
     assert!(steady_step > 0.01, "the tone is heard: {steady_step}");
     let off_centre = StereoGain {
         left: 0.4,
@@ -155,7 +156,7 @@ fn every_change_glides() {
         ("leaving", None),
         ("returning", Some(heard(0.5, off_centre, Some(BLOCKED_HZ)))),
     ];
-    let mut last = Frame::ZERO;
+    let mut last = steady[steady.len() - 1];
 
     for (name, change) in changes {
         room.output
