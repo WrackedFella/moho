@@ -53,12 +53,11 @@ impl<A> MenuStack<A> {
         for waiting in &mut self.waiting {
             waiting.elapsed += dt;
         }
-        let (reached, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
-            .into_iter()
-            .partition(|waiting| waiting.elapsed >= hold_time);
-        self.waiting = waiting;
-        self.events
-            .extend(reached.into_iter().map(|waiting| waiting.hold));
+        self.events.extend(
+            self.waiting
+                .extract_if(.., |waiting| waiting.elapsed >= hold_time)
+                .map(|waiting| waiting.hold),
+        );
     }
 
     /// Starts waiting on `key`, forgetting an earlier wait on it whose release was never seen.
