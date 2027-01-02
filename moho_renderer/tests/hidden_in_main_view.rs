@@ -340,3 +340,56 @@ fn a_hidden_placement_lasts_one_frame_even_a_refused_one() {
         "and is gone the frame after"
     );
 }
+
+#[test]
+fn one_mesh_placed_both_ways_in_a_frame_is_listed_and_enqueued_once_in_each_kind() {
+    let mut scene = scene_with_head_and_neck();
+    let mut backend = Recorder::default();
+    scene.world_meshes_mut().flush(&mut backend);
+    let meshes = scene.world_meshes_mut();
+    meshes.place_textured(HEAD, at(2.0), 0, SKIN);
+    meshes.place_hidden_in_main_view(HEAD, at(1.0), 0, Some(SKIN));
+
+    let listed_textured: Vec<f32> = scene
+        .world_meshes_mut()
+        .textured_draws()
+        .map(|(_, _, i)| i.model[3][0])
+        .collect();
+    let listed_hidden: Vec<f32> = scene
+        .world_meshes_mut()
+        .hidden_in_main_view_draws()
+        .map(|(_, _, i)| i.model[3][0])
+        .collect();
+    render(&mut scene, &mut backend).expect("the recorder accepts the frame");
+
+    let (head, skin) = (backend.mesh(0), backend.textures[0]);
+    assert_eq!(listed_textured, vec![2.0], "only the ordinary placement");
+    assert_eq!(listed_hidden, vec![1.0], "only the hidden placement");
+    assert_eq!(xs(&backend.textured), vec![(head, skin, vec![2.0])]);
+    assert_eq!(xs(&backend.hidden), vec![(head, skin, vec![1.0])]);
+}
+
+#[test]
+fn a_hidden_placement_of_a_removed_mesh_draws_nothing_and_does_not_panic() {
+    let mut scene = scene_with_head_and_neck();
+    let mut backend = Recorder::default();
+    scene.world_meshes_mut().flush(&mut backend);
+    let meshes = scene.world_meshes_mut();
+    meshes.place_hidden_in_main_view(HEAD, at(1.0), 0, Some(SKIN));
+    meshes.place_hidden_in_main_view(NECK, at(1.0), 0, None);
+    meshes.remove(HEAD);
+
+    render(&mut scene, &mut backend).expect("the recorder accepts the frame");
+
+    let neck = backend.mesh(1);
+    assert_eq!(
+        xs(&backend.hidden),
+        vec![(neck, 0, vec![1.0])],
+        "the removed head is skipped, the live neck is drawn"
+    );
+    assert_eq!(
+        scene.world_meshes_mut().hidden_in_main_view_draws().count(),
+        0,
+        "the frame used the placements up"
+    );
+}
