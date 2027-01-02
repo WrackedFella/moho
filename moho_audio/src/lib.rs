@@ -29,6 +29,7 @@ pub mod error;
 mod kira_output;
 mod output;
 pub mod reach;
+mod reverb;
 pub mod spatial;
 #[cfg(test)]
 mod test_support;
@@ -43,4 +44,5 @@ pub use blockage::Blockage;
 pub use error::{AudioError, AudioResult};
 pub use output::{AudioOutput, Playback};
 pub use reach::Reach;
+pub use reverb::Reverb;
 pub use spatial::Listener;
