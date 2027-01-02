@@ -120,7 +120,7 @@ flagstone_game    game domain: pawn, tools, controller, scenes, raycast
 moho_render_api   engine/game contract: Renderable, RenderMaterial, GPU-layout data
 moho_renderer     wgpu backend: meshes, CSM shadows, SSAO, skybox
 flagstone_ui      egui: menus, settings, console, HUD
-moho_audio        rodio playback, event-driven
+moho_audio        Kira playback, event-driven
 moho_physics      rapier3d character controller and colliders
 moho_input        key → binding-code mapping
 moho_app          fixed-tick loop shared by the games: Game trait, headless loop, GameClock
