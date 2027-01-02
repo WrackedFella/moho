@@ -567,8 +567,8 @@ impl<A> MenuStack<A> {
     }
 
     /// Places the carried item, or picks the second row of a waiting action, as Enter does.
-    /// Returns whether anything was placed or picked; a waiting action with nowhere to go
-    /// goes on waiting and gives `false`.
+    /// Returns whether the hold ended: placed, picked or let go. A waiting action with nowhere
+    /// to go goes on waiting and gives `false`.
     pub fn place(&mut self) -> bool
     where
         A: Clone,

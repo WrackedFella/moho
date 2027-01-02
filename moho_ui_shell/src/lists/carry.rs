@@ -54,8 +54,8 @@ impl<A: Clone> OpenLists<A> {
     }
 
     /// Places the carried item, or picks the second row of a waiting action, as Enter does, and
-    /// says whether anything was placed or picked. With nothing held, or nowhere to place it,
-    /// nothing changes.
+    /// says whether the hold ended: placed, picked or let go. With nothing held, or nowhere to
+    /// place it, nothing changes.
     pub(crate) fn place(&mut self) -> (bool, Option<MenuEvent<A>>) {
         if self.held.is_none() {
             return (false, None);
