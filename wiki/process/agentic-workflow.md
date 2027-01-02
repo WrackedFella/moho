@@ -40,7 +40,7 @@ Switch settings and where runs happen: [`_todo/WORKFLOW.md`](../../_todo/WORKFLO
 | Format on edit | Every Rust edit in a single-repo session | PostToolUse hook |
 | CI matrix | Linux on PRs into `dev`; three OSes on `main` and manual runs | CI |
 | Test review | Domain tests, before implementation | `devflow:test-critic` (or you under `required`) |
-| PR review | Every PR with a linked work item that changes code (not only docs or agent, CI and editor config) when `PR_REVIEW_ENABLED` is on: verdict, route and sign-off; fix loop on agent PRs | `pr-review.yml` (devflow `pr-review`) |
+| PR review | Every PR with a linked work item that changes code (not only docs or agent, CI and editor config) when `PR_REVIEW_ENABLED` is on: verdict, route and sign-off; fix loop on agent PRs; no agent merge while a CI run on the head is unfinished (waits up to 40 minutes) or failed | `pr-review.yml` (devflow `pr-review`) |
 | Test guard | Fix loop and `respond`: no edit to an existing test | `test-guard`, `e2e-guard` |
 | Human review | PRs the review routes to a person, that fail merge eligibility, or that skip review (docs, config, no linked work item); promotions into `main` | You |
 
