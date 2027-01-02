@@ -99,7 +99,7 @@ impl ArmPoints {
     /// wrist or a grip at the shoulder, 1 in the open, fading between. [`bend_hands`] also skips a
     /// hold point that hangs from a finger ([`holds_from_the_hand`]).
     pub(super) fn weight(&self, tuning: &WristBend) -> f32 {
-        if !(tuning.hold_least..=tuning.hold_most).contains(&self.hand_length) {
+        if !tuning.holds_at_hand_length(self.hand_length) {
             return 0.0;
         }
         let distance = self.grip.distance(self.shoulder);
@@ -128,11 +128,16 @@ pub(super) fn wrist_bend(arm: &ArmPoints, tuning: &WristBend) -> Quat {
         return Quat::IDENTITY;
     }
     let natural = arm.hand;
-    let keep = (arm.forearm(natural).angle_between(natural) * tuning.share)
+    let natural_forearm = arm.forearm(natural);
+    let keep = (natural_forearm.angle_between(natural) * tuning.share)
         .min(tuning.limit_degrees.to_radians());
     let mut hand = natural;
-    for _ in 0..PASSES {
-        let forearm = arm.forearm(hand);
+    for pass in 0..PASSES {
+        let forearm = if pass == 0 {
+            natural_forearm
+        } else {
+            arm.forearm(hand)
+        };
         let angle = forearm.angle_between(hand);
         if !angle.is_finite() || angle < ALREADY_STRAIGHT {
             break;

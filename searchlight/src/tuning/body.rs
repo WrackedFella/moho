@@ -150,6 +150,15 @@ pub struct WristBend {
     pub hold_most: f32,
 }
 
+impl WristBend {
+    /// Whether a hold point `length` metres from its wrist is at a hand's own length, between
+    /// [`Self::hold_least`] and [`Self::hold_most`] inclusive, so the rule acts on that hand.
+    #[must_use]
+    pub fn holds_at_hand_length(&self, length: f32) -> bool {
+        (self.hold_least..=self.hold_most).contains(&length)
+    }
+}
+
 /// A third of the angle and at most 15 degrees, in full with the grip 16 cm or more from the
 /// shoulder and gone at 10 cm, on a hand that holds between 1 mm and 10 cm from its wrist. Closer
 /// than 10 cm the hand is at the armpit and no arm can meet the limit; a hold point further than

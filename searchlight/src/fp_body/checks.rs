@@ -8,11 +8,12 @@ use moho_level::{Model, ModelMesh};
 use searchlight_rules::prelude::*;
 use thiserror::Error;
 
+use super::view_anchor::arms;
 use super::{
     Drawn, ELBOW_BALL_RADIUS, FramePose, GrabOffset, Ground, HeldModels, LEFT_HAND, LowBody,
-    LowPlace, RIFLE_HAND, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone, drawn_nodes_low_on,
-    frame_pose, frame_pose_low_on, hand_and_well, idle_animator, low_animator, node_index,
-    play_for_speed, rifle_transform, view_forward,
+    LowPlace, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone, drawn_nodes_low_on, frame_pose,
+    frame_pose_low_on, hand_and_well, idle_animator, low_animator, node_index, play_for_speed,
+    rifle_transform, view_forward,
 };
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
@@ -20,8 +21,8 @@ use crate::head_bob::{Bob, HeadBobLevel};
 use crate::held_pose::HeldPose;
 use crate::lean::lean_offset;
 use crate::tuning::{
-    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, low_ready_for,
-    low_stance_for,
+    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN,
+    SHIPPED_WRIST_BEND, low_ready_for, low_stance_for,
 };
 use searchlight_rules::Stage;
 use searchlight_rules::Stance as Posture;
@@ -662,7 +663,7 @@ const WRIST_BEND_PITCHES: std::ops::RangeInclusive<i32> = -45..=45;
 
 /// The most a wrist may bend on a hand that holds at its own length, in degrees: the rule's limit
 /// and a degree for the passes that stop short of it.
-const WRIST_BEND_LIMIT_DEGREES: f32 = 16.0;
+const WRIST_BEND_LIMIT_DEGREES: f32 = SHIPPED_WRIST_BEND.limit_degrees + 1.0;
 
 /// The leans the skin is checked at, as shares of a full lean, each side.
 const LOW_SKIN_LEANS: [f32; 3] = [0.0, 0.4, 1.0];
@@ -989,23 +990,18 @@ pub(super) fn check_low_wrists(
     body: &Model,
     pose_at: &impl Fn(i32) -> FramePose,
 ) -> Result<(), LowStanceFault> {
-    let tuning = crate::tuning::SHIPPED_WRIST_BEND;
-    let index = |name: &str| {
-        node_index(body, name).unwrap_or_else(|| panic!("the models were checked for {name}"))
-    };
-    let hands = [
-        ("left", Bone::LowerArmL, Bone::HandL, LEFT_HAND.hold),
-        ("right", Bone::LowerArmR, Bone::HandR, RIFLE_HAND.hold),
-    ]
-    .map(|(side, lower, hand, hold)| (side, bone(body, lower), bone(body, hand), index(hold)));
+    let tuning = SHIPPED_WRIST_BEND;
+    let arms = arms(body);
+    let hands = [("left", &arms.left), ("right", &arms.right)];
     let rest = |node: usize| Vec3::from(body.nodes()[node].rest.translation);
     for pitch in WRIST_BEND_PITCHES.step_by(5) {
         let pose = pose_at(pitch);
         let place = |node: usize| Vec3::from(pose.world(node).translation);
-        for (side, lower, hand, hold) in hands {
+        for (side, arm) in hands {
+            let (lower, hand, hold) = (arm.lower, arm.hand, arm.grip);
             let length = rest(hold).distance(rest(hand));
             if !super::wrist_bend::holds_from_the_hand(body, hand, hold)
-                || !(tuning.hold_least..=tuning.hold_most).contains(&length)
+                || !tuning.holds_at_hand_length(length)
             {
                 continue;
             }
