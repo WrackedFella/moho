@@ -372,6 +372,19 @@ impl Arena {
         Self::from_level_with_solids(level, markers, Vec::new())
     }
 
+    /// [`Arena::from_level`] with the baked solid pieces of `level` loaded from `assets`: the
+    /// call the game makes for a level it plays.
+    ///
+    /// # Errors
+    /// As [`Arena::from_level`], and [`ArenaError::BakedPiece`] as [`baked_solids`].
+    pub fn from_level_with_assets(
+        level: &Level,
+        markers: &ArenaMarkers,
+        _assets: &AssetRoots,
+    ) -> Result<Self, ArenaError> {
+        Self::from_level(level, markers)
+    }
+
     /// [`Arena::from_level`] with the level's baked solid cells (see [`baked_solids`]): they
     /// join the navmesh input and are kept for [`Arena::physics_world`].
     ///

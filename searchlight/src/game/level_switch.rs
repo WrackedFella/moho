@@ -204,7 +204,7 @@ impl SearchlightGame {
         let markers = ArenaMarkers::from_level(loaded.level())
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let arena = Arc::new(
-            Arena::from_level(loaded.level(), &markers)
+            Arena::from_level_with_assets(loaded.level(), &markers, &keeper.assets)
                 .map_err(|error| format!("{}: {error}", path.display()))?,
         );
         let gives = arena.give_items();

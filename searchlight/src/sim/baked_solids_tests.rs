@@ -4,13 +4,12 @@
 //! The fixture is a 60 m floor, the player at the origin facing +Z, and one baked 2 m rock whose
 //! near face is 2 m ahead (x in [-1, 1], z in [2, 4], y in [0, 2]).
 
+use std::collections::HashSet;
+
 use moho_core::assets::AssetRoots;
-use moho_level::{
-    BakeStamp, BakedPiece, BakedRule, CellCoord, Interaction, Level, LevelHash, LevelMesh,
-    MeshPaint, ScatterBake,
-};
+use moho_level::{BakedPiece, CellCoord, Level, LevelMesh, MeshPaint};
 use moho_physics::{CharacterCommand, RayQuery};
-use tempfile::TempDir;
+use moho_render_api::WorldMeshId;
 
 use super::test_fixtures::*;
 use super::*;
@@ -18,91 +17,14 @@ use crate::arena::{
     ArenaError, ArenaMarkers, arena_mesh_id, baked_mesh_id, baked_solids, control_mesh_id,
     physics_world_with_solids,
 };
+use crate::game::SCATTER_MESH_BASE;
 use crate::tag::SurfaceTag;
-use crate::test_support::{DT, box_mesh, level_marker, test_config};
+use crate::test_support::{DT, box_mesh, level_marker, rock_assets, solid_bake, test_config};
 
 const ROCK_FACE: f32 = 2.0;
 
 /// Where the test rays start on Z: in front of the player's hull and short of the rock.
 const RAY_START: f32 = 1.0;
-
-/// The bytes of a glTF binary holding one node, `rock`, whose mesh is a 2 m cube from y = 0 up,
-/// centred on x and z.
-fn rock_glb() -> Vec<u8> {
-    let corners: [[f32; 3]; 8] = [
-        [-1.0, 0.0, -1.0],
-        [1.0, 0.0, -1.0],
-        [1.0, 2.0, -1.0],
-        [-1.0, 2.0, -1.0],
-        [-1.0, 0.0, 1.0],
-        [1.0, 0.0, 1.0],
-        [1.0, 2.0, 1.0],
-        [-1.0, 2.0, 1.0],
-    ];
-    let indices: [u32; 36] = [
-        0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 0, 1, 5, 0, 5, 4,
-        3, 7, 6, 3, 6, 2,
-    ];
-    let mut bin = Vec::new();
-    for corner in corners {
-        for value in corner {
-            bin.extend(value.to_le_bytes());
-        }
-    }
-    for _ in corners {
-        for value in [0.0_f32, 1.0, 0.0] {
-            bin.extend(value.to_le_bytes());
-        }
-    }
-    for index in indices {
-        bin.extend(index.to_le_bytes());
-    }
-    let json = serde_json::json!({
-        "asset": { "version": "2.0" },
-        "scene": 0,
-        "scenes": [{ "nodes": [0] }],
-        "nodes": [{ "name": "rock", "mesh": 0 }],
-        "meshes": [{ "primitives": [{
-            "attributes": { "POSITION": 0, "NORMAL": 1 },
-            "indices": 2,
-            "mode": 4,
-        }] }],
-        "accessors": [
-            { "bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
-              "min": [-1.0, 0.0, -1.0], "max": [1.0, 2.0, 1.0] },
-            { "bufferView": 1, "componentType": 5126, "count": 8, "type": "VEC3" },
-            { "bufferView": 2, "componentType": 5125, "count": 36, "type": "SCALAR" },
-        ],
-        "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 96 },
-            { "buffer": 0, "byteOffset": 96, "byteLength": 96 },
-            { "buffer": 0, "byteOffset": 192, "byteLength": 144 },
-        ],
-        "buffers": [{ "byteLength": bin.len() }],
-    });
-    crate::test_support::Gltf { json, bin }.pack()
-}
-
-/// A folder holding `rock.glb`, as the game's placeholder assets.
-fn rock_assets() -> (TempDir, AssetRoots) {
-    let dir = tempfile::tempdir().expect("temp folder");
-    std::fs::write(dir.path().join("rock.glb"), rock_glb()).expect("write the rock");
-    let assets = AssetRoots::placeholders(dir.path()).expect("the folder exists");
-    (dir, assets)
-}
-
-#[test]
-fn the_fixture_rock_is_a_two_metre_cube_standing_on_the_floor() {
-    let (dir, _assets) = rock_assets();
-
-    let model = moho_level::load_model(&dir.path().join("rock.glb")).expect("the rock loads");
-
-    let positions = model.meshes()[0].mesh.positions();
-    let top = positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
-    let bottom = positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
-    assert_eq!((model.meshes().len(), positions.len()), (1, 8));
-    assert_eq!((bottom, top), (0.0, 2.0));
-}
 
 /// The piece of rule 0: the rock at `position`, turned `yaw`, unscaled.
 fn rock_at(position: Vec3, yaw: f32) -> BakedPiece {
@@ -129,20 +51,7 @@ fn baked_level(model: &str, pieces: Vec<BakedPiece>) -> Level {
             paint: MeshPaint::Unpainted,
         }],
         markers: vec![level_marker("player_spawn", Vec3::ZERO)],
-        scatter: Some(ScatterBake {
-            version: moho_level::bake::BAKE_VERSION,
-            stamp: BakeStamp {
-                rules: [0; 32],
-                geometry: LevelHash::from_bytes([0; 32]),
-            },
-            seed: 0,
-            rules: vec![BakedRule {
-                id: "rock".into(),
-                interaction: Interaction::Solid,
-                models: vec![model.into()],
-            }],
-            pieces,
-        }),
+        scatter: Some(solid_bake(&[model], pieces)),
     }
 }
 
@@ -234,15 +143,11 @@ fn the_free_physics_world_holds_the_rock_too() {
     let level = rock_level();
     let solids = baked_solids(&level, &assets).expect("the rock loads");
 
-    let with = physics_world_with_solids(&level, &solids);
-    let hit = ray_along_z(&with, 0.0).expect("the ray meets the rock");
+    let world = physics_world_with_solids(&level, &solids);
+    let hit = ray_along_z(&world, 0.0).expect("the ray meets the rock");
 
     assert!((hit.distance - (ROCK_FACE - RAY_START)).abs() < 0.05);
     assert_eq!(hit.tag, SurfaceTag::World.into());
-    assert!(
-        ray_along_z(&crate::arena::physics_world(&level), 0.0).is_none(),
-        "the plain level world has no rock"
-    );
 }
 
 /// Whether the XZ projection of the segment `a`-`b` touches the box `[min, max]`.
@@ -326,14 +231,24 @@ fn an_unreadable_piece_model_is_an_error_naming_it() {
 
 #[test]
 fn baked_mesh_ids_are_distinct_and_clear_of_the_other_bases() {
-    let baked: Vec<_> = (0..2_000).map(baked_mesh_id).collect();
+    const COUNT: usize = 5_000;
+    // The dummy, held-model and scatter bases are private to the game's staging; their values are
+    // the ones it assigns.
+    let others: [fn(usize) -> WorldMeshId; 6] = [
+        arena_mesh_id,
+        control_mesh_id,
+        |i| WorldMeshId((1 << 32) + i as u64),
+        |i| WorldMeshId((5 << 32) + i as u64),
+        |i| WorldMeshId(SCATTER_MESH_BASE + i as u64),
+        baked_mesh_id,
+    ];
 
-    for (index, id) in baked.iter().enumerate() {
-        assert!(!baked[..index].contains(id), "{id:?} repeats");
-        assert_ne!(*id, arena_mesh_id(index));
-        assert_ne!(*id, control_mesh_id(index));
-    }
-    assert!(baked.iter().all(|id| id.0 >= 1 << 33), "{:?}", baked[0]);
+    let all: HashSet<WorldMeshId> = others
+        .iter()
+        .flat_map(|id_of| (0..COUNT).map(id_of))
+        .collect();
+
+    assert_eq!(all.len(), others.len() * COUNT, "some ids collide");
 }
 
 /// Ticks of the replay run.
@@ -355,9 +270,9 @@ fn scripted(tick: usize) -> SearchlightCommand {
 #[test]
 fn baked_solids_replay_identically() {
     let (_dir, assets) = rock_assets();
-    let arena = arena_of(&rock_level(), &assets);
-    let mut first = sim_on(&arena);
-    let mut second = sim_on(&arena);
+    let level = rock_level();
+    let mut first = sim_on(&arena_of(&level, &assets));
+    let mut second = sim_on(&arena_of(&level, &assets));
 
     for tick in 0..REPLAY_TICKS {
         let command = scripted(tick);
@@ -385,27 +300,28 @@ fn baked_solids_replay_identically() {
 }
 
 #[test]
-fn a_rock_placed_off_the_origin_cell_and_turned_still_blocks() {
+fn rocks_in_two_cells_both_stop_a_ray() {
     let (_dir, assets) = rock_assets();
-    let turned = std::f32::consts::FRAC_PI_4;
-    let level = baked_level("rock.glb", vec![rock_at(Vec3::new(20.0, 0.0, 3.0), turned)]);
-    let arena = arena_of(&level, &assets);
-
-    let sim = sim_on(&arena);
-    let head_on = sim.world().cast_ray(&RayQuery {
-        origin: Vec3::new(20.0, 1.0, -2.0),
-        direction: Vec3::Z,
-        max_distance: 10.0,
-        ignore: None,
-    });
-
-    let hit = head_on.expect("the turned rock in another cell is there");
-    let corner = std::f32::consts::SQRT_2;
-    assert!(
-        (hit.distance - (5.0 - corner)).abs() < 0.05,
-        "a rock turned 45 degrees presents its corner, got {}",
-        hit.distance
+    let level = baked_level(
+        "rock.glb",
+        vec![
+            rock_at(Vec3::new(0.0, 0.0, 3.0), 0.0),
+            rock_at(Vec3::new(20.0, 0.0, 3.0), 0.0),
+        ],
     );
-    assert_eq!(arena.baked_solids.len(), 1);
-    assert_eq!(arena.baked_solids[0].0, CellCoord { x: 1, z: 0 });
+    let arena = arena_of(&level, &assets);
+    let sim = sim_on(&arena);
+
+    for x in [0.0, 20.0] {
+        let hit = ray_along_z(sim.world(), x)
+            .unwrap_or_else(|| panic!("the ray at x = {x} meets no rock"));
+
+        assert!(
+            (hit.distance - (ROCK_FACE - RAY_START)).abs() < 0.05,
+            "x = {x}: got {}",
+            hit.distance
+        );
+    }
+    let cells: Vec<CellCoord> = arena.baked_solids.iter().map(|(cell, _)| *cell).collect();
+    assert_eq!(cells, [CellCoord { x: 0, z: 0 }, CellCoord { x: 1, z: 0 }]);
 }

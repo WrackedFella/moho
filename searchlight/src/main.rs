@@ -87,7 +87,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let named = |error: &dyn Error| format!("{}: {error}", level_file.display());
     let loaded = LoadedLevel::open(&level_file, None, arena_mesh_id(0)).map_err(|e| named(&e))?;
     let markers = ArenaMarkers::from_level(loaded.level()).map_err(|e| named(&e))?;
-    let arena = Arc::new(Arena::from_level(loaded.level(), &markers).map_err(|e| named(&e))?);
+    let arena = Arc::new(
+        Arena::from_level_with_assets(loaded.level(), &markers, &assets).map_err(|e| named(&e))?,
+    );
     // The level loads first: what its controls give must be defined, and its rounds checked,
     // with the content.
     let gives = launch::switchable_gives(&arena, &assets);

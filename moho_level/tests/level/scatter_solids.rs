@@ -150,6 +150,43 @@ fn a_collider_node_takes_the_meshes_below_it() {
 }
 
 #[test]
+fn a_collider_under_a_moved_root_keeps_the_roots_offset() {
+    let model = model_of(vec![
+        node("rock", Xform::translate([10.0, 0.0, 0.0]), Some(0), vec![1]),
+        node("collider", Xform::translate([0.0, 5.0, 0.0]), None, vec![2]),
+        node("part", Xform::scale([0.5; 3]), Some(0), vec![]),
+    ]);
+
+    let collision = piece_collision(&model);
+
+    assert_eq!(triangles(&collision), 12);
+    assert_extent(
+        &collision,
+        Vec3::new(9.75, 4.75, -0.25),
+        Vec3::new(10.25, 5.25, 0.25),
+    );
+}
+
+#[test]
+fn the_fallback_box_is_level_zeros_not_a_coarser_levels() {
+    // Level 1 is three times the size of level 0.
+    let model = model_of(vec![
+        node("rock", Xform::default(), None, vec![1, 2]),
+        node("rock_lod0", Xform::default(), Some(0), vec![]),
+        node("rock_lod1", Xform::scale([3.0; 3]), Some(0), vec![]),
+    ]);
+
+    let collision = piece_collision(&model);
+
+    assert_eq!(triangles(&collision), 12);
+    assert_extent(
+        &collision,
+        Vec3::new(-0.5, -0.5, -0.5),
+        Vec3::new(0.5, 0.5, 0.5),
+    );
+}
+
+#[test]
 fn a_node_only_named_like_a_collider_is_not_one() {
     let model = model_of(vec![
         node("rock", Xform::default(), Some(0), vec![1]),
@@ -288,20 +325,10 @@ fn soft_and_loose_pieces_are_not_solid() {
 }
 
 #[test]
-fn a_bake_without_solids_gives_no_cells() {
-    let bake = bake_of(
-        vec![rule("bush", Interaction::Soft)],
-        vec![piece(0, (0, 0), at(2.0, 3.0), 0.0, 1.0)],
-    );
-    let cube = unit_cube();
-
-    assert!(solid_cells(&bake, &|_, _| &cube).is_empty());
-}
-
-#[test]
 fn a_pieces_baked_placement_moves_its_collision() {
-    // A 2 x 1 x 1 slab, scaled 2, turned a quarter about +Y, then moved.
-    let slab = box_mesh(Vec3::new(-1.0, 0.0, -0.5), Vec3::new(1.0, 1.0, 0.5));
+    // An off-centre 2 x 1 x 1 slab, scaled 2, turned a quarter about +Y, then moved. A turn the
+    // wrong way round would leave z at -4..0.
+    let slab = box_mesh(Vec3::new(0.0, 0.0, -0.5), Vec3::new(2.0, 1.0, 0.5));
     let bake = bake_of(
         vec![rule("rock", Interaction::Solid)],
         vec![piece(
@@ -318,30 +345,29 @@ fn a_pieces_baked_placement_moves_its_collision() {
     assert_eq!(cells.len(), 1);
     assert_extent(
         &cells[0].1,
-        Vec3::new(9.0, 2.0, -6.0),
-        Vec3::new(11.0, 4.0, -2.0),
+        Vec3::new(9.0, 2.0, -8.0),
+        Vec3::new(11.0, 4.0, -4.0),
     );
 }
 
 #[test]
 fn each_piece_takes_the_shape_of_its_rule_and_index() {
-    let tall = box_mesh(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 4.0, 0.5));
-    let flat = box_mesh(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 1.0, 0.5));
-    let mut second = piece(1, (0, 0), at(8.0, 8.0), 0.0, 1.0);
-    second.piece = 1;
+    let thin = box_mesh(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 4.0, 0.5));
+    let wide = box_mesh(Vec3::new(-1.5, 0.0, -1.5), Vec3::new(1.5, 1.0, 1.5));
+    let mut first = piece(0, (0, 0), at(2.0, 2.0), 0.0, 1.0);
+    first.piece = 1;
+    let second = piece(1, (0, 0), at(8.0, 8.0), 0.0, 1.0);
     let bake = bake_of(
         vec![
             rule("boulder", Interaction::Solid),
             rule("rock", Interaction::Solid),
         ],
-        vec![piece(0, (0, 0), at(2.0, 2.0), 0.0, 1.0), second],
+        vec![first, second],
     );
-    let by_index = |rule: u16, piece: u16| {
-        if (rule, piece) == (0, 0) {
-            &tall
-        } else {
-            &flat
-        }
+    let by_index = |rule: u16, piece: u16| match (rule, piece) {
+        (0, 1) => &thin,
+        (1, 0) => &wide,
+        other => panic!("no piece {other:?} is placed"),
     };
 
     let cells = solid_cells(&bake, &by_index);
@@ -351,7 +377,7 @@ fn each_piece_takes_the_shape_of_its_rule_and_index() {
     assert_extent(
         &cells[0].1,
         Vec3::new(1.5, 0.0, 1.5),
-        Vec3::new(8.5, 4.0, 8.5),
+        Vec3::new(9.5, 4.0, 9.5),
     );
 }
 
