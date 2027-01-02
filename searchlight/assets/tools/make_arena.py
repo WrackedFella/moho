@@ -18,6 +18,8 @@ Markers are empty, named glTF nodes that the game reads by name (see searchlight
     dummy_NN          training dummy, a floor point
     enemy_spawn_NN    where an enemy starts, a floor point
     waypoint_NN       a patrol point, a floor point
+    control_NN        a usable post on a floor point; its `action` extra names what using it
+                      does (`next_wave`)
     cover_NN          a floor point an enemy can hide at; its extras say which way the
                       hiding geometry lies
 
@@ -47,6 +49,8 @@ WALL_THICKNESS = 1.0
 FLOOR_THICKNESS = 1.0
 
 PLAYER_SPAWN = (0.0, 0.0, -17.0)
+# The next-wave button's floor point, beside the player spawn and clear of the crates.
+CONTROL = (2.5, 0.0, -17.0)
 DUMMIES = [(-9.0, 6.0), (-3.0, 12.0), (5.0, 9.0), (11.0, 14.0)]
 ENEMY_SPAWNS = [(-14.0, 15.0), (14.0, 16.0), (0.0, 19.0)]
 WAYPOINTS = [(-12.0, -10.0), (12.0, -10.0), (10.0, 4.0), (0.0, 8.0), (-10.0, 2.0)]
@@ -200,6 +204,7 @@ def markers():
         x, z = cover_point(block)
         out.append((f"cover_{index:02d}", (x, 0.0, z),
                     {"shielded_from": direction_name(block[4])}))
+    out.append(("control_01", CONTROL, {"action": "next_wave"}))
     out.append(("searchlight_level", (0.0, 0.0, 0.0), {"mode": "arena"}))
     return out
 

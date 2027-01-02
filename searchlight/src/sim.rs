@@ -842,7 +842,24 @@ impl SearchlightSim {
     /// forward meets, ignoring the player, is that control. `None` when it is anything else,
     /// nothing, or the player is dead.
     pub fn control_in_reach(&self) -> Option<u16> {
-        todo!("look for a control along the view")
+        if self.player_body.is_dead() {
+            return None;
+        }
+        let state = self.player();
+        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
+        let strike = resolve_shot(
+            &self.world,
+            ShotRay {
+                origin: self.leaned_eye(&state),
+                direction: view.forward,
+                range: USE_REACH,
+                ignore: Some(self.player),
+            },
+        )?;
+        match strike.tag {
+            SurfaceTag::Control(index) => Some(index),
+            _ => None,
+        }
     }
 
     /// The player's state after the last tick.
@@ -5485,7 +5502,7 @@ mod control_tests {
     fn a_control_behind_a_wall_is_not_found() {
         let wall = (Vec3::new(-3.0, 0.0, 0.9), Vec3::new(3.0, 3.0, 1.0));
         let post = control_post(Vec3::new(0.0, 0.0, 1.5));
-        let mut walled = sim_with(&[wall], &[post.clone()]);
+        let mut walled = sim_with(&[wall], std::slice::from_ref(&post));
         let mut open = sim_with(&[], &[post]);
 
         look_at(&mut walled, Vec3::new(0.0, 0.6, 1.5));

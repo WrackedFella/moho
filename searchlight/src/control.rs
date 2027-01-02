@@ -9,18 +9,24 @@ pub enum ControlAction {
 
 impl ControlAction {
     /// The action a level marker's `action` value names, or `None` when it names no action.
-    pub fn parse(_name: &str) -> Option<Self> {
-        todo!("parse a control action name")
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "next_wave" => Some(Self::NextWave),
+            _ => None,
+        }
     }
 
     /// Whether the action changes the whole game, so only the host may use it.
     pub fn is_host_action(self) -> bool {
-        todo!("say which actions are host actions")
+        match self {
+            Self::NextWave => true,
+        }
     }
 
-    /// Whether a use of this control by player slot `slot` is honored.
-    pub fn honored_from(self, _slot: u8) -> bool {
-        todo!("honor host actions from slot 0 only")
+    /// Whether a use of this control by player slot `slot` is honored: host actions come
+    /// from slot 0 only.
+    pub fn honored_from(self, slot: u8) -> bool {
+        !self.is_host_action() || slot == 0
     }
 }
 

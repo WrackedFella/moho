@@ -6,9 +6,13 @@ use std::sync::Arc;
 use searchlight_rules::Grade;
 
 use crate::arena::{Arena, LevelMode};
+use crate::control::ControlAction;
 use crate::input::SearchlightCommand;
 use crate::sim::{Feedback, SearchlightSim, SimConfig, Start};
 use crate::wave::{WaveState, WaveTuning};
+
+/// The player slot the mode's one player holds.
+const HOST_SLOT: u8 = 0;
 
 /// The running wave, counting from 1, and the points scored since the last restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,12 +36,23 @@ pub struct ArenaMode {
     sim: SearchlightSim,
     /// `None` in a sandbox: nothing spawns and nothing is scored.
     waves: Option<Waves>,
+    /// What each of the arena's controls does, by control index.
+    actions: Vec<ControlAction>,
+}
+
+fn actions_of(arena: &Arena) -> Vec<ControlAction> {
+    arena
+        .controls
+        .iter()
+        .map(|control| control.action)
+        .collect()
 }
 
 impl ArenaMode {
     /// A mode over `arena` whose first wave is already standing, as far as the enemy markers
     /// allow, before the first tick.
     pub fn new(arena: Arc<Arena>, config: SimConfig, waves: WaveTuning) -> Self {
+        let actions = actions_of(&arena);
         let mut mode = Self {
             sim: SearchlightSim::with_start(arena, config, Start::Empty),
             waves: Some(Waves {
@@ -45,6 +60,7 @@ impl ArenaMode {
                 tuning: waves,
                 seen_kills: 0,
             }),
+            actions,
         };
         mode.step_waves(None);
         mode
@@ -97,7 +113,37 @@ impl ArenaMode {
             waves.state = WaveState::begin(&waves.tuning);
             waves.seen_kills = 0;
         }
+        if command.use_pressed {
+            self.use_control();
+        }
         self.step_waves(command.forced_grade);
+    }
+
+    /// Applies the control the player is looking at within reach, if the host may use it.
+    /// The one player is slot 0.
+    fn use_control(&mut self) {
+        let Some(index) = self.sim.control_in_reach() else {
+            return;
+        };
+        let Some(&action) = self.actions.get(usize::from(index)) else {
+            return;
+        };
+        if !action.honored_from(HOST_SLOT) {
+            return;
+        }
+        match action {
+            ControlAction::NextWave => {
+                let alive = self.sim.enemies_alive();
+                if let Some(waves) = self.waves.as_mut() {
+                    waves.state.call_next(&waves.tuning, alive);
+                }
+            }
+        }
+    }
+
+    /// What using the arena's control `index` does.
+    pub fn control_action(&self, index: u16) -> Option<ControlAction> {
+        self.actions.get(usize::from(index)).copied()
     }
 
     pub fn sim(&self) -> &SearchlightSim {
@@ -119,9 +165,11 @@ impl ArenaMode {
 
     /// A mode over `arena` with no waves: nothing spawns and nothing is scored.
     pub fn sandbox(arena: Arc<Arena>, config: SimConfig) -> Self {
+        let actions = actions_of(&arena);
         Self {
             sim: SearchlightSim::with_start(arena, config, Start::Empty),
             waves: None,
+            actions,
         }
     }
 
