@@ -85,11 +85,12 @@ impl LevelGround {
                 straw.lerp(rgb(84, 78, 50), step(patches, 0.5, 0.75) * 0.5)
             }
             Self::Rock => {
-                let facet = Cells::at(u, v, 7, 7);
-                let face =
-                    rgb(72, 76, 86).lerp(rgb(116, 120, 130), facet.shade * 0.6 + patches * 0.4);
-                let crack = step(facet.to_edge, 0.0, 0.05);
-                rgb(38, 40, 46).lerp(face * (0.8 + 0.3 * grain), crack)
+                let bent = (v + 0.06 * noise(u, v, 4, 7)).fract();
+                let beds = noise_stretched(u, bent, [3, 14], 8);
+                let seams = noise_stretched(u, bent, [6, 72], 9);
+                let tone = 0.45 * patches + 0.35 * beds + 0.2 * seams;
+                let face = rgb(80, 82, 86).lerp(rgb(166, 164, 160), step(tone, 0.2, 0.8));
+                face * (0.72 + 0.3 * grain + 0.2 * noise(u, v, 96, 10))
             }
         }
     }
