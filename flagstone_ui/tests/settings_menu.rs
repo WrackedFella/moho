@@ -764,6 +764,75 @@ fn open_shift_prompt_then_press_alt(menu: &mut SettingsMenu) {
     modifiers_frame(menu, egui::Modifiers::ALT);
 }
 
+/// A free key pressed in the same frame as a conflicting lone modifier is not bound.
+#[test]
+fn free_key_in_the_frame_of_a_modifier_conflict_binds_nothing() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    menu.start_listening(0);
+
+    render_frame(
+        &mut menu,
+        vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::SHIFT),
+            key_event(egui::Key::F, true),
+        ],
+    );
+
+    assert_eq!(
+        (
+            menu.conflict_modal().conflict_key_name(),
+            menu.conflict_modal().conflict_binding_desc()
+        ),
+        ("Sprint", "Shift")
+    );
+    assert_eq!(staged_rows(&menu), before);
+    assert!(!menu.is_listening());
+}
+
+/// Escape while the prompt is open changes no binding.
+#[test]
+fn escape_while_prompt_open_changes_no_binding() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    menu.start_listening(0);
+    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+
+    render_frame(&mut menu, vec![key_event(egui::Key::Escape, true)]);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(staged_rows(&menu), before);
+    assert!(!menu.is_listening());
+}
+
+/// A modifier conflict on a row other than the first ends listening too.
+#[test]
+fn modifier_conflict_on_sprint_row_ends_listening_and_later_alt_binds_nothing() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    menu.start_listening(6);
+
+    modifiers_frame(&mut menu, egui::Modifiers::CTRL);
+
+    assert_eq!(
+        (
+            menu.conflict_modal().conflict_key_name(),
+            menu.conflict_modal().conflict_binding_desc()
+        ),
+        ("Move Down", "Ctrl")
+    );
+    assert!(!menu.is_listening());
+
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::ALT);
+
+    assert_eq!(staged_rows(&menu), before);
+    assert!(!menu.is_listening());
+}
+
 /// The prompt names the pressed key and the row that holds it, for a lone modifier and a plain key.
 #[test]
 fn conflicting_key_names_key_and_holder() {
