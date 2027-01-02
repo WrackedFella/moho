@@ -717,3 +717,141 @@ fn a_climb_restored_halfway_plays_on_the_same() {
         "the rifle fired once it was drawn, and not before"
     );
 }
+
+/// Ticks the trigger held on `sim` for `ticks` ticks and returns each tick's feedback.
+fn pulling_for(sim: &mut SearchlightSim, ticks: usize) -> Vec<Vec<Feedback>> {
+    (0..ticks)
+        .map(|_| {
+            sim.tick(&firing(idle()), DT);
+            sim.drain_feedback()
+        })
+        .collect()
+}
+
+#[test]
+fn a_restart_after_dying_on_a_ladder_brings_the_rifle_back() {
+    let on_the_floor = ladder_sim().weapon_readout();
+    let mut sim = halfway_up();
+    assert!(sim.is_away(), "the climb put the weapon away");
+
+    sim.kill_player();
+    sim.tick(&idle(), DT);
+    sim.tick(&restart_now(), DT);
+    sim.drain_feedback();
+
+    assert_eq!(sim.on_ladder(), None, "still on the ladder");
+    assert!(!sim.is_away(), "the rifle is still away");
+    assert_eq!(sim.weapon_readout(), on_the_floor);
+    let log = pulling_for(&mut sim, DRAW as usize + 2);
+    assert!(
+        !fired_on(&log).is_empty(),
+        "the rifle never fired after the restart: {log:?}"
+    );
+}
+
+#[test]
+fn a_return_to_a_checkpoint_draws_the_rifle_from_the_tick_of_return() {
+    let on_the_floor = ladder_sim().weapon_readout();
+    let mut sim = halfway_up();
+    sim.drain_feedback();
+
+    sim.return_player_to(Vec3::new(0.0, 0.0, 2.0), 0.0, 0.0);
+    let log = pulling_for(&mut sim, DRAW as usize + 4);
+
+    assert_eq!(sim.on_ladder(), None, "still on the ladder");
+    assert!(!sim.is_away(), "the rifle is still away");
+    assert_eq!(ticks_with(&log, &Feedback::Drawn).len(), 1, "{log:?}");
+    assert!(
+        !fired_on(&log).is_empty(),
+        "the rifle never fired after the return: {log:?}"
+    );
+    assert_eq!(
+        sim.weapon_readout().name,
+        on_the_floor.name,
+        "the rifle that came back"
+    );
+}
+
+#[test]
+fn space_held_since_getting_on_does_not_push_until_pressed_afresh() {
+    let mut sim = ladder_sim();
+    sim.tick(&using(), DT);
+    assert_eq!(sim.on_ladder(), Some(0), "not on the ladder");
+
+    hold(&mut sim, &jump_held(), GET_ON_TICKS + 60);
+
+    assert_eq!(sim.on_ladder(), Some(0), "a held Space pushed off");
+    hold(&mut sim, &idle(), 2);
+    sim.tick(&jump_held(), DT);
+    assert_eq!(sim.on_ladder(), None, "a fresh Space did not push off");
+}
+
+#[test]
+fn getting_on_mid_draw_draws_the_weapon_for_its_full_time_on_leaving() {
+    let mut sim = ladder_sim_with(with_a_pistol_and_a_bagged_magazine(config()));
+    sim.tick(&switching(WeaponSlot::Sidearm), DT);
+    assert!(sim.is_drawing(), "the pistol is not being drawn");
+    sim.tick(&using(), DT);
+    assert_eq!(sim.on_ladder(), Some(0), "not on the ladder");
+    assert!(sim.is_away(), "the pistol is not away");
+    hold(&mut sim, &idle(), GET_ON_TICKS);
+    sim.drain_feedback();
+
+    sim.tick(&firing(using()), DT);
+    let mut log = vec![sim.drain_feedback()];
+    log.extend(pulling_for(&mut sim, 8));
+
+    assert_eq!(sim.on_ladder(), None, "still on the ladder");
+    assert_eq!(sim.loadout().held_slot(), WeaponSlot::Sidearm);
+    assert_eq!(
+        ticks_with(&log, &Feedback::Drawn),
+        [3],
+        "the pistol's whole draw time after leaving: {log:?}"
+    );
+    assert_eq!(fired_on(&log).first().copied(), Some(3), "{log:?}");
+}
+
+#[test]
+fn space_with_crouch_or_use_pushes_off_and_the_rifle_is_drawn_after() {
+    let presses = [
+        (
+            "crouch",
+            SearchlightCommand {
+                crouch: true,
+                ..jump_held()
+            },
+        ),
+        (
+            "use",
+            SearchlightCommand {
+                use_pressed: true,
+                ..jump_held()
+            },
+        ),
+    ];
+
+    for (key, press) in presses {
+        let mut sim = halfway_up();
+        sim.tick(&turning(PI, 0.0), DT);
+        hold(&mut sim, &idle(), 2);
+        sim.drain_feedback();
+
+        sim.tick(&firing(press), DT);
+
+        let velocity = sim.player().velocity;
+        let level = Vec3::new(velocity.x, 0.0, velocity.z).length();
+        assert_eq!(sim.on_ladder(), None, "{key}: still on the ladder");
+        assert!(
+            (level - PUSH_SPEED).abs() < 0.15,
+            "{key}: the push lost to the press, leaving at {level} m/s"
+        );
+        assert!(sim.is_standing(), "{key}: the press crouched the player");
+        let mut log = vec![sim.drain_feedback()];
+        log.extend(pulling_for(&mut sim, DRAW as usize + 2));
+        assert_eq!(
+            ticks_with(&log, &Feedback::Drawn),
+            [DRAW as usize],
+            "{key}: {log:?}"
+        );
+    }
+}
