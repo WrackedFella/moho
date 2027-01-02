@@ -6,8 +6,8 @@ use searchlight_rules::prelude::{HeldBodyTuning, Lean, VerticalHold};
 use crate::fp_body::{
     Anchor, ELBOW_BALL_RADIUS, ElbowSurfaces, Fist, Ground, Hang, LowBody, StillHolds, arm_places,
     check_magazine_place, drawn_nodes_anchored_with, drawn_nodes_low_anchored_on,
-    frame_pose_held_with, frame_pose_low_on, low_animator, low_sole_height, observer_root,
-    posed_nodes, surface_from_reach,
+    frame_pose_held_with, frame_pose_low_on, lay_hold_along_forearm, low_animator, low_sole_height,
+    observer_root, posed_nodes, surface_from_reach,
 };
 use crate::held_pose::HeldPose;
 use crate::tuning::{SHIPPED_ELBOW_DROP_SPEED, SHIPPED_LOW_STANCE};
@@ -270,7 +270,8 @@ impl HeldStage {
         animator: &moho_level::anim::Animator,
         flash: Option<u32>,
     ) {
-        let nodes = posed_nodes(&self.enemy_body.model, animator, self.fist.as_ref());
+        let mut nodes = posed_nodes(&self.enemy_body.model, animator, self.fist.as_ref());
+        lay_hold_along_forearm(&self.enemy_body.model, &mut nodes);
         self.place_enemy_nodes(world, root, nodes, flash);
     }
 
@@ -2519,6 +2520,53 @@ mod enemy_body_tests {
         bone_in_world(body, draw, "hand_r") * (hand.inverse() * hold)
     }
 
+    /// Where the body's right elbow and hand stand in the world in `draw`.
+    fn forearm_in_world(body: &moho_level::Model, draw: &BodyDraw) -> (Vec3, Vec3) {
+        (
+            bone_in_world(body, draw, "lowerarm_r").translation.into(),
+            bone_in_world(body, draw, "hand_r").translation.into(),
+        )
+    }
+
+    /// Where `hold_r` stands in `draw` once a dead body's hold is laid along its forearm: in place,
+    /// turned by the smallest rotation taking its +Z onto the elbow-to-hand line.
+    fn turned_hold_in_world(body: &moho_level::Model, draw: &BodyDraw) -> Affine3A {
+        let hold = hold_in_world(body, draw);
+        let (elbow, hand) = forearm_in_world(body, draw);
+        let barrel = Vec3::from(hold.matrix3.z_axis).normalize();
+        let turn = Quat::from_rotation_arc(barrel, (hand - elbow).normalize());
+        Affine3A {
+            matrix3: glam::Mat3A::from_quat(turn) * hold.matrix3,
+            translation: hold.translation,
+        }
+    }
+
+    /// The textured placements whose `grip_r` sits on `hold`.
+    fn rifle_placements_at(
+        models: &HeldModels,
+        renderer: &BodyRenderer,
+        hold: Affine3A,
+    ) -> Vec<InstanceGpu> {
+        let grip = models.rifle.node("grip_r").expect("grip_r").rest;
+        renderer
+            .placed
+            .iter()
+            .filter(|instance| (placement(instance) * grip).abs_diff_eq(hold, 1e-3))
+            .copied()
+            .collect()
+    }
+
+    /// The textured placements whose `grip_r` stands at `point`, turned however the rifle is.
+    fn rifle_grips_at(models: &HeldModels, renderer: &BodyRenderer, point: Vec3) -> Vec<Affine3A> {
+        let grip = models.rifle.node("grip_r").expect("grip_r").rest;
+        renderer
+            .placed
+            .iter()
+            .map(|instance| placement(instance) * grip)
+            .filter(|at| Vec3::from(at.translation).abs_diff_eq(point, 1e-3))
+            .collect()
+    }
+
     fn skinned_mesh_count(model: &moho_level::Model) -> usize {
         model
             .meshes()
@@ -2957,12 +3005,73 @@ mod enemy_body_tests {
                     );
                 }
             }
-            let rifle = rifle_placements_on(&models, &renderer, &renderer.skinned[0]);
+            let hold = turned_hold_in_world(&models.full_body, &renderer.skinned[0]);
+            let rifle = rifle_placements_at(&models, &renderer, hold);
             assert!(
                 !rifle.is_empty(),
                 "the rifle is not on the dead body's hand"
             );
         }
+    }
+
+    #[test]
+    fn a_dead_bodys_rifle_lies_along_its_forearm_through_the_fall() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 30);
+        game.mode.sim_mut().kill_enemy(0);
+        let mut renderer = BodyRenderer::default();
+        let mut checked = 0;
+        let mut ended = false;
+
+        for _ in 0..600 {
+            tick(&mut game, 1);
+            frame(&mut game, &mut renderer);
+
+            let draw = &renderer.skinned[0];
+            let (elbow, hand) = forearm_in_world(&models.full_body, draw);
+            let hold = hold_in_world(&models.full_body, draw);
+            let rifle = rifle_grips_at(&models, &renderer, hold.translation.into());
+            assert!(
+                !rifle.is_empty(),
+                "tick {checked}: the rifle left the hold point on the right hand"
+            );
+            let barrel = Vec3::from(rifle[0].matrix3.z_axis).normalize();
+            let off = barrel
+                .angle_between((hand - elbow).normalize())
+                .to_degrees();
+            assert!(
+                off < 0.5,
+                "tick {checked}: the rifle is {off} degrees off its forearm"
+            );
+            checked += 1;
+            let body = &game.sim().bodies()[&0];
+            let animator = body.animator.as_ref().expect("the body plays");
+            if animator.base().is_finished(&models.full_body) {
+                ended = true;
+                break;
+            }
+        }
+
+        assert!(ended, "the death never ended");
+        assert!(checked > 10, "the fall was too short to check: {checked}");
+    }
+
+    #[test]
+    fn a_living_enemys_hold_is_left_alone() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 30);
+        let mut renderer = BodyRenderer::default();
+
+        frame(&mut game, &mut renderer);
+
+        let draw = &renderer.skinned[0];
+        let rifle = rifle_placements_on(&models, &renderer, draw);
+        assert!(
+            !rifle.is_empty(),
+            "a living enemy's rifle is not on its unturned hold_r"
+        );
     }
 
     #[test]
