@@ -342,8 +342,8 @@ impl WorldMeshes {
         self.live.get(&id).map(|live| live.handle)
     }
 
-    /// Apply queued changes: register new meshes, skins and textures, unregister replaced or
-    /// removed ones, then drop skinned placements whose palette is too short for their mesh
+    /// Apply queued changes: hand queued surface looks to the backend first, register new
+    /// meshes, skins and textures, unregister replaced or removed ones, then drop skinned placements whose palette is too short for their mesh
     /// (one warning per mesh id).
     pub fn flush(&mut self, backend: &mut dyn RendererBackend) {
         if let Some(looks) = self.pending_looks.take() {
@@ -417,8 +417,9 @@ impl WorldMeshes {
         });
     }
 
-    /// Instances as `(backend handle, instance)`: each static mesh at identity, then
-    /// every placement of a live id in id order and call order.
+    /// Instances as `(backend handle, instance)`: each static mesh whose name has no look at
+    /// identity, then every placement of a live id in id order and call order. A static mesh
+    /// whose name has a look is drawn by [`surface_draws`](Self::surface_draws) instead.
     pub fn draws(&self) -> impl Iterator<Item = (u32, InstanceGpu)> + '_ {
         self.textured_draws()
             .map(|(mesh, _texture, instance)| (mesh, instance))
@@ -426,7 +427,8 @@ impl WorldMeshes {
 
     /// The same instances as [`draws`](Self::draws), as `(mesh handle, texture handle,
     /// instance)`. The texture handle is 0, the white default, for statics, for
-    /// [`place`](Self::place) and for a texture id that is not live.
+    /// [`place`](Self::place) and for a texture id that is not live. A static mesh whose name
+    /// has a look is left out; [`surface_draws`](Self::surface_draws) returns it.
     pub fn textured_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
         let statics = self
             .static_draws()
