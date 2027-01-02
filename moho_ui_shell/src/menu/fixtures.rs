@@ -57,7 +57,7 @@ pub(super) fn stack_of(screen: MenuScreen<Act>) -> MenuStack<Act> {
 }
 
 impl<A: Clone> MenuStack<A> {
-    /// Opens the focused row's action list without a key, as the game's own key will: nothing
+    /// Opens the focused row's action list without a key: nothing
     /// happens while a row is held or a list is already open.
     pub(crate) fn open_focused_actions(&mut self) {
         self.through_lists(|open| {

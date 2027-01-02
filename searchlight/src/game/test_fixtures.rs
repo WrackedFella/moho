@@ -1024,7 +1024,7 @@ pub(super) fn tap_keys(game: &mut SearchlightGame, ctx: &mut EventContext<'_>, k
     }
 }
 
-/// Opens the action list of the selected item as the game will with a key of its own, then
+/// Opens the action list of the selected item without a key, then
 /// presses `keys` on it. The selection follows the focus once an arrow has been pressed; with
 /// nothing selected yet, Right and Left select the focused row again and leave the focus where
 /// it was.
