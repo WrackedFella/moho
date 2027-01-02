@@ -139,18 +139,20 @@ scouting or for shooting.
   player a sniping spot lowered the pace or the challenge each time, even where the designers meant to raise the pace
   ([Hullett 2012](https://users.soe.ucsc.edu/~ejw/dissertations/Ken-Hullett-dissertation.pdf), chapter 7)
 
-**O3. No spot on a route is exposed from every side.** Tenet 7 measures distance to cover and misses this: cover 5 m
-away is little use when it has no safe side.
-- *Check (plan):* every 20 m along a route, look in eight directions. Something blocks the view within about 50 m in
-  at least three.
+**O3. Near a fight, no spot on a route is exposed from every side.** Tenet 7 measures distance to cover and misses
+this: cover 5 m away is little use when it has no safe side. It covers routes within about 100 m of a fight place, as
+far as an enemy shoots (GDD §4.11). Bridges, heights and safe places are exempt.
+- *Check (plan):* every 20 m along such a route, look in eight directions. Something blocks the view within about 50 m
+  in at least three. Mend a failure with one landform or a cluster of cover (G6), never with a scatter of walls.
 - **Proposed.** [DICE on Battlefield 2042's maps](https://www.ea.com/games/battlefield/battlefield-2042/community/battlefield-core-feedback-maps-kick-off)
-  (excerpt); the numbers are ours
+  (excerpt); the numbers are ours. Held to
+  every route in Lowwater it failed 102 of 289 samples and cost about 80 extra walls, so it was narrowed
 
 **O4. The ground hides the next place, then shows it.** Big landforms are seen from afar and steer the player.
 Middle-sized ones block the view between neighbouring places until the player rounds or tops them. Places pull
 unequally: evenly spread towers felt like a guided tour in Nintendo's tests. O2 limits what a height sees; this is about the routes.
-- *Check (ground):* walking a main route, a neighbour comes into view at one clear moment, not from the start. The
-  level's one or two biggest landmarks are exempt.
+- *Check (ground):* at steps along a main route, compute how much of the next place shows. It stays near nothing, then
+  rises at one clear moment. The level's one or two biggest landmarks are exempt.
 - **Proposed.** [Nintendo's talk on Zelda's terrain](https://gist.github.com/idbrii/e39fe96279aa1670319bfa521d907399)
   (fan translation)
 
