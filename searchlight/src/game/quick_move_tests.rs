@@ -647,3 +647,144 @@ fn plain_x_leaves_the_status_line_alone() {
     assert_eq!(game.stage.status, "Something said before");
     assert_eq!(on_the_body(&game), vec![bandage()]);
 }
+
+/// A body of four items whose last row was just quick moved, so the run of quick moves is on and
+/// nothing is selected; what the focus is on is the new last row.
+fn after_quick_moving_the_last_row() -> (SearchlightGame, GameClock) {
+    let (mut game, mut clock) =
+        looting(vec![bandage(), rag(), magazine(), round_box()], vec![rag()]);
+    select(&mut game, BODY, 3);
+
+    shift_x(&mut game);
+    let first = tick_and_show(&mut game, &mut clock);
+
+    assert!(
+        matches!(
+            first.inventory,
+            Some(InventoryCommand::Move {
+                from: Source::BodyCarried(_),
+                to: Place::Inventory
+            })
+        ),
+        "the setup: the last row goes first: {:?}",
+        first.inventory
+    );
+    assert_eq!(on_the_body(&game).len(), 3, "the setup: one item left");
+    (game, clock)
+}
+
+/// A press of Shift+X, and what it queued.
+fn press_quick_move(game: &mut SearchlightGame, clock: &mut GameClock) -> Option<InventoryCommand> {
+    shift_x(game);
+    tick_and_show(game, clock).inventory
+}
+
+fn move_cursor(game: &mut SearchlightGame, at: [f64; 2]) {
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    game.event(
+        &mut ctx,
+        Event::Window(winit::event::WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(at[0], at[1]),
+        }),
+    );
+}
+
+#[test]
+fn a_press_on_empty_space_ends_the_run_of_quick_moves() {
+    let (mut game, mut clock) = after_quick_moving_the_last_row();
+
+    move_cursor(&mut game, [2.0, 2.0]);
+    let clock_for_input = GameClock::default();
+    let mut ctx = EventContext::new(&clock_for_input, None, None);
+    let left = Input::Mouse(moho_input::key::MouseButton::Left);
+    game.route_input(&mut ctx, left, true, false);
+    game.route_input(&mut ctx, left, false, false);
+    tick_and_show(&mut game, &mut clock);
+    let body = on_the_body(&game);
+    let sent = press_quick_move(&mut game, &mut clock);
+
+    assert_eq!(sent, None, "the focused row is not moved");
+    assert_eq!(on_the_body(&game), body);
+}
+
+/// A body of four items whose third row was just quick moved: the run of quick moves is on and
+/// the row the selection stands on is now the last of three, an item Use takes.
+fn after_quick_moving_the_third_row() -> (SearchlightGame, GameClock) {
+    let (mut game, mut clock) =
+        looting(vec![round_box(), bandage(), bandage(), rag()], vec![rag()]);
+    select(&mut game, BODY, 2);
+
+    shift_x(&mut game);
+    tick_and_show(&mut game, &mut clock);
+
+    assert_eq!(on_the_body(&game).len(), 3, "the setup: one item left");
+    (game, clock)
+}
+
+#[test]
+fn a_move_by_keys_ends_the_run_of_quick_moves() {
+    let (mut game, mut clock) = after_quick_moving_the_last_row();
+
+    tap_key(&mut game, Key::Enter);
+    tap_key(&mut game, Key::ArrowLeft);
+    tap_key(&mut game, Key::Enter);
+    let by_keys = tick_and_show(&mut game, &mut clock);
+    let body = on_the_body(&game);
+    let sent = press_quick_move(&mut game, &mut clock);
+
+    assert!(
+        matches!(
+            by_keys.inventory,
+            Some(InventoryCommand::Move {
+                to: Place::Body,
+                ..
+            })
+        ),
+        "the setup: the held row was placed on the body's list: {:?}",
+        by_keys.inventory
+    );
+    assert_eq!(sent, None, "the focused row is not moved");
+    assert_eq!(on_the_body(&game), body);
+}
+
+#[test]
+fn an_item_action_from_the_menu_ends_the_run_of_quick_moves() {
+    let (mut game, mut clock) = after_quick_moving_the_last_row();
+    let moved_so_far = on_the_body(&game);
+    let row = RowRef {
+        item: MenuAction::Item(0),
+        list: BODY,
+    };
+    let take = MenuAction::ItemAction(crate::inventory::ItemAction::Take);
+
+    assert!(game.stage.shell().menu_mut().start_action(&row, &take));
+    let events_clock = GameClock::default();
+    let mut ctx = EventContext::new(&events_clock, None, None);
+    game.answer_menu(&mut ctx);
+    tick_and_show(&mut game, &mut clock);
+    let body = on_the_body(&game);
+    let sent = press_quick_move(&mut game, &mut clock);
+
+    assert!(
+        body.len() < moved_so_far.len(),
+        "the setup: the action took a row off the body"
+    );
+    assert_eq!(sent, None, "the focused row is not moved");
+    assert_eq!(on_the_body(&game), body);
+}
+
+#[test]
+fn use_on_the_bar_ends_the_run_of_quick_moves() {
+    let (mut game, mut clock) = after_quick_moving_the_third_row();
+
+    tap_key(&mut game, Key::F);
+    tick_and_show(&mut game, &mut clock);
+    let body = on_the_body(&game);
+    let sent = press_quick_move(&mut game, &mut clock);
+
+    assert_eq!(body.len(), 2, "the setup: Use took the last row");
+    assert_eq!(sent, None, "the focused row is not moved");
+    assert_eq!(on_the_body(&game), body);
+}
