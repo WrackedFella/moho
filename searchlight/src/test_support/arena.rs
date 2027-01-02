@@ -9,6 +9,7 @@ use super::world::box_mesh;
 use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
+use crate::ladder::Ladder;
 use crate::mode::ArenaMode;
 use crate::sim::{SearchlightSim, SimConfig, Start};
 use crate::wave::WaveTuning;
@@ -113,6 +114,15 @@ fn build_arena(
         menu_cameras: Vec::new(),
         mirrors: Vec::new(),
         water: Vec::new(),
+        ladders: Vec::new(),
+    })
+}
+
+/// `arena` with `ladders` as its ladders, in order, so ladder `i` is `ladders[i]`.
+pub(crate) fn with_ladders(arena: Arc<Arena>, ladders: &[Ladder]) -> Arc<Arena> {
+    Arc::new(Arena {
+        ladders: ladders.to_vec(),
+        ..Arc::unwrap_or_clone(arena)
     })
 }
 

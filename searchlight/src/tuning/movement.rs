@@ -2,6 +2,8 @@
 
 use searchlight_rules::prelude::*;
 
+use crate::ladder::LadderTuning;
+
 /// The player's default pace, a jog, in metres per second, before load and lean slow it.
 pub const SHIPPED_JOG_SPEED: f32 = 6.0;
 
@@ -32,6 +34,18 @@ pub const SHIPPED_STANCE: StanceTuning = StanceTuning {
     crouch_speed_factor: 0.5,
     crawl_speed_factor: 0.2,
     prone_turn_rate: 90.0_f32.to_radians(),
+};
+
+/// The player's ladders: a climb at 1.5 m/s on a line 0.55 m out from the rungs, feet 1 m under
+/// the platform on the highest rung, a landing 0.5 m past the edge, getting on from 1.2 m away
+/// and looking within 60 degrees of the nearest rung.
+pub const SHIPPED_LADDER: LadderTuning = LadderTuning {
+    climb_speed: 1.5,
+    standoff: 0.55,
+    landing: 0.5,
+    top_rest: 1.0,
+    reach: 1.2,
+    view_cos: 0.5,
 };
 
 /// The ticks a leg of `seconds` takes.

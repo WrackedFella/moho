@@ -594,6 +594,104 @@ mod tests {
         assert_eq!(mode.sim().enemy_count(), 0);
     }
 
+    /// A sim on the shipped parkour level whose player stands 0.9 m out from `ladder`'s foot,
+    /// facing the rungs and settled.
+    fn at_the_foot_of(arena: &Arena, ladder: &crate::ladder::Ladder) -> crate::sim::SearchlightSim {
+        let out = ladder.out();
+        let arena = Arc::new(Arena {
+            player_spawn: ladder.foot() + out * 0.9,
+            ..arena.clone()
+        });
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content");
+        let start_kit = kit::load(&roots, START_KIT_ID).expect("the shipped start kit");
+        let mut sim = crate::sim::SearchlightSim::with_start(
+            arena,
+            crate::tuning::tuning(start_kit),
+            crate::sim::Start::Empty,
+        );
+        let face_the_rungs = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta: (-out.x).atan2(-out.z),
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&face_the_rungs, DT);
+        for _ in 0..30 {
+            sim.tick(&SearchlightCommand::default(), DT);
+        }
+        sim
+    }
+
+    #[test]
+    fn parkour_has_a_clear_ladder_and_a_blocked_one() {
+        let arena = shipped_arena("parkour.glb");
+        let index_of = |height: f32| {
+            arena
+                .ladders
+                .iter()
+                .position(|ladder| (ladder.height() - height).abs() < 0.01)
+                .unwrap_or_else(|| {
+                    let heights: Vec<f32> = arena
+                        .ladders
+                        .iter()
+                        .map(crate::ladder::Ladder::height)
+                        .collect();
+                    panic!("no ladder {height} m tall among {heights:?}")
+                })
+        };
+        let (tall, short) = (index_of(4.0), index_of(2.5));
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        let forward = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut tall_sim = at_the_foot_of(&arena, &arena.ladders[tall]);
+        let mut short_sim = at_the_foot_of(&arena, &arena.ladders[short]);
+
+        let offered = [tall_sim.ladder_in_reach(), short_sim.ladder_in_reach()];
+        tall_sim.tick(&press, DT);
+        short_sim.tick(&press, DT);
+        for _ in 0..900 {
+            tall_sim.tick(&forward, DT);
+            short_sim.tick(&forward, DT);
+        }
+        for _ in 0..60 {
+            tall_sim.tick(&SearchlightCommand::default(), DT);
+        }
+
+        let id = |index: usize| u16::try_from(index).expect("a level has few ladders");
+        assert_eq!(offered, [Some(id(tall)), Some(id(short))]);
+        let top = arena.ladders[tall].foot().y + 4.0;
+        let tall_feet = crate::sim::feet_of(tall_sim.character_body(), &tall_sim.player());
+        assert_eq!(
+            tall_sim.on_ladder(),
+            None,
+            "the clear ladder kept the player"
+        );
+        assert!(
+            (tall_feet.y - top).abs() < 0.05 && tall_sim.player().grounded,
+            "the player did not end up on the 4 m platform: feet at {tall_feet:?}, top {top}"
+        );
+        let blocked_top = arena.ladders[short].foot().y + 2.5;
+        let short_feet = crate::sim::feet_of(short_sim.character_body(), &short_sim.player());
+        assert_eq!(
+            short_sim.on_ladder(),
+            Some(id(short)),
+            "the blocked ladder let the player off"
+        );
+        assert!(
+            short_feet.y < blocked_top + 0.2,
+            "the player got over the blocked platform: feet at {short_feet:?}"
+        );
+    }
+
     #[test]
     fn scatter_field_is_a_level() {
         let choice = chosen("scatter_field").expect("`scatter_field` is a level");

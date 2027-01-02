@@ -17,6 +17,7 @@ use super::{PLAYER_SLOT, SearchlightSim, SimConfig};
 use crate::arena::{Arena, SETTLE_DT};
 use crate::brain::flat_distance;
 use crate::cover;
+use crate::ladder::Ladder;
 
 /// The target number of the dummy at `index` in a spawn list.
 ///
@@ -119,6 +120,8 @@ pub(super) struct Spawns {
     pub(super) markers: Vec<Vec3>,
     pub(super) route: Vec<Vec3>,
     pub(super) covers: Vec<Vec3>,
+    /// The ladders the player can climb, so a restart keeps them.
+    pub(super) ladders: Vec<Ladder>,
     pub(super) nav: Arc<NavMesh>,
     pub(super) bounds: FlightBounds,
     /// The body the player holds the rifle with, which starts its idle clip on every assemble.
@@ -186,6 +189,7 @@ impl SearchlightSim {
             markers: arena.enemy_spawns.clone(),
             route: arena.route.clone(),
             covers: arena.covers.clone(),
+            ladders: arena.ladders.clone(),
             nav: Arc::clone(&arena.nav),
             bounds: arena.flight_bounds(),
             player_model: None,
@@ -276,7 +280,9 @@ impl SearchlightSim {
 
     /// Queues the player's return to the floor point `feet` facing `yaw` and `pitch`, applied at
     /// the start of the next tick's step.
+    /// A climb in progress ends.
     pub fn return_player_to(&mut self, feet: Vec3, yaw: f32, pitch: f32) {
+        self.ladder = None;
         let centre = feet + Vec3::Y * self.body.centre_above_feet(self.player().stance);
         for effect in [
             CharacterEffect::Teleport {
