@@ -788,3 +788,37 @@ fn use_on_the_bar_ends_the_run_of_quick_moves() {
     assert_eq!(sent, None, "the focused row is not moved");
     assert_eq!(on_the_body(&game), body);
 }
+
+#[test]
+fn a_quick_move_and_a_press_on_empty_space_in_one_batch_leave_no_run() {
+    let (mut game, mut clock) = looting(vec![bandage(), rag(), bandage()], vec![]);
+    select(&mut game, BODY, 2);
+    move_cursor(&mut game, [2.0, 2.0]);
+    let left = Input::Mouse(moho_input::key::MouseButton::Left);
+
+    for (input, pressed) in [
+        (Input::Key(Key::Shift), true),
+        (Input::Key(Key::X), true),
+        (Input::Key(Key::X), false),
+        (Input::Key(Key::Shift), false),
+        (left, true),
+        (left, false),
+    ] {
+        game.stage.shell().route(input, pressed, false);
+    }
+    let events_clock = GameClock::default();
+    let mut ctx = EventContext::new(&events_clock, None, None);
+    game.answer_menu(&mut ctx);
+    let first = tick_and_show(&mut game, &mut clock);
+    let body = on_the_body(&game);
+    let sent = press_quick_move(&mut game, &mut clock);
+
+    assert!(
+        matches!(first.inventory, Some(InventoryCommand::Move { .. })),
+        "the setup: the batch's quick move went: {:?}",
+        first.inventory
+    );
+    assert_eq!(body.len(), 2, "the setup: one row left");
+    assert_eq!(sent, None, "the press on empty space came after the move");
+    assert_eq!(on_the_body(&game), body);
+}
