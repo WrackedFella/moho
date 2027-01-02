@@ -14,6 +14,7 @@ use searchlight_rules::prelude::*;
 use super::elbow_rest::{Ground, direct_elbows};
 use super::low_stance::drawn_nodes_low_on;
 use super::view_anchor::{arms, posed_holds};
+use super::wrist_bend::{bend_hands, undo_turns};
 use super::{
     Drawn, Fist, LEFT_HAND, LowBody, RIFLE_HAND, aim_chain, bone, clip_name, drawn_nodes_held,
     drawn_nodes_low, lay_fists_for, lay_lean, node_index,
@@ -377,21 +378,23 @@ fn hung_from_shoulder(
     let [left, right] = posed_holds(still.map(|hold| from_shoulder * hold), hang.pose)
         .map(|hold| pelvis_posed.inverse() * laid.inverse() * aim_frame * hold);
 
-    body.set_arms(Some(arms(model)));
-    body.set_hand_targets(
-        Some(HandTarget {
-            anchor: pelvis,
-            offset: left,
-        }),
-        Some(HandTarget {
-            anchor: pelvis,
-            offset: right,
-        }),
-    );
-    body.set_hand_weight(1.0);
     let rest = low.map_or(SHIPPED_ELBOW_REST, LowBody::elbow_rest);
+    let ([left, right], turns) = bend_hands(
+        model,
+        &unsolved,
+        laid,
+        [left, right].map(|offset| HandTarget {
+            anchor: pelvis,
+            offset,
+        }),
+        ([None; 2], rest),
+    );
+    body.set_arms(Some(arms(model)));
+    body.set_hand_targets(Some(left), Some(right));
+    body.set_hand_weight(1.0);
     direct_elbows(model, &mut body, &unsolved, laid, [None; 2], rest);
     let mut nodes = body.pose(model).nodes().to_vec();
+    undo_turns(model, &mut nodes, turns);
     restore_head(model, &mut nodes, chest_turn);
     lay_lean(model, &mut nodes, head, drawn.lean, lean, keep_height);
     nodes

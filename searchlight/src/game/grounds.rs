@@ -73,25 +73,13 @@ impl LevelGround {
                 let stones = step(size - pebble.nearest + 0.25 * (grain - 0.5), 0.0, 0.08);
                 (soil * (0.8 + 0.34 * grain)).lerp(rgb(146, 132, 114) * (0.8 + 0.3 * grain), stones)
             }
-            Self::Stone => {
-                let slab = Cells::at(u, v, 12, 5);
-                let face = rgb(142, 140, 132).lerp(rgb(184, 178, 164), slab.shade);
-                let joint = step(slab.to_edge, 0.04, 0.12);
-                rgb(82, 78, 70).lerp(face * (0.88 + 0.16 * grain), joint)
-            }
+            Self::Stone => rgb(158, 158, 156) * rough(u, v, 5),
             Self::Reeds => {
                 let stalks = noise_stretched(u, v, [192, 24], 6);
                 let straw = rgb(118, 100, 52).lerp(rgb(204, 184, 104), stalks);
                 straw.lerp(rgb(84, 78, 50), step(patches, 0.5, 0.75) * 0.5)
             }
-            Self::Rock => {
-                let bent = (v + 0.06 * noise(u, v, 4, 7)).fract();
-                let beds = noise_stretched(u, bent, [3, 14], 8);
-                let seams = noise_stretched(u, bent, [6, 72], 9);
-                let tone = 0.45 * patches + 0.35 * beds + 0.2 * seams;
-                let face = rgb(80, 82, 86).lerp(rgb(166, 164, 160), step(tone, 0.2, 0.8));
-                face * (0.72 + 0.3 * grain + 0.2 * noise(u, v, 96, 10))
-            }
+            Self::Rock => rgb(112, 113, 115) * rough(u, v, 7),
         }
     }
 
@@ -255,12 +243,18 @@ fn fbm(u: f32, v: f32, cells: u32, seed: u32) -> f32 {
         / 0.9375
 }
 
+/// The brightness, around 1, of a plain rough surface: fine grain over faint blotches.
+fn rough(u: f32, v: f32, seed: u32) -> f32 {
+    let blotches = noise(u, v, 24, seed);
+    let pits = noise(u, v, 96, seed + 1);
+    let grain = noise(u, v, 256, seed + 2);
+    0.84 + 0.06 * blotches + 0.12 * pits + 0.14 * grain
+}
+
 /// Where a point lies among scattered cells, in cell widths.
 struct Cells {
     /// Distance to the middle of the nearest cell.
     nearest: f32,
-    /// How much farther the next cell's middle is: 0 on the edge between two.
-    to_edge: f32,
     /// The nearest cell's own value, 0 to 1.
     shade: f32,
 }
@@ -271,10 +265,8 @@ impl Cells {
         let (column, row) = (x as u32, y as u32);
         let mut found = Self {
             nearest: f32::MAX,
-            to_edge: f32::MAX,
             shade: 0.0,
         };
-        let mut second = f32::MAX;
         for (dx, dy) in (0..9).map(|i| (i % 3, i / 3)) {
             let (cx, cy) = (
                 (column + cells + dx - 1) % cells,
@@ -284,14 +276,10 @@ impl Cells {
             let py = row as f32 + dy as f32 - 1.0 + hash(cx, cy, seed + 50);
             let distance = (px - x).hypot(py - y);
             if distance < found.nearest {
-                second = found.nearest;
                 found.nearest = distance;
                 found.shade = hash(cx, cy, seed + 100);
-            } else {
-                second = second.min(distance);
             }
         }
-        found.to_edge = second - found.nearest;
         found
     }
 }
@@ -349,6 +337,21 @@ mod tests {
             for (j, other) in means.iter().enumerate().skip(i + 1) {
                 let apart = one.distance(*other);
                 assert!(apart > 0.12, "{:?} and {:?}: {apart}", ALL[i], ALL[j]);
+            }
+        }
+    }
+
+    #[test]
+    fn stone_and_rock_are_plain_gray_with_no_marks_on_them() {
+        for ground in [LevelGround::Stone, LevelGround::Rock] {
+            let mean = mean(ground);
+
+            for &[r, g, b, _] in ground.picture().pixels() {
+                let pixel = rgb(r, g, b);
+                let tinge = pixel.max_element() - pixel.min_element();
+                let off = (pixel - mean).abs().max_element();
+                assert!(tinge < 0.04, "{ground:?}: {pixel} is not gray");
+                assert!(off < 0.13, "{ground:?}: {pixel} stands out from {mean}");
             }
         }
     }

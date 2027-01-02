@@ -8,6 +8,7 @@ use moho_level::{Model, ModelMesh};
 use searchlight_rules::prelude::*;
 use thiserror::Error;
 
+use super::view_anchor::arms;
 use super::{
     Drawn, ELBOW_BALL_RADIUS, FramePose, GrabOffset, Ground, HeldModels, LEFT_HAND, LowBody,
     LowPlace, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone, drawn_nodes_low_on, frame_pose,
@@ -20,8 +21,8 @@ use crate::head_bob::{Bob, HeadBobLevel};
 use crate::held_pose::HeldPose;
 use crate::lean::lean_offset;
 use crate::tuning::{
-    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, low_ready_for,
-    low_stance_for,
+    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN,
+    SHIPPED_WRIST_BEND, low_ready_for, low_stance_for,
 };
 use searchlight_rules::Stage;
 use searchlight_rules::Stance as Posture;
@@ -657,6 +658,13 @@ const LOW_HEAD_TOLERANCE: f32 = 0.05;
 const LOW_GRIP_PITCHES: std::ops::RangeInclusive<i32> = -75..=75;
 const LOW_SKIN_PITCHES: std::ops::RangeInclusive<i32> = -88..=88;
 
+/// The pitches the wrist bend is checked at: within 45 degrees of level.
+const WRIST_BEND_PITCHES: std::ops::RangeInclusive<i32> = -45..=45;
+
+/// The most a wrist may bend on a hand that holds at its own length, in degrees: the rule's limit
+/// and a degree for the passes that stop short of it.
+const WRIST_BEND_LIMIT_DEGREES: f32 = SHIPPED_WRIST_BEND.limit_degrees + 1.0;
+
 /// The leans the skin is checked at, as shares of a full lean, each side.
 const LOW_SKIN_LEANS: [f32; 3] = [0.0, 0.4, 1.0];
 
@@ -727,6 +735,23 @@ pub enum LowStanceFault {
         /// The distance between `hold_l` and `grip_l`, in metres.
         distance: f32,
     },
+    /// A wrist bends more than [`WRIST_BEND_LIMIT_DEGREES`] on a hand that holds at its own length.
+    #[error(
+        "{stance} {body}, looking {pitch} degrees up: the {hand} wrist bends {degrees:.1} degrees \
+         to fit the rifle, over {WRIST_BEND_LIMIT_DEGREES}"
+    )]
+    WristBent {
+        /// The stance checked: `crouched` or `prone`.
+        stance: &'static str,
+        /// Which body: the first-person body or the full body.
+        body: &'static str,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// Which hand: `left` or `right`.
+        hand: &'static str,
+        /// The angle between the forearm and the hand's direction on the rifle, in degrees.
+        degrees: f32,
+    },
 }
 
 /// Poses both bodies of `held` crouched and then prone, as the sim and the observer draw them (the
@@ -738,7 +763,9 @@ pub enum LowStanceFault {
 /// the first-person body no skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`]
 /// at any whole degree of pitch from 88 down to 88 up, with no lean, a 40 % lean and a full lean to
 /// each side, and the rifle shouldered, half lowered, three quarters lowered and at low-ready. The
-/// arms are posed with the elbow directions the game uses, a prone body's over a flat floor.
+/// arms are posed with the elbow directions the game uses, a prone body's over a flat floor. On a
+/// body whose hold points are at a hand's own length from the wrists, no wrist bends more than
+/// 16 degrees with the rifle shouldered, no lean, at every 5 degrees within 45 of level.
 ///
 /// # Errors
 /// The first [`LowStanceFault`].
@@ -907,6 +934,9 @@ fn check_stance(held: &HeldModels, checked: &CheckedStance) -> Result<(), LowSta
         check_low_grip(seen, (body, &held.rifle, grip_l), &|pitch| {
             pose_at(&at(pitch, Lean::default()), &HeldPose::SHOULDERED)
         })?;
+        check_low_wrists(seen, body, &|pitch| {
+            pose_at(&at(pitch, Lean::default()), &HeldPose::SHOULDERED)
+        })?;
         if !pinned {
             continue;
         }
@@ -944,6 +974,49 @@ fn check_low_grip(
                 pitch,
                 distance,
             });
+        }
+    }
+    Ok(())
+}
+
+/// Checks that no wrist of `body` whose hold point is at a hand's own length from it bends more
+/// than [`WRIST_BEND_LIMIT_DEGREES`] at every 5 degrees in [`WRIST_BEND_PITCHES`], with no lean:
+/// the angle between the forearm (elbow to wrist) and the hand's direction (wrist to hold point).
+/// `pose_at` gives the body looking at a pitch in degrees. A hand whose hold point is not at
+/// its own length, or hangs from a finger instead of the hand (see
+/// [`super::wrist_bend::holds_from_the_hand`]), is not bent by the rule and not checked.
+pub(super) fn check_low_wrists(
+    (stance, name): (&'static str, &'static str),
+    body: &Model,
+    pose_at: &impl Fn(i32) -> FramePose,
+) -> Result<(), LowStanceFault> {
+    let tuning = SHIPPED_WRIST_BEND;
+    let arms = arms(body);
+    let hands = [("left", &arms.left), ("right", &arms.right)];
+    let rest = |node: usize| Vec3::from(body.nodes()[node].rest.translation);
+    for pitch in WRIST_BEND_PITCHES.step_by(5) {
+        let pose = pose_at(pitch);
+        let place = |node: usize| Vec3::from(pose.world(node).translation);
+        for (side, arm) in hands {
+            let (lower, hand, hold) = (arm.lower, arm.hand, arm.grip);
+            let length = rest(hold).distance(rest(hand));
+            if !super::wrist_bend::holds_from_the_hand(body, hand, hold)
+                || !tuning.holds_at_hand_length(length)
+            {
+                continue;
+            }
+            let degrees = (place(hand) - place(lower))
+                .angle_between(place(hold) - place(hand))
+                .to_degrees();
+            if degrees > WRIST_BEND_LIMIT_DEGREES {
+                return Err(LowStanceFault::WristBent {
+                    stance,
+                    body: name,
+                    pitch,
+                    hand: side,
+                    degrees,
+                });
+            }
         }
     }
     Ok(())

@@ -11,6 +11,7 @@ use crate::held_pose::HeldPose;
 use crate::tuning::{ElbowRest, SHIPPED_BODY};
 
 use super::elbow_rest::{Ground, direct_elbows};
+use super::wrist_bend::{bend_hands, undo_turns};
 use super::{Drawn, LEFT_HAND, RIFLE_HAND, bone, lay_lean, node_index, view_forward};
 
 /// The view's frame in the world: X to the view's left, Y up, Z ahead, the origin at the eye, the
@@ -232,12 +233,15 @@ pub(super) fn anchored_nodes(
         anchor: pelvis,
         offset: posed.nodes()[pelvis].inverse() * laid.inverse() * world.inverse() * view * local,
     });
+    let floor = ground.local(world.translation.y);
+    let ([left, right], turns) =
+        bend_hands(model, posed.nodes(), laid, [left, right], (floor, rest));
     pitched.set_arms(Some(arms(model)));
     pitched.set_hand_targets(Some(left), Some(right));
     pitched.set_hand_weight(1.0);
-    let floor = ground.local(world.translation.y);
     direct_elbows(model, &mut pitched, posed.nodes(), laid, floor, rest);
     let mut nodes = pitched.pose(model).nodes().to_vec();
+    undo_turns(model, &mut nodes, turns);
     lay_lean(model, &mut nodes, head, drawn.lean, lean, low.is_some());
     nodes
 }
