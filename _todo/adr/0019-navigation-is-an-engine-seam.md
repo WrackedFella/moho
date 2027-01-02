@@ -1,6 +1,6 @@
 # 0019 — Navigation over static levels is engine seam 11
 
-**Status:** Accepted (2026-10-21; extends [0012](0012-engine-crate-map-for-m2.md))
+**Status:** Accepted (2026-10-21; extends [0012](0012-engine-crate-map-for-m2.md)). Amended 2027-01-02 (Justin): large levels, tiles and long routes
 
 **Applies to:** `moho_level/src/nav.rs`, `moho_level/src/nav/**`
 
@@ -37,3 +37,10 @@ stay deterministic over plain data ([ADR-0011](0011-simulation-stays-network-rea
 - Float results can differ across platforms until `rerecast`'s `libm` feature is turned on;
   netcode work turns it on.
 - `rerecast` is built at `opt-level = 3` in debug profiles, so arena-backed tests stay fast.
+- *Amended 2027-01-02:* the walkable area is built in square tiles joined along their edges. Tiles
+  may be built on several threads; the result is ordered by tile, so the number of threads never
+  changes it.
+- *Amended 2027-01-02:* a long route is planned over links between tiles first, so it can be up to
+  10 % longer than the shortest. If any route joins the ends, one is returned.
+- *Amended 2027-01-02:* strategy and static-level routes both exist now and stay separate. Research
+  topic R.6 revisits this when strategy needs many pawns or long routes.
