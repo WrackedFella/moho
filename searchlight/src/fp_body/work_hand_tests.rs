@@ -917,3 +917,181 @@ fn a_work_pose_out_of_reach_is_refused() {
         "the shipped poses reach their work on the placeholder: {shipped:?}"
     );
 }
+
+#[test]
+fn a_reload_cut_and_started_again_within_the_let_go_does_not_jump_the_hand() {
+    let scene = Scene::load();
+    let pull = SearchlightCommand {
+        fire: true,
+        ..idle()
+    };
+    let reload = SearchlightCommand {
+        reload: true,
+        ..idle()
+    };
+    for (cut_at, restart_at) in [(3_usize, 6_usize), (10, 12), (20, 24), (30, 33)] {
+        let mut sim = player_sim(5, vec![mag(30, 30)]);
+        let hand_now =
+            |sim: &SearchlightSim| scene.hand_in_rifle(&scene.frame_from(sim, &drawn_from(sim)));
+        let mut hands = vec![hand_now(&sim)];
+        let mut ticks_of_let_go = Vec::new();
+
+        for index in 0..160 {
+            let command = match index {
+                0 => reload,
+                at if at == cut_at => pull,
+                at if at == restart_at => reload,
+                _ => idle(),
+            };
+            sim.tick(&command, DT);
+            hands.push(hand_now(&sim));
+            ticks_of_let_go.push(sim.hand_work().let_go.map(|(_, since)| since));
+        }
+
+        for (tick, pair) in hands.windows(2).enumerate() {
+            assert!(
+                pair[0].distance(pair[1]) <= HAND_STEP,
+                "cut on {cut_at}, started again on {restart_at}: the hand moved {} m on the \
+                 rifle on tick {tick}",
+                pair[0].distance(pair[1])
+            );
+        }
+        assert!(
+            ticks_of_let_go[cut_at].is_some(),
+            "cut on {cut_at}: the work was not let go of"
+        );
+        let mut last = None;
+        for (tick, since) in ticks_of_let_go.iter().enumerate().skip(cut_at) {
+            if let (Some(last), Some(since)) = (last, since) {
+                assert!(
+                    *since == last + 1 || *since == 0,
+                    "cut on {cut_at}, started again on {restart_at}, tick {tick}: the ticks \
+                     since went from {last} to {since}"
+                );
+            }
+            last = *since;
+        }
+        assert_eq!(
+            ticks_of_let_go.last(),
+            Some(&None),
+            "cut on {cut_at}, started again on {restart_at}: a let-go work is left over"
+        );
+    }
+}
+
+#[test]
+fn going_prone_at_any_tick_of_the_charge_keeps_the_hand_and_magazine_above_the_floor() {
+    let scene = Scene::load();
+    let go_prone = SearchlightCommand {
+        prone: true,
+        ..idle()
+    };
+    let charge_starts = 16 + 8;
+    for start in charge_starts..charge_starts + 48 {
+        let mut sim = player_sim(0, vec![mag(30, 30)]);
+        let mut index = 0;
+        let mut floor_checks = 0;
+        while index < 200 {
+            let mut command = if index == start { go_prone } else { idle() };
+            command.reload = index == 0;
+            sim.tick(&command, DT);
+            index += 1;
+            if index > 1 && !sim.is_reloading() {
+                break;
+            }
+            let drawn = drawn_from(&sim);
+            let pose = scene.frame_from(&sim, &drawn);
+            let hand = pose.world(node(scene.body(), LEFT_HAND.hold)).translation.y;
+            assert!(
+                hand >= drawn.feet.y,
+                "going prone on tick {start}, tick {index}: the hand is at {hand} m, under the \
+                 floor at {} m",
+                drawn.feet.y
+            );
+            if let Some(lowest) = scene.lowest_magazine(&sim, &pose) {
+                assert!(
+                    lowest >= drawn.feet.y,
+                    "going prone on tick {start}, tick {index}: the magazine reaches {lowest} m, \
+                     under the floor at {} m",
+                    drawn.feet.y
+                );
+            }
+            floor_checks += 1;
+        }
+        assert!(
+            floor_checks > 60,
+            "going prone on tick {start}: the reload ran only {floor_checks} ticks"
+        );
+    }
+}
+
+#[test]
+fn a_very_short_charge_draws_a_finite_hand_on_the_path_through_and_past_its_end() {
+    let scene = Scene::load();
+    let ticks = 6;
+
+    for stance in Stance::ALL {
+        for elapsed in 0..=ticks + 2 {
+            let work = stage(Stage::Charge, elapsed, ticks);
+            let pose = scene.work_frame(stance, 0.0, work);
+
+            let hand = scene.hand_in_rifle(&pose);
+
+            assert!(
+                hand.is_finite(),
+                "{} tick {elapsed} of {ticks}: the hand is at {hand:?}",
+                stance.name()
+            );
+            let want = scene.hand_belongs(work);
+            assert!(
+                hand.distance(want) <= GRIP_TOLERANCE,
+                "{} tick {elapsed} of {ticks}: the hand is at {hand:?} on the rifle, the path \
+                 has {want:?}",
+                stance.name()
+            );
+            assert!(
+                pose.nodes().iter().all(Affine3A::is_finite),
+                "{} tick {elapsed} of {ticks}: a node is not finite",
+                stance.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_reload_of_a_very_short_charge_keeps_the_hand_finite_every_tick() {
+    let scene = Scene::load();
+    let mut config = test_config(rifle_from(mag(30, 0)), vec![mag(30, 30)]);
+    config.remove_ticks = 8;
+    config.seat_ticks = 8;
+    config.charge_ticks = 6;
+    config.rifle_carry = SHIPPED_CARRY;
+    let model = Arc::new(load(PLAYER_BODY));
+    let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
+        .with_player_body(Arc::clone(&model), measured_gaits(&model));
+    for _ in 0..30 {
+        sim.tick(&idle(), DT);
+    }
+    let mut charged = 0;
+
+    sim.tick(
+        &SearchlightCommand {
+            reload: true,
+            ..idle()
+        },
+        DT,
+    );
+    for _ in 0..60 {
+        let hand = scene.hand_in_rifle(&scene.frame_from(&sim, &drawn_from(&sim)));
+        assert!(hand.is_finite(), "the hand is at {hand:?}");
+        if sim
+            .reload_view()
+            .is_some_and(|view| view.stage == Stage::Charge)
+        {
+            charged += 1;
+        }
+        sim.tick(&idle(), DT);
+    }
+
+    assert!(charged >= 5, "the charge ran {charged} ticks");
+}

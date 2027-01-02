@@ -665,6 +665,138 @@ fn raising_the_rifle_changes_no_stage_tick_and_no_round() {
     }
 }
 
+/// [`raising_sim`] with `rounds` in the rifle, so a shot can leave while the work runs.
+fn loaded_raising_sim(rounds: u32, raise: u32, lower: u32) -> SearchlightSim {
+    let mut config = test_config(rifle_with(rounds), vec![mag(30, 30)]);
+    config.remove_ticks = 12;
+    config.seat_ticks = 12;
+    config.charge_ticks = 24;
+    config.check_ticks = 24;
+    config.rifle_carry = CarryTuning {
+        lower_ticks: lower,
+        raise_ticks: raise,
+    };
+    let model = crate::held_pose_tests::player_body();
+    crate::held_pose_tests::settled(&model, config)
+}
+
+#[test]
+fn a_shot_fired_in_the_middle_of_a_reload_leaves_at_once_and_the_rifle_eases_down_over_nine_ticks()
+{
+    const RETURN: usize = crate::tuning::WORK_RETURN_TICKS as usize;
+    for pull_at in [1_usize, 5, 11, 13, 20] {
+        let mut script = vec![reload()];
+        script.extend(vec![idle(); pull_at - 1]);
+        script.push(pull());
+        script.extend([idle(); 30]);
+        let mut snapped = loaded_raising_sim(5, 0, 0);
+        let mut eased = loaded_raising_sim(5, 15, 15);
+
+        let (snapped_run, _) = run_decided(&mut snapped, &script);
+        let (eased_run, eased_poses) = run_decided(&mut eased, &script);
+
+        let (feedback, traces, ..) = &eased_run[pull_at];
+        assert!(
+            feedback.contains(&Feedback::Fired),
+            "pull at {pull_at}: the shot did not leave on the tick of the pull: {feedback:?}"
+        );
+        assert!(
+            !traces.is_empty(),
+            "pull at {pull_at}: no round flew on the tick of the pull"
+        );
+        assert!(
+            eased_run[pull_at].2.is_none(),
+            "pull at {pull_at}: the shot did not cut the reload"
+        );
+        for (tick, (snapped, eased)) in snapped_run.iter().zip(&eased_run).enumerate() {
+            assert_eq!(
+                snapped, eased,
+                "pull at {pull_at}, tick {tick}: the raise changed what the rules decided"
+            );
+        }
+        assert_ne!(
+            eased_poses[pull_at],
+            HeldPose::SHOULDERED,
+            "pull at {pull_at}: the rifle was down already"
+        );
+        for (after, pose) in eased_poses[pull_at..=pull_at + RETURN].iter().enumerate() {
+            assert_eq!(
+                *pose == HeldPose::SHOULDERED,
+                after == RETURN,
+                "pull at {pull_at}: {after} ticks after the shot the rifle is at {pose:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_new_action_the_tick_after_one_ends_is_a_change_of_work() {
+    use crate::fp_body::{HandWork, LeftHandWork, ReloadView};
+    let mut sim = raising_sim(15, 15);
+    let running = HandWork::Reload(ReloadView {
+        stage: searchlight_rules::Stage::Remove,
+        elapsed: 9,
+        ticks: 12,
+    });
+    sim.hand_work = LeftHandWork {
+        now: Some(running),
+        let_go: None,
+    };
+
+    sim.tick(&reload(), DT);
+
+    let fresh = sim.reload_view().expect("the reload began");
+    assert!(fresh.elapsed < 9, "the new reload is at {}", fresh.elapsed);
+    let kept = sim.hand_work();
+    assert_eq!(kept.now, Some(HandWork::Reload(fresh)));
+    assert_eq!(
+        kept.let_go,
+        Some((running, 0)),
+        "a work whose elapsed ticks fall is let go of"
+    );
+}
+
+#[test]
+fn a_work_let_go_of_is_replaced_by_the_next_one_let_go_of() {
+    use crate::fp_body::{HandWork, LeftHandWork, ReloadView};
+    let mut sim = loaded_raising_sim(5, 15, 15);
+    sim.tick(&reload(), DT);
+    for _ in 0..3 {
+        sim.tick(&idle(), DT);
+    }
+    let first = HandWork::Reload(sim.reload_view().expect("the reload runs"));
+    sim.tick(&pull(), DT);
+    assert_eq!(sim.hand_work().let_go, Some((first, 0)));
+    for _ in 0..4 {
+        sim.tick(&idle(), DT);
+    }
+    assert_eq!(sim.hand_work().let_go.map(|(_, since)| since), Some(4));
+
+    sim.tick(&reload(), DT);
+    sim.tick(&idle(), DT);
+    let second = HandWork::Reload(sim.reload_view().expect("the reload runs again"));
+    assert!(matches!(
+        second,
+        HandWork::Reload(ReloadView { elapsed: 1, .. })
+    ));
+    assert_eq!(
+        sim.hand_work(),
+        LeftHandWork {
+            now: Some(second),
+            let_go: Some((first, 6)),
+        },
+        "the work let go of keeps its ticks while the next one starts"
+    );
+
+    for _ in 0..3 {
+        sim.tick(&idle(), DT);
+    }
+    sim.tick(&pull(), DT);
+    let (let_go, since) = sim.hand_work().let_go.expect("the second reload was cut");
+    assert_eq!(since, 0, "the new cut starts its own ticks");
+    assert!(matches!(let_go, HandWork::Reload(view) if view.elapsed >= 4));
+}
+
 use crate::input::InventoryCommand;
 use crate::mode::ArenaMode;
 use crate::test_support::wave_tuning;

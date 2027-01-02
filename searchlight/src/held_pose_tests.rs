@@ -1313,3 +1313,104 @@ fn the_sim_keeps_the_work_it_let_go_of_and_the_ticks_since() {
     );
     assert!(cut_ticks.len() >= 4, "{cut_ticks:?}");
 }
+
+/// Where a point 60 cm down the bore from the grip is, in the view's frame, with the rifle held at
+/// `pose`: the rifle turns about the grip, then moves by the pose's offsets.
+fn bore_point(pose: &HeldPose) -> Vec3 {
+    let turn = Quat::from_rotation_y(pose.yaw)
+        * Quat::from_rotation_x(pose.pitch)
+        * Quat::from_rotation_z(-pose.roll);
+    Vec3::new(pose.side, -pose.down, -pose.back) + turn * (Vec3::Z * 0.6)
+}
+
+/// The most a point 60 cm from the grip may move in one tick, in metres.
+const BORE_STEP: f32 = 0.075;
+
+/// A settled sim of the shipped carry, its stages and check long enough to see, with `rounds` in
+/// the rifle.
+fn shipped_carry_sim(rounds: u32, spares: Vec<Magazine>) -> SearchlightSim {
+    let mut config = working_config(rounds, spares);
+    config.rifle_carry = crate::tuning::SHIPPED_CARRY;
+    settled(&player_body(), config)
+}
+
+/// Runs `script` on `sim`, asserting that no tick moves a point 60 cm from the grip by more than
+/// [`BORE_STEP`], and returns the left hand's work after each tick.
+fn run_without_a_bore_jump(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+    what: &str,
+) -> Vec<LeftHandWork> {
+    let mut before = bore_point(&sim.held_pose());
+    let mut works = Vec::new();
+    for (index, command) in script.iter().enumerate() {
+        sim.tick(command, DT);
+
+        let now = bore_point(&sim.held_pose());
+        assert!(
+            now.distance(before) <= BORE_STEP,
+            "{what}, tick {index}: the rifle's bore moved {} m in a tick, over {BORE_STEP} m",
+            now.distance(before)
+        );
+        works.push(sim.hand_work());
+        before = now;
+    }
+    works
+}
+
+#[test]
+fn a_reload_cut_on_the_first_tick_of_the_remove_stage_does_not_jump_the_rifle() {
+    let mut sim = shipped_carry_sim(0, vec![mag(30, 30)]);
+    let mut script = vec![reload()];
+    script.extend([sprint(); 41]);
+
+    let works = run_without_a_bore_jump(&mut sim, &script, "a reload cut at once");
+
+    assert!(!sim.is_reloading(), "the sprint did not cut the reload");
+    let cut = works
+        .iter()
+        .position(|work| work.now.is_none() && work.let_go.is_some())
+        .expect("the cut reload is let go of");
+    assert_eq!(works[cut].let_go.map(|(_, since)| since), Some(0));
+    assert!(
+        works[cut + 14..]
+            .iter()
+            .all(|work| *work == LeftHandWork::default()),
+        "the hand still holds a work it let go of more than 12 ticks ago: {:?}",
+        works.last()
+    );
+    assert_eq!(sim.held_pose(), SHIPPED_SPRINT_POSE);
+}
+
+#[test]
+fn a_magazine_check_cut_on_its_last_tick_does_not_jump_the_rifle() {
+    let mut twin = shipped_carry_sim(30, vec![]);
+    let mut script = vec![checking()];
+    twin.tick(&checking(), DT);
+    while twin
+        .check_view()
+        .is_some_and(|view| view.elapsed + 1 < view.ticks)
+    {
+        twin.tick(&idle(), DT);
+        script.push(idle());
+    }
+    assert!(script.len() > 10, "the check ran {} ticks", script.len());
+    let cut = script.len();
+    script.extend([sprint(); 41]);
+    let mut sim = shipped_carry_sim(30, vec![]);
+
+    let works = run_without_a_bore_jump(&mut sim, &script, "a check cut on its last tick");
+
+    assert!(sim.check_view().is_none(), "the check ran on");
+    assert!(
+        works[cut - 1].now.is_some(),
+        "the check was over before the cut"
+    );
+    assert!(
+        works[cut + 14..]
+            .iter()
+            .all(|work| *work == LeftHandWork::default()),
+        "the hand still holds a work it let go of more than 12 ticks ago: {:?}",
+        works.last()
+    );
+}
