@@ -7,6 +7,8 @@ scripts=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 die() { echo "post-run-pr: $*" >&2; exit 1; }
+# An unattended run exports this itself; each case here sets it or does without.
+unset CI_LATER
 
 mkdir -p "$tmp/shim" "$tmp/bin"
 cp "$scripts/gh-shim.sh" "$tmp/shim/gh"
