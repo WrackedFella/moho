@@ -267,10 +267,32 @@ impl SearchlightSim {
         )
     }
 
-    /// Whether a reload may start: none runs, the weapon is not being drawn and the player is not
-    /// sprinting.
+    /// Whether a reload may start: none runs, the weapon is neither being drawn nor put away and
+    /// the player is not sprinting.
     fn can_start_reload(&self) -> bool {
-        !self.is_reloading() && !self.is_drawing() && !self.sprinting
+        !self.is_reloading() && !self.is_drawing() && !self.is_away() && !self.sprinting
+    }
+
+    /// Puts the weapon in hand away. It stays in its slot, so its load, magazine and name do not
+    /// change. A reload or check is cut as a weapon switch cuts it, a magazine load stops and the
+    /// cooldown clears.
+    pub(super) fn put_away(&mut self) {
+        self.interrupt_action();
+        self.stop_loading();
+        self.cooldown = 0;
+        self.weapon = Weapon::Away;
+    }
+
+    /// Takes the weapon put away back in hand: drawn for its draw time, or ready at once when
+    /// that is 0.
+    pub(super) fn take_out(&mut self) {
+        match self.handling().draw {
+            0 => {
+                self.weapon = Weapon::Ready;
+                self.outbox.push(Feedback::Drawn);
+            }
+            ticks => self.weapon = Weapon::Drawing(ticks),
+        }
     }
 
     pub(super) fn begin_reload(&mut self) {

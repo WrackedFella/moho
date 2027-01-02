@@ -55,6 +55,9 @@ impl SearchlightSim {
     /// The weapon in hand as the panel reads it; it changes nothing.
     #[must_use]
     pub fn weapon_readout(&self) -> WeaponReadout {
+        if self.is_away() {
+            return WeaponReadout::empty();
+        }
         let held = self.loadout().held_weapon();
         let magazine = held.magazine();
         WeaponReadout {

@@ -464,7 +464,7 @@ fn space_leaves_along_the_view() {
         ("facing away, level", PI, 0.0),
         ("facing away and aside", PI + 0.7, 0.0),
         ("looking up", PI, 0.6),
-        ("looking down", -0.9, -0.6),
+        ("looking down", PI - 0.9, -0.6),
     ];
 
     for (view, yaw, pitch) in views {

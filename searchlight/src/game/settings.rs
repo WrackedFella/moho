@@ -439,9 +439,14 @@ impl SearchlightGame {
         self.look_scale
     }
 
+    /// Whether the view is zoomed: aim is held and the player's hands are free of a ladder.
+    pub(super) fn zooming(&self) -> bool {
+        self.aiming && self.mode.sim().on_ladder().is_none()
+    }
+
     /// The vertical field of view the play view draws with, in degrees.
     pub(super) fn play_fov_degrees(&self) -> f32 {
-        if self.aiming {
+        if self.zooming() {
             aimed_fov_y(self.stage.fov_degrees.to_radians(), self.zoom).to_degrees()
         } else {
             self.stage.fov_degrees

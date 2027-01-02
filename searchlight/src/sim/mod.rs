@@ -505,8 +505,20 @@ impl SearchlightSim {
             self.stop_loading();
             self.stance_input
                 .hold_keys(command.sprint, command.movement.jump);
+            self.ladder = None;
             if command.restart {
                 self.restart();
+            } else if !self.player().grounded {
+                // The body still falls: the normal settings, and nothing pressed.
+                self.world
+                    .move_character(
+                        self.player,
+                        &moho_physics::CharacterCommand::default(),
+                        &self.move_settings,
+                        dt,
+                    )
+                    .expect("the sim never removes the player");
+                self.world.step(dt);
             }
             return;
         }
@@ -544,6 +556,10 @@ impl SearchlightSim {
             &self.carry_tuning,
         );
         self.advance_weapon();
+        // After the weapon advances, so the draw takes its full time from the tick of leaving.
+        if began_on_a_ladder && self.ladder.is_none() && self.is_away() {
+            self.take_out();
+        }
         // After the step, so a sprint that starts on the look tick keeps the reading that step
         // made. A sprint before the look cuts the check with no reading.
         if sprinting {

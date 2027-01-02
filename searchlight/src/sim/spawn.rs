@@ -283,6 +283,9 @@ impl SearchlightSim {
     /// A climb in progress ends.
     pub fn return_player_to(&mut self, feet: Vec3, yaw: f32, pitch: f32) {
         self.ladder = None;
+        if self.is_away() {
+            self.take_out();
+        }
         let centre = feet + Vec3::Y * self.body.centre_above_feet(self.player().stance);
         for effect in [
             CharacterEffect::Teleport {

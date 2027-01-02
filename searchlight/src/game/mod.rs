@@ -845,7 +845,7 @@ impl SearchlightGame {
             ActionMode::Hold => latches.walk,
             ActionMode::Toggle => self.walking != (latches.walk != seen.walk),
         };
-        self.look_scale = if self.aiming {
+        self.look_scale = if self.zooming() {
             look_scale(self.zoom)
         } else {
             1.0
@@ -1098,6 +1098,7 @@ impl Game for SearchlightGame {
         self.stage.refresh_title(&vitals);
         self.stage.refresh_hud(dead);
         self.stage.show_spread(self.mode.sim().player_spread());
+        self.stage.show_bars(!self.mode.sim().is_away());
         if self.screen == Screen::Paused {
             self.stage.hide_hud();
         }
@@ -1142,7 +1143,8 @@ impl Game for SearchlightGame {
                 let behind = view * Mat4::from_translation(drawn.eye - orbit.eye);
                 self.stage.draw_at(renderer, (behind, orbit.eye), fov);
             } else {
-                if let Some(pose) = &held_pose {
+                // First person draws nothing of a body whose hands are on the rungs.
+                if let Some(pose) = held_pose.as_ref().filter(|_| !sim.is_away()) {
                     self.stage.place_held_body(sim, pose);
                 }
                 self.stage.draw_at(renderer, (view, drawn.eye), fov);
