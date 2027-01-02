@@ -61,6 +61,17 @@ fn closing_limit(axis: Vec3, rest: Vec3) -> Vec3 {
     square(rest, axis).normalize()
 }
 
+/// The direction an arm on `side` along the unit `along` closes to with nothing in the way, as the
+/// body's `rest` has it: the rest direction's part square to the line, or where the body carries the
+/// side, its part square to the reference direction, turned with the arm from the reference.
+fn carried_limit(rest: crate::tuning::ElbowRest, side: f32, along: Vec3) -> Vec3 {
+    let dir = rest.direction(side);
+    match rest.carried_from(side) {
+        None => square(dir, along),
+        Some(from) => glam::Quat::from_rotation_arc(from, along) * square(dir, from),
+    }
+}
+
 /// Where the elbow is when it points along `direction` from the centre of its circle.
 fn elbow_at(shoulder: Vec3, wrist: Vec3, direction: Vec3) -> Vec3 {
     let (centre, radius, _) = circle(shoulder, wrist, UPPER, FORE);
@@ -562,7 +573,7 @@ impl DrawnArm {
         }
         Some(
             offset
-                .angle_between(square(self.rest.direction(self.side), along))
+                .angle_between(carried_limit(self.rest, self.side, along))
                 .to_degrees(),
         )
     }
@@ -1230,6 +1241,7 @@ fn a_drawn_low_body_closes_its_elbows_toward_the_rest_direction_its_place_carrie
         outward: 0.45,
         down: 0.6,
         forward: 0.1,
+        carries_side: true,
     };
     let draw = |elbow_rest| {
         let body = LowBody {
@@ -1265,7 +1277,7 @@ fn a_drawn_low_body_closes_its_elbows_toward_the_rest_direction_its_place_carrie
         );
         let along = (moved.wrist - moved.shoulder).normalize();
         let offset = square(moved.elbow - moved.shoulder, along);
-        let want = square(splayed.direction(moved.side), along);
+        let want = carried_limit(splayed, moved.side, along);
         assert!(
             offset.angle_between(want).to_degrees() <= LIMIT_TOLERANCE_DEGREES,
             "the {name} elbow is not at the place's closing limit"

@@ -854,7 +854,8 @@ fn arm_with(grip: Vec3, hand: Vec3, length: f32) -> ArmPoints {
         hand,
         hand_length: length,
         bones: (0.28, 0.27),
-        rest: Vec3::new(0.05, -1.0, 0.25),
+        rest: crate::tuning::SHIPPED_PRONE_ELBOW_REST,
+        side: 1.0,
         surface: None,
     }
 }
@@ -1372,4 +1373,206 @@ fn low_stance_check_leaves_a_hand_whose_hold_point_hangs_from_a_finger_alone() {
         "the right hold point is on a finger and the left on the hand: expected the left wrist \
          refused and not the right: {right:?}"
     );
+}
+
+// The elbow's side.
+
+/// The elbow of an arm on `side`, from a shoulder at `(side * 0.2, 0, 0)`, with its wrist at `wrist`
+/// as the body's `rest` closes it. The bones are 0.28 and 0.27 m.
+fn elbow_of(rest: crate::tuning::ElbowRest, side: f32, wrist: Vec3) -> Vec3 {
+    let (upper, fore) = (0.28, 0.27);
+    let shoulder = Vec3::new(side * 0.2, 0.0, 0.0);
+    let chord = wrist - shoulder;
+    let along = chord.normalize();
+    let dist = chord.length();
+    let reach = (upper * upper - fore * fore + dist * dist) / (2.0 * dist);
+    let radius = (upper * upper - reach * reach).max(0.0).sqrt();
+    let direction =
+        super::elbow_rest::elbow_rest_of(rest, side, (shoulder, wrist), (upper, fore), None);
+    let side_of = (direction - along * direction.dot(along)).normalize();
+    shoulder + along * reach + side_of * radius
+}
+
+#[test]
+fn a_carried_elbow_keeps_its_side_as_the_hand_passes_the_rest_direction() {
+    let shoulder_of = |side: f32| Vec3::new(side * 0.2, 0.0, 0.0);
+    let mut biggest_ratio = 0.0_f32;
+    let mut steps = 0;
+
+    for rest in [
+        crate::tuning::SHIPPED_ELBOW_REST,
+        crate::tuning::SHIPPED_CROUCHED_ELBOW_REST,
+    ] {
+        for side in [1.0_f32, -1.0] {
+            let along_rest = rest.direction(side).normalize();
+            // Two great circles through the rest direction, the wrist crossing it in 0.25 degree steps.
+            for across in [Vec3::X, Vec3::Z] {
+                let across = (across - along_rest * across.dot(along_rest)).normalize();
+                let wrist_at = |degrees: f32| {
+                    let angle = degrees.to_radians();
+                    let along = along_rest * angle.cos() + across * angle.sin();
+                    shoulder_of(side) + along * 0.4
+                };
+                let mut previous = (wrist_at(-40.0), elbow_of(rest, side, wrist_at(-40.0)));
+                for step in -159..=160 {
+                    let wrist = wrist_at(step as f32 * 0.25);
+                    let elbow = elbow_of(rest, side, wrist);
+                    let moved = elbow.distance(previous.1);
+                    let wrist_moved = wrist.distance(previous.0);
+                    assert!(
+                        moved <= 4.0 * wrist_moved + 1e-4,
+                        "{rest:?}, side {side}: the wrist moved {wrist_moved} m and the elbow {moved} m at \
+                         {} degrees from the rest direction",
+                        step as f32 * 0.25
+                    );
+                    biggest_ratio = biggest_ratio.max(moved / wrist_moved);
+                    previous = (wrist, elbow);
+                    steps += 1;
+                }
+            }
+        }
+    }
+
+    assert!(
+        steps > 2000 && biggest_ratio > 0.1,
+        "the sweep tested nothing"
+    );
+}
+
+/// The most, in metres, an elbow may move in one tick of a reload.
+const ELBOW_TICK: f32 = 0.11;
+
+#[test]
+fn no_elbow_jumps_through_a_reload() {
+    let full = body_with_holds_at_hand_length(BODY);
+    let elbows = [Bone::LowerArmL, Bone::LowerArmR].map(|bone_of| bone(&full, bone_of));
+    let mut compared = 0;
+
+    for stand in [Stand::Standing, Stand::Crouched] {
+        for (lean_name, lean) in leans() {
+            for clip in [
+                reload_clip(Stage::Remove),
+                reload_clip(Stage::Seat),
+                reload_clip(Stage::Charge),
+                "rifle_check",
+            ] {
+                for degrees in (-5..=5).map(|step| step as f32 * 15.0) {
+                    let setup = Setup {
+                        stand,
+                        anchor: Anchor::View,
+                        blend: 0.0,
+                    };
+                    let mut previous: Option<[Vec3; 2]> = None;
+                    for tick in 0..STAGE_TICKS {
+                        let animator = reloading_at(&full, clip, tick);
+                        let nodes = draw_leaning(&full, &animator, setup, degrees, lean);
+                        let now = elbows.map(|elbow| place(&nodes, elbow));
+                        if let Some(before) = previous {
+                            for (which, (a, b)) in before.into_iter().zip(now).enumerate() {
+                                assert!(
+                                    a.distance(b) <= ELBOW_TICK,
+                                    "{stand:?}, {lean_name}, {clip}, looking {degrees} degrees up: the \
+                                     elbow {which} moved {} m at tick {tick}",
+                                    a.distance(b)
+                                );
+                                compared += 1;
+                            }
+                        }
+                        previous = Some(now);
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(compared > 10_000, "compared {compared} elbow steps");
+}
+
+#[test]
+fn a_stance_change_that_draws_the_prone_body_does_not_carry_the_side() {
+    use crate::tuning::{
+        SHIPPED_CROUCHED_ELBOW_REST, SHIPPED_ELBOW_REST, SHIPPED_PRONE_ELBOW_REST,
+    };
+
+    for (from, to) in [
+        (SHIPPED_ELBOW_REST, SHIPPED_PRONE_ELBOW_REST),
+        (SHIPPED_PRONE_ELBOW_REST, SHIPPED_ELBOW_REST),
+        (SHIPPED_CROUCHED_ELBOW_REST, SHIPPED_PRONE_ELBOW_REST),
+        (SHIPPED_PRONE_ELBOW_REST, SHIPPED_CROUCHED_ELBOW_REST),
+    ] {
+        for fraction in [0.0, 0.01, 0.5, 0.99, 1.0] {
+            let blended = from.lerp(to, fraction);
+            assert!(
+                !blended.carries_side && blended.carried_from(1.0).is_none(),
+                "{fraction} of the way from {from:?} to {to:?} carries the side"
+            );
+        }
+    }
+    assert!(
+        SHIPPED_ELBOW_REST
+            .lerp(SHIPPED_CROUCHED_ELBOW_REST, 0.5)
+            .carries_side
+    );
+
+    // Drawn: a body a tenth of the way from standing to prone closes its elbows as today's rule does.
+    let full = body_with_holds_at_hand_length(BODY);
+    let held = animator(&full);
+    let stance = low_stance_for(Posture::Prone).expect("a prone body has a stance");
+    let low = low_animator(&full, stance);
+    let standing = LowPlace {
+        elbow_rest: SHIPPED_ELBOW_REST,
+        ..LowPlace::at(stance, 0.0)
+    };
+    let place = standing.lerp(LowPlace::at(stance, 1.0), 0.1);
+    assert!(!place.elbow_rest.carries_side);
+    let drawn = looking(0.0, Lean::default());
+    let pose = HeldPose::SHOULDERED;
+    let hang = Hang {
+        pose: &pose,
+        anchor: Anchor::View,
+        raised: 1.0,
+    };
+    let body = LowBody {
+        animator: &low,
+        place,
+    };
+    let nodes = drawn_nodes_low_anchored_on(
+        &full,
+        &held,
+        &body,
+        &drawn,
+        (&SHIPPED_HELD_BODY, &SHIPPED_LEAN),
+        (None, hang, &Ground::NONE),
+    );
+    let at = |which| place_of(&nodes, bone(&full, which));
+    let pelvis = at(Bone::Pelvis);
+    for (upper, lower, hand) in [
+        (Bone::UpperArmL, Bone::LowerArmL, Bone::HandL),
+        (Bone::UpperArmR, Bone::LowerArmR, Bone::HandR),
+    ] {
+        let (shoulder, elbow, wrist) = (at(upper), at(lower), at(hand));
+        let side = (shoulder.x - pelvis.x).signum();
+        let along = (wrist - shoulder).normalize();
+        let square = |v: Vec3| v - along * v.dot(along);
+        let offset = square(elbow - shoulder);
+        let plain = square(place.elbow_rest.direction(side));
+        let carried = {
+            let from = SHIPPED_ELBOW_REST.carried_from(side).expect("it carries");
+            let dir = place.elbow_rest.direction(side);
+            Quat::from_rotation_arc(from, along) * (dir - from * dir.dot(from))
+        };
+        assert!(
+            plain.angle_between(carried).to_degrees() > 5.0,
+            "the carried and the plain limit are alike here, so the case tests nothing"
+        );
+        assert!(
+            offset.angle_between(plain).to_degrees() <= 3.0,
+            "the elbow of the {upper:?} arm is {} degrees from today's limit",
+            offset.angle_between(plain).to_degrees()
+        );
+    }
+}
+
+fn place_of(nodes: &[Affine3A], index: usize) -> Vec3 {
+    place(nodes, index)
 }

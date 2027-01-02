@@ -12,7 +12,7 @@ use glam::{Affine3A, Quat, Vec3};
 use moho_level::Model;
 use moho_level::anim::HandTarget;
 
-use super::elbow_rest::{elbow_rest, outward_side};
+use super::elbow_rest::{elbow_rest_of, outward_side};
 use super::view_anchor::arms;
 use crate::tuning::{ElbowRest, SHIPPED_WRIST_BEND, WristBend};
 
@@ -66,8 +66,10 @@ pub(super) struct ArmPoints {
     pub(super) hand_length: f32,
     /// The upper arm's and the forearm's lengths.
     pub(super) bones: (f32, f32),
-    /// The direction the elbow closes toward.
-    pub(super) rest: Vec3,
+    /// The direction the elbow closes toward, and whether it carries its side.
+    pub(super) rest: ElbowRest,
+    /// The side of the body the arm is on along X, +1 or -1, as `outward_side` gives it.
+    pub(super) side: f32,
     /// The height the elbow rests on, if it has a surface.
     pub(super) surface: Option<f32>,
 }
@@ -78,13 +80,19 @@ impl ArmPoints {
         let (upper, fore) = self.bones;
         let chord = wrist - self.shoulder;
         let Some(along) = chord.try_normalize() else {
-            return self.shoulder + self.rest.normalize_or_zero() * upper;
+            return self.shoulder + self.rest.direction(self.side).normalize_or_zero() * upper;
         };
         let dist = chord.length();
         let reach =
             ((upper * upper - fore * fore + dist * dist) / (2.0 * dist)).clamp(-upper, upper);
         let radius = (upper * upper - reach * reach).max(0.0).sqrt();
-        let direction = elbow_rest(self.shoulder, wrist, upper, fore, self.rest, self.surface);
+        let direction = elbow_rest_of(
+            self.rest,
+            self.side,
+            (self.shoulder, wrist),
+            (upper, fore),
+            self.surface,
+        );
         let side = (direction - along * direction.dot(along)).normalize_or_zero();
         self.shoulder + along * reach + side * radius
     }
@@ -194,7 +202,8 @@ pub(super) fn bend_hands(
                 at(arm.upper).distance(at(arm.lower)),
                 at(arm.lower).distance(at(arm.hand)),
             ),
-            rest: rest.direction(side),
+            rest,
+            side,
             surface: floor[index],
         };
         let turn = lean.inverse() * wrist_bend(&points, &SHIPPED_WRIST_BEND) * lean;

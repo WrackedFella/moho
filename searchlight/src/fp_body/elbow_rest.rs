@@ -4,7 +4,7 @@
 //! them. The rule is worked out fresh every frame from the arm and the surface alone; the only
 //! state is the height cap ([`ElbowSurfaces`]), which belongs to presentation.
 
-use glam::{Affine3A, Vec3};
+use glam::{Affine3A, Quat, Vec3};
 use moho_level::Model;
 use moho_level::anim::{Animator, Arm, Arms, HandTarget};
 
@@ -19,7 +19,7 @@ pub(crate) const ELBOW_BALL_RADIUS: f32 = 0.05;
 const STRAIGHT: f32 = 1e-3;
 
 /// The share of the rest direction's length its part square to the shoulder-to-hand line must have
-/// for the arm to have a side.
+/// for the arm to have a side, on a body that does not carry the side.
 const SQUARE_SHARE: f32 = 1e-3;
 
 /// Whether `direction` is one the engine takes: finite and not zero.
@@ -36,6 +36,7 @@ fn is_direction(direction: Vec3) -> bool {
 /// The result is always finite and not zero. Where the arm gives no side (it lies along
 /// `rest_dir`, the wrist is on the shoulder, or the arm is straight) it is `rest_dir` itself, which
 /// is a non-zero constant, and the engine picks the side.
+#[cfg(test)]
 pub(crate) fn elbow_rest(
     shoulder: Vec3,
     wrist: Vec3,
@@ -47,18 +48,52 @@ pub(crate) fn elbow_rest(
     let direction = rule(
         (shoulder, wrist),
         (upper_len, fore_len),
-        rest_dir,
+        (rest_dir, None),
         surface_height,
     )
     .filter(|direction| is_direction(*direction));
     direction.unwrap_or(rest_dir)
 }
 
-/// [`elbow_rest`], or `None` where the arm gives no side.
+/// [`elbow_rest`] for an arm on `side` (+1 or -1 along X, as [`outward_side`] gives it) of a body
+/// whose rest direction is `rest`: where `rest` carries the side, the elbow keeps it as the hand
+/// moves, and the arm has a side wherever it points but opposite to the reference direction.
+pub(crate) fn elbow_rest_of(
+    rest: ElbowRest,
+    side: f32,
+    (shoulder, wrist): (Vec3, Vec3),
+    (upper_len, fore_len): (f32, f32),
+    surface_height: Option<f32>,
+) -> Vec3 {
+    let rest_dir = rest.direction(side);
+    let direction = rule(
+        (shoulder, wrist),
+        (upper_len, fore_len),
+        (rest_dir, rest.carried_from(side)),
+        surface_height,
+    )
+    .filter(|direction| is_direction(*direction));
+    direction.unwrap_or(rest_dir)
+}
+
+/// The direction the elbow closes to with nothing in the way, square to the unit `along`, or `None`
+/// where the arm gives no side. Carried from `from`, it is the rest direction's part square to
+/// `from`, turned with the arm by the turn that takes `from` to `along`.
+fn closing_limit(along: Vec3, rest_dir: Vec3, carried_from: Option<Vec3>) -> Option<Vec3> {
+    let Some(from) = carried_from else {
+        let square = rest_dir - along * rest_dir.dot(along);
+        return (square.length() > rest_dir.length() * SQUARE_SHARE).then(|| square.normalize());
+    };
+    let side = (rest_dir - from * rest_dir.dot(from)).try_normalize()?;
+    Some(Quat::from_rotation_arc(from, along) * side)
+}
+
+/// [`elbow_rest`], or `None` where the arm gives no side. `carried_from` is the reference arm
+/// direction the side is carried from, if the body carries it.
 fn rule(
     (shoulder, wrist): (Vec3, Vec3),
     (upper_len, fore_len): (f32, f32),
-    rest_dir: Vec3,
+    (rest_dir, carried_from): (Vec3, Option<Vec3>),
     surface_height: Option<f32>,
 ) -> Option<Vec3> {
     let chord = wrist - shoulder;
@@ -67,12 +102,7 @@ fn rule(
         return None;
     }
     let along = chord / dist;
-    let square = rest_dir - along * rest_dir.dot(along);
-    let has_side = square.length() > rest_dir.length() * SQUARE_SHARE;
-    if !has_side {
-        return None;
-    }
-    let limit = square.normalize();
+    let limit = closing_limit(along, rest_dir, carried_from)?;
     let reach = (upper_len * upper_len - fore_len * fore_len + dist * dist) / (2.0 * dist);
     let radius = (upper_len * upper_len - reach * reach).max(0.0).sqrt();
     let bent = radius > STRAIGHT;
@@ -237,12 +267,11 @@ pub(super) fn direct_elbows(
             let wrist = laid.transform_point3(wrist_on_target(unsolved, arm, &target));
             #[cfg(test)]
             worked::record(arm.hand, wrist);
-            let leaned = elbow_rest(
-                shoulder,
-                wrist,
-                shoulder.distance(elbow),
-                elbow.distance(hand),
-                rest.direction(side),
+            let leaned = elbow_rest_of(
+                rest,
+                side,
+                (shoulder, wrist),
+                (shoulder.distance(elbow), elbow.distance(hand)),
                 surface,
             );
             unlean * leaned

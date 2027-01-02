@@ -90,9 +90,21 @@ pub struct ElbowRest {
     pub down: f32,
     /// The part ahead.
     pub forward: f32,
+    /// Whether an elbow keeps its side as the hand moves, carried along with the arm from
+    /// [`SHIPPED_ELBOW_REFERENCE`]; off, the side is the rest direction's part square to the
+    /// shoulder-to-wrist line alone, which has none where that line runs along it.
+    pub carries_side: bool,
 }
 
 impl ElbowRest {
+    /// The unit reference arm direction an arm on `side` carries its elbow's side from, in the
+    /// character's frame; `None` where this rest direction does not carry the side.
+    #[must_use]
+    pub fn carried_from(self, side: f32) -> Option<Vec3> {
+        self.carries_side
+            .then(|| SHIPPED_ELBOW_REFERENCE.direction(side))
+    }
+
     /// The direction for an arm whose outward side is `side` along X (+1 or -1).
     #[must_use]
     pub fn direction(self, side: f32) -> Vec3 {
@@ -107,6 +119,7 @@ impl ElbowRest {
             outward: part(self.outward, other.outward),
             down: part(self.down, other.down),
             forward: part(self.forward, other.forward),
+            carries_side: self.carries_side && other.carries_side,
         }
     }
 }
@@ -120,6 +133,42 @@ pub const SHIPPED_ELBOW_REST: ElbowRest = ElbowRest {
     outward: 0.05,
     down: 1.0,
     forward: 0.25,
+    carries_side: true,
+};
+
+/// [`SHIPPED_ELBOW_REST`] for the prone body, which keeps the side of the rest direction alone: its
+/// arms reach ahead and up, where the reference arm direction flips elbows or moves them up to
+/// 28 cm from where they are.
+pub const SHIPPED_PRONE_ELBOW_REST: ElbowRest = ElbowRest {
+    carries_side: false,
+    ..SHIPPED_ELBOW_REST
+};
+
+/// The arm direction an elbow's side is carried from, as parts of an unnormalised vector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElbowReference {
+    /// The part toward the body's middle.
+    pub inward: f32,
+    /// The part toward the floor.
+    pub down: f32,
+    /// The part ahead.
+    pub forward: f32,
+}
+
+impl ElbowReference {
+    /// The unit direction for an arm whose outward side is `side` along X (+1 or -1).
+    #[must_use]
+    pub fn direction(self, side: f32) -> Vec3 {
+        Vec3::new(-side * self.inward, -self.down, self.forward).normalize()
+    }
+}
+
+/// Inward 0.7, down 1, forward 0.7. Less inward or more forward lifts an elbow up to 13 cm above
+/// the shoulder-to-hand line when looking steeply down.
+pub const SHIPPED_ELBOW_REFERENCE: ElbowReference = ElbowReference {
+    inward: 0.7,
+    down: 1.0,
+    forward: 0.7,
 };
 
 /// Where a crouched player's elbows close to: outward -0.1, down 1, forward -0.1. With the shared
@@ -129,6 +178,7 @@ pub const SHIPPED_CROUCHED_ELBOW_REST: ElbowRest = ElbowRest {
     outward: -0.1,
     down: 1.0,
     forward: -0.1,
+    carries_side: true,
 };
 
 /// How far a wrist bends to fit the rifle. Presentation only (ADR-0011): nothing in the sim reads it.
@@ -221,7 +271,7 @@ pub const SHIPPED_PRONE_STANCE: LowStance = LowStance {
     rifle_back: 0.06,
     on_sole: false,
     hand_floor: Some(0.05),
-    elbow_rest: SHIPPED_ELBOW_REST,
+    elbow_rest: SHIPPED_PRONE_ELBOW_REST,
 };
 
 /// The low stance a body drawn in `posture` is posed in; `None` for the standing body.
