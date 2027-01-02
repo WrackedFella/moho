@@ -131,7 +131,6 @@ impl LookTable {
             images.push(blank_image());
         }
         let texture = if let Some(texture) = create_layers(device, &images) {
-            write_layers(queue, &texture, &images);
             texture
         } else {
             tracing::error!(
@@ -140,12 +139,10 @@ impl LookTable {
                 "no GPU memory for the surface look textures; the looks apply with their colours only"
             );
             rows = rows_without_textures(looks);
-            let blank = [blank_image()];
-            let texture = create_layers(device, &blank)
-                .expect("a 1x1 single-layer texture fits in GPU memory");
-            write_layers(queue, &texture, &blank);
-            texture
+            images = vec![blank_image()];
+            create_layers(device, &images).expect("a 1x1 single-layer texture fits in GPU memory")
         };
+        write_layers(queue, &texture, &images);
         if rows.is_empty() {
             rows.push(LookRow::untextured([0.0; 3]));
         }
