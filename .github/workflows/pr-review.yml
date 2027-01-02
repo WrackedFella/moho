@@ -4,7 +4,8 @@ name: PR review
 # with no person involved. The review's first lines carry `Verdict: approve|reject`,
 # `Route: fix|human|none` and `Sign-off: agent|human`. A reject routed `fix` on an agent PR
 # starts devflow:respond, which pushes a fix, and this workflow dispatches the next review
-# on the new head. The skill routes to a person when the loop stalls or passes the cap
+# on the new head. A fix that needed no commit, only a comment on the work item, gets the
+# review dispatched on the same head. The skill routes to a person when the loop stalls or passes the cap
 # (repository variable PR_REVIEW_MAX_ROUNDS, default 3); this workflow enforces the cap too.
 # An agent PR approved with `Sign-off: agent` is merged by the Merge step when the repository
 # variable PR_AUTOMERGE allows it and scripts/merge-eligibility.sh passes; any other PR is
@@ -133,7 +134,8 @@ jobs:
       # .gitignore, scripts/, justfile): a person reviews and merges those. Build, lint and
       # toolchain config (Cargo.toml, Cargo.lock, *.toml, .cargo/, .config/) is reviewed,
       # since it changes what ships. A reviewed head is reviewed again only when a person's
-      # `Decision` comment answers its review (scripts/review-decision.sh). A green CI run resumes the loop only when ci-fix.yml commented since
+      # `Decision` comment answers its review, or a fix run answered it with a work-item
+      # comment and the PR is not held for a person (scripts/review-decision.sh). A green CI run resumes the loop only when ci-fix.yml commented since
       # the last review. Reviews count only from the identities this workflow posts with (the
       # reviewer App, or the Claude app without it): the repo is public, and anyone can post a
       # review that starts with `Verdict:`.
@@ -157,6 +159,11 @@ jobs:
           if [ "$issue" != "-" ] && [ "$reviews" != "[]" ]; then
             decided=$(trusted/scripts/review-decision.sh check "$PR" "$issue" <<<"$reviews")
           fi
+          noted=false
+          if [ "$reviewed" -gt 0 ] && [ "$issue" != "-" ] &&
+              ! gh api "repos/$GH_REPO/issues/$PR/labels" --jq '.[].name' | grep -qx needs-human; then
+            noted=$(trusted/scripts/review-decision.sh check-noted "$PR" "$issue" <<<"$reviews")
+          fi
           reason=""
           if [ "$state" != "open" ]; then
             reason="PR #$PR is $state."
@@ -168,7 +175,7 @@ jobs:
             reason="PR #$PR changes only docs, agent, CI or gate config; a person reviews it."
           elif [ "$draft" = "true" ] && [ "$EVENT" != "workflow_dispatch" ]; then
             reason="PR #$PR is a draft."
-          elif [ "$reviewed" -gt 0 ] && [ "$decided" != "true" ]; then
+          elif [ "$reviewed" -gt 0 ] && [ "$decided" != "true" ] && [ "$noted" != "true" ]; then
             reason="PR #$PR head $head_sha already has a review; to answer it, comment starting with \`Decision\`, then re-run."
           elif [ "$mergeable" = "dirty" ]; then
             reason="PR #$PR conflicts with dev; conflicts.yml resolves an agent PR's conflict and dispatches the review of the new head, and a person merges dev into any other."
@@ -187,6 +194,7 @@ jobs:
           esac
           echo "reviewers=$REVIEWERS" >> "$GITHUB_OUTPUT"
           echo "decided=$decided" >> "$GITHUB_OUTPUT"
+          echo "issue=$issue" >> "$GITHUB_OUTPUT"
           echo "since=$since" >> "$GITHUB_OUTPUT"
           [ "$repo" = "$GH_REPO" ] && echo "same_repo=true" >> "$GITHUB_OUTPUT"
           echo "HEAD_SHA=$head_sha" >> "$GITHUB_ENV"
@@ -412,7 +420,10 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: scripts/review-gate.sh
+          sparse-checkout: |
+            scripts/review-decision.sh
+            scripts/review-gate.sh
+          sparse-checkout-cone-mode: false
           path: gate
       # The verdict lines open the review the skill posted for this head. No review means the
       # skill stopped before a verdict: a skip or a wait is reported, anything else fails. A
@@ -433,11 +444,28 @@ jobs:
           verdict=$(field Verdict)
           if [ -z "$verdict" ]; then
             said=$(jq -r '[(if type == "array" then .[] else . end) | select(.type == "result") | .result // ""] | last // ""' "$EXECUTION_FILE")
-            if printf '%s' "$said" | grep -qiE '\b(skip|wait)'; then
+            # A review is owed unless pr-facts itself said to stop. The model's wording is no
+            # evidence: "waiting on the finders" is a review that ended early.
+            stop=$(jq -rs '
+              def text: if type == "array" then map(.text // "") | join("\n") else . // "" end;
+              (if length == 1 and (.[0] | type) == "array" then .[0] else . end)
+              | map(select(.parent_tool_use_id == null)) as $m
+              | [ $m[] | select(.type == "assistant") | .message.content[]?
+                  | select(.type == "tool_use" and .name == "Bash" and (.input.command // "" | test("/pr-facts "))) | .id ] as $ids
+              | [ $m[] | select(.type == "user") | .message.content | arrays | .[]
+                  | select(.type == "tool_result" and (.tool_use_id as $t | any($ids[]; . == $t))) | .content | text
+                  | capture("pr-facts: wrote .*, stop (?<v>[a-z]+)\\)").v ]
+              | last // ""' "$EXECUTION_FILE")
+            if [ "$stop" = skip ] || [ "$stop" = wait ]; then
               printf 'No review posted. The skill reported:\n\n%s\n' "$said" >> "$GITHUB_STEP_SUMMARY"
               echo "note=$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            # The reviewer's last message says where it stopped. It is model text, so workflow
+            # commands are off while it prints.
+            resume=$(cat /proc/sys/kernel/random/uuid)
+            printf "Reviewer's last message (first 1500 characters):\n::stop-commands::%s\n%s\n::%s::\n" \
+              "$resume" "${said:0:1500}" "$resume"
             echo "::error::No review with a verdict was posted for $HEAD_SHA. See the permission denials in the Step Summary."
             exit 1
           fi
@@ -524,8 +552,20 @@ jobs:
           MERGE_TOKEN: ${{ steps.ptoken.outputs.token }}
         run: |
           just merge-eligibility-test
-          scripts/merge-eligibility.sh gather "$PR" > "$RUNNER_TEMP/merge-facts.json"
           footer=$'\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_'
+          # The ruleset requires the Linux checks alone, and a run started after the review
+          # began was never waited for. From the default branch, so an older PR head is held too.
+          gh api "repos/$GH_REPO/contents/scripts/head-ci.sh?ref=${{ github.event.repository.default_branch }}" \
+            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/head-ci.sh"
+          if ! why=$(bash "$RUNNER_TEMP/head-ci.sh" wait "$HEAD_SHA"); then
+            { echo "### Not merged"; echo; sed 's/^/- /' <<<"$why"; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Not merged: $(tr '\n' ';' <<<"$why")"
+            gh pr comment "$PR" --body "Not merged automatically; a person merges this PR:
+          $(sed 's/^/- /' <<<"$why")
+          Run: $RUN_URL$footer"
+            exit 0
+          fi
+          scripts/merge-eligibility.sh gather "$PR" > "$RUNNER_TEMP/merge-facts.json"
           if ! why=$(scripts/merge-eligibility.sh decide "$RUNNER_TEMP/merge-facts.json"); then
             { echo "### Not merged"; echo; sed 's/^ineligible: /- /' <<<"$why"; } >> "$GITHUB_STEP_SUMMARY"
             echo "::notice::Not merged: $(tr '\n' ';' <<<"$why")"
@@ -593,8 +633,10 @@ jobs:
           rec=$(scripts/review-usage.sh record "$EXECUTION_FILE")
           { echo "### Fix usage"; echo; scripts/review-usage.sh table <<<"$rec"; } >> "$GITHUB_STEP_SUMMARY"
           scripts/review-usage.sh post "$PR" <<<"$rec"
-      # A fix that pushed a commit gets a fresh review on the new head. One that pushed
-      # nothing (every blocker declined) or a round past the cap goes to a person.
+      # A fix that pushed a commit gets a fresh review on the new head. One that pushed none
+      # but commented on the work item, declining nothing, gets a review of the same head,
+      # which decides whether the blockers are closed. Anything else (a blocker declined,
+      # nothing written, a round past the cap) goes to a person.
       - name: Review again or hand over
         if: >-
           always()
@@ -604,12 +646,24 @@ jobs:
         env:
           FIXED: ${{ steps.respond.outcome }}
           ROUND: ${{ steps.verdict.outputs.round }}
+          ISSUE: ${{ steps.pr.outputs.issue }}
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
         run: |
           now=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)
           if [ "$FIXED" = "success" ] && [ "$now" != "$HEAD_SHA" ]; then
             gh workflow run pr-review.yml --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"
             echo "Fix pushed $now; review dispatched." >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          if [ "$FIXED" = "success" ]; then
+            noted=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
+              --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.body | startswith(\"Verdict:\"))" |
+              jq -sc . | gate/scripts/review-decision.sh check-noted "$PR" "$ISSUE")
+            if [ "$noted" = "true" ]; then
+              gh workflow run pr-review.yml --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"
+              echo "Fix needed no commit and commented on #$ISSUE; review of $now dispatched." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
           if [ "$FIXED" = "skipped" ]; then
             why="Review round $ROUND is past the cap of $MAX_ROUNDS fix rounds."

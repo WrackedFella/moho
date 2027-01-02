@@ -15,12 +15,14 @@ use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
 use crate::settings::{EngineSetting, EngineSettings};
 
 mod backdrop;
+mod bound_click;
 mod console;
 mod lists;
 mod menu;
 mod picking;
 mod scale;
 mod shapes;
+mod tap_hold;
 mod text;
 mod toasts;
 

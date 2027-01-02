@@ -1517,9 +1517,8 @@ fn a_scatter_piece_that_fails_after_one_staged_is_removed_by_the_next_switch() {
 fn a_level_path_that_is_not_utf8_is_refused_and_keeps_the_level() {
     use std::os::unix::ffi::OsStrExt;
 
-    let dir = tempfile::tempdir().expect("temp folder");
-    let path = dir.path().join(OsStr::from_bytes(b"borrowed\xff.glb"));
-    std::fs::copy(assets_root().join("proving_ground.glb"), &path).expect("the copy is made");
+    // No file is made: macOS refuses such a name, and the refusal comes before the disk is read.
+    let path = PathBuf::from(OsStr::from_bytes(b"borrowed\xff.glb"));
     assert!(path.to_str().is_none(), "the path is utf-8");
     let mut game = game_on("arena.glb");
     let mut clock = GameClock::new(0.0, 1.0, 1.0);

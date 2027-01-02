@@ -11,11 +11,17 @@ use crate::menu::{BAND, CONTROL_HEIGHT, Rect};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyBarEntry<A> {
     pub label: String,
-    /// Shown in order inside one bracket ("Sort [T / Y]"); press bindings also run the entry.
+    /// Shown in order inside one bracket ("Sort [T / Y]"); press bindings also run the entry. On
+    /// an item screen a press binding on the left button with at least one modifier also runs it,
+    /// on a click on an item with those modifiers held; a left click with no modifier is never
+    /// the entry's. On an item screen a hold binding on a key runs the entry once the key has
+    /// been down for the stack's hold time (see `MenuStack::advance`); a press entry on the same
+    /// key then runs on the release instead of the press. A hold on a menu screen, a click or a
+    /// prompt or tab does nothing.
     pub bindings: Vec<Binding>,
-    /// Drawn greyed; neither its keys nor a click choose it.
+    /// Drawn greyed; neither its keys nor a click, its own or a bound one, choose it.
     pub greyed: bool,
-    /// Not drawn and not clickable, takes no width; its keys still choose it.
+    /// Not drawn and not clickable, takes no width; its keys and its bound click still choose it.
     pub hidden: bool,
     pub action: A,
 }
@@ -122,9 +128,19 @@ pub(crate) fn bindings_use(bindings: &[Binding], input: Input) -> bool {
 /// among the press bindings on `input` whose modifiers are all held, the most; `None` when no
 /// binding is pressed.
 pub(crate) fn pressed_by(bindings: &[Binding], input: Input, held: Modifiers) -> Option<usize> {
+    triggered_by(bindings, input, held, Trigger::Press)
+}
+
+/// [`pressed_by`] for the bindings of any one `trigger`.
+fn triggered_by(
+    bindings: &[Binding],
+    input: Input,
+    held: Modifiers,
+    trigger: Trigger,
+) -> Option<usize> {
     bindings
         .iter()
-        .filter(|b| b.trigger == Trigger::Press && b.input == input)
+        .filter(|b| b.trigger == trigger && b.input == input)
         .filter(|b| held.contains(b.modifiers))
         .map(|b| {
             MODIFIERS
@@ -143,15 +159,76 @@ pub(crate) fn chosen<'a, A: 'a>(
     input: Input,
     held: Modifiers,
 ) -> Option<usize> {
+    best_match(entries, input, held, Trigger::Press).map(|(at, _)| at)
+}
+
+/// What a press of a key does on a screen with a key bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Press {
+    /// Chooses the entry at this index on the press.
+    Act(usize),
+    /// Waits for the release or the hold time: the release chooses `tap`, if any, and the hold
+    /// time chooses `hold`.
+    Wait { tap: Option<usize>, hold: usize },
+}
+
+/// What pressing `input` does while `held` modifiers are down, among the enabled entries of
+/// `entries`; `holds` is whether hold bindings count, as on an item screen.
+///
+/// With no live hold the best press entry acts. Otherwise the key waits, unless the best press
+/// binding needs more modifiers than the best hold, when it acts (so Shift+F never waits for
+/// Hold F). The tap is the press entry that needs as many modifiers as the hold; one that needs
+/// fewer is not the tap.
+pub(crate) fn press_of<A>(
+    entries: &[KeyBarEntry<A>],
+    input: Input,
+    held: Modifiers,
+    holds: bool,
+) -> Option<Press> {
+    let press = best_match(entries, input, held, Trigger::Press);
+    let hold = holds
+        .then(|| best_match(entries, input, held, Trigger::Hold))
+        .flatten();
+    match (press, hold) {
+        (press, None) => press.map(|(at, _)| Press::Act(at)),
+        (Some((at, needs)), Some((_, hold_needs))) if needs > hold_needs => Some(Press::Act(at)),
+        (press, Some((hold, hold_needs))) => Some(Press::Wait {
+            tap: press
+                .filter(|(_, needs)| *needs == hold_needs)
+                .map(|(at, _)| at),
+            hold,
+        }),
+    }
+}
+
+/// [`chosen`], refusing a winner that needs no modifier, so a plain click stays the screen's
+/// whatever is bound to it.
+pub(crate) fn chosen_with_modifier<'a, A: 'a>(
+    entries: impl IntoIterator<Item = &'a KeyBarEntry<A>>,
+    input: Input,
+    held: Modifiers,
+) -> Option<usize> {
+    best_match(entries, input, held, Trigger::Press)
+        .filter(|(_, modifiers)| *modifiers > 0)
+        .map(|(at, _)| at)
+}
+
+/// The winning entry's index and its binding's modifier count, among the bindings of `trigger`.
+fn best_match<'a, A: 'a>(
+    entries: impl IntoIterator<Item = &'a KeyBarEntry<A>>,
+    input: Input,
+    held: Modifiers,
+    trigger: Trigger,
+) -> Option<(usize, usize)> {
     let mut best: Option<(usize, usize)> = None;
     for (at, entry) in entries.into_iter().enumerate().filter(|(_, e)| !e.greyed) {
-        if let Some(most) = pressed_by(&entry.bindings, input, held)
+        if let Some(most) = triggered_by(&entry.bindings, input, held, trigger)
             && best.is_none_or(|(_, so_far)| most > so_far)
         {
             best = Some((at, most));
         }
     }
-    best.map(|(at, _)| at)
+    best
 }
 
 #[cfg(test)]

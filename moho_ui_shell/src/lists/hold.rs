@@ -163,8 +163,7 @@ impl<A: Clone> OpenLists<A> {
         };
         if double && let Some(row) = hit.row {
             self.held = None;
-            self.set_focus(hit.list, row);
-            let mut events: Vec<_> = self.select(Some((hit.list, row))).into_iter().collect();
+            let mut events = self.focus_and_select(hit.list, row);
             self.open_actions();
             events.extend(self.pick_action());
             return events;
@@ -197,6 +196,29 @@ impl<A: Clone> OpenLists<A> {
             point,
         });
         self.select(Some((hit.list, row))).into_iter().collect()
+    }
+
+    /// Focuses and selects the item under `point` as a plain press would, leaving no press
+    /// pending. `None`, with nothing changed, when a plain press there would not select an item: a
+    /// pinned tooltip, an open action list, a held row, empty space or nothing is under it.
+    pub(crate) fn select_under(
+        &mut self,
+        point: [f32; 2],
+        size: [f32; 2],
+    ) -> Option<Vec<MenuEvent<A>>> {
+        if self.on_pin(point) || self.actions.is_some() || self.held.is_some() {
+            return None;
+        }
+        let hit = self.hit(point, size)?;
+        let row = hit.row?;
+        self.grab = None;
+        Some(self.focus_and_select(hit.list, row))
+    }
+
+    /// Focuses `row` of `list` and selects it, reporting the change.
+    fn focus_and_select(&mut self, list: usize, row: usize) -> Vec<MenuEvent<A>> {
+        self.set_focus(list, row);
+        self.select(Some((list, row))).into_iter().collect()
     }
 
     /// The left button let go at `point`. After a press on an item, a release `DRAG_DISTANCE` or

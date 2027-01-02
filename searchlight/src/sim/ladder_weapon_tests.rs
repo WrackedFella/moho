@@ -389,6 +389,28 @@ fn weapon_keys_do_nothing_on_a_ladder() {
 }
 
 #[test]
+fn a_magazine_load_request_does_not_start_a_load_on_a_ladder() {
+    let mut config = with_round_defs(config());
+    config.loadout = config
+        .loadout
+        .clone()
+        .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+    let mut sim = ladder_sim_with(config);
+    get_on(&mut sim);
+    let bag = sim.loadout().inventory().to_vec();
+    sim.drain_feedback();
+
+    sim.tick(&loading(Source::Inventory(0), 1), DT);
+    idle_for(&mut sim, 4 * L);
+
+    assert_eq!(sim.on_ladder(), Some(0), "the player is on the ladder");
+    assert_eq!(sim.loading(), None, "a load started");
+    assert_eq!(sim.loadout().inventory(), bag, "the bag changed");
+    assert_eq!(magazine_at(&sim, 0).rounds(), 0, "a round went in");
+    assert_eq!(boxed_in(&sim, 1), Some(10), "a round left the box");
+}
+
+#[test]
 fn getting_on_mid_reload_keeps_the_finished_stages() {
     let mut sim = ladder_sim();
     sim.tick(&reload(), DT);
