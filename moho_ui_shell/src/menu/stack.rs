@@ -94,8 +94,9 @@ impl<A> MenuStack<A> {
     /// Replaces the top lists screen's data, keeping each list's focused row (clamped) and scroll
     /// by [`ListId`](crate::lists::ListId), the focused list while its id is present and a held row while its list and
     /// item remain, and the selection while its item stays in its own list; a selection that
-    /// clears is reported by `SelectionChanged` with the next `take_events`. Does nothing when the
-    /// top screen is not a lists screen.
+    /// clears is reported by `SelectionChanged` with the next `take_events`. A carried item that
+    /// is gone is reported first, by `CarryChanged { carried: None }`. Does nothing when the top
+    /// screen is not a lists screen.
     pub fn set_lists(&mut self, lists: ItemLists<A>)
     where
         A: PartialEq,
@@ -258,13 +259,22 @@ mod tests {
         assert!(open);
         assert_eq!(
             first_row_was_focused,
-            [MenuEvent::MoveRequested {
-                item: Act::Play,
-                from: ListId(10),
-                to: ListId(20),
-                at: None,
-                onto: Some(Act::Quit),
-            }]
+            [
+                MenuEvent::CarryChanged {
+                    carried: Some(crate::lists::RowRef {
+                        item: Act::Play,
+                        list: ListId(10),
+                    }),
+                },
+                MenuEvent::CarryChanged { carried: None },
+                MenuEvent::MoveRequested {
+                    item: Act::Play,
+                    from: ListId(10),
+                    to: ListId(20),
+                    at: None,
+                    onto: Some(Act::Quit),
+                }
+            ]
         );
         assert_eq!(menu_over_lists, (false, true));
         assert_eq!(lists_again, Some(lists));

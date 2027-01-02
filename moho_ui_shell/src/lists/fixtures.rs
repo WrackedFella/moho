@@ -109,7 +109,9 @@ pub(super) fn quiet(events: Vec<MenuEvent<u32>>) -> Vec<MenuEvent<u32>> {
         .filter(|event| {
             !matches!(
                 event,
-                MenuEvent::SelectionChanged { .. } | MenuEvent::PressedEmpty { .. }
+                MenuEvent::SelectionChanged { .. }
+                    | MenuEvent::PressedEmpty { .. }
+                    | MenuEvent::CarryChanged { .. }
             )
         })
         .collect()
@@ -128,6 +130,21 @@ pub(super) fn selected(item: u32, list: u32) -> MenuEvent<u32> {
 /// The event for the selection clearing.
 pub(super) fn cleared() -> MenuEvent<u32> {
     MenuEvent::SelectionChanged { selected: None }
+}
+
+/// The event for `item` of list `list` becoming the carried row.
+pub(super) fn carried(item: u32, list: u32) -> MenuEvent<u32> {
+    MenuEvent::CarryChanged {
+        carried: Some(RowRef {
+            item,
+            list: ListId(list),
+        }),
+    }
+}
+
+/// The event for the carry ending.
+pub(super) fn dropped() -> MenuEvent<u32> {
+    MenuEvent::CarryChanged { carried: None }
 }
 
 /// The event for a press on the empty space of list `list`, or outside every list for `None`.

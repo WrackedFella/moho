@@ -497,6 +497,7 @@ pub(super) fn focused(game: &SearchlightGame) -> Option<MenuAction> {
             | MenuEvent::TabChosen { .. }
             | MenuEvent::SelectionChanged { .. }
             | MenuEvent::PressedEmpty { .. }
+            | MenuEvent::CarryChanged { .. }
             | MenuEvent::Cleared { .. } => None,
             MenuEvent::MoveRequested { .. } => None,
             MenuEvent::ActionPicked { .. } => None,

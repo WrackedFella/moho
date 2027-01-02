@@ -15,6 +15,9 @@ use crate::tooltip::{self, Compared, Role, Shown, Side, Tooltip, TooltipPaint};
 
 mod actions;
 mod bar;
+mod carry;
+#[cfg(test)]
+mod carry_tests;
 mod columns;
 #[cfg(test)]
 mod columns_card_tests;
@@ -880,10 +883,15 @@ impl<A: Clone> OpenLists<A> {
     /// The selected row, named by its item and list; `None` when nothing is selected.
     pub(crate) fn selected_ref(&self) -> Option<RowRef<A>> {
         let selected = self.selected?;
-        let (_, list) = list_by_id(&self.data.lists, selected.list)?;
+        self.row_ref(selected.list, selected.row)
+    }
+
+    /// Row `row` of list `list`, named by its item and list; `None` when either is gone.
+    pub(crate) fn row_ref(&self, list: ListId, row: usize) -> Option<RowRef<A>> {
+        let (_, found) = list_by_id(&self.data.lists, list)?;
         Some(RowRef {
-            item: list.rows.get(selected.row)?.item.clone(),
-            list: selected.list,
+            item: found.rows.get(row)?.item.clone(),
+            list,
         })
     }
 

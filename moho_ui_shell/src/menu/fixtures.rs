@@ -77,6 +77,7 @@ pub(super) fn chosen(stack: &mut MenuStack<Act>) -> Vec<Act> {
             | MenuEvent::TabChosen { .. }
             | MenuEvent::SelectionChanged { .. }
             | MenuEvent::PressedEmpty { .. }
+            | MenuEvent::CarryChanged { .. }
             | MenuEvent::Cleared { .. } => None,
             MenuEvent::MoveRequested { .. } => None,
             MenuEvent::ActionPicked { .. } => None,

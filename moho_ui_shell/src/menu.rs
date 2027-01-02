@@ -172,6 +172,9 @@ pub enum MenuEvent<A> {
     /// item, a slots gap or an empty slot); `None` is outside every list (the title band, the
     /// bottom band away from the bar's entries, gaps between columns, no column).
     PressedEmpty { list: Option<ListId> },
+    /// The row the open item lists carry changed: `Some` names the row now carried, `None` means
+    /// nothing is. Sent once for every change, whatever started or ended the carry.
+    CarryChanged { carried: Option<RowRef<A>> },
 }
 
 /// An axis-aligned rectangle in logical points from the window's top left.
@@ -501,14 +504,91 @@ impl<A> MenuStack<A> {
     where
         A: Clone + PartialEq,
     {
+        self.through_lists(|open| match open.start_action(on, action) {
+            Some(events) => (true, events),
+            None => (false, Vec::new()),
+        })
+        .unwrap_or(false)
+    }
+
+    /// Runs `call` on the top lists screen, if it is one, and queues what it made. Every call
+    /// that can change what is carried goes through here, except `set_lists`: new lists move
+    /// rows to new indexes, so `replace` follows the item and reports only that it is gone. The
+    /// game is told of each change once, and before the events of what caused it (a move, an action, a cleared selection):
+    /// the game answers those with new lists, which it must not build while it still thinks the
+    /// item is carried.
+    pub(crate) fn through_lists<R>(
+        &mut self,
+        call: impl FnOnce(&mut OpenLists<A>) -> (R, Vec<MenuEvent<A>>),
+    ) -> Option<R>
+    where
+        A: Clone,
+    {
+        self.through_lists_by(OpenLists::carry_key, call)
+    }
+
+    /// `through_lists`, with the carry compared by `key`. The key by list and row index needs no
+    /// more than `Clone`; a call whose item type is also `PartialEq` can compare the named row,
+    /// so that moving the carry to another row of an equal item tells nothing.
+    fn through_lists_by<R, K: PartialEq>(
+        &mut self,
+        key: impl Fn(&OpenLists<A>) -> K,
+        call: impl FnOnce(&mut OpenLists<A>) -> (R, Vec<MenuEvent<A>>),
+    ) -> Option<R>
+    where
+        A: Clone,
+    {
         let Some(Layer::Lists(open)) = self.screens.last_mut() else {
-            return false;
+            return None;
         };
-        let Some(events) = open.start_action(on, action) else {
-            return false;
-        };
+        let before = key(open);
+        let (result, events) = call(open);
+        if key(open) != before {
+            self.events.push(MenuEvent::CarryChanged {
+                carried: open.carried_row(),
+            });
+        }
         self.events.extend(events);
-        true
+        Some(result)
+    }
+
+    /// Carries the row `on`, as Enter on it does. Returns whether it is carried.
+    ///
+    /// The row takes the focus and must be shown by its list. An open action list closes, a
+    /// waiting action is replaced and the selection stays. The screen is unchanged when it is
+    /// not carried.
+    pub fn pick_up(&mut self, on: &RowRef<A>) -> bool
+    where
+        A: Clone + PartialEq,
+    {
+        self.through_lists_by(OpenLists::carried_row, |open| {
+            (open.pick_up(on), Vec::new())
+        })
+        .unwrap_or(false)
+    }
+
+    /// Places the carried item, or picks the second row of a waiting action, as Enter does.
+    /// Returns whether the hold ended: placed, picked or let go. A waiting action with nowhere
+    /// to go goes on waiting and gives `false`.
+    pub fn place(&mut self) -> bool
+    where
+        A: Clone,
+    {
+        self.through_lists(|open| {
+            let (done, event) = open.place();
+            (done, event.into_iter().collect())
+        })
+        .unwrap_or(false)
+    }
+
+    /// Puts the carried item back, or ends an action's wait, as Escape does, without choosing
+    /// the screen's back action. Returns whether there was anything to put back or end.
+    pub fn put_back(&mut self) -> bool
+    where
+        A: Clone,
+    {
+        self.through_lists(|open| (open.put_down(), Vec::new()))
+            .unwrap_or(false)
     }
 
     /// Removes the top lists screen's pin, if any.

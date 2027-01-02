@@ -34,9 +34,12 @@ impl<A> MenuStack<A> {
             open.set_slider_from(row, point[0], size);
         }
     }
+}
 
+impl<A: Clone> MenuStack<A> {
     /// Focuses the row under `point`, in logical points on a window `size` points across;
-    /// a point over no row keeps the focus.
+    /// a point over no row keeps the focus. On a lists screen a drag that begins is told as a
+    /// carry.
     pub fn hover(&mut self, point: [f32; 2], size: [f32; 2]) {
         match self.screens.last_mut() {
             Some(Layer::Menu(open)) => {
@@ -47,13 +50,16 @@ impl<A> MenuStack<A> {
                     open.set_focus(row, column);
                 }
             }
-            Some(Layer::Lists(open)) => open.hover(point, size),
+            Some(Layer::Lists(_)) => {
+                self.through_lists(|open| {
+                    open.hover(point, size);
+                    ((), Vec::new())
+                });
+            }
             None => {}
         }
     }
-}
 
-impl<A: Clone> MenuStack<A> {
     /// Up and Down move the focus and wrap; Left and Right walk a `Control` or `Details` row's
     /// columns (stopping at the ends) or step a settings row; a non-repeat Enter press acts on
     /// the focused column (toggle details, start a capture, step a picker, report the other
@@ -88,13 +94,11 @@ impl<A: Clone> MenuStack<A> {
                 return;
             }
         }
-        let Some(layer) = self.screens.last_mut() else {
-            return;
-        };
-        let open = match layer {
-            Layer::Menu(open) => open,
-            Layer::Lists(open) => {
-                self.events.extend(open.on_key(input, repeat));
+        let open = match self.screens.last_mut() {
+            None => return,
+            Some(Layer::Menu(open)) => open,
+            Some(Layer::Lists(_)) => {
+                self.through_lists(|open| ((), open.on_key(input, repeat).into_iter().collect()));
                 return;
             }
         };
@@ -134,8 +138,11 @@ impl<A: Clone> MenuStack<A> {
     pub fn right_click(&mut self, point: [f32; 2], size: [f32; 2]) {
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
-            Some(Layer::Lists(open)) => {
-                open.right_click(point, size);
+            Some(Layer::Lists(_)) => {
+                self.through_lists(|open| {
+                    open.right_click(point, size);
+                    ((), Vec::new())
+                });
                 return;
             }
             None => return,
@@ -162,9 +169,7 @@ impl<A: Clone> MenuStack<A> {
     /// dragged item where it was let go.
     pub fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) {
         self.dragging = None;
-        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
-            self.events.extend(open.left_release(point, size));
-        }
+        self.through_lists(|open| ((), open.left_release(point, size).into_iter().collect()));
     }
 
     /// Chooses the row under `point` (see [`MenuStack::hover`]); a point over no row chooses
@@ -196,8 +201,8 @@ impl<A: Clone> MenuStack<A> {
         }
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
-            Some(Layer::Lists(open)) => {
-                self.events.extend(open.click(point, size, double));
+            Some(Layer::Lists(_)) => {
+                self.through_lists(|open| ((), open.click(point, size, double)));
                 return;
             }
             None => return,

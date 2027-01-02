@@ -295,10 +295,11 @@ mod tests {
 
     use super::super::fixtures::{
         COLOR, FOCUS, LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, UNEQUIP, UNLOAD, acting,
-        action, action_picked, backpack, bandage, find, focused, focused_labels, gear_stack,
-        gear_stack_with, in_slot, is_shown, list, lists_of, load, magazine, marked, marked_cells,
-        over, over_slot, press, pressed_empty, presses, quiet, rb_stack, rig, rig_and_backpack,
-        row, row_y, selected, shape, stack_of, tip_texts, unequip, unload, with_back, y_of,
+        action, action_picked, backpack, bandage, carried, dropped, find, focused, focused_labels,
+        gear_stack, gear_stack_with, in_slot, is_shown, list, lists_of, load, magazine, marked,
+        marked_cells, over, over_slot, press, pressed_empty, presses, quiet, rb_stack, rig,
+        rig_and_backpack, row, row_y, selected, shape, stack_of, tip_texts, unequip, unload,
+        with_back, y_of,
     };
     use super::super::{ItemLists, ListRow};
     use crate::menu::MenuStack;
@@ -653,22 +654,24 @@ mod tests {
             stack
         };
         let cases = [
-            ("the list is gone", lists_of(vec![backpack()])),
-            ("the row is gone", rig_with(vec![bandage()])),
+            ("the list is gone", lists_of(vec![backpack()]), (20, 8)),
+            ("the row is gone", rig_with(vec![bandage()]), (11, 7)),
             (
                 "the action is gone",
                 rig_with(vec![magazine(vec![unload()]), bandage()]),
+                (10, 7),
             ),
             (
                 "the row has no actions",
                 rig_with(vec![magazine(vec![]), bandage()]),
+                (10, 7),
             ),
         ];
 
         let mut kept = picking();
         kept.set_lists(rig_with(vec![magazine(vec![load(), unload()]), bandage()]));
         let kept_marks = marked(&kept);
-        for (case, data) in cases {
+        for (case, data, (item, list)) in cases {
             let mut stack = picking();
             let before = marked(&stack);
             stack.set_lists(data);
@@ -679,7 +682,12 @@ mod tests {
 
             assert_eq!(before, [PICKING_LOAD_FROM_MAGAZINE], "{case}");
             assert_eq!(after, (vec![], vec![]), "{case}");
-            assert_eq!(later, [], "{case}: no later key sends the action");
+            assert_eq!(
+                later,
+                [carried(item, list), dropped()],
+                "{case}: no later key sends the action; the first Enter carries the focused row \
+                 and the second puts it down where it was"
+            );
         }
         assert_eq!(kept_marks, [PICKING_LOAD_FROM_MAGAZINE]);
     }
@@ -939,8 +947,12 @@ mod tests {
         let reopened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
 
         assert_eq!(held, ["» Magazine"]);
-        assert_eq!(after_space, (vec!["» Magazine".to_owned()], false, vec![]));
-        assert_eq!(after_right_click, (vec![], false, vec![]));
+        assert_eq!(
+            after_space,
+            (vec!["» Magazine".to_owned()], false, vec![carried(10, 7)]),
+            "the carry started with Enter is told with the next events"
+        );
+        assert_eq!(after_right_click, (vec![], false, vec![dropped()]));
         assert!(reopened, "with nothing held, Space opens the actions");
     }
 

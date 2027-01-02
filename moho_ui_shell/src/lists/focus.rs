@@ -6,8 +6,8 @@ use super::grid::{self, Direction};
 use super::prompts::card_rect;
 use super::slots;
 use super::{
-    GridCell, GridPos, Marker, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, inside,
-    last_index, max_scroll, row_in_slot, wheel, wrap,
+    GridCell, GridPos, Marker, MenuEvent, OpenLists, RowRef, SlotId, SlotPlace, inside, last_index,
+    max_scroll, row_in_slot, wheel, wrap,
 };
 
 impl<A> OpenLists<A> {
@@ -55,7 +55,7 @@ impl<A> OpenLists<A> {
     }
 
     /// The id of the focused slot of list `index`, if it is a slots panel with one.
-    fn focused_slot(&self, index: usize) -> Option<SlotId> {
+    pub(super) fn focused_slot(&self, index: usize) -> Option<SlotId> {
         Some(self.focused_place(index)?.id)
     }
 
@@ -216,20 +216,11 @@ impl<A: Clone> OpenLists<A> {
                 if entered.is_taken() {
                     return entered.event();
                 }
-                let row = self.focus_row(self.focus);
-                let at = if !self.holding_to_move() {
-                    None
-                } else if self.focused_grid_extent().is_some() {
-                    Some(Place::Cell(self.marker.at))
-                } else {
-                    self.focused_slot(self.focus).map(Place::Slot)
-                };
-                return self.press_on(self.focus, row, at, Some(self.marker.aim));
+                return self.enter_on_rows();
             }
             Input::Key(Key::Escape) if !repeat => {
                 self.grab = None;
-                return if self.held.is_some() {
-                    self.release();
+                return if self.put_down() {
                     None
                 } else {
                     self.data.back.clone().map(MenuEvent::Chosen)
@@ -593,7 +584,7 @@ mod tests {
         press, presses, rb_stack, rect, row, row_y, rows_named, slot_part, slots_list, stack_of,
         with_corners, y_of,
     };
-    use super::super::fixtures::{cleared, selected};
+    use super::super::fixtures::{carried, cleared, dropped, selected};
     use super::super::{Corners, ItemLists, ListId};
     use crate::menu::MenuStack;
     use crate::text::Anchor;
@@ -1348,7 +1339,11 @@ mod tests {
             press(&mut stack, key);
         }
 
-        assert_eq!(stack.take_events(), [], "the arrows stepped the hold");
+        assert_eq!(
+            stack.take_events(),
+            [carried(11, 7)],
+            "the arrows stepped the hold, and the game heard only of the carry"
+        );
         assert_eq!(stack.selection_paint(SIZE), fill);
         assert!(fill.is_some());
     }
@@ -1369,7 +1364,7 @@ mod tests {
         stack.right_click(over(0, 2, 0), SIZE);
         press(&mut stack, Key::Escape);
 
-        assert_eq!(stack.take_events(), []);
+        assert_eq!(stack.take_events(), [carried(11, 7), dropped()]);
         assert_eq!(stack.selection_paint(SIZE), fill);
         assert!(fill.is_some());
     }

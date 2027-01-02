@@ -4,9 +4,9 @@
 use moho_input::key::Key;
 
 use super::fixtures::{
-    CELL, FOCUS, GEAR_SLOTS_LEFT, SIZE, box_of, cell_of, drag, drag_in, gcell, gear_stack,
-    grid_list, hold, lists_of, marked_cells, on_grid, over, over_cell, press, presses, quiet,
-    rb_stack, selected,
+    CELL, FOCUS, GEAR_SLOTS_LEFT, SIZE, box_of, carried, cell_of, drag, drag_in, dropped, gcell,
+    gear_stack, grid_list, hold, lists_of, marked_cells, on_grid, over, over_cell, press, presses,
+    quiet, rb_stack, selected,
 };
 use super::{GridPos, ListId, Place, Rect, SlotId};
 use crate::menu::{MenuEvent, MenuStack};
@@ -277,6 +277,8 @@ fn a_drop_on_a_rows_list_names_the_row_there() {
         by_click.take_events(),
         [
             selected(10, 7),
+            carried(10, 7),
+            dropped(),
             MenuEvent::MoveRequested {
                 item: 10,
                 from: ListId(7),
