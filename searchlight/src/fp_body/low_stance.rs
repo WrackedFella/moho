@@ -9,8 +9,7 @@ use searchlight_rules::prelude::*;
 use super::checks::lowest_skin;
 use super::elbow_rest::Ground;
 use super::view_anchor::{self, LowHold};
-use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
-use crate::held_pose::HeldPose;
+use super::{AIM_BONES, Drawn, Fist, FramePose, Held, lay_fists_for, node_index};
 use crate::tuning::{ElbowRest, LowStance};
 
 /// The bone that takes back the spine's aim, so the head stays level.
@@ -131,14 +130,14 @@ pub fn low_animator(model: &Model, tuning: &LowStance) -> Animator {
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01`, `head`, `neck_01`, `hold_l`, `hold_r` or the arm bones.
 #[must_use]
-pub fn frame_pose_low(
+pub fn frame_pose_low<'a>(
     model: &Model,
     animator: &Animator,
     low: &LowBody,
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    pose: &HeldPose,
+    held: impl Into<Held<'a>>,
 ) -> FramePose {
     frame_pose_low_on(
         model,
@@ -147,7 +146,7 @@ pub fn frame_pose_low(
         drawn,
         tuning,
         fist,
-        (pose, &Ground::NONE),
+        (held, &Ground::NONE),
     )
 }
 
@@ -156,14 +155,14 @@ pub fn frame_pose_low(
 /// # Panics
 /// As [`frame_pose_low`].
 #[must_use]
-pub(crate) fn frame_pose_low_on(
+pub(crate) fn frame_pose_low_on<'a>(
     model: &Model,
     animator: &Animator,
     low: &LowBody,
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    (pose, ground): (&HeldPose, &Ground),
+    (pose, ground): (impl Into<Held<'a>>, &Ground),
 ) -> FramePose {
     let nodes = drawn_nodes_low_on(model, animator, low, drawn, tuning, fist, (pose, ground));
     let root = view_anchor::low_root(model, &nodes, drawn, tuning.0, low.hold());
@@ -194,14 +193,14 @@ pub fn observer_root(drawn: &Drawn, sole_height: f32) -> Affine3A {
 ///
 /// # Panics
 /// As [`frame_pose_low`].
-pub(crate) fn drawn_nodes_low(
+pub(crate) fn drawn_nodes_low<'a>(
     model: &Model,
     animator: &Animator,
     low: &LowBody,
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    pose: &HeldPose,
+    pose: impl Into<Held<'a>>,
 ) -> Vec<Affine3A> {
     drawn_nodes_low_on(
         model,
@@ -218,14 +217,14 @@ pub(crate) fn drawn_nodes_low(
 ///
 /// # Panics
 /// As [`frame_pose_low`].
-pub(crate) fn drawn_nodes_low_on(
+pub(crate) fn drawn_nodes_low_on<'a>(
     model: &Model,
     animator: &Animator,
     low: &LowBody,
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    (pose, ground): (&HeldPose, &Ground),
+    (pose, ground): (impl Into<Held<'a>>, &Ground),
 ) -> Vec<Affine3A> {
     let mut nodes = view_anchor::anchored_nodes(
         model,
@@ -233,7 +232,7 @@ pub(crate) fn drawn_nodes_low_on(
         animator,
         drawn,
         tuning,
-        (pose, ground, low.elbow_rest()),
+        (pose.into(), ground, low.elbow_rest()),
         Some(low.hold()),
     );
     lay_fists_for(model, &mut nodes, fist, low.animator);

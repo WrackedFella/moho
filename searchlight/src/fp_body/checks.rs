@@ -9,20 +9,23 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use super::view_anchor::arms;
+use super::work_hand::{hand_belongs, played};
 use super::{
-    Drawn, ELBOW_BALL_RADIUS, FramePose, GrabOffset, Ground, HeldModels, LEFT_HAND, LowBody,
-    LowPlace, SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone, drawn_nodes_low_on, frame_pose,
-    frame_pose_low_on, hand_and_well, idle_animator, low_animator, node_index, play_for_speed,
-    rifle_transform, view_forward,
+    ChargeHandle, CheckView, Drawn, ELBOW_BALL_RADIUS, FramePose, GrabOffset, Ground, HandWork,
+    Held, HeldModels, LEFT_HAND, LET_GO_TICKS, LeftHandWork, LowBody, LowPlace, ReloadView,
+    SKIN_CLEARANCE, WIDEST_VIEW, aim_chain, bone, check_magazine_place, drawn_nodes_low_on,
+    frame_pose, frame_pose_held_with, frame_pose_low_on, hand_and_well, idle_animator,
+    low_animator, magazine_place, node_index, play_for_speed, rifle_transform, view_forward,
 };
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
 use crate::head_bob::{Bob, HeadBobLevel};
-use crate::held_pose::HeldPose;
+use crate::held_pose::{HeldPose, smoothstep};
 use crate::lean::lean_offset;
 use crate::tuning::{
-    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN,
-    SHIPPED_WRIST_BEND, low_ready_for, low_stance_for,
+    LowStance, SHIPPED_BODY, SHIPPED_CARRY, SHIPPED_CHARGE_POSE, SHIPPED_HELD_BODY,
+    SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_PRONE_CHARGE_POSE, SHIPPED_WORK_POSE,
+    SHIPPED_WRIST_BEND, WORK_LOWER_TICKS, WORK_RETURN_TICKS, low_ready_for, low_stance_for,
 };
 use searchlight_rules::Stage;
 use searchlight_rules::Stance as Posture;
@@ -774,28 +777,16 @@ pub enum LowStanceFault {
 /// When a body lacks the low stance's clip, `rifle_idle` or a humanoid bone, or a model lacks a
 /// point; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
 pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
-    let crouched_eye = SHIPPED_BODY
-        .crouched
-        .map_or(SHIPPED_BODY.standing.eye_height, |stature| {
-            stature.eye_height
-        });
-    let prone_eye = SHIPPED_BODY
-        .prone
-        .map_or(crouched_eye, |stature| stature.eye_height);
-    for (name, posture, eye, lift) in [
-        (
-            "crouched",
-            Posture::Crouched,
-            crouched_eye,
-            SHIPPED_HELD_BODY.crouch_lift,
-        ),
-        (
-            "prone",
-            Posture::Prone,
-            prone_eye,
-            SHIPPED_HELD_BODY.prone_lift,
-        ),
-    ] {
+    for WorkStance {
+        name,
+        posture,
+        eye,
+        hold,
+    } in shipped_stances()
+    {
+        let VerticalHold::Eye { lift } = hold else {
+            continue;
+        };
         let stance = low_stance_for(posture).expect("the shipped stances draw a low body");
         check_stance(
             held,
@@ -807,6 +798,662 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
                 lift,
             },
         )?;
+    }
+    Ok(())
+}
+
+/// The rifle's poses the work check draws: where it sits for the remove and seat stages and the
+/// magazine check, and for the charge stage standing, crouched and prone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorkPoses {
+    /// The pose of the remove and seat stages and the magazine check.
+    pub work: HeldPose,
+    /// The pose of the charge stage, standing and crouched.
+    pub charge: HeldPose,
+    /// The pose of the charge stage, prone.
+    pub prone_charge: HeldPose,
+}
+
+impl WorkPoses {
+    /// The poses the game ships.
+    pub const SHIPPED: Self = Self {
+        work: SHIPPED_WORK_POSE,
+        charge: SHIPPED_CHARGE_POSE,
+        prone_charge: SHIPPED_PRONE_CHARGE_POSE,
+    };
+}
+
+/// What the work check found wrong with the left hand's work.
+#[derive(Debug, Error, PartialEq)]
+#[non_exhaustive]
+pub enum WorkFault {
+    /// The left hand is more than [`GRIP_TOLERANCE`] short of where its work puts it.
+    #[error(
+        "{stance} {work}, tick {tick}, looking {pitch} degrees up: the left hand is {:.1} cm short \
+         of its work, over {} cm",
+        distance * 100.0,
+        GRIP_TOLERANCE * 100.0
+    )]
+    HandShort {
+        /// The stance checked: `standing`, `crouched` or `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// How far short the hand stops, in metres.
+        distance: f32,
+    },
+    /// Skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`].
+    #[error(
+        "{stance} {work}, tick {tick}, looking {pitch} degrees up: skin on {bone} is {:.1} cm \
+         from the eye, under {} cm",
+        distance * 100.0,
+        SKIN_CLEARANCE * 100.0
+    )]
+    SkinTooNear {
+        /// The stance checked: `standing`, `crouched` or `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// The node the skin moves with.
+        bone: String,
+        /// The nearest depth of that skin along the view, in metres.
+        distance: f32,
+    },
+    /// A prone hand or magazine is under the floor.
+    #[error(
+        "{stance} {work}, tick {tick}, looking {pitch} degrees up: the {part} is {:.1} cm under \
+         the floor",
+        under * 100.0
+    )]
+    UnderFloor {
+        /// The stance checked: always `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// What is under the floor: `hand` or `magazine`.
+        part: &'static str,
+        /// How far under the floor, in metres.
+        under: f32,
+    },
+    /// The left wrist bends more than [`WRIST_BEND_LIMIT_DEGREES`] at a level view.
+    #[error(
+        "{stance} {work}, tick {tick}: the left wrist bends {degrees:.1} degrees, over \
+         {WRIST_BEND_LIMIT_DEGREES}"
+    )]
+    WristBent {
+        /// The stance checked: `standing`, `crouched` or `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The angle between the forearm and the hand's direction on the rifle, in degrees.
+        degrees: f32,
+    },
+}
+
+/// Poses the first-person body of `held` in every stance during each stage of a reload and the
+/// magazine check, the rifle in `poses`, and checks at every 5 degrees from 75 down to 75 up: the
+/// left hand is within [`GRIP_TOLERANCE`] of where its work puts it, no skin the widest view can see is
+/// nearer the eye than [`SKIN_CLEARANCE`], and at a level view a prone hand or magazine is above
+/// the floor and the left wrist bends no more than [`WRIST_BEND_LIMIT_DEGREES`]. At each place the
+/// checks run in that order, so the first fault found there is the hand's reach. It poses only what
+/// the game draws: the rifle on the work pose from the raise's ticks on, the first 12 ticks of the
+/// charge with the seat as the work let go of and the hand measured against its eased place, and the
+/// charge and the check with the carry up and at low-ready.
+///
+/// # Errors
+/// The first [`WorkFault`], naming the stance, the work, the tick and the angle.
+///
+/// # Panics
+/// When a body lacks a clip of the reload or the check or a humanoid bone, or a model lacks a
+/// point; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
+pub fn work_pose_check(held: &HeldModels, poses: &WorkPoses) -> Result<(), WorkFault> {
+    work_pose_check_of(held, poses, WorkParts::ALL)
+}
+
+/// Which parts of [`work_pose_check`] run, so a test can look at one without the others' faults
+/// hiding it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkParts {
+    /// The left hand's reach.
+    pub(crate) reach: bool,
+    /// The skin's clearance from the eye.
+    pub(crate) clearance: bool,
+    /// The prone hand and magazine above the floor.
+    pub(crate) floor: bool,
+    /// The left wrist's bend at a level view.
+    pub(crate) wrist: bool,
+}
+
+impl WorkParts {
+    /// Every part: what [`work_pose_check`] runs.
+    pub(crate) const ALL: Self = Self {
+        reach: true,
+        clearance: true,
+        floor: true,
+        wrist: true,
+    };
+}
+
+/// [`work_pose_check`] running only `parts`.
+///
+/// # Errors
+/// As [`work_pose_check`].
+///
+/// # Panics
+/// As [`work_pose_check`].
+pub(crate) fn work_pose_check_of(
+    held: &HeldModels,
+    poses: &WorkPoses,
+    parts: WorkParts,
+) -> Result<(), WorkFault> {
+    let pitches: Vec<i32> = LOW_GRIP_PITCHES.step_by(5).collect();
+    work_pose_check_at(held, poses, parts, &pitches)
+}
+
+/// [`work_pose_check_of`] looking at `pitches`, in degrees up, instead of every 5 degrees.
+///
+/// # Errors
+/// As [`work_pose_check`].
+///
+/// # Panics
+/// As [`work_pose_check`].
+pub(crate) fn work_pose_check_at(
+    held: &HeldModels,
+    poses: &WorkPoses,
+    parts: WorkParts,
+    pitches: &[i32],
+) -> Result<(), WorkFault> {
+    let handle = ChargeHandle::load(held)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let moments: Vec<WorkCase> = SHIPPED_WORK_TIMES
+        .iter()
+        .flat_map(WorkTimes::moments)
+        .collect();
+    for stance in shipped_stances() {
+        check_work_stance(held, poses, &handle, (&stance, &moments, (parts, pitches)))?;
+    }
+    Ok(())
+}
+
+/// The shipped stances as the checks pose them, standing first. A body without a crouch or a
+/// prone stature takes the eye height of the stance above it.
+fn shipped_stances() -> [WorkStance; 3] {
+    let crouched_eye = SHIPPED_BODY
+        .crouched
+        .map_or(SHIPPED_BODY.standing.eye_height, |stature| {
+            stature.eye_height
+        });
+    let prone_eye = SHIPPED_BODY
+        .prone
+        .map_or(crouched_eye, |stature| stature.eye_height);
+    [
+        WorkStance {
+            name: "standing",
+            posture: Posture::Standing,
+            eye: SHIPPED_BODY.standing.eye_height,
+            hold: VerticalHold::Floor,
+        },
+        WorkStance {
+            name: "crouched",
+            posture: Posture::Crouched,
+            eye: crouched_eye,
+            hold: VerticalHold::Eye {
+                lift: SHIPPED_HELD_BODY.crouch_lift,
+            },
+        },
+        WorkStance {
+            name: "prone",
+            posture: Posture::Prone,
+            eye: prone_eye,
+            hold: VerticalHold::Eye {
+                lift: SHIPPED_HELD_BODY.prone_lift,
+            },
+        },
+    ]
+}
+
+/// The ticks a weapon's reload stages and magazine check run for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkTimes {
+    pub(crate) remove: u32,
+    pub(crate) seat: u32,
+    pub(crate) charge: u32,
+    pub(crate) check: u32,
+}
+
+/// The rifle's, the pistol's and the submachine gun's times, as `content/items.toml` ships them.
+pub(crate) const SHIPPED_WORK_TIMES: [WorkTimes; 3] = [
+    WorkTimes {
+        remove: 39,
+        seat: 75,
+        charge: 60,
+        check: 54,
+    },
+    WorkTimes {
+        remove: 26,
+        seat: 50,
+        charge: 40,
+        check: 54,
+    },
+    WorkTimes {
+        remove: 33,
+        seat: 62,
+        charge: 50,
+        check: 54,
+    },
+];
+
+/// A moment of work the check poses the body at: the work with its ticks, and how many ticks of
+/// the reload ran before its stage.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkMoment {
+    pub(crate) work: HandWork,
+    pub(crate) before: u32,
+    /// Whether the rifle is on the pose of the work itself, not part way to it.
+    pub(crate) settled: bool,
+}
+
+/// A [`WorkMoment`] as the game draws it: with the work the left hand let go of and the ticks
+/// since, and with the carry up or down at low-ready.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkCase {
+    pub(crate) moment: WorkMoment,
+    pub(crate) let_go: Option<(HandWork, u32)>,
+    pub(crate) carry_down: bool,
+}
+
+/// The ticks of a work of `ticks` ticks the body is posed at: every fourth of the first 13, while
+/// the rifle is still rising, then every eighth of the work (the charge's spans at 0.35, 0.5 and
+/// 0.65 of it fall between them, and 0.75 of it, where the rifle starts back, is one), and its
+/// last tick.
+fn sampled_ticks(ticks: u32) -> Vec<u32> {
+    let mut at: Vec<u32> = (0..=12).step_by(4).collect();
+    at.extend((1..=8).map(|eighth| ticks * eighth / 8));
+    at.push(ticks.saturating_sub(1));
+    at.retain(|tick| *tick < ticks);
+    at.sort_unstable();
+    at.dedup();
+    at
+}
+
+impl WorkTimes {
+    /// Every case of the remove, seat and charge stages and the check the check poses: the charge
+    /// and the check with the carry up and at low-ready, the others with it up. The first 12 ticks of
+    /// the charge have the seat's last tick as the work let go of.
+    pub(crate) fn moments(&self) -> Vec<WorkCase> {
+        let stages = [
+            (Some(Stage::Remove), self.remove, 0),
+            (Some(Stage::Seat), self.seat, self.remove),
+            (Some(Stage::Charge), self.charge, self.remove + self.seat),
+            (None, self.check, 0),
+        ];
+        stages
+            .into_iter()
+            .flat_map(|(stage, ticks, before)| {
+                let work_at = move |elapsed| match stage {
+                    Some(stage) => HandWork::Reload(ReloadView {
+                        stage,
+                        elapsed,
+                        ticks,
+                    }),
+                    None => HandWork::Check(CheckView { elapsed, ticks }),
+                };
+                let seat_end = HandWork::Reload(ReloadView {
+                    stage: Stage::Seat,
+                    elapsed: self.seat.saturating_sub(1),
+                    ticks: self.seat,
+                });
+                let raise = SHIPPED_CARRY.raise_ticks;
+                // The pose of the work itself first, once the rifle has been raised to it, or half
+                // way through the charge where the hand is on the handle, then the rifle as it
+                // is eased.
+                let settled_at = if stage == Some(Stage::Charge) {
+                    ticks / 2
+                } else {
+                    raise
+                };
+                let settled = WorkMoment {
+                    work: work_at(settled_at),
+                    before,
+                    settled: true,
+                };
+                let carries: &[bool] = match stage {
+                    Some(Stage::Remove | Stage::Seat) => &[false],
+                    Some(Stage::Charge) | None => &[false, true],
+                };
+                carries
+                    .iter()
+                    .flat_map(move |&carry_down| {
+                        let sampled =
+                            sampled_ticks(ticks)
+                                .into_iter()
+                                .map(move |elapsed| WorkMoment {
+                                    work: work_at(elapsed),
+                                    before,
+                                    settled: false,
+                                });
+                        std::iter::once(settled)
+                            .chain(sampled)
+                            .map(move |moment| WorkCase {
+                                moment,
+                                let_go: (stage == Some(Stage::Charge)
+                                    && !moment.settled
+                                    && moment.work.progress().0 < LET_GO_TICKS)
+                                    .then(|| (seat_end, moment.work.progress().0)),
+                                carry_down,
+                            })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+}
+
+/// A stance as the work check poses it.
+struct WorkStance {
+    name: &'static str,
+    posture: Posture,
+    eye: f32,
+    hold: VerticalHold,
+}
+
+/// The name of `work` in messages: `remove`, `seat`, `charge` or `check`, and with the carry down
+/// `charge at low-ready` or `check at low-ready`.
+fn work_named(work: HandWork, carry_down: bool) -> &'static str {
+    match (work, carry_down) {
+        (HandWork::Reload(view), false) => match view.stage {
+            Stage::Remove => "remove",
+            Stage::Seat => "seat",
+            Stage::Charge => "charge",
+        },
+        (HandWork::Reload(view), true) => match view.stage {
+            Stage::Remove => "remove at low-ready",
+            Stage::Seat => "seat at low-ready",
+            Stage::Charge => "charge at low-ready",
+        },
+        (HandWork::Check(_), false) => "check",
+        (HandWork::Check(_), true) => "check at low-ready",
+    }
+}
+
+/// The lowest point of the magazine drawn with `work` in `pose`, or `None` when none is drawn.
+fn lowest_magazine(held: &HeldModels, pose: &FramePose, work: HandWork) -> Option<f32> {
+    let rifle_root = rifle_transform(&held.body, pose, &held.rifle)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let place = match work {
+        HandWork::Reload(view) => {
+            let grab = GrabOffset::load(held)
+                .unwrap_or_else(|error| panic!("the models were checked: {error}"));
+            magazine_place(held, &grab, pose, Some(view), true, rifle_root)
+        }
+        HandWork::Check(view) => {
+            let grab = GrabOffset::load_check(held)
+                .unwrap_or_else(|error| panic!("the models were checked: {error}"));
+            check_magazine_place(held, &grab, pose, Some(view), true, rifle_root)
+        }
+    }
+    .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"))?;
+    let magazine = &held.magazine;
+    magazine
+        .placements(place)
+        .flat_map(|(mesh, placed)| {
+            magazine.meshes()[mesh]
+                .mesh
+                .positions()
+                .iter()
+                .map(move |point| placed.transform_point3(Vec3::from(*point)).y)
+        })
+        .reduce(f32::min)
+}
+
+/// [`work_pose_check`] of one stance, on the first-person body.
+fn check_work_stance(
+    held: &HeldModels,
+    poses: &WorkPoses,
+    handle: &ChargeHandle,
+    (stance, moments, (parts, pitches)): (&WorkStance, &[WorkCase], (WorkParts, &[i32])),
+) -> Result<(), WorkFault> {
+    let WorkStance {
+        name: stance_name,
+        posture,
+        eye,
+        hold,
+    } = *stance;
+    let body = &*held.body;
+    let lean_tuning = SHIPPED_LEAN.view_in(posture, posture, 1.0);
+    let tuning = (&SHIPPED_HELD_BODY, &lean_tuning);
+    let low_stance = low_stance_for(posture);
+    let low = low_stance.map(|low_stance| low_animator(body, low_stance));
+    let low_body = low_stance
+        .zip(low.as_ref())
+        .map(|(low_stance, animator)| LowBody {
+            animator,
+            place: LowPlace::at(low_stance, 1.0),
+        });
+    let prone = posture == Posture::Prone;
+    let ground = Ground {
+        heights: [prone.then_some(ELBOW_BALL_RADIUS); 2],
+        root_y: None,
+    };
+    let left_hold = node_index(body, LEFT_HAND.hold)
+        .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.hold));
+    let left_arm = arms(body).left;
+    let idle = idle_animator(body);
+    let mut palette = Vec::new();
+    for case in moments {
+        let work = case.moment.work;
+        let (tick, _) = work.progress();
+        let work_name = work_named(work, case.carry_down);
+        let rifle = work_rifle_pose_carried(poses, &case.moment, prone, case.carry_down);
+        let animator = played(body, &idle, work);
+        let left = LeftHandWork {
+            now: Some(work),
+            let_go: case.let_go,
+        };
+        let want = hand_belongs(body, &idle, handle, &left);
+        for &pitch in pitches {
+            let drawn = Drawn {
+                yaw: 0.0,
+                pitch: (pitch as f32).to_radians(),
+                eye: Vec3::Y * eye,
+                feet: Vec3::ZERO,
+                lean: Lean::default(),
+                hold,
+            };
+            let held_now = Held {
+                pose: &rifle,
+                work: Some((&left, handle)),
+            };
+            let pose = match &low_body {
+                None => frame_pose_held_with(body, &animator, &drawn, tuning, None, held_now),
+                Some(low_body) => frame_pose_low_on(
+                    body,
+                    &animator,
+                    low_body,
+                    &drawn,
+                    tuning,
+                    None,
+                    (held_now, &ground),
+                ),
+            };
+            let at = WorkPlace {
+                posture,
+                stance: stance_name,
+                work: work_name,
+                tick,
+                pitch,
+            };
+            check_work_place(
+                (held, work, parts),
+                (&pose, &drawn),
+                (want, left_hold, &left_arm),
+                (&at, &mut palette),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The rifle's pose at `moment`, eased as the sim eases it: raised to the work pose over the
+/// carry's raise ticks from the start of the reload or the check; through the charge, eased on to
+/// the charge pose over the same ticks from the stage's first; and from 0.75 of the charge or the
+/// check, back to shouldered over [`WORK_RETURN_TICKS`] from where it is then.
+#[cfg(test)]
+pub(crate) fn work_rifle_pose(poses: &WorkPoses, moment: &WorkMoment, prone: bool) -> HeldPose {
+    work_rifle_pose_carried(poses, moment, prone, false)
+}
+
+/// [`work_rifle_pose`] with the carry up, or with `carry_down` at low-ready: raised from the
+/// low-ready pose of the posture, and from 0.75 of the charge or the check, back to low-ready over
+/// [`WORK_LOWER_TICKS`].
+pub(crate) fn work_rifle_pose_carried(
+    poses: &WorkPoses,
+    moment: &WorkMoment,
+    prone: bool,
+    carry_down: bool,
+) -> HeldPose {
+    let (tick, ticks) = moment.work.progress();
+    let (rest, back_ticks) = if carry_down {
+        (
+            low_ready_for(if prone {
+                Posture::Prone
+            } else {
+                Posture::Standing
+            }),
+            WORK_LOWER_TICKS,
+        )
+    } else {
+        (HeldPose::SHOULDERED, WORK_RETURN_TICKS)
+    };
+    let raise = SHIPPED_CARRY.raise_ticks.max(1) as f32;
+    let charge_goal = if prone {
+        poses.prone_charge
+    } else {
+        poses.charge
+    };
+    let charging = matches!(
+        moment.work,
+        HandWork::Reload(ReloadView {
+            stage: Stage::Charge,
+            ..
+        })
+    );
+    let returns = charging || matches!(moment.work, HandWork::Check(_));
+    if moment.settled {
+        return if charging { charge_goal } else { poses.work };
+    }
+    let before_the_return = |tick: u32| {
+        let raised = rest.toward(
+            poses.work,
+            smoothstep((moment.before + tick) as f32 / raise),
+        );
+        if charging {
+            raised.toward(charge_goal, smoothstep(tick as f32 / raise))
+        } else {
+            raised
+        }
+    };
+    let starts_back = (3 * ticks).div_ceil(4);
+    if returns && tick >= starts_back {
+        let t = (tick - starts_back) as f32 / back_ticks as f32;
+        before_the_return(starts_back).toward(rest, smoothstep(t))
+    } else {
+        before_the_return(tick)
+    }
+}
+
+/// Where the work check is looking, for a fault's message.
+struct WorkPlace {
+    posture: Posture,
+    stance: &'static str,
+    work: &'static str,
+    tick: u32,
+    pitch: i32,
+}
+
+/// One place of [`work_pose_check`]: in `pose`, drawn at `drawn`, with `want` the place in the
+/// rifle's frame the work puts the left hold point `left_hold` (of arm `left_arm`), checks reach,
+/// clearance, the prone floor and, at a level view, the left wrist, in that order.
+fn check_work_place(
+    (held, work, parts): (&HeldModels, HandWork, WorkParts),
+    (pose, drawn): (&FramePose, &Drawn),
+    (want, left_hold, left_arm): (Vec3, usize, &moho_level::anim::Arm),
+    (at, palette): (&WorkPlace, &mut Vec<Affine3A>),
+) -> Result<(), WorkFault> {
+    let body = &*held.body;
+    let placed = rifle_transform(body, pose, &held.rifle)
+        .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let hand = placed
+        .inverse()
+        .transform_point3(pose.world(left_hold).translation.into());
+    let distance = hand.distance(want);
+    if parts.reach && distance > GRIP_TOLERANCE {
+        return Err(WorkFault::HandShort {
+            stance: at.stance,
+            work: at.work,
+            tick: at.tick,
+            pitch: at.pitch,
+            distance,
+        });
+    }
+    let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), 0.0);
+    if let Some((bone, distance)) = parts
+        .clearance
+        .then(|| skin_in_view(body, pose, &view, palette))
+        .flatten()
+    {
+        return Err(WorkFault::SkinTooNear {
+            stance: at.stance,
+            work: at.work,
+            tick: at.tick,
+            pitch: at.pitch,
+            bone,
+            distance,
+        });
+    }
+    if parts.floor && at.posture == Posture::Prone && at.pitch == 0 {
+        let magazine = lowest_magazine(held, pose, work).map(|lowest| ("magazine", lowest));
+        let hand = Some(("hand", pose.world(left_hold).translation.y));
+        let under = [hand, magazine]
+            .into_iter()
+            .flatten()
+            .find(|(_, height)| *height < drawn.feet.y);
+        if let Some((part, height)) = under {
+            return Err(WorkFault::UnderFloor {
+                stance: at.stance,
+                work: at.work,
+                tick: at.tick,
+                pitch: at.pitch,
+                part,
+                under: drawn.feet.y - height,
+            });
+        }
+    }
+    if parts.wrist
+        && at.pitch == 0
+        && let Some(degrees) = wrist_bend_degrees(body, pose, left_arm)
+        && degrees > WRIST_BEND_LIMIT_DEGREES
+    {
+        return Err(WorkFault::WristBent {
+            stance: at.stance,
+            work: at.work,
+            tick: at.tick,
+            degrees,
+        });
     }
     Ok(())
 }
@@ -979,6 +1626,27 @@ fn check_low_grip(
     Ok(())
 }
 
+/// The angle, in degrees, between the forearm (elbow to wrist) and the hand's direction (wrist to
+/// hold point) of `arm` in `pose`; `None` for a hand the rule does not bend: one whose hold point
+/// is not at a hand's own length, or hangs from a finger instead of the hand (see
+/// [`super::wrist_bend::holds_from_the_hand`]).
+fn wrist_bend_degrees(body: &Model, pose: &FramePose, arm: &moho_level::anim::Arm) -> Option<f32> {
+    let (lower, hand, hold) = (arm.lower, arm.hand, arm.grip);
+    let rest = |node: usize| Vec3::from(body.nodes()[node].rest.translation);
+    let length = rest(hold).distance(rest(hand));
+    if !super::wrist_bend::holds_from_the_hand(body, hand, hold)
+        || !SHIPPED_WRIST_BEND.holds_at_hand_length(length)
+    {
+        return None;
+    }
+    let place = |node: usize| Vec3::from(pose.world(node).translation);
+    Some(
+        (place(hand) - place(lower))
+            .angle_between(place(hold) - place(hand))
+            .to_degrees(),
+    )
+}
+
 /// Checks that no wrist of `body` whose hold point is at a hand's own length from it bends more
 /// than [`WRIST_BEND_LIMIT_DEGREES`] at every 5 degrees in [`WRIST_BEND_PITCHES`], with no lean:
 /// the angle between the forearm (elbow to wrist) and the hand's direction (wrist to hold point).
@@ -990,24 +1658,14 @@ pub(super) fn check_low_wrists(
     body: &Model,
     pose_at: &impl Fn(i32) -> FramePose,
 ) -> Result<(), LowStanceFault> {
-    let tuning = SHIPPED_WRIST_BEND;
     let arms = arms(body);
     let hands = [("left", &arms.left), ("right", &arms.right)];
-    let rest = |node: usize| Vec3::from(body.nodes()[node].rest.translation);
     for pitch in WRIST_BEND_PITCHES.step_by(5) {
         let pose = pose_at(pitch);
-        let place = |node: usize| Vec3::from(pose.world(node).translation);
         for (side, arm) in hands {
-            let (lower, hand, hold) = (arm.lower, arm.hand, arm.grip);
-            let length = rest(hold).distance(rest(hand));
-            if !super::wrist_bend::holds_from_the_hand(body, hand, hold)
-                || !tuning.holds_at_hand_length(length)
-            {
+            let Some(degrees) = wrist_bend_degrees(body, &pose, arm) else {
                 continue;
-            }
-            let degrees = (place(hand) - place(lower))
-                .angle_between(place(hold) - place(hand))
-                .to_degrees();
+            };
             if degrees > WRIST_BEND_LIMIT_DEGREES {
                 return Err(LowStanceFault::WristBent {
                     stance,

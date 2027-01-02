@@ -12,15 +12,22 @@ use glam::{Affine3A, Quat, Vec3};
 use moho_level::anim::{Animator, ClipPlayer, Playback};
 use moho_level::{Model, load_model};
 use proptest::prelude::*;
+use searchlight_rules::Stage;
+use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
 
 use crate::body::{PLAYER_BODY, RIFLE};
-use crate::fp_body::{Drawn, aim_chain, frame_pose_held, rifle_transform, view_forward};
+use crate::fp_body::{
+    Drawn, HandWork, LeftHandWork, aim_chain, frame_pose_held, rifle_transform, view_forward,
+};
 use crate::held_pose::{HeldPose, HeldPoseEase};
 use crate::input::SearchlightCommand;
 use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::test_support::{DT, long_floor, mag, measured_gaits, rifle_from, test_config};
-use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY};
+use crate::tuning::{
+    SHIPPED_BODY, SHIPPED_CHARGE_POSE, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY,
+    SHIPPED_SPRINT_POSE, SHIPPED_WORK_POSE, WORK_LOWER_TICKS, WORK_RETURN_TICKS, charge_pose_for,
+};
 
 const LOWER_TICKS: u32 = 2;
 const RAISE_TICKS: u32 = 3;
@@ -362,12 +369,11 @@ fn a_reload_at_low_ready_raises_the_rifle_and_lowers_it_after() {
         .skip(RAISE_TICKS as usize)
     {
         assert_eq!(
-            tick.pose,
-            HeldPose::SHOULDERED,
-            "tick {index}: the rifle is down during the reload"
+            tick.pose, SHIPPED_WORK_POSE,
+            "tick {index}: the rifle is not on the work pose during the reload"
         );
     }
-    let back_down = done + LOWER_TICKS as usize + 2;
+    let back_down = done + WORK_LOWER_TICKS as usize + 2;
     assert!(
         back_down < ticks.len(),
         "the script ends before the rifle is down"
@@ -581,6 +587,24 @@ fn steepest_fields(ticks: u32) -> [f32; 6] {
     steepest
 }
 
+/// The most each field moves in one tick of a whole ease of `ticks` ticks from `a` to `b`.
+pub(super) fn steepest_fields_between(a: HeldPose, b: HeldPose, ticks: u32) -> [f32; 6] {
+    let mut steepest = [0.0_f32; 6];
+    let mut ease = HeldPoseEase::new(a);
+    ease.aim(b, ticks);
+    for _ in 0..ticks {
+        let before = fields(&ease.pose());
+        ease.step();
+        for (most, (b, a)) in steepest
+            .iter_mut()
+            .zip(before.iter().zip(fields(&ease.pose())))
+        {
+            *most = most.max((a - b).abs());
+        }
+    }
+    steepest
+}
+
 #[track_caller]
 fn assert_no_field_jumps(before: &HeldPose, after: &HeldPose, bound: &[f32; 6], what: &str) {
     for (index, ((b, a), limit)) in fields(before)
@@ -622,7 +646,7 @@ fn a_magazine_check_at_low_ready_raises_the_rifle_and_lowers_it_after() {
     let mut sim = at_low_ready(&model, config(30, vec![]));
     let mut seen = Vec::new();
 
-    for command in std::iter::once(checking()).chain([idle(); 20]) {
+    for command in std::iter::once(checking()).chain([idle(); 30]) {
         sim.tick(&command, DT);
         seen.push((sim.held_pose(), sim.check_view().is_some()));
     }
@@ -642,12 +666,11 @@ fn a_magazine_check_at_low_ready_raises_the_rifle_and_lowers_it_after() {
         .skip(RAISE_TICKS as usize)
     {
         assert_eq!(
-            *pose,
-            HeldPose::SHOULDERED,
-            "tick {index}: the rifle is down during the check"
+            *pose, SHIPPED_WORK_POSE,
+            "tick {index}: the rifle is not on the work pose during the check"
         );
     }
-    let back_down = ended + LOWER_TICKS as usize + 2;
+    let back_down = ended + WORK_LOWER_TICKS as usize + 2;
     assert!(
         back_down < seen.len(),
         "the script ends before the rifle is down"
@@ -714,9 +737,16 @@ fn a_reload_started_mid_lowering_raises_the_rifle_from_where_it_is_without_overs
     const RAISE: u32 = 3;
     let model = player_body();
     let mut sim = settled(&model, tuned(LOWER, RAISE, 5, vec![mag(30, 30)]));
-    let bound: [f32; 6] =
-        std::array::from_fn(|i| steepest_fields(LOWER)[i].max(steepest_fields(RAISE)[i]));
+    let to_work = [HeldPose::SHOULDERED, SHIPPED_LOW_READY]
+        .map(|from| steepest_fields_between(from, SHIPPED_WORK_POSE, RAISE));
+    let bound: [f32; 6] = std::array::from_fn(|i| {
+        steepest_fields(LOWER)[i]
+            .max(steepest_fields(RAISE)[i])
+            .max(to_work[0][i])
+            .max(to_work[1][i])
+    });
     let low = fields(&SHIPPED_LOW_READY);
+    let work = fields(&SHIPPED_WORK_POSE);
     let mut script = vec![requesting(CarryRequest::Lower), reload()];
     script.extend([idle(); 6]);
     let mut before = sim.held_pose();
@@ -727,11 +757,15 @@ fn a_reload_started_mid_lowering_raises_the_rifle_from_where_it_is_without_overs
 
         let now = sim.held_pose();
         assert_no_field_jumps(&before, &now, &bound, &format!("tick {index}"));
-        for (field, (value, low)) in fields(&now).iter().zip(low).enumerate() {
-            let (lo, hi) = (0.0_f32.min(low), 0.0_f32.max(low));
+        for (field, (value, (low, work))) in fields(&now)
+            .iter()
+            .zip(low.into_iter().zip(work))
+            .enumerate()
+        {
+            let (lo, hi) = (0.0_f32.min(low).min(work), 0.0_f32.max(low).max(work));
             assert!(
                 (lo - 1e-6..=hi + 1e-6).contains(value),
-                "tick {index}: field {field} is {value}, outside shouldered ({lo}) to low-ready ({hi})"
+                "tick {index}: field {field} is {value}, outside the span of shouldered, low-ready and the work pose ({lo} to {hi})"
             );
         }
         assert!(
@@ -749,12 +783,12 @@ fn a_reload_started_mid_lowering_raises_the_rifle_from_where_it_is_without_overs
     );
     assert_eq!(
         poses[1 + RAISE as usize],
-        HeldPose::SHOULDERED,
-        "the rifle is not up over the raise ticks"
+        SHIPPED_WORK_POSE,
+        "the rifle is not on the work pose over the raise ticks"
     );
     assert!(
-        poses[1 + RAISE as usize - 1] != HeldPose::SHOULDERED,
-        "the rifle was up before the raise ticks"
+        poses[1 + RAISE as usize - 1] != SHIPPED_WORK_POSE,
+        "the rifle was on the work pose before the raise ticks"
     );
 }
 
@@ -859,4 +893,610 @@ fn an_ease_of_no_ticks_has_the_rifle_raised_or_lowered_at_once() {
     assert_eq!(ease.raised(), 0.0);
     ease.aim(HeldPose::SHOULDERED, 0);
     assert_eq!(ease.raised(), 1.0);
+}
+
+/// The ticks the charge stage and the magazine check take in the work tests: long enough for the
+/// raise, the hold and the return to shouldered.
+const WORK_TICKS: u32 = 40;
+
+/// `config` with every reload stage and the check long enough to see the rifle settle in each.
+fn working_config(rounds: u32, spares: Vec<Magazine>) -> SimConfig {
+    let mut config = config(rounds, spares);
+    config.remove_ticks = 12;
+    config.seat_ticks = 12;
+    config.charge_ticks = WORK_TICKS;
+    config.check_ticks = WORK_TICKS;
+    config
+}
+
+/// The left hand's work as a frame would draw it after the last tick.
+fn work_running(sim: &SearchlightSim) -> Option<HandWork> {
+    sim.reload_view()
+        .map(HandWork::Reload)
+        .or_else(|| sim.check_view().map(HandWork::Check))
+}
+
+/// The work's name, the ticks it has run and the ticks it takes.
+fn named(work: HandWork) -> (&'static str, u32, u32) {
+    match work {
+        HandWork::Reload(view) => (
+            match view.stage {
+                Stage::Remove => "remove",
+                Stage::Seat => "seat",
+                Stage::Charge => "charge",
+            },
+            view.elapsed,
+            view.ticks,
+        ),
+        HandWork::Check(view) => ("check", view.elapsed, view.ticks),
+    }
+}
+
+/// What one tick showed of the rifle and the work.
+struct Worked {
+    work: Option<HandWork>,
+    pose: HeldPose,
+    raised: f32,
+}
+
+fn run_work(sim: &mut SearchlightSim, script: &[SearchlightCommand]) -> Vec<Worked> {
+    script
+        .iter()
+        .map(|command| {
+            sim.tick(command, DT);
+            Worked {
+                work: work_running(sim),
+                pose: sim.held_pose(),
+                raised: sim.held_raised(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn each_stage_and_the_check_raise_the_rifle_to_their_own_pose() {
+    let model = player_body();
+    let mut reloading = settled(&model, working_config(0, vec![mag(30, 30)]));
+    let mut checking_sim = settled(&model, working_config(30, vec![]));
+    let mut reload_script = vec![reload()];
+    reload_script.extend([idle(); 80]);
+    let mut check_script = vec![checking()];
+    check_script.extend([idle(); 50]);
+    let reload_run = run_work(&mut reloading, &reload_script);
+    let check_run = run_work(&mut checking_sim, &check_script);
+
+    for (name, expected, run, returns) in [
+        ("remove", SHIPPED_WORK_POSE, &reload_run, false),
+        ("seat", SHIPPED_WORK_POSE, &reload_run, false),
+        ("charge", SHIPPED_CHARGE_POSE, &reload_run, true),
+        ("check", SHIPPED_WORK_POSE, &check_run, true),
+    ] {
+        let of_it: Vec<(u32, u32, &Worked)> = run
+            .iter()
+            .filter_map(|tick| {
+                let (which, elapsed, ticks) = named(tick.work?);
+                (which == name).then_some((elapsed, ticks, tick))
+            })
+            .collect();
+        assert!(!of_it.is_empty(), "the {name} never ran");
+        let return_from = of_it[0].1 * 3 / 4;
+        for (elapsed, _, tick) in of_it {
+            let what = format!("{name}, tick {elapsed}");
+            if elapsed >= RAISE_TICKS && (!returns || elapsed <= return_from) {
+                assert_eq!(tick.pose, expected, "{what}: not on its pose");
+            }
+            if elapsed >= RAISE_TICKS {
+                assert_eq!(
+                    tick.raised, 1.0,
+                    "{what}: the rifle does not count as raised"
+                );
+            }
+            if returns && elapsed == return_from + WORK_RETURN_TICKS / 2 {
+                assert!(
+                    tick.pose != expected && tick.pose != HeldPose::SHOULDERED,
+                    "{what}: half way back the rifle is at {:?}",
+                    tick.pose
+                );
+            }
+            if returns && elapsed >= return_from + WORK_RETURN_TICKS {
+                assert_eq!(
+                    tick.pose,
+                    HeldPose::SHOULDERED,
+                    "{what}: not shouldered {WORK_RETURN_TICKS} ticks after 0.75 of the stage"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_charge_pose_is_the_prone_one_only_lying_down() {
+    assert_eq!(charge_pose_for(Posture::Standing), SHIPPED_CHARGE_POSE);
+    assert_eq!(charge_pose_for(Posture::Crouched), SHIPPED_CHARGE_POSE);
+    assert_eq!(
+        charge_pose_for(Posture::Prone),
+        crate::tuning::SHIPPED_PRONE_CHARGE_POSE
+    );
+    assert_ne!(
+        SHIPPED_CHARGE_POSE,
+        crate::tuning::SHIPPED_PRONE_CHARGE_POSE
+    );
+}
+
+/// The most each field moves in one tick of a whole ease of `ticks` ticks from any of `from` to
+/// any of `goals`.
+fn widest_fields(from: &[HeldPose], goals: &[HeldPose], ticks: u32) -> [f32; 6] {
+    let mut widest = [0.0_f32; 6];
+    for &start in from {
+        for &goal in goals {
+            for (most, step) in widest
+                .iter_mut()
+                .zip(steepest_fields_between(start, goal, ticks))
+            {
+                *most = most.max(step);
+            }
+        }
+    }
+    widest
+}
+
+#[test]
+fn a_sprint_mid_stage_moves_the_rifle_without_a_jump() {
+    let model = player_body();
+    let waypoints = [HeldPose::SHOULDERED, SHIPPED_WORK_POSE, SHIPPED_CHARGE_POSE];
+    let after_the_cut = widest_fields(&waypoints, &[SHIPPED_SPRINT_POSE], WORK_LOWER_TICKS);
+    let raising = widest_fields(&waypoints, &waypoints, RAISE_TICKS);
+    let returning = widest_fields(&waypoints, &waypoints, WORK_RETURN_TICKS);
+    let on_the_cut: [f32; 6] = std::array::from_fn(|i| raising[i].max(returning[i]));
+
+    for (name, reloading, total) in [("reload", true, 64_u32), ("check", false, WORK_TICKS)] {
+        for idle_ticks in 0..total - 1 {
+            let mut sim = if reloading {
+                settled(&model, working_config(0, vec![mag(30, 30)]))
+            } else {
+                settled(&model, working_config(30, vec![]))
+            };
+            let mut script = vec![if reloading { reload() } else { checking() }];
+            script.extend(vec![idle(); idle_ticks as usize]);
+            let cut = script.len();
+            script.extend(vec![sprint(); WORK_LOWER_TICKS as usize + 3]);
+            let mut before = sim.held_pose();
+            let mut poses = Vec::new();
+
+            for (index, command) in script.iter().enumerate() {
+                sim.tick(command, DT);
+
+                let now = sim.held_pose();
+                let what = format!("{name} cut after {idle_ticks} ticks, tick {index}");
+                if index == cut {
+                    assert_no_field_jumps(&before, &now, &on_the_cut, &what);
+                    assert!(
+                        !sim.is_reloading() && sim.check_view().is_none(),
+                        "{what}: the sprint did not cut the work"
+                    );
+                } else if index > cut {
+                    assert_no_field_jumps(&before, &now, &after_the_cut, &what);
+                }
+                poses.push(now);
+                before = now;
+            }
+
+            let reached = poses
+                .iter()
+                .position(|pose| *pose == SHIPPED_SPRINT_POSE)
+                .unwrap_or_else(|| panic!("{name} cut after {idle_ticks} ticks: never sprinting"));
+            assert!(
+                reached <= cut + WORK_LOWER_TICKS as usize,
+                "{name} cut after {idle_ticks} ticks: the sprint pose came on tick {reached}, \
+                 not within {WORK_LOWER_TICKS} ticks of the cut on tick {cut}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_reload_cut_in_the_charge_keeps_the_stages_before_it() {
+    let model = player_body();
+    let mut sim = settled(&model, working_config(0, vec![mag(30, 30)]));
+    sim.tick(&reload(), DT);
+    while sim
+        .reload_view()
+        .is_none_or(|view| view.stage != Stage::Charge || view.elapsed < 5)
+    {
+        sim.tick(&idle(), DT);
+    }
+
+    sim.tick(&sprint(), DT);
+
+    assert!(!sim.is_reloading(), "the sprint did not cut the reload");
+    for _ in 0..40 {
+        sim.tick(&idle(), DT);
+    }
+    sim.tick(&reload(), DT);
+    assert_eq!(
+        sim.reload_view().map(|view| (view.stage, view.elapsed)),
+        Some((Stage::Charge, 0)),
+        "the seated magazine is not kept: the reload starts over"
+    );
+}
+
+#[test]
+fn a_reload_at_low_ready_goes_straight_to_the_work_pose_and_back() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, config(5, vec![mag(30, 30)]));
+    let mut script = vec![reload()];
+    script.extend([idle(); 40]);
+
+    let ticks = observe(&mut sim, &script);
+
+    let done = ticks
+        .iter()
+        .position(|tick| tick.feedback.contains(&Feedback::ReloadDone))
+        .expect("the reload finishes");
+    for (index, tick) in ticks.iter().enumerate().take(RAISE_TICKS as usize + 1) {
+        let straight =
+            SHIPPED_LOW_READY.toward(SHIPPED_WORK_POSE, smoothstep(index as u32, RAISE_TICKS));
+        assert!(
+            distance(&tick.pose, &straight) < 1e-5,
+            "tick {index}: the rifle is at {:?}, not straight up from low-ready at {straight:?}",
+            tick.pose
+        );
+    }
+    for (step, tick) in ticks[done..=done + WORK_LOWER_TICKS as usize]
+        .iter()
+        .enumerate()
+    {
+        let straight =
+            SHIPPED_WORK_POSE.toward(SHIPPED_LOW_READY, smoothstep(step as u32, WORK_LOWER_TICKS));
+        assert!(
+            distance(&tick.pose, &straight) < 1e-5,
+            "{step} ticks after the reload: the rifle is at {:?}, not straight back to \
+             low-ready at {straight:?}",
+            tick.pose
+        );
+    }
+    assert!(
+        ticks.iter().all(|tick| tick.carry == CarryPose::LowReady),
+        "the carry stays at low-ready: only the held pose moves"
+    );
+}
+
+#[test]
+fn a_work_pose_counts_as_raised() {
+    for goal in [SHIPPED_WORK_POSE, SHIPPED_CHARGE_POSE] {
+        let mut ease = HeldPoseEase::new(SHIPPED_LOW_READY);
+        ease.aim_raised(goal, 5);
+        for done in 1..=5 {
+            ease.step();
+
+            let expected = smoothstep(done, 5);
+            assert!(
+                (ease.raised() - expected).abs() < 1e-6,
+                "{goal:?}, tick {done}: raised {} expected {expected}",
+                ease.raised()
+            );
+        }
+        assert_eq!(ease.raised(), 1.0, "{goal:?}: not raised on arrival");
+
+        ease.aim(HeldPose::SHOULDERED, 4);
+        for _ in 0..4 {
+            ease.step();
+            assert_eq!(
+                ease.raised(),
+                1.0,
+                "{goal:?}: dipped on the way to the shoulder"
+            );
+        }
+        ease.aim(SHIPPED_LOW_READY, 4);
+        for _ in 0..4 {
+            ease.step();
+        }
+        assert_eq!(ease.raised(), 0.0, "{goal:?}: still raised at low-ready");
+    }
+
+    let mut plain = HeldPoseEase::new(HeldPose::SHOULDERED);
+    plain.aim(SHIPPED_WORK_POSE, 5);
+    for _ in 0..5 {
+        plain.step();
+    }
+    assert_eq!(
+        plain.raised(),
+        0.0,
+        "a plain aim keeps its meaning: only shouldered is raised"
+    );
+}
+
+#[test]
+fn a_work_pose_counts_as_raised_in_the_sim_from_low_ready() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, config(5, vec![mag(30, 30)]));
+    assert_eq!(sim.held_raised(), 0.0);
+    let mut script = vec![reload()];
+    script.extend([idle(); 6]);
+    let mut raised = Vec::new();
+
+    for command in &script {
+        sim.tick(command, DT);
+        raised.push(sim.held_raised());
+    }
+
+    assert_eq!(
+        sim.held_pose(),
+        SHIPPED_WORK_POSE,
+        "the rifle is not on the work pose"
+    );
+    for (index, done) in raised.iter().enumerate().take(RAISE_TICKS as usize + 1) {
+        let expected = smoothstep(index as u32, RAISE_TICKS);
+        assert!(
+            (done - expected).abs() < 1e-6,
+            "tick {index}: raised {done}, the rise over {RAISE_TICKS} ticks has {expected}"
+        );
+    }
+    assert!(
+        raised[RAISE_TICKS as usize..].iter().all(|r| *r == 1.0),
+        "{raised:?}"
+    );
+}
+
+/// The work as the sim reports it after each tick of `script`, with the work that was running
+/// after the tick before.
+fn work_after_each_tick(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+) -> Vec<(Option<HandWork>, Option<HandWork>, LeftHandWork)> {
+    let mut before = None;
+    script
+        .iter()
+        .map(|command| {
+            sim.tick(command, DT);
+            let now = work_running(sim);
+            let seen = (before, now, sim.hand_work());
+            before = now;
+            seen
+        })
+        .collect()
+}
+
+#[test]
+fn the_sim_keeps_the_work_it_let_go_of_and_the_ticks_since() {
+    let model = player_body();
+    let mut reloading = settled(&model, working_config(0, vec![mag(30, 30)]));
+    let mut cut = settled(&model, working_config(0, vec![mag(30, 30)]));
+    let mut script = vec![reload()];
+    script.extend([idle(); 80]);
+    let mut cut_script = vec![reload()];
+    cut_script.extend([idle(); 20]);
+    cut_script.extend([sprint(); 6]);
+
+    let through = work_after_each_tick(&mut reloading, &script);
+    let sprinted = work_after_each_tick(&mut cut, &cut_script);
+
+    let let_go_after = |run: &[(Option<HandWork>, Option<HandWork>, LeftHandWork)], name: &str| {
+        let mut ticks_since = Vec::new();
+        for (index, (before, now, kept)) in run.iter().enumerate() {
+            assert_eq!(kept.now, *now, "{name}, tick {index}: the work running now");
+            let changed = match (before, now) {
+                (Some(HandWork::Reload(a)), Some(HandWork::Reload(b))) => a.stage != b.stage,
+                (Some(_), Some(_)) => false,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if changed {
+                let (work, since) = kept.let_go.expect("a finished work is let go of");
+                assert_eq!(
+                    Some(work),
+                    *before,
+                    "{name}, tick {index}: what was let go of"
+                );
+                assert!(
+                    since <= 1,
+                    "{name}, tick {index}: {since} ticks since the same tick"
+                );
+                ticks_since.push(since);
+            } else if let Some((_, since)) = kept.let_go {
+                let last = *ticks_since.last().expect("let go of before it is kept");
+                assert_eq!(
+                    since,
+                    last + 1,
+                    "{name}, tick {index}: the ticks since go up by one"
+                );
+                ticks_since.push(since);
+            }
+        }
+        ticks_since
+    };
+    let through_ticks = let_go_after(&through, "a whole reload");
+    let cut_ticks = let_go_after(&sprinted, "a reload cut by a sprint");
+    assert!(
+        through_ticks.len() >= 12,
+        "the work let go of is kept for the 12 ticks the hand eases over: {through_ticks:?}"
+    );
+    assert!(cut_ticks.len() >= 4, "{cut_ticks:?}");
+}
+
+/// Where a point 60 cm down the bore from the grip is, in the view's frame, with the rifle held at
+/// `pose`: the rifle turns about the grip, then moves by the pose's offsets.
+fn bore_point(pose: &HeldPose) -> Vec3 {
+    let turn = Quat::from_rotation_y(pose.yaw)
+        * Quat::from_rotation_x(pose.pitch)
+        * Quat::from_rotation_z(-pose.roll);
+    Vec3::new(pose.side, -pose.down, -pose.back) + turn * (Vec3::Z * 0.6)
+}
+
+/// The most a point 60 cm from the grip may move in one tick, in metres.
+const BORE_STEP: f32 = 0.075;
+
+/// A settled sim of the shipped carry, its stages and check long enough to see, with `rounds` in
+/// the rifle.
+fn shipped_carry_sim(rounds: u32, spares: Vec<Magazine>) -> SearchlightSim {
+    let mut config = working_config(rounds, spares);
+    config.rifle_carry = crate::tuning::SHIPPED_CARRY;
+    settled(&player_body(), config)
+}
+
+/// Runs `script` on `sim`, asserting that no tick moves a point 60 cm from the grip by more than
+/// [`BORE_STEP`], and returns the left hand's work after each tick.
+fn run_without_a_bore_jump(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+    what: &str,
+) -> Vec<LeftHandWork> {
+    let mut before = bore_point(&sim.held_pose());
+    let mut works = Vec::new();
+    for (index, command) in script.iter().enumerate() {
+        sim.tick(command, DT);
+
+        let now = bore_point(&sim.held_pose());
+        assert!(
+            now.distance(before) <= BORE_STEP,
+            "{what}, tick {index}: the rifle's bore moved {} m in a tick, over {BORE_STEP} m",
+            now.distance(before)
+        );
+        works.push(sim.hand_work());
+        before = now;
+    }
+    works
+}
+
+#[test]
+fn a_reload_cut_on_the_first_tick_of_the_remove_stage_does_not_jump_the_rifle() {
+    let mut sim = shipped_carry_sim(0, vec![mag(30, 30)]);
+    let mut script = vec![reload()];
+    script.extend([sprint(); 41]);
+
+    let works = run_without_a_bore_jump(&mut sim, &script, "a reload cut at once");
+
+    assert!(!sim.is_reloading(), "the sprint did not cut the reload");
+    let cut = works
+        .iter()
+        .position(|work| work.now.is_none() && work.let_go.is_some())
+        .expect("the cut reload is let go of");
+    assert_eq!(works[cut].let_go.map(|(_, since)| since), Some(0));
+    assert!(
+        works[cut + 14..]
+            .iter()
+            .all(|work| *work == LeftHandWork::default()),
+        "the hand still holds a work it let go of more than 12 ticks ago: {:?}",
+        works.last()
+    );
+    assert_eq!(sim.held_pose(), SHIPPED_SPRINT_POSE);
+}
+
+#[test]
+fn a_magazine_check_cut_on_its_last_tick_does_not_jump_the_rifle() {
+    let mut twin = shipped_carry_sim(30, vec![]);
+    let mut script = vec![checking()];
+    twin.tick(&checking(), DT);
+    while twin
+        .check_view()
+        .is_some_and(|view| view.elapsed + 1 < view.ticks)
+    {
+        twin.tick(&idle(), DT);
+        script.push(idle());
+    }
+    assert!(script.len() > 10, "the check ran {} ticks", script.len());
+    let cut = script.len();
+    script.extend([sprint(); 41]);
+    let mut sim = shipped_carry_sim(30, vec![]);
+
+    let works = run_without_a_bore_jump(&mut sim, &script, "a check cut on its last tick");
+
+    assert!(sim.check_view().is_none(), "the check ran on");
+    assert!(
+        works[cut - 1].now.is_some(),
+        "the check was over before the cut"
+    );
+    assert!(
+        works[cut + 14..]
+            .iter()
+            .all(|work| *work == LeftHandWork::default()),
+        "the hand still holds a work it let go of more than 12 ticks ago: {:?}",
+        works.last()
+    );
+}
+
+#[test]
+fn a_charge_at_low_ready_starts_back_to_low_ready_at_three_quarters_and_remove_and_seat_stay_up() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, working_config(0, vec![mag(30, 30)]));
+    let mut seen = Vec::new();
+
+    for command in std::iter::once(reload()).chain([idle(); 100]) {
+        sim.tick(&command, DT);
+        seen.push((sim.held_pose(), sim.reload_view(), sim.carry_pose()));
+    }
+
+    let start = seen
+        .iter()
+        .position(|(_, view, _)| {
+            view.is_some_and(|view| {
+                view.stage == Stage::Charge && view.elapsed * 4 >= view.ticks * 3
+            })
+        })
+        .expect("the charge passes three quarters");
+    assert!(
+        seen.iter()
+            .all(|(_, _, carry)| *carry == CarryPose::LowReady),
+        "the carry stays at low-ready: only the held pose moves"
+    );
+    for (index, (pose, view, _)) in seen.iter().enumerate().skip(RAISE_TICKS as usize) {
+        if view.is_some_and(|view| matches!(view.stage, Stage::Remove | Stage::Seat)) {
+            assert_eq!(
+                *pose, SHIPPED_WORK_POSE,
+                "tick {index}: the rifle left the work pose during remove or seat"
+            );
+        }
+    }
+    assert_eq!(
+        seen[start - 1].0,
+        SHIPPED_CHARGE_POSE,
+        "the charge pose is held until three quarters"
+    );
+    for step in 0..=WORK_LOWER_TICKS {
+        let straight =
+            SHIPPED_CHARGE_POSE.toward(SHIPPED_LOW_READY, smoothstep(step, WORK_LOWER_TICKS));
+        let pose = seen[start + step as usize].0;
+        assert!(
+            distance(&pose, &straight) < 1e-5,
+            "{step} ticks after three quarters of the charge: the rifle is at {pose:?}, not on the \
+             way to low-ready at {straight:?}"
+        );
+    }
+}
+
+#[test]
+fn a_magazine_check_at_low_ready_starts_back_to_low_ready_at_three_quarters() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, working_config(30, vec![]));
+    let mut seen = Vec::new();
+
+    for command in std::iter::once(checking()).chain([idle(); 70]) {
+        sim.tick(&command, DT);
+        seen.push((sim.held_pose(), sim.check_view(), sim.carry_pose()));
+    }
+
+    let start = seen
+        .iter()
+        .position(|(_, view, _)| view.is_some_and(|view| view.elapsed * 4 >= view.ticks * 3))
+        .expect("the check passes three quarters");
+    assert!(
+        seen.iter()
+            .all(|(_, _, carry)| *carry == CarryPose::LowReady),
+        "the carry stays at low-ready: only the held pose moves"
+    );
+    assert_eq!(
+        seen[start - 1].0,
+        SHIPPED_WORK_POSE,
+        "the work pose is held until three quarters"
+    );
+    for step in 0..=WORK_LOWER_TICKS {
+        let straight =
+            SHIPPED_WORK_POSE.toward(SHIPPED_LOW_READY, smoothstep(step, WORK_LOWER_TICKS));
+        let pose = seen[start + step as usize].0;
+        assert!(
+            distance(&pose, &straight) < 1e-5,
+            "{step} ticks after three quarters of the check: the rifle is at {pose:?}, not on \
+             the way to low-ready at {straight:?}"
+        );
+    }
 }

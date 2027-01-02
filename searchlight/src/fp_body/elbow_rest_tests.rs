@@ -526,6 +526,7 @@ fn drawn_nodes_of(model: &Model, animator: &Animator, setup: Setup, degrees: f32
         pose: &pose,
         anchor: setup.anchor,
         raised: 1.0 - setup.blend,
+        work: None,
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     match setup.stand.low_stance() {
@@ -756,6 +757,7 @@ fn both_arms_have_an_elbow_direction_whenever_the_hands_have_targets() {
         pose: &pose,
         anchor: Anchor::Shoulder,
         raised: 1.0,
+        work: None,
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     let enemy =
@@ -1235,6 +1237,7 @@ fn a_drawn_low_body_closes_its_elbows_toward_the_rest_direction_its_place_carrie
         pose: &pose,
         anchor: Anchor::View,
         raised: 1.0,
+        work: None,
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     let splayed = crate::tuning::ElbowRest {
@@ -1402,6 +1405,7 @@ fn drawn_nodes_leaning(
         pose: &pose,
         anchor: setup.anchor,
         raised: 1.0 - setup.blend,
+        work: None,
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     match setup.stand.low_stance() {

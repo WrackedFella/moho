@@ -14,10 +14,11 @@ use searchlight_rules::prelude::*;
 use super::elbow_rest::{Ground, direct_elbows};
 use super::low_stance::drawn_nodes_low_on;
 use super::view_anchor::{arms, posed_holds};
+use super::work_hand::lay_left_hand;
 use super::wrist_bend::{bend_hands, undo_turns};
 use super::{
-    Drawn, Fist, LEFT_HAND, LowBody, RIFLE_HAND, aim_chain, bone, clip_name, drawn_nodes_held,
-    drawn_nodes_low, lay_fists_for, lay_lean, node_index,
+    ChargeHandle, Drawn, Fist, Held, LEFT_HAND, LeftHandWork, LowBody, RIFLE_HAND, aim_chain, bone,
+    clip_name, drawn_nodes_held, drawn_nodes_low, lay_fists_for, lay_lean, node_index,
 };
 use crate::body::is_under;
 use crate::held_pose::HeldPose;
@@ -42,6 +43,8 @@ pub struct Hang<'a> {
     /// How far the rifle is raised, 1 shouldered and 0 lowered
     /// ([`crate::held_pose::HeldPoseEase::raised`]). The `View` anchor ignores it.
     pub raised: f32,
+    /// The left hand's work and the handle it may pull, or `None` for a body with no work to show.
+    pub work: Option<(&'a LeftHandWork, &'a ChargeHandle)>,
 }
 
 /// [`super::drawn_nodes_held`] with the rifle and hands hung as `hang` says. From the shoulder the
@@ -76,7 +79,17 @@ pub fn drawn_nodes_anchored_with(
     (hang, still): (Hang, Option<&StillHolds>),
 ) -> Vec<Affine3A> {
     match hang.anchor {
-        Anchor::View => drawn_nodes_held(model, animator, drawn, tuning, fist, hang.pose),
+        Anchor::View => drawn_nodes_held(
+            model,
+            animator,
+            drawn,
+            tuning,
+            fist,
+            Held {
+                pose: hang.pose,
+                work: hang.work,
+            },
+        ),
         Anchor::Shoulder => {
             let mut nodes = hung_from_shoulder(model, animator, None, drawn, tuning, (hang, still));
             lay_fists_for(model, &mut nodes, fist, animator);
@@ -131,7 +144,13 @@ pub(crate) fn drawn_nodes_low_anchored_on(
             drawn,
             tuning,
             fist,
-            (hang.pose, ground),
+            (
+                Held {
+                    pose: hang.pose,
+                    work: hang.work,
+                },
+                ground,
+            ),
         ),
         Anchor::Shoulder => {
             let mut nodes =
@@ -252,9 +271,9 @@ fn restore_head(model: &Model, nodes: &mut [Affine3A], chest_turn: Option<Quat>)
 }
 
 /// The right shoulder and both hold points, `[left, right]`, in the still pose at a level view:
-/// `source` with its base on `rifle_idle` at time 0 and its running action kept, so a reload or a
-/// check moves the rifle and the left hand as in first person. A low body takes the place the
-/// low stance's rule gives the hold points.
+/// `source` with its base on `rifle_idle` at time 0. A running action keeps the left hand where
+/// its clip holds the rifle relative to the right, but does not move the rifle or the right hand.
+/// A low body takes the place the low stance's rule gives the hold points.
 fn still_holds(
     model: &Model,
     source: &Animator,
@@ -268,33 +287,44 @@ fn still_holds(
         .unwrap_or_else(|error| panic!("the body was checked for {idle}: {error}"));
     still.set_aim_pitch(0.0);
     still.set_aim_yaw(0.0);
-    let nodes = match low {
-        None => still.pose(model).nodes().to_vec(),
-        Some((low, drawn, tuning)) => {
-            let level = Drawn {
-                pitch: 0.0,
-                lean: Lean::default(),
-                ..*drawn
-            };
-            drawn_nodes_low(
-                model,
-                &still,
-                low,
-                &level,
-                tuning,
-                None,
-                &HeldPose::SHOULDERED,
-            )
+    let holds_in = |nodes: &[Affine3A]| {
+        let hold = |name: &str| {
+            nodes[node_index(model, name)
+                .unwrap_or_else(|| panic!("the player body was checked for the point {name}"))]
+        };
+        (
+            Vec3::from(nodes[bone(model, Bone::UpperArmR)].translation),
+            [hold(LEFT_HAND.hold), hold(RIFLE_HAND.hold)],
+        )
+    };
+    let Some((low, drawn, tuning)) = low else {
+        // The clip says where the left hand holds the rifle relative to the right, not where the
+        // rifle is: the shoulder and the right hold are the body's without the action.
+        let with_clip = still.pose(model);
+        let (shoulder, [left, right]) = holds_in(with_clip.nodes());
+        if still.action().is_none() {
+            return (shoulder, [left, right]);
         }
+        still.cancel_action();
+        let bare = still.pose(model);
+        let (shoulder, [_, bare_right]) = holds_in(bare.nodes());
+        return (shoulder, [bare_right * right.inverse() * left, bare_right]);
     };
-    let hold = |name: &str| {
-        nodes[node_index(model, name)
-            .unwrap_or_else(|| panic!("the player body was checked for the point {name}"))]
+    let level = Drawn {
+        pitch: 0.0,
+        lean: Lean::default(),
+        ..*drawn
     };
-    (
-        Vec3::from(nodes[bone(model, Bone::UpperArmR)].translation),
-        [hold(LEFT_HAND.hold), hold(RIFLE_HAND.hold)],
-    )
+    let nodes = drawn_nodes_low(
+        model,
+        &still,
+        low,
+        &level,
+        tuning,
+        None,
+        &HeldPose::SHOULDERED,
+    );
+    holds_in(&nodes)
 }
 
 /// What a standing body's still pose gives the rifle and the hands, worked out once from the
@@ -375,8 +405,10 @@ fn hung_from_shoulder(
     let from_shoulder = Affine3A::from_translation(-still_shoulder);
     let aim = Quat::from_rotation_y(rifle_yaw) * Quat::from_rotation_x(-drawn.pitch);
     let aim_frame = Affine3A::from_rotation_translation(aim, shoulder);
-    let [left, right] = posed_holds(still.map(|hold| from_shoulder * hold), hang.pose)
-        .map(|hold| pelvis_posed.inverse() * laid.inverse() * aim_frame * hold);
+    let [left, right] = posed_holds(still.map(|hold| from_shoulder * hold), hang.pose);
+    let left = lay_left_hand(model, source, hang.work, (right, left));
+    let [left, right] =
+        [left, right].map(|hold| pelvis_posed.inverse() * laid.inverse() * aim_frame * hold);
 
     let rest = low.map_or(SHIPPED_ELBOW_REST, LowBody::elbow_rest);
     let ([left, right], turns) = bend_hands(

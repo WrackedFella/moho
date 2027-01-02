@@ -8070,6 +8070,7 @@ fn the_observer_body_is_drawn_by_the_shoulder_rule_at_the_players_pitch_and_lean
             pose: &pose,
             anchor: crate::fp_body::Anchor::Shoulder,
             raised: sim.held_raised(),
+            work: None,
         },
     );
     let skin = &models.full_body.skins()[0];
@@ -9979,6 +9980,7 @@ fn a_prone_observer_body_is_drawn_exactly_as_the_view_anchor_poses_it() {
                 pose: &pose,
                 anchor: crate::fp_body::Anchor::View,
                 raised: sim.held_raised(),
+                work: None,
             },
             &floor,
         ),

@@ -12,7 +12,9 @@ use std::process::ExitCode;
 use moho_core::assets::AssetRoots;
 use searchlight::assets_root;
 use searchlight::body::check;
-use searchlight::fp_body::{BobRun, bob_check, finger_report, low_stance_check};
+use searchlight::fp_body::{
+    BobRun, WorkPoses, bob_check, finger_report, low_stance_check, work_pose_check,
+};
 use searchlight::launch::load_held_models;
 use searchlight::tuning::SHIPPED_BODY;
 
@@ -28,9 +30,10 @@ fn run() -> Result<String, Box<dyn Error>> {
     let fingers = finger_report(&model);
     let (held, _) = load_held_models(&roots, SHIPPED_BODY.standing.eye_height)?;
     low_stance_check(&held)?;
+    work_pose_check(&held, &WorkPoses::SHIPPED)?;
     Ok(format!(
         "{shown}\nhead bob check: passed\nbore, grip and seat checks: passed\n\
-         low stance check: passed\n{fingers}"
+         low stance check: passed\nwork pose check: passed\n{fingers}"
     ))
 }
 

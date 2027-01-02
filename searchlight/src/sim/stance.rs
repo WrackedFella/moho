@@ -4289,7 +4289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_while_lowered_prone_keeps_the_rifle_shouldered_until_it_ends() {
+    fn a_reload_while_lowered_prone_keeps_the_rifle_on_the_work_pose_until_it_ends() {
         let mut sim = lowered(carrying_sim(true, vec![crate::test_support::mag(30, 30)]));
         let prone_ready = crate::tuning::low_ready_for(Posture::Prone);
         let reload = SearchlightCommand {
@@ -4306,15 +4306,54 @@ mod tests {
             if sim.is_reloading() && reloading_ticks >= RAISE as usize {
                 assert_eq!(
                     sim.held_pose(),
-                    HeldPose::SHOULDERED,
+                    crate::tuning::SHIPPED_WORK_POSE,
                     "tick {reloading_ticks}"
                 );
-                assert_eq!(sim.held_ease.goal(), HeldPose::SHOULDERED);
+                assert_eq!(sim.held_ease.goal(), crate::tuning::SHIPPED_WORK_POSE);
             }
         }
 
         assert!(reloading_ticks > RAISE as usize, "the reload ran");
         hold(&mut sim, &idle(), 2 * PRONE_TICKS);
         assert_eq!(sim.held_pose(), prone_ready);
+    }
+
+    #[test]
+    fn a_check_while_lowered_prone_starts_back_to_prone_low_ready_at_three_quarters() {
+        let mut config = carrying_config(vec![]);
+        config.check_ticks = 40;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        let mut sim = lowered(sim);
+        let prone_ready = crate::tuning::low_ready_for(Posture::Prone);
+        let mut seen = Vec::new();
+
+        for command in std::iter::once(SearchlightCommand {
+            check: true,
+            ..idle()
+        })
+        .chain([idle(); 70])
+        {
+            sim.tick(&command, DT);
+            seen.push((sim.held_pose(), sim.check_view()));
+        }
+
+        let start = seen
+            .iter()
+            .position(|(_, view)| view.is_some_and(|view| view.elapsed * 4 >= view.ticks * 3))
+            .expect("the check passes three quarters");
+        assert_eq!(seen[start - 1].0, crate::tuning::SHIPPED_WORK_POSE);
+        let goal = seen[start + crate::tuning::WORK_LOWER_TICKS as usize].0;
+        assert_eq!(
+            goal, prone_ready,
+            "the rifle is on prone low-ready in 15 ticks"
+        );
+        assert_ne!(
+            seen[start + 5].0,
+            prone_ready,
+            "the move takes its 15 ticks, not fewer"
+        );
     }
 }

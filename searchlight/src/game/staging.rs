@@ -4,10 +4,10 @@ use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::{HeldBodyTuning, Lean, VerticalHold};
 
 use crate::fp_body::{
-    Anchor, ELBOW_BALL_RADIUS, ElbowSurfaces, Fist, Ground, Hang, LowBody, StillHolds, arm_places,
-    check_magazine_place, drawn_nodes_anchored_with, drawn_nodes_low_anchored_on,
-    frame_pose_held_with, frame_pose_low_on, lay_hold_along_forearm, low_animator, low_sole_height,
-    observer_root, posed_nodes, surface_from_reach,
+    Anchor, ChargeHandle, ELBOW_BALL_RADIUS, ElbowSurfaces, Fist, Ground, Hang, Held, LowBody,
+    StillHolds, arm_places, check_magazine_place, drawn_nodes_anchored_with,
+    drawn_nodes_low_anchored_on, frame_pose_held_with, frame_pose_low_on, lay_hold_along_forearm,
+    low_animator, low_sole_height, observer_root, posed_nodes, surface_from_reach,
 };
 use crate::held_pose::HeldPose;
 use crate::tuning::{SHIPPED_ELBOW_DROP_SPEED, SHIPPED_LOW_STANCE};
@@ -305,6 +305,7 @@ impl HeldStage {
             pose: &HeldPose::SHOULDERED,
             anchor: Anchor::Shoulder,
             raised: 1.0,
+            work: None,
         };
         let nodes = drawn_nodes_anchored_with(
             &self.enemy_body.model,
@@ -471,6 +472,8 @@ pub(super) struct HeldStage {
     models: HeldModels,
     /// Where the off hand holds the magazine it takes, worked out once from the models.
     grab: GrabOffset,
+    /// Where the rifle's charging handle is, worked out once from the models.
+    handle: ChargeHandle,
     /// The models with the full body in the body's place, for the observer view's magazine.
     observer_models: HeldModels,
     /// [`Self::grab`] worked out from the full body.
@@ -551,6 +554,8 @@ impl Stage {
             body: Arc::clone(&held.full_body),
             ..held.clone()
         };
+        let handle = ChargeHandle::load(&models)
+            .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
         let check_grab = GrabOffset::load_check(&models)
             .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
         let observer_check_grab = GrabOffset::load_check(&observer_models)
@@ -576,6 +581,7 @@ impl Stage {
             magazine,
             models,
             grab,
+            handle,
             observer_models,
             observer_grab,
             check_grab,
@@ -666,6 +672,11 @@ impl Stage {
     ) -> Option<FramePose> {
         let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
         let tuning = (sim.held_body_tuning(), &sim.lean_view_tuning());
+        let (pose, work) = (sim.held_pose(), sim.hand_work());
+        let rifle = Held {
+            pose: &pose,
+            work: Some((&work, &held.handle)),
+        };
         let Some(low) = low_body(sim) else {
             return Some(frame_pose_held_with(
                 &held.body.model,
@@ -673,7 +684,7 @@ impl Stage {
                 drawn,
                 tuning,
                 held.fist.as_ref(),
-                &sim.held_pose(),
+                rifle,
             ));
         };
         let ground = Ground {
@@ -687,7 +698,7 @@ impl Stage {
             drawn,
             tuning,
             held.fist.as_ref(),
-            (&sim.held_pose(), &ground),
+            (rifle, &ground),
         ))
     }
 
@@ -797,6 +808,7 @@ impl Stage {
             0.0
         };
         let pose = sim.held_pose();
+        let work = sim.hand_work();
         // A prone body hangs the rifle from the body already (ADR-0050), so it keeps first
         // person's hold.
         let anchor = if sim.drawn_posture() == Posture::Prone {
@@ -808,6 +820,7 @@ impl Stage {
             pose: &pose,
             anchor,
             raised: sim.held_raised(),
+            work: Some((&work, &held.handle)),
         };
         let root_y = drawn.feet.y - sole_height;
         let ground = Ground {
@@ -2653,6 +2666,7 @@ mod enemy_body_tests {
             pose: &HeldPose::SHOULDERED,
             anchor: crate::fp_body::Anchor::Shoulder,
             raised: 1.0,
+            work: None,
         };
         let rule = drawn_nodes_anchored(
             body,
