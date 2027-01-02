@@ -16,6 +16,8 @@ pub struct Playback {
     pub looped: bool,
     /// Per-ear gains for a positioned sound; `None` plays the file's own channels.
     pub pan: Option<StereoGain>,
+    /// Tones above this many hertz are taken away; `None` leaves the sound unfiltered.
+    pub low_pass_hz: Option<f32>,
 }
 
 /// Plays sounds on behalf of [`AudioSystem`](crate::AudioSystem).

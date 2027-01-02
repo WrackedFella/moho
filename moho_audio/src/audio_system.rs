@@ -122,13 +122,16 @@ impl<O: AudioOutput> AudioSystem<O> {
             self.audio_cache.get_audio(source.path())?
         };
 
-        let pan = Self::world_position(source).map(|position| stereo_pan(&self.listener, position));
+        let position = Self::world_position(source);
+        let pan = position.map(|position| stereo_pan(&self.listener, position));
+        let low_pass_hz = position.and(source.blockage().cutoff_hz());
         let voice = self.output.start(Playback {
             path: source.path().to_owned(),
             bytes,
             volume: effective_volume,
             looped: source.looped(),
             pan,
+            low_pass_hz,
         })?;
 
         if *source.category() == AudioCategory::Music && source.looped() {
@@ -919,5 +922,6 @@ mod tests {
         }
     }
 
+    mod blockage;
     mod reach;
 }

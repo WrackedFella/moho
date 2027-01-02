@@ -166,6 +166,7 @@ fn playback(samples: u32, volume: f32, looped: bool) -> Playback {
         volume,
         looped,
         pan: None,
+        low_pass_hz: None,
     }
 }
 
@@ -177,6 +178,8 @@ fn decoded_and_streamed() -> [(&'static str, Playback); 2] {
         ("streamed", playback(10_000, 1.0, true)),
     ]
 }
+
+mod blockage;
 
 #[test]
 fn flac_fixture_decodes_to_its_constant_level() {
@@ -432,6 +435,7 @@ fn undecodable_bytes_fail_to_load() {
             volume: 1.0,
             looped,
             pan: None,
+            low_pass_hz: None,
         };
 
         let result = room.output.start(request);
