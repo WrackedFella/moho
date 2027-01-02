@@ -12,7 +12,8 @@ use kira::track::TrackBuilder;
 use kira::{AudioManager, AudioManagerSettings, Decibels, Panning, PlaySoundError, Tween};
 use std::io::Cursor;
 
-/// Plays voices on Kira's main track.
+/// Plays voices on Kira's main track; a blocked sound plays on a filtered sub-track of its
+/// own that stays alive until the sound finishes.
 pub struct KiraOutput<B: Backend = DefaultBackend> {
     manager: AudioManager<B>,
 }
