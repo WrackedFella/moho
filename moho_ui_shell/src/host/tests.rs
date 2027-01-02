@@ -22,6 +22,7 @@ mod menu;
 mod picking;
 mod scale;
 mod shapes;
+mod tap_hold;
 mod text;
 mod toasts;
 

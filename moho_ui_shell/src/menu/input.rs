@@ -3,7 +3,7 @@
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
-use crate::key_bar::{chosen, chosen_with_modifier, modifiers_after};
+use crate::key_bar::{Press, chosen_with_modifier, modifiers_after, press_of};
 use crate::lists::ListId;
 use crate::settings::Control;
 
@@ -72,7 +72,12 @@ impl<A: Clone> MenuStack<A> {
         }
         self.modifiers = modifiers_after(self.modifiers, input, pressed);
         if !pressed {
+            self.end_waiting(input);
             return;
+        }
+        if !repeat {
+            // A press of a key whose release was never seen starts over.
+            self.waiting.retain(|waiting| !waiting.is_on(input));
         }
         if !repeat && self.bar_is_live() && !self.reserved_by_screen(input) {
             // A live prompt wins a key it shares with a bar entry; with none live the bar runs.
@@ -89,9 +94,22 @@ impl<A: Clone> MenuStack<A> {
                     return;
                 }
             }
-            if let Some(at) = chosen(self.bar(), input, self.modifiers) {
-                self.events.extend(self.bar_event(at));
-                return;
+            let holds = matches!(input, Input::Key(_))
+                && matches!(self.screens.last(), Some(Layer::Lists(_)));
+            match press_of(self.bar(), input, self.modifiers, holds) {
+                Some(Press::Act(at)) => {
+                    self.events.extend(self.bar_event(at));
+                    return;
+                }
+                Some(Press::Wait { tap, hold }) => {
+                    // `press_of` picks only entries that are on the bar and not greyed.
+                    if let Some(hold) = self.bar_event(hold) {
+                        let tap = tap.and_then(|at| self.bar_event(at));
+                        self.start_waiting(input, tap, hold);
+                        return;
+                    }
+                }
+                None => {}
             }
         }
         let open = match self.screens.last_mut() {
