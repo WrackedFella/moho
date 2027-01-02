@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs gh-shim.sh, post-run-pr.sh and post-run-pause.sh against stubbed `gh`, `curl` and step-check in a
+# Runs gh-shim.sh, post-run-pr.sh, post-run-pause.sh and post-run-ci.sh against stubbed `gh`, `curl` and step-check in a
 # scratch repository. Each case changes one fact of a run that should open its pull request.
 set -euo pipefail
 
@@ -15,8 +15,13 @@ cat >"$tmp/bin/gh" <<'STUB'
 expired() { [[ ${GH_TOKEN-} == expired ]] && { echo "HTTP 401: Bad credentials" >&2; exit 1; }; }
 case "$1 $2" in
     "issue view") expired; echo "body of $3" ;;
-    "issue comment") expired; cat "${@: -1}" >"$STUB/commented" ;;
+    "issue comment") expired; if [[ ${*: -2:1} == --body ]]; then printf "%s" "${@: -1}" >"$STUB/commented"; else cat "${@: -1}" >"$STUB/commented"; fi ;;
     "issue edit") echo "$*" >"$STUB/edited" ;;
+    "workflow run")
+        echo "$*" >>"$STUB/dispatched"
+        [[ ! -e $STUB/refuse-dispatch ]] || { echo "HTTP 403" >&2; exit 1; }
+        ;;
+    "pr comment") printf '%s\n' "$@" >"$STUB/pr-commented" ;;
     "pr create")
         printf '%s\n' "$@" >"$STUB/created"
         [[ ${GH_TOKEN-} == fresh ]] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
@@ -120,5 +125,45 @@ ISSUE=8 GH_TOKEN=job "$scripts/post-run-pause.sh"
 GH_TOKEN=job "$scripts/post-run-pause.sh" >/dev/null
 grep -q "which?" "$tmp/commented" || die "pause question not posted"
 grep -q agent-paused "$tmp/edited" || die "item not labelled"
+
+# The all-OS CI request: recorded instead of sent, only where the workflow says so, and only
+# for the exact command the project names.
+export GITHUB_SERVER_URL=https://example.test
+ci() { GH_TOKEN=job "$scripts/post-run-ci.sh" >/dev/null; }
+reset_ci() {
+    rm -rf "$GH_SPOOL" "$tmp/dispatched" "$tmp/refuse-dispatch" "$tmp/pr-commented" "$tmp/commented"
+    echo 12 >"$tmp/open"
+}
+
+reset_ci
+gh workflow run CI --ref feat/x
+[[ -e $tmp/dispatched ]] || die "without CI_LATER the command did not reach gh"
+export CI_LATER=1
+reset_ci
+gh workflow run CI --ref feat/x >/dev/null
+[[ ! -e $tmp/dispatched ]] || die "the request was sent during the run"
+[[ $(<"$GH_SPOOL/ci-ref") == feat/x ]] || die "branch not recorded"
+gh workflow run claude.yml --ref feat/x
+gh workflow run CI --ref feat/x -f a=b
+[[ $(wc -l <"$tmp/dispatched") == 2 ]] || die "another dispatch was held back"
+
+reset_ci; ci
+[[ ! -e $tmp/dispatched ]] || die "dispatched with no request"
+
+reset_ci; gh workflow run CI --ref feat/x >/dev/null; ci
+[[ $(<"$tmp/dispatched") == "workflow run ci.yml --repo o/r --ref feat/x" ]] || die "wrong dispatch"
+grep -qx 12 "$tmp/pr-commented" || die "no comment on the pull request"
+grep -q "actions/workflows/ci.yml?query=branch%3Afeat%2Fx" "$tmp/pr-commented" || die "no link to the run"
+
+reset_ci; : >"$tmp/open"; gh workflow run CI --ref feat/x >/dev/null; ci
+[[ -e $tmp/commented && ! -e $tmp/pr-commented ]] || die "with no pull request the item gets the comment"
+
+reset_ci; touch "$tmp/refuse-dispatch"; gh workflow run CI --ref feat/x >/dev/null; ci
+grep -q "could not start" "$tmp/pr-commented" || die "a refused dispatch went unreported"
+
+for ref in dev main "--field=x" "a b"; do
+    reset_ci; gh workflow run CI --ref "$ref" >/dev/null; ci
+    [[ ! -e $tmp/dispatched ]] || die "dispatched on '$ref'"
+done
 
 echo "post-run-pr: OK"
