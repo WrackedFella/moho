@@ -13,7 +13,8 @@ The output directory defaults to weapons/ beside tools/. Outputs, per weapon `<n
 
 +Y up, +Z down the barrel, origin at the right hand's grip (`grip_r`). Every gun carries the
 points `grip_r`, `grip_l`, `muzzle`, `sight` and `magazine`, one `col_box`, and the root extras
-`mass_kg` and `surface`. Every magazine carries `attach` (the point that seats on the gun's
+`mass_kg` and `surface`. The rifle also carries a `charging_handle` node: a box mesh under a node
+at the origin, so the handle's place is the centre of its mesh. Every magazine carries `attach` (the point that seats on the gun's
 `magazine` point at the same orientation), one `col_box` and the same extras.
 """
 
@@ -80,6 +81,12 @@ GUNS = {
     },
 }
 
+# name -> the charging handle's box as (centre, size): the rifle's handle, which the left hand
+# pulls. Its node sits at the origin, so the handle's place is the centre of its mesh.
+HANDLES = {
+    "rifle": ((0.0, 0.10, -0.02), (0.02, 0.02, 0.03)),
+}
+
 # name -> (box centre, box size, mass_kg), hanging below `attach` at the origin.
 MAGAZINES = {
     "rifle": ((0.0, -0.08, 0.0), (0.04, 0.16, 0.08), 0.4),
@@ -109,6 +116,14 @@ def gun(name):
     for centre, size in spec["boxes"]:
         geo.box(centre, size)
     add_body(doc, root, name, geo)
+    if name in HANDLES:
+        centre, size = HANDLES[name]
+        handle = Geometry()
+        handle.box(centre, size)
+        # The node's origin stays at the grip; the handle is where its mesh is.
+        doc.node(
+            "charging_handle", root, mesh=doc.mesh(f"{name}_charging_handle", [(handle, doc.material("metal", METAL))])
+        )
     return doc.glb()
 
 

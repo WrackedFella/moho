@@ -304,6 +304,7 @@ impl HeldStage {
             pose: &HeldPose::SHOULDERED,
             anchor: Anchor::Shoulder,
             raised: 1.0,
+            work: None,
         };
         let nodes = drawn_nodes_anchored_with(
             &self.enemy_body.model,
@@ -807,6 +808,7 @@ impl Stage {
             pose: &pose,
             anchor,
             raised: sim.held_raised(),
+            work: None,
         };
         let root_y = drawn.feet.y - sole_height;
         let ground = Ground {
@@ -2598,6 +2600,7 @@ mod enemy_body_tests {
             pose: &HeldPose::SHOULDERED,
             anchor: crate::fp_body::Anchor::Shoulder,
             raised: 1.0,
+            work: None,
         };
         let rule = drawn_nodes_anchored(
             body,

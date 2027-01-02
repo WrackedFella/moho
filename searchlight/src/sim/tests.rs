@@ -549,6 +549,122 @@ fn a_fight_with_rounds_in_flight_replays_every_feedback_tick_for_tick() {
     assert_eq!(once, twice);
 }
 
+/// What the rules decided on one tick: the feedback, the rounds' paths, and the stage and check
+/// running.
+type Decided = (
+    Vec<Feedback>,
+    Vec<RoundTrace>,
+    Option<crate::fp_body::ReloadView>,
+    Option<crate::fp_body::CheckView>,
+);
+
+/// A sim with the player's body whose rifle is empty and whose rig holds one full magazine, its
+/// stages and check long enough to see, the rifle raised over `raise` ticks and lowered over
+/// `lower`.
+fn raising_sim(raise: u32, lower: u32) -> SearchlightSim {
+    let mut config = test_config(rifle_with(0), vec![mag(30, 30)]);
+    config.remove_ticks = 12;
+    config.seat_ticks = 12;
+    config.charge_ticks = 24;
+    config.check_ticks = 24;
+    config.rifle_carry = CarryTuning {
+        lower_ticks: lower,
+        raise_ticks: raise,
+    };
+    let model = crate::held_pose_tests::player_body();
+    crate::held_pose_tests::settled(&model, config)
+}
+
+/// A whole reload of an empty rifle, a shot, a shot that cuts a check, a reload cut by a shot and a
+/// check left to end: every kind of work the rifle is raised for, and every way it ends.
+fn raising_script() -> Vec<SearchlightCommand> {
+    let checking = SearchlightCommand {
+        check: true,
+        ..idle()
+    };
+    let mut script = vec![reload()];
+    script.extend([idle(); 52]);
+    script.extend([pull(), idle(), idle(), idle()]);
+    script.push(checking);
+    script.extend([idle(); 8]);
+    script.extend([pull(), idle(), idle(), idle(), idle(), idle(), idle()]);
+    script.push(reload());
+    script.extend([idle(); 6]);
+    script.extend([pull(), idle(), idle(), idle(), idle()]);
+    script.push(checking);
+    script.extend([idle(); 30]);
+    script.extend([pull(), idle(), idle(), pull(), idle(), idle()]);
+    script
+}
+
+fn run_decided(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+) -> (Vec<Decided>, Vec<HeldPose>) {
+    let mut decided = Vec::new();
+    let mut poses = Vec::new();
+    for command in script {
+        sim.tick(command, DT);
+        decided.push((
+            sim.drain_feedback(),
+            sim.round_traces().to_vec(),
+            sim.reload_view(),
+            sim.check_view(),
+        ));
+        poses.push(sim.held_pose());
+    }
+    (decided, poses)
+}
+
+#[test]
+fn raising_the_rifle_changes_no_stage_tick_and_no_round() {
+    let script = raising_script();
+    let mut snapped = raising_sim(0, 0);
+    let mut eased = raising_sim(15, 15);
+
+    let (snapped_run, snapped_poses) = run_decided(&mut snapped, &script);
+    let (eased_run, eased_poses) = run_decided(&mut eased, &script);
+
+    let fired = snapped_run
+        .iter()
+        .filter(|(feedback, ..)| feedback.contains(&Feedback::Fired))
+        .count();
+    assert!(
+        fired >= 4,
+        "the script fired {fired} shots: too few to mean anything"
+    );
+    assert!(
+        snapped_run.iter().any(|(_, traces, ..)| !traces.is_empty()),
+        "no round ever flew"
+    );
+    for stage in [
+        searchlight_rules::Stage::Remove,
+        searchlight_rules::Stage::Seat,
+        searchlight_rules::Stage::Charge,
+    ] {
+        assert!(
+            snapped_run
+                .iter()
+                .any(|(_, _, view, _)| view.is_some_and(|view| view.stage == stage)),
+            "the script never ran the {stage:?} stage"
+        );
+    }
+    assert!(
+        snapped_run.iter().any(|(.., check)| check.is_some()),
+        "the script never checked the magazine"
+    );
+    assert!(
+        snapped_poses != eased_poses,
+        "the two runs held the rifle alike, so the raise was not tried"
+    );
+    for (tick, (snapped, eased)) in snapped_run.iter().zip(&eased_run).enumerate() {
+        assert_eq!(
+            snapped, eased,
+            "tick {tick}: the raise changed what the rules decided"
+        );
+    }
+}
+
 use crate::input::InventoryCommand;
 use crate::mode::ArenaMode;
 use crate::test_support::wave_tuning;

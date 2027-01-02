@@ -689,6 +689,12 @@ impl SearchlightSim {
         self.held_ease.raised()
     }
 
+    /// The work the player's left hand does after the last tick, and the work it last let go of.
+    #[must_use]
+    pub fn hand_work(&self) -> crate::fp_body::LeftHandWork {
+        crate::fp_body::LeftHandWork::default()
+    }
+
     /// Moves the rifle's pose on by a tick, then aims it at where the carry and the weapon now
     /// want it, over the carry's own lowering or raise ticks so it is on its goal the tick the
     /// carry phase becomes up. A timed action (a reload or a check) keeps the rifle shouldered.

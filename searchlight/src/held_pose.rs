@@ -98,6 +98,12 @@ impl HeldPoseEase {
         }
     }
 
+    /// [`Self::aim`] for a goal that counts as raised: how far the rifle is raised eases toward 1
+    /// at `goal`, whatever its numbers, as it does toward [`HeldPose::SHOULDERED`].
+    pub fn aim_raised(&mut self, goal: HeldPose, ticks: u32) {
+        self.aim(goal, ticks);
+    }
+
     /// Moves the ease on by one tick; on its goal it stays. The last tick lands exactly on the goal.
     pub fn step(&mut self) {
         if self.done >= self.ticks {

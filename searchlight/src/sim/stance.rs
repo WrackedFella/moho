@@ -4289,7 +4289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_while_lowered_prone_keeps_the_rifle_shouldered_until_it_ends() {
+    fn a_reload_while_lowered_prone_keeps_the_rifle_on_the_work_pose_until_it_ends() {
         let mut sim = lowered(carrying_sim(true, vec![crate::test_support::mag(30, 30)]));
         let prone_ready = crate::tuning::low_ready_for(Posture::Prone);
         let reload = SearchlightCommand {
@@ -4306,10 +4306,10 @@ mod tests {
             if sim.is_reloading() && reloading_ticks >= RAISE as usize {
                 assert_eq!(
                     sim.held_pose(),
-                    HeldPose::SHOULDERED,
+                    crate::tuning::SHIPPED_WORK_POSE,
                     "tick {reloading_ticks}"
                 );
-                assert_eq!(sim.held_ease.goal(), HeldPose::SHOULDERED);
+                assert_eq!(sim.held_ease.goal(), crate::tuning::SHIPPED_WORK_POSE);
             }
         }
 

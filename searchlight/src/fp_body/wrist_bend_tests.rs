@@ -122,6 +122,7 @@ fn draw_posed(
         pose,
         anchor: setup.anchor,
         raised: 1.0 - setup.blend,
+        work: None,
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     match setup.stand.low_stance() {
@@ -485,6 +486,7 @@ fn enemy_nodes(
         pose: &pose,
         anchor: Anchor::Shoulder,
         raised: 1.0,
+        work: None,
     };
     drawn_nodes_anchored_with(
         full,
@@ -776,6 +778,7 @@ fn draw_leaning(
         pose: &pose,
         anchor: setup.anchor,
         raised: 1.0 - setup.blend,
+        work: None,
     };
     let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
     match setup.stand.low_stance() {
@@ -1247,6 +1250,7 @@ fn draw_fisted(
         pose: &HeldPose::SHOULDERED,
         anchor,
         raised: 1.0,
+        work: None,
     };
     drawn_nodes_anchored(
         model,
@@ -1531,6 +1535,7 @@ fn a_stance_change_that_draws_the_prone_body_does_not_carry_the_side() {
         pose: &pose,
         anchor: Anchor::View,
         raised: 1.0,
+        work: None,
     };
     let body = LowBody {
         animator: &low,

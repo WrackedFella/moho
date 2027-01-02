@@ -1,0 +1,919 @@
+//! The left hand on the rifle while work runs: a reload's stages and the magazine check raise the
+//! rifle, the hand reaches its work in every stance, the charge pulls the handle, and the hand
+//! eases from work it lets go of to where it belongs without a jump.
+//!
+//! The placeholder body's clips do not move the hands, so these prove the rules: where the hand
+//! sits on the rifle is the clip's own hold, except through the charge, which the hand moves to the
+//! handle. `check_body` on the real art proves the reach and the clearance.
+
+use std::num::NonZeroU32;
+use std::sync::Arc;
+
+use searchlight_rules::Stance as Posture;
+
+use super::test_fixtures::{animator, held_models, model_from, node};
+use super::*;
+use crate::body::CHECK_CLIP;
+use crate::held_pose_tests::on_screen;
+use crate::input::SearchlightCommand;
+use crate::sim::SearchlightSim;
+use crate::test_support::{DT, long_floor, mag, measured_gaits, rifle_from, test_config};
+use crate::tuning::{
+    SHIPPED_BODY, SHIPPED_CARRY, SHIPPED_CHARGE_POSE, SHIPPED_HELD_BODY, SHIPPED_LEAN,
+    SHIPPED_PRONE_CHARGE_POSE, SHIPPED_WORK_POSE, charge_pose_for, low_stance_for,
+};
+
+/// The ticks a reload's remove and seat stages run for in the frame tests, and the ticks of them
+/// that are looked at.
+const STAGE_TICKS: u32 = 48;
+const STAGE_SEEN: [u32; 5] = [0, 12, 24, 36, 47];
+
+/// The ticks the charge and the check run for, and the ticks of them looked at: the charge's are
+/// the ones between 0.35 and 0.65 of it, where the hand is on the handle's path alone.
+const WORK_TICKS: u32 = 40;
+const CHARGE_SEEN: [u32; 5] = [14, 17, 20, 24, 26];
+const CHECK_SEEN: [u32; 5] = [0, 10, 20, 30, 39];
+
+/// The pitches, in degrees up, the hand must reach its work at: 75 down to 75 up.
+const PITCHES: [f32; 11] = [
+    -75.0, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0,
+];
+
+/// How far the charge pulls the handle, in metres, and how far to the left of the handle the hand
+/// starts and ends, in metres, in the rifle's frame.
+const PULL: f32 = 0.063;
+const OFF_TO_THE_LEFT: f32 = 0.08;
+
+/// The ticks the hand takes to ease from work it let go of to where it belongs now.
+const LET_GO_TICKS: u32 = 12;
+
+/// The most the left hand may move on the rifle in one tick, in metres.
+const HAND_STEP: f32 = 0.05;
+
+/// The stances the work is drawn in.
+#[derive(Clone, Copy, Debug)]
+enum Stance {
+    Standing,
+    Crouched,
+    Prone,
+}
+
+impl Stance {
+    const ALL: [Self; 3] = [Self::Standing, Self::Crouched, Self::Prone];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Standing => "standing",
+            Self::Crouched => "crouched",
+            Self::Prone => "prone",
+        }
+    }
+
+    fn posture(self) -> Posture {
+        match self {
+            Self::Standing => Posture::Standing,
+            Self::Crouched => Posture::Crouched,
+            Self::Prone => Posture::Prone,
+        }
+    }
+
+    /// A view in this stance, turned and standing off the origin, `pitch_degrees` up: yaw and place
+    /// differ from the body's own frame so a placement that ignores them is caught.
+    fn view(self, pitch_degrees: f32) -> Drawn {
+        let (eye, hold) = match self {
+            Self::Standing => (SHIPPED_BODY.standing.eye_height, VerticalHold::Floor),
+            Self::Crouched => (
+                SHIPPED_BODY
+                    .crouched
+                    .expect("the shipped body crouches")
+                    .eye_height,
+                VerticalHold::Eye {
+                    lift: SHIPPED_HELD_BODY.crouch_lift,
+                },
+            ),
+            Self::Prone => (
+                SHIPPED_BODY
+                    .prone
+                    .expect("the shipped body lies down")
+                    .eye_height,
+                VerticalHold::Eye {
+                    lift: SHIPPED_HELD_BODY.prone_lift,
+                },
+            ),
+        };
+        Drawn {
+            yaw: 0.5,
+            pitch: pitch_degrees.to_radians(),
+            eye: Vec3::new(1.0, eye, 2.0),
+            feet: Vec3::new(1.0, 0.0, 2.0),
+            lean: Lean::default(),
+            hold,
+        }
+    }
+}
+
+/// The view's frame in the world, as the camera has it: X to the view's left, Y up, Z ahead, the
+/// origin at the eye.
+fn view_in_world(drawn: &Drawn) -> Affine3A {
+    let right = Quat::from_rotation_y(drawn.yaw) * -Vec3::X;
+    let forward = view_forward(drawn.yaw, drawn.pitch);
+    let up = right.cross(forward);
+    let (sin, cos) = drawn.lean.roll(&SHIPPED_LEAN).sin_cos();
+    Affine3A::from_cols(
+        (up * sin - right * cos).into(),
+        (up * cos + right * sin).into(),
+        forward.into(),
+        drawn.eye.into(),
+    )
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Where the charge puts the left hand in the rifle's frame at `t` of the stage, and how much of
+/// the way from the clip's hold it is: the design's table, each span smoothstepped.
+fn charge_path(handle: Vec3, t: f32) -> (Vec3, f32) {
+    let left = Vec3::X * OFF_TO_THE_LEFT;
+    let back = -Vec3::Z * PULL;
+    if t < 0.35 {
+        let share = smooth(t / 0.35);
+        (handle + left * (1.0 - share), share)
+    } else if t < 0.5 {
+        (handle + back * smooth((t - 0.35) / 0.15), 1.0)
+    } else if t < 0.65 {
+        (handle + back, 1.0)
+    } else {
+        let share = smooth((t - 0.65) / 0.35);
+        (handle + back + left * share, 1.0 - share)
+    }
+}
+
+/// A reload's stage `stage` at `elapsed` of its `ticks`.
+fn stage(stage: Stage, elapsed: u32, ticks: u32) -> HandWork {
+    HandWork::Reload(ReloadView {
+        stage,
+        elapsed,
+        ticks,
+    })
+}
+
+/// The work running at `elapsed`, and nothing let go of.
+fn running(work: HandWork) -> LeftHandWork {
+    LeftHandWork {
+        now: Some(work),
+        let_go: None,
+    }
+}
+
+/// Every stage and the check, as (name, work) at each of the ticks looked at.
+fn every_work() -> Vec<(&'static str, HandWork)> {
+    let mut all = Vec::new();
+    for elapsed in STAGE_SEEN {
+        all.push(("remove", stage(Stage::Remove, elapsed, STAGE_TICKS)));
+        all.push(("seat", stage(Stage::Seat, elapsed, STAGE_TICKS)));
+    }
+    for elapsed in CHARGE_SEEN {
+        all.push(("charge", stage(Stage::Charge, elapsed, WORK_TICKS)));
+    }
+    for elapsed in CHECK_SEEN {
+        all.push((
+            "check",
+            HandWork::Check(CheckView {
+                elapsed,
+                ticks: WORK_TICKS,
+            }),
+        ));
+    }
+    all
+}
+
+/// The rifle's pose for `work` in `stance`.
+fn pose_for(work: HandWork, stance: Stance) -> HeldPose {
+    match work {
+        HandWork::Reload(ReloadView {
+            stage: Stage::Charge,
+            ..
+        }) => charge_pose_for(stance.posture()),
+        _ => SHIPPED_WORK_POSE,
+    }
+}
+
+/// The models the work is drawn with, and the charging handle of the rifle.
+struct Scene {
+    held: HeldModels,
+    handle: ChargeHandle,
+}
+
+impl Scene {
+    fn load() -> Self {
+        let held = held_models();
+        let handle =
+            ChargeHandle::load(&held).expect("the placeholder rifle has a charging handle");
+        Self { held, handle }
+    }
+
+    fn body(&self) -> &Model {
+        &self.held.body
+    }
+
+    fn rifle(&self) -> &Model {
+        &self.held.rifle
+    }
+
+    /// The idle body with the clip of `work` playing over its upper body, as far as the work has
+    /// run; the idle body alone for no work.
+    fn animator_at(&self, work: Option<HandWork>) -> Animator {
+        let mut body = animator(self.body());
+        let Some(work) = work else {
+            return body;
+        };
+        let (clip, elapsed, ticks) = match work {
+            HandWork::Reload(view) => (reload_clip(view.stage), view.elapsed, view.ticks),
+            HandWork::Check(view) => (CHECK_CLIP, view.elapsed, view.ticks),
+        };
+        let ticks = NonZeroU32::new(ticks).expect("a work runs for ticks");
+        play_upper_body_action(self.body(), &mut body, clip, ticks);
+        for _ in 0..elapsed {
+            body.advance(self.body(), 1.0 / crate::TICK_HZ as f32);
+        }
+        body
+    }
+
+    /// The body in `stance` drawn at `drawn`, its arms on the rifle `held` holds, the clip of
+    /// `animator` playing.
+    fn frame(&self, stance: Stance, drawn: &Drawn, animator: &Animator, held: Held) -> FramePose {
+        let posture = stance.posture();
+        let lean = SHIPPED_LEAN.view_in(posture, posture, 1.0);
+        let tuning = (&SHIPPED_HELD_BODY, &lean);
+        match low_stance_for(posture) {
+            None => frame_pose_held_with(self.body(), animator, drawn, tuning, None, held),
+            Some(low_stance) => {
+                let low = low_animator(self.body(), low_stance);
+                let low_body = LowBody {
+                    animator: &low,
+                    place: LowPlace::at(low_stance, 1.0),
+                };
+                frame_pose_low(self.body(), animator, &low_body, drawn, tuning, None, held)
+            }
+        }
+    }
+
+    /// `work` drawn in `stance` looking `pitch` degrees up, the rifle in its pose for the work, as
+    /// the game does.
+    fn work_frame(&self, stance: Stance, pitch: f32, work: HandWork) -> FramePose {
+        let hand = running(work);
+        let pose = pose_for(work, stance);
+        let held = Held {
+            pose: &pose,
+            work: Some((&hand, &self.handle)),
+        };
+        self.frame(
+            stance,
+            &stance.view(pitch),
+            &self.animator_at(Some(work)),
+            held,
+        )
+    }
+
+    /// Where `hold_l` is in the rifle's own frame in `pose`.
+    fn hand_in_rifle(&self, pose: &FramePose) -> Vec3 {
+        let placed =
+            rifle_transform(self.body(), pose, self.rifle()).expect("the rifle has grip_r");
+        placed.inverse().transform_point3(
+            pose.world(node(self.body(), LEFT_HAND.hold))
+                .translation
+                .into(),
+        )
+    }
+
+    /// Where the clip of `animator` alone puts `hold_l` in the rifle's own frame: the left hold
+    /// where the clip has it relative to the right one.
+    fn clip_hand(&self, animator: &Animator) -> Vec3 {
+        let clip = FramePose::standing(Affine3A::IDENTITY, &animator.pose(self.body()));
+        self.hand_in_rifle(&clip)
+    }
+
+    /// Where the left hand belongs at `work`: the clip's hold, and through the charge the handle's
+    /// path blended with it as the design says.
+    fn hand_belongs(&self, work: HandWork) -> Vec3 {
+        let clip = self.clip_hand(&self.animator_at(Some(work)));
+        match work {
+            HandWork::Reload(ReloadView {
+                stage: Stage::Charge,
+                elapsed,
+                ticks,
+            }) => {
+                let (place, share) =
+                    charge_path(self.handle.place(), elapsed as f32 / ticks as f32);
+                clip + (place - clip) * share
+            }
+            _ => clip,
+        }
+    }
+}
+
+#[test]
+fn the_handle_is_the_centre_of_its_mesh_not_its_origin() {
+    let held = held_models();
+    let node = held
+        .rifle
+        .node("charging_handle")
+        .expect("the placeholder rifle has a charging handle node");
+    assert!(
+        Vec3::from(node.rest.translation).length() < 1e-4,
+        "the node's origin is at the grip, so its translation says nothing: {:?}",
+        node.rest.translation
+    );
+
+    let handle = ChargeHandle::load(&held).expect("the rifle has a charging handle");
+
+    assert!(
+        handle.place().distance(Vec3::new(0.0, 0.10, -0.02)) < 1e-4,
+        "the handle is at {:?}, the centre of its box is (0, 0.10, -0.02)",
+        handle.place()
+    );
+}
+
+/// The placeholder rifle with the charging handle node changed by `edit`.
+fn rifle_with_the_handle_edited(edit: impl FnOnce(&mut serde_json::Value)) -> HeldModels {
+    let path = crate::assets_root().join(RIFLE);
+    let bytes = std::fs::read(&path).expect("the placeholder rifle");
+    let mut gltf = crate::test_support::Gltf::parse(&bytes);
+    let at = gltf.node("charging_handle");
+    edit(&mut gltf.json["nodes"][at]);
+    HeldModels {
+        rifle: Arc::new(model_from(&gltf.pack(), "rifle.glb")),
+        ..held_models()
+    }
+}
+
+#[test]
+fn a_rifle_without_a_charging_handle_is_refused() {
+    let unnamed = rifle_with_the_handle_edited(|handle| {
+        handle["name"] = serde_json::json!("not_the_handle");
+    });
+    let meshless = rifle_with_the_handle_edited(|handle| {
+        handle
+            .as_object_mut()
+            .expect("a node is an object")
+            .remove("mesh");
+    });
+
+    for (what, held) in [("no node", unnamed), ("no mesh under it", meshless)] {
+        let loaded = ChargeHandle::load(&held);
+        assert_eq!(
+            loaded.map(|handle| handle.place()),
+            Err(MissingPoint {
+                node: "charging_handle"
+            }),
+            "{what}: the handle loads"
+        );
+        assert!(
+            matches!(
+                held.check(),
+                Err(BodyError::NoPoint {
+                    file: RIFLE,
+                    point: "charging_handle"
+                })
+            ),
+            "{what}: the models are not refused at launch: {:?}",
+            held.check()
+        );
+    }
+    assert!(held_models().check().is_ok(), "the shipped models pass");
+}
+
+#[test]
+fn the_charge_takes_the_hand_to_the_handle_and_pulls_it_back() {
+    let scene = Scene::load();
+    let handle = scene.handle.place();
+
+    for elapsed in CHARGE_SEEN {
+        let work = stage(Stage::Charge, elapsed, WORK_TICKS);
+        let pose = scene.work_frame(Stance::Standing, 0.0, work);
+
+        let hand = scene.hand_in_rifle(&pose);
+
+        let (place, share) = charge_path(handle, elapsed as f32 / WORK_TICKS as f32);
+        assert_eq!(share, 1.0, "tick {elapsed} is on the handle's path alone");
+        assert!(
+            hand.distance(place) <= GRIP_TOLERANCE,
+            "tick {elapsed}: the hand is at {hand:?} on the rifle, the handle's path has {place:?}"
+        );
+    }
+    let at = |elapsed| {
+        let pose = scene.work_frame(
+            Stance::Standing,
+            0.0,
+            stage(Stage::Charge, elapsed, WORK_TICKS),
+        );
+        scene.hand_in_rifle(&pose)
+    };
+    let (on_the_handle, half_way, pulled) = (at(14), at(17), at(20));
+    assert!(
+        on_the_handle.distance(handle) <= GRIP_TOLERANCE,
+        "at 0.35 of the charge the hand is {} m off the handle",
+        on_the_handle.distance(handle)
+    );
+    assert!(
+        (on_the_handle.z - pulled.z - PULL).abs() <= GRIP_TOLERANCE,
+        "the hand pulls the handle back {} m, not {PULL}",
+        on_the_handle.z - pulled.z
+    );
+    assert!(
+        half_way.z < on_the_handle.z && half_way.z > pulled.z,
+        "half way through the pull the hand is at {half_way:?}, not between {on_the_handle:?} and \
+         {pulled:?}"
+    );
+    for (name, elapsed) in [("start", 0), ("end", WORK_TICKS - 1)] {
+        let work = stage(Stage::Charge, elapsed, WORK_TICKS);
+        let hand = scene.hand_in_rifle(&scene.work_frame(Stance::Standing, 0.0, work));
+        let clip = scene.clip_hand(&scene.animator_at(Some(work)));
+        assert!(
+            hand.distance(clip) <= GRIP_TOLERANCE + 0.01,
+            "the {name} of the charge: the hand is {} m from the clip's hold",
+            hand.distance(clip)
+        );
+    }
+}
+
+#[test]
+fn the_hand_and_the_handle_are_on_screen_through_the_pull() {
+    let scene = Scene::load();
+
+    for stance in Stance::ALL {
+        for elapsed in (14..=26).step_by(2) {
+            let work = stage(Stage::Charge, elapsed, WORK_TICKS);
+            let drawn = stance.view(0.0);
+            let pose = scene.work_frame(stance, 0.0, work);
+            let placed = rifle_transform(scene.body(), &pose, scene.rifle()).expect("grip_r");
+            let view = view_in_world(&drawn).inverse();
+            let hand = view.transform_point3(
+                pose.world(node(scene.body(), LEFT_HAND.hold))
+                    .translation
+                    .into(),
+            );
+            let handle = view.transform_point3(placed.transform_point3(scene.handle.place()));
+
+            for (what, point) in [("hand", hand), ("handle", handle)] {
+                let (x, y) = on_screen(point);
+                assert!(
+                    point.z > 0.0 && x.abs() <= 1.0 && y.abs() <= 1.0,
+                    "{} tick {elapsed}: the {what} is at {point:?} in the view, off screen at ({x}, {y})",
+                    stance.name()
+                );
+            }
+            assert!(
+                hand.distance(handle) <= PULL + GRIP_TOLERANCE,
+                "{} tick {elapsed}: the hand is {} m from the handle, not on it",
+                stance.name(),
+                hand.distance(handle)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_left_hand_reaches_its_work_in_every_stance() {
+    let scene = Scene::load();
+
+    for stance in Stance::ALL {
+        for (name, work) in every_work() {
+            let want = scene.hand_belongs(work);
+            for pitch in PITCHES {
+                let pose = scene.work_frame(stance, pitch, work);
+
+                let hand = scene.hand_in_rifle(&pose);
+
+                assert!(
+                    hand.distance(want) <= GRIP_TOLERANCE,
+                    "{} {name} {work:?}, looking {pitch} degrees up: the hand is at {hand:?} on the \
+                     rifle, {} m short of where the work puts it, {want:?}",
+                    stance.name(),
+                    hand.distance(want)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_observer_draws_the_same_hand_on_the_charge() {
+    let scene = Scene::load();
+    let tuning = (&SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+
+    for elapsed in CHARGE_SEEN {
+        let work = stage(Stage::Charge, elapsed, WORK_TICKS);
+        let hand = running(work);
+        let pose = SHIPPED_CHARGE_POSE;
+        let hang = Hang {
+            pose: &pose,
+            anchor: Anchor::Shoulder,
+            raised: 1.0,
+            work: Some((&hand, &scene.handle)),
+        };
+
+        let nodes = drawn_nodes_anchored(
+            scene.body(),
+            &scene.animator_at(Some(work)),
+            &Stance::Standing.view(0.0),
+            tuning,
+            None,
+            hang,
+        );
+
+        let from_outside = FramePose::from_nodes(Affine3A::IDENTITY, nodes);
+        let hand = scene.hand_in_rifle(&from_outside);
+        let want = scene.hand_belongs(work);
+        assert!(
+            hand.distance(want) <= GRIP_TOLERANCE,
+            "tick {elapsed}: seen from outside the hand is at {hand:?} on the rifle, first person \
+             has {want:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_reload_eases_the_hand_back_to_the_handguard() {
+    let scene = Scene::load();
+    let let_go = stage(Stage::Charge, 20, WORK_TICKS);
+    let from = scene.hand_belongs(let_go);
+    let to = scene.clip_hand(&scene.animator_at(None));
+    assert!(
+        from.distance(to) > 0.3,
+        "the handle and the handguard are {} m apart: too near to tell an ease",
+        from.distance(to)
+    );
+    let mut before = None;
+
+    for since in 0..=LET_GO_TICKS + 2 {
+        let work = LeftHandWork {
+            now: None,
+            let_go: Some((let_go, since)),
+        };
+        let pose = SHIPPED_CHARGE_POSE.toward(HeldPose::SHOULDERED, smooth(since as f32 / 9.0));
+        let held = Held {
+            pose: &pose,
+            work: Some((&work, &scene.handle)),
+        };
+
+        let frame = scene.frame(
+            Stance::Standing,
+            &Stance::Standing.view(0.0),
+            &scene.animator_at(None),
+            held,
+        );
+
+        let hand = scene.hand_in_rifle(&frame);
+        let want = from + (to - from) * smooth(since as f32 / LET_GO_TICKS as f32);
+        assert!(
+            hand.distance(want) <= GRIP_TOLERANCE,
+            "{since} ticks after the cut: the hand is at {hand:?} on the rifle, the ease has {want:?}"
+        );
+        if let Some(before) = before {
+            let moved = hand.distance(before);
+            assert!(
+                moved <= from.distance(to) * 1.5 / LET_GO_TICKS as f32 + GRIP_TOLERANCE,
+                "{since} ticks after the cut: the hand jumped {moved} m in a tick"
+            );
+        }
+        before = Some(hand);
+    }
+}
+
+/// A sim with the player's body, the rifle empty and one full magazine in the rig, each stage and
+/// the check long enough to see, on shipped crouch and prone legs, settled.
+fn player_sim(rounds: u32, spares: Vec<Magazine>) -> SearchlightSim {
+    let mut config = test_config(rifle_from(mag(30, rounds)), spares);
+    config.remove_ticks = 8;
+    config.seat_ticks = 8;
+    config.charge_ticks = 24;
+    config.check_ticks = 24;
+    config.move_settings.crouch_ticks = 18;
+    config.move_settings.prone_ticks = 42;
+    config.rifle_carry = SHIPPED_CARRY;
+    let model = Arc::new(load(PLAYER_BODY));
+    let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
+        .with_player_body(Arc::clone(&model), measured_gaits(&model));
+    for _ in 0..30 {
+        sim.tick(&idle(), DT);
+    }
+    sim
+}
+
+fn idle() -> SearchlightCommand {
+    SearchlightCommand::default()
+}
+
+fn load(name: &str) -> Model {
+    super::test_fixtures::load(name)
+}
+
+/// The sim's player lying down and come to rest.
+fn lie_down(sim: &mut SearchlightSim) {
+    sim.tick(
+        &SearchlightCommand {
+            prone: true,
+            ..idle()
+        },
+        DT,
+    );
+    for _ in 0..120 {
+        sim.tick(&idle(), DT);
+    }
+    assert_eq!(sim.drawn_posture(), Posture::Prone, "the player lay down");
+}
+
+/// Where the sim's view is, looking level, as a frame draws it.
+fn drawn_from(sim: &SearchlightSim) -> Drawn {
+    let state = sim.player();
+    Drawn {
+        yaw: state.yaw + 0.5,
+        pitch: 0.0,
+        eye: sim.player_eye(),
+        feet: crate::sim::feet_of(sim.character_body(), &state),
+        lean: Lean::default(),
+        hold: sim.vertical_hold(),
+    }
+}
+
+impl Scene {
+    /// The first-person body as a frame draws it from the sim's state: the rifle's pose, the left
+    /// hand's work, the low body while a low stance is drawn.
+    fn frame_from(&self, sim: &SearchlightSim, drawn: &Drawn) -> FramePose {
+        let animator = sim.player_animator().expect("the sim has a player body");
+        let pose = sim.held_pose();
+        let hand = sim.hand_work();
+        let held = Held {
+            pose: &pose,
+            work: Some((&hand, &self.handle)),
+        };
+        let lean = sim.lean_view_tuning();
+        let tuning = (sim.held_body_tuning(), &lean);
+        match sim.player_low_animator() {
+            Some(low_animator) => {
+                let low = LowBody {
+                    animator: low_animator,
+                    place: sim.low_place().expect("a low stance is drawn"),
+                };
+                frame_pose_low(self.body(), animator, &low, drawn, tuning, None, held)
+            }
+            None => frame_pose_held_with(self.body(), animator, drawn, tuning, None, held),
+        }
+    }
+
+    /// The lowest point of the magazine drawn in `pose`, or `None` when none is drawn.
+    fn lowest_magazine(&self, sim: &SearchlightSim, pose: &FramePose) -> Option<f32> {
+        let grab = GrabOffset::load(&self.held).expect("the models have their points");
+        let rifle_root = rifle_transform(self.body(), pose, self.rifle()).expect("grip_r");
+        let place = match (sim.reload_view(), sim.check_view()) {
+            (view, None) => magazine_place(&self.held, &grab, pose, view, true, rifle_root),
+            (_, check) => check_magazine_place(&self.held, &grab, pose, check, true, rifle_root),
+        }
+        .expect("the models have their points")?;
+        let magazine = &self.held.magazine;
+        Some(
+            magazine
+                .placements(place)
+                .flat_map(|(mesh, placed)| {
+                    magazine.meshes()[mesh]
+                        .mesh
+                        .positions()
+                        .iter()
+                        .map(move |point| placed.transform_point3(Vec3::from(*point)).y)
+                })
+                .fold(f32::INFINITY, f32::min),
+        )
+    }
+}
+
+#[test]
+fn a_raised_prone_reload_stays_above_the_floor() {
+    let scene = Scene::load();
+    let mut sim = player_sim(0, vec![mag(30, 30)]);
+    lie_down(&mut sim);
+    let mut seen = Vec::new();
+
+    sim.tick(
+        &SearchlightCommand {
+            reload: true,
+            ..idle()
+        },
+        DT,
+    );
+    while sim.is_reloading() {
+        let drawn = drawn_from(&sim);
+        let pose = scene.frame_from(&sim, &drawn);
+        let what = format!("{:?}", sim.reload_view());
+        let hand = pose.world(node(scene.body(), LEFT_HAND.hold)).translation.y;
+        assert!(
+            hand >= drawn.feet.y,
+            "{what}: the hand is at {hand} m, under the floor at {} m",
+            drawn.feet.y
+        );
+        if let Some(lowest) = scene.lowest_magazine(&sim, &pose) {
+            assert!(
+                lowest >= drawn.feet.y,
+                "{what}: the magazine reaches {lowest} m, under the floor at {} m",
+                drawn.feet.y
+            );
+        }
+        seen.push((sim.reload_view().map(|view| view.stage), sim.held_pose()));
+        sim.tick(&idle(), DT);
+    }
+
+    seen.dedup();
+    for (wanted, pose) in [
+        (Stage::Remove, SHIPPED_WORK_POSE),
+        (Stage::Seat, SHIPPED_WORK_POSE),
+        (Stage::Charge, SHIPPED_PRONE_CHARGE_POSE),
+    ] {
+        assert!(
+            seen.iter()
+                .any(|(stage, held)| *stage == Some(wanted) && *held == pose),
+            "the prone rifle was never raised to its pose for {wanted:?}: {seen:?}"
+        );
+    }
+}
+
+/// The ticks, counted from the reload's first, at which a stance change starts in the jump tests:
+/// one every 6 ticks across the reload.
+fn stance_change_starts() -> impl Iterator<Item = usize> {
+    (0..40).step_by(6)
+}
+
+/// Runs a reload of an empty rifle on `sim` with `change` pressed `start` ticks in, and the hand's
+/// place on the rifle after every tick until 15 ticks after the reload, the tick before it first,
+/// with the rifle's pose after each of them.
+fn hand_through_a_reload(
+    scene: &Scene,
+    sim: &mut SearchlightSim,
+    change: SearchlightCommand,
+    start: usize,
+) -> (Vec<Vec3>, Vec<HeldPose>) {
+    let hand_now = |sim: &SearchlightSim| {
+        let pose = scene.frame_from(sim, &drawn_from(sim));
+        scene.hand_in_rifle(&pose)
+    };
+    let mut hands = vec![hand_now(sim)];
+    let mut poses = Vec::new();
+    let mut ticks_after = 0;
+    let mut index = 0;
+    while ticks_after < 15 {
+        let mut command = if index == start { change } else { idle() };
+        command.reload = index == 0;
+        sim.tick(&command, DT);
+        hands.push(hand_now(sim));
+        poses.push(sim.held_pose());
+        index += 1;
+        if !sim.is_reloading() && index > 1 {
+            ticks_after += 1;
+        }
+        assert!(index < 200, "the reload never ends");
+    }
+    (hands, poses)
+}
+
+#[test]
+fn going_prone_or_standing_up_mid_reload_does_not_jump_the_hand() {
+    let scene = Scene::load();
+    let go_prone = SearchlightCommand {
+        prone: true,
+        ..idle()
+    };
+    let stand_up = SearchlightCommand {
+        crouch: true,
+        ..idle()
+    };
+
+    for (what, lying, change) in [
+        ("going prone", false, go_prone),
+        ("standing up", true, stand_up),
+    ] {
+        for start in stance_change_starts() {
+            let mut sim = player_sim(0, vec![mag(30, 30)]);
+            if lying {
+                lie_down(&mut sim);
+            }
+
+            let (hands, poses) = hand_through_a_reload(&scene, &mut sim, change, start);
+
+            assert!(
+                poses.contains(&SHIPPED_WORK_POSE),
+                "{what} started {start} ticks into the reload: the rifle was never raised to the \
+                 work pose"
+            );
+            for (tick, pair) in hands.windows(2).enumerate() {
+                assert!(
+                    pair[0].distance(pair[1]) <= HAND_STEP,
+                    "{what} started {start} ticks into the reload: the hand moved {} m on the \
+                     rifle on tick {tick}",
+                    pair[0].distance(pair[1])
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stage_change_does_not_jump_the_hand() {
+    let scene = Scene::load();
+    let handle = scene.handle.place();
+    // An empty rifle runs remove, seat and charge; a loaded one only remove and seat, so its seat
+    // ends with no charge after it.
+    for (what, rounds, spares, charges) in [
+        ("seat to charge", 0, vec![mag(30, 30)], true),
+        ("seat with no charge", 5, vec![mag(30, 30)], false),
+    ] {
+        let mut sim = player_sim(rounds, spares);
+        let mut hands = vec![scene.hand_in_rifle(&scene.frame_from(&sim, &drawn_from(&sim)))];
+        let mut on_the_handle = false;
+        sim.tick(
+            &SearchlightCommand {
+                reload: true,
+                ..idle()
+            },
+            DT,
+        );
+        for _ in 0..120 {
+            let pose = scene.frame_from(&sim, &drawn_from(&sim));
+            let hand = scene.hand_in_rifle(&pose);
+            hands.push(hand);
+            if let Some(ReloadView {
+                stage: Stage::Charge,
+                elapsed,
+                ticks,
+            }) = sim.reload_view()
+            {
+                let (place, share) = charge_path(handle, elapsed as f32 / ticks as f32);
+                if share == 1.0 {
+                    on_the_handle = true;
+                    assert!(
+                        hand.distance(place) <= GRIP_TOLERANCE,
+                        "{what}, charge tick {elapsed}: the hand is at {hand:?} on the rifle, the \
+                         handle's path has {place:?}"
+                    );
+                }
+            }
+            sim.tick(&idle(), DT);
+        }
+
+        for (tick, pair) in hands.windows(2).enumerate() {
+            assert!(
+                pair[0].distance(pair[1]) <= HAND_STEP,
+                "{what}: the hand moved {} m on the rifle on tick {tick}",
+                pair[0].distance(pair[1])
+            );
+        }
+        assert_eq!(on_the_handle, charges, "{what}: the charge ran or not");
+    }
+}
+
+/// Poses the work check refuses on the placeholder's reach alone: a rifle a metre under the eye.
+const OUT_OF_REACH: HeldPose = HeldPose {
+    down: 1.0,
+    back: 0.0,
+    side: 0.0,
+    pitch: 0.0,
+    yaw: 0.0,
+    roll: 0.0,
+};
+
+#[test]
+fn a_work_pose_out_of_reach_is_refused() {
+    let held = held_models();
+    let far = WorkPoses {
+        work: OUT_OF_REACH,
+        charge: OUT_OF_REACH,
+        prone_charge: OUT_OF_REACH,
+    };
+
+    let refused = work_pose_check(&held, &far);
+
+    let Err(WorkFault::HandShort {
+        stance,
+        work,
+        pitch,
+        distance,
+        ..
+    }) = refused
+    else {
+        panic!("a rifle a metre out of reach passes the check, or fails it otherwise: {refused:?}");
+    };
+    assert_eq!((stance, work, pitch), ("standing", "remove", -75));
+    assert!(
+        distance > GRIP_TOLERANCE,
+        "the hand is {distance} m short, within {GRIP_TOLERANCE} m"
+    );
+    let message = refused.expect_err("refused").to_string();
+    for named in ["standing", "remove", "-75"] {
+        assert!(message.contains(named), "{message} does not name {named}");
+    }
+    let shipped = work_pose_check(&held, &WorkPoses::SHIPPED);
+    assert!(
+        !matches!(shipped, Err(WorkFault::HandShort { .. })),
+        "the shipped poses reach their work on the placeholder: {shipped:?}"
+    );
+}

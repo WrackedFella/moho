@@ -108,6 +108,7 @@ fn hung(
         pose,
         anchor,
         raised,
+        work: None,
     };
     drawn_nodes_anchored(model, source, drawn, tuning(), None, hang)
 }
@@ -129,6 +130,7 @@ fn hung_low(
         pose,
         anchor,
         raised,
+        work: None,
     };
     drawn_nodes_low_anchored(model, source, &low, drawn, tuning(), None, hang)
 }
@@ -587,6 +589,7 @@ fn the_view_anchor_draws_first_person_bit_equal_to_before() {
                                     pose: &pose,
                                     anchor: Anchor::View,
                                     raised,
+                                    work: None,
                                 },
                             );
                             let before_low = drawn_nodes_low(
@@ -637,11 +640,7 @@ fn a_reload_seen_from_outside_moves_the_hand_on_the_rifle_as_first_person_does()
         let clip = reload_clip(stage);
         for tick in SEEN_TICKS {
             let jogging = reloading(model, gait(model, "rifle_jog"), clip, tick);
-            let mut standing = reloading(model, animator(model), clip, tick);
-            standing
-                .base_mut()
-                .play(model, "rifle_idle", Playback::Loop)
-                .expect("the body idles");
+            let standing = animator(model);
             let still = hung(
                 model,
                 &standing,
@@ -959,6 +958,7 @@ fn a_crouched_body_part_way_through_a_stance_change_puts_the_rifle_where_the_low
                         pose: &HeldPose::SHOULDERED,
                         anchor: Anchor::Shoulder,
                         raised,
+                        work: None,
                     },
                 );
                 let what = format!("blend {blend}, tick {tick}, raised {raised}");
@@ -979,6 +979,7 @@ fn a_crouched_body_part_way_through_a_stance_change_puts_the_rifle_where_the_low
                         pose: &pose,
                         anchor: Anchor::Shoulder,
                         raised,
+                        work: None,
                     },
                 );
                 let left = point(&eased, LEFT_HAND.hold);
@@ -1305,6 +1306,7 @@ fn the_still_pose_worked_out_at_load_gives_the_nodes_the_per_call_path_does() {
                             pose: &pose,
                             anchor: Anchor::Shoulder,
                             raised,
+                            work: None,
                         };
                         let drawn = standing_view(pitch);
                         let per_call =
@@ -1343,6 +1345,7 @@ fn a_running_action_is_posed_per_call_even_with_the_stored_still_pose() {
         pose: &HeldPose::SHOULDERED,
         anchor: Anchor::Shoulder,
         raised: 1.0,
+        work: None,
     };
     let drawn = standing_view(10.0);
 

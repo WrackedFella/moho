@@ -16,8 +16,8 @@ use super::low_stance::drawn_nodes_low_on;
 use super::view_anchor::{arms, posed_holds};
 use super::wrist_bend::{bend_hands, undo_turns};
 use super::{
-    Drawn, Fist, LEFT_HAND, LowBody, RIFLE_HAND, aim_chain, bone, clip_name, drawn_nodes_held,
-    drawn_nodes_low, lay_fists_for, lay_lean, node_index,
+    ChargeHandle, Drawn, Fist, LEFT_HAND, LeftHandWork, LowBody, RIFLE_HAND, aim_chain, bone,
+    clip_name, drawn_nodes_held, drawn_nodes_low, lay_fists_for, lay_lean, node_index,
 };
 use crate::body::is_under;
 use crate::held_pose::HeldPose;
@@ -42,6 +42,8 @@ pub struct Hang<'a> {
     /// How far the rifle is raised, 1 shouldered and 0 lowered
     /// ([`crate::held_pose::HeldPoseEase::raised`]). The `View` anchor ignores it.
     pub raised: f32,
+    /// The left hand's work and the handle it may pull, or `None` for a body with no work to show.
+    pub work: Option<(&'a LeftHandWork, &'a ChargeHandle)>,
 }
 
 /// [`super::drawn_nodes_held`] with the rifle and hands hung as `hang` says. From the shoulder the

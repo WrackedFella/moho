@@ -19,7 +19,9 @@ use crate::held_pose_tests::{
 use crate::input::SearchlightCommand;
 use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::test_support::{DT, long_floor, mag, rifle_from, test_config};
-use crate::tuning::{SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY, SHIPPED_SPRINT_POSE};
+use crate::tuning::{
+    SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_LOW_READY, SHIPPED_SPRINT_POSE, WORK_LOWER_TICKS,
+};
 
 /// The drawn rifle's muzzle in the view's frame with the rifle held at `held`.
 fn muzzle_in_view(held: &HeldPose) -> Vec3 {
@@ -228,7 +230,7 @@ fn a_sprint_mid_reload_stops_it_and_lowers_the_rifle() {
 
     assert!(!sim.is_reloading(), "the reload runs on through the sprint");
     let mut poses = vec![sim.held_pose()];
-    for _ in 0..10 {
+    for _ in 0..WORK_LOWER_TICKS + 2 {
         sim.tick(&sprint(), DT);
         poses.push(sim.held_pose());
     }
@@ -248,8 +250,9 @@ fn a_sprint_mid_reload_stops_it_and_lowers_the_rifle() {
         .position(|pose| *pose == SHIPPED_SPRINT_POSE)
         .expect("the rifle reaches the sprint pose");
     assert!(
-        lowered_on <= LOWER as usize,
-        "the rifle is on the sprint pose {lowered_on} ticks after the cut, not within {LOWER}"
+        lowered_on <= WORK_LOWER_TICKS as usize,
+        "the rifle is on the sprint pose {lowered_on} ticks after the cut, not within \
+         {WORK_LOWER_TICKS}"
     );
     let feedback = sim.drain_feedback();
     assert!(

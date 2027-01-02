@@ -328,6 +328,57 @@ pub const SHIPPED_SPRINT_POSE: HeldPose = HeldPose {
     roll: 0.0,
 };
 
+/// Where the rifle sits while a reload's remove or seat stage or a magazine check runs: 7.5 cm
+/// higher and 4.5 cm to the right of shouldered, the muzzle 21 degrees up and the top tipped 30
+/// degrees to the right, so the magazine well and the handguard are in view.
+pub const SHIPPED_WORK_POSE: HeldPose = HeldPose {
+    down: -0.075,
+    back: 0.0,
+    side: -0.045,
+    pitch: -21.0_f32.to_radians(),
+    yaw: 0.0,
+    roll: -30.0_f32.to_radians(),
+};
+
+/// Where the standing and the crouched player's rifle sits while a reload's charge stage runs:
+/// out from the body with the muzzle level, the charging handle and the pull on screen.
+pub const SHIPPED_CHARGE_POSE: HeldPose = HeldPose {
+    down: 0.02,
+    back: -0.12,
+    side: 0.02,
+    pitch: 37.0_f32.to_radians(),
+    yaw: 0.0,
+    roll: 12.0_f32.to_radians(),
+};
+
+/// Where the prone player's rifle sits while the charge stage runs: the standing charge pose puts
+/// the magazine into the floor.
+pub const SHIPPED_PRONE_CHARGE_POSE: HeldPose = HeldPose {
+    down: -0.02,
+    back: -0.16,
+    side: -0.03,
+    pitch: 25.0_f32.to_radians(),
+    yaw: 0.0,
+    roll: 45.0_f32.to_radians(),
+};
+
+/// The charge pose of the rifle for a body drawn in `posture`: the prone one lying down, the
+/// shipped one standing and crouched.
+#[must_use]
+pub const fn charge_pose_for(posture: Posture) -> HeldPose {
+    match posture {
+        Posture::Standing | Posture::Crouched => SHIPPED_CHARGE_POSE,
+        Posture::Prone => SHIPPED_PRONE_CHARGE_POSE,
+    }
+}
+
+/// The ticks the rifle takes to go back to shouldered from 0.75 of the charge stage or of the
+/// magazine check.
+pub const WORK_RETURN_TICKS: u32 = 9;
+
+/// The ticks the rifle takes to go to low-ready or the sprint pose when work ends or is cut.
+pub const WORK_LOWER_TICKS: u32 = 15;
+
 /// The player's attribute sheet as `content/player.toml` ships it, for a config built with no
 /// content roots at hand.
 pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {

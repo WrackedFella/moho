@@ -13,7 +13,7 @@
 | `characters/mannequin/mannequin.glb` | Box mannequin: one box per bone on the engine's 16 humanoid bones, rigidly skinned, with `hold_r` and `hold_l` points at the hands (where a held weapon's grip goes) and the ten clips (`idle`, `walk`, `run`, `crouch_idle`, `crouch_walk`, `prone_idle`, `crawl`, `rifle_idle`, `rifle_walk`, `death`). The body for enemies and any third-person view when no art is fetched. |
 | `characters/mannequin/mannequin_fp.glb` | The same rig and clips with no head or neck box: the player's body, so the camera never sits inside a head. |
 | `characters/mannequin/head.glb` | Head and neck as one rigid part with an `attach` node that rides the `head` bone, for the player's shadow. |
-| `weapons/rifle/rifle.glb` | Box rifle, about 1.1 m, +Z down the barrel, origin at the right hand's grip. Points `grip_r`, `grip_l`, `muzzle`, `sight` and `magazine`, one `col_box`, and root extras `mass_kg` and `surface`. |
+| `weapons/rifle/rifle.glb` | Box rifle, about 1.1 m, +Z down the barrel, origin at the right hand's grip. Points `grip_r`, `grip_l`, `muzzle`, `sight` and `magazine`, one `col_box`, and root extras `mass_kg` and `surface`. A `charging_handle` node holds the handle's own box mesh; its origin is at the grip, so the handle is where its mesh is. |
 | `weapons/rifle/magazine.glb` | Box rifle magazine hanging below its `attach` point, with one `col_box` and the same extras. |
 | `weapons/smg/smg.glb` | Box SMG, about 0.6 m, with the same points, collision and extras as the rifle. |
 | `weapons/smg/magazine.glb` | Straight box stick magazine for the SMG (the round is shared with the pistol, the magazine is not). |

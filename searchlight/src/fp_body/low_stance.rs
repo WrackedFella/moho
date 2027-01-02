@@ -9,7 +9,7 @@ use searchlight_rules::prelude::*;
 use super::checks::lowest_skin;
 use super::elbow_rest::Ground;
 use super::view_anchor::{self, LowHold};
-use super::{AIM_BONES, Drawn, Fist, FramePose, lay_fists_for, node_index};
+use super::{AIM_BONES, Drawn, Fist, FramePose, Held, lay_fists_for, node_index};
 use crate::held_pose::HeldPose;
 use crate::tuning::{ElbowRest, LowStance};
 
@@ -131,14 +131,14 @@ pub fn low_animator(model: &Model, tuning: &LowStance) -> Animator {
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01`, `head`, `neck_01`, `hold_l`, `hold_r` or the arm bones.
 #[must_use]
-pub fn frame_pose_low(
+pub fn frame_pose_low<'a>(
     model: &Model,
     animator: &Animator,
     low: &LowBody,
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    pose: &HeldPose,
+    held: impl Into<Held<'a>>,
 ) -> FramePose {
     frame_pose_low_on(
         model,
@@ -147,7 +147,7 @@ pub fn frame_pose_low(
         drawn,
         tuning,
         fist,
-        (pose, &Ground::NONE),
+        (held.into().pose, &Ground::NONE),
     )
 }
 

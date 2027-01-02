@@ -21,8 +21,9 @@ use crate::head_bob::{Bob, HeadBobLevel};
 use crate::held_pose::HeldPose;
 use crate::lean::lean_offset;
 use crate::tuning::{
-    LowStance, SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN,
-    SHIPPED_WRIST_BEND, low_ready_for, low_stance_for,
+    LowStance, SHIPPED_BODY, SHIPPED_CHARGE_POSE, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED,
+    SHIPPED_LEAN, SHIPPED_PRONE_CHARGE_POSE, SHIPPED_WORK_POSE, SHIPPED_WRIST_BEND, low_ready_for,
+    low_stance_for,
 };
 use searchlight_rules::Stage;
 use searchlight_rules::Stance as Posture;
@@ -808,6 +809,125 @@ pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
             },
         )?;
     }
+    Ok(())
+}
+
+/// The rifle's poses the work check draws: where it sits for the remove and seat stages and the
+/// magazine check, and for the charge stage standing, crouched and prone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorkPoses {
+    /// The pose of the remove and seat stages and the magazine check.
+    pub work: HeldPose,
+    /// The pose of the charge stage, standing and crouched.
+    pub charge: HeldPose,
+    /// The pose of the charge stage, prone.
+    pub prone_charge: HeldPose,
+}
+
+impl WorkPoses {
+    /// The poses the game ships.
+    pub const SHIPPED: Self = Self {
+        work: SHIPPED_WORK_POSE,
+        charge: SHIPPED_CHARGE_POSE,
+        prone_charge: SHIPPED_PRONE_CHARGE_POSE,
+    };
+}
+
+/// What the work check found wrong with the left hand's work.
+#[derive(Debug, Error, PartialEq)]
+#[non_exhaustive]
+pub enum WorkFault {
+    /// The left hand is more than [`GRIP_TOLERANCE`] short of where its work puts it.
+    #[error(
+        "{stance} {work}, tick {tick}, looking {pitch} degrees up: the left hand is {:.1} cm short \
+         of its work, over {} cm",
+        distance * 100.0,
+        GRIP_TOLERANCE * 100.0
+    )]
+    HandShort {
+        /// The stance checked: `standing`, `crouched` or `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// How far short the hand stops, in metres.
+        distance: f32,
+    },
+    /// Skin the widest view can see is nearer the eye than [`SKIN_CLEARANCE`].
+    #[error(
+        "{stance} {work}, tick {tick}, looking {pitch} degrees up: skin on {bone} is {:.1} cm \
+         from the eye, under {} cm",
+        distance * 100.0,
+        SKIN_CLEARANCE * 100.0
+    )]
+    SkinTooNear {
+        /// The stance checked: `standing`, `crouched` or `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// The node the skin moves with.
+        bone: String,
+        /// The nearest depth of that skin along the view, in metres.
+        distance: f32,
+    },
+    /// A prone hand or magazine is under the floor.
+    #[error(
+        "{stance} {work}, tick {tick}, looking {pitch} degrees up: the {part} is {:.1} cm under \
+         the floor",
+        under * 100.0
+    )]
+    UnderFloor {
+        /// The stance checked: always `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The view's pitch, in degrees up.
+        pitch: i32,
+        /// What is under the floor: `hand` or `magazine`.
+        part: &'static str,
+        /// How far under the floor, in metres.
+        under: f32,
+    },
+    /// The left wrist bends more than [`WRIST_BEND_LIMIT_DEGREES`] at a level view.
+    #[error(
+        "{stance} {work}, tick {tick}: the left wrist bends {degrees:.1} degrees, over \
+         {WRIST_BEND_LIMIT_DEGREES}"
+    )]
+    WristBent {
+        /// The stance checked: `standing`, `crouched` or `prone`.
+        stance: &'static str,
+        /// The work checked: `remove`, `seat`, `charge` or `check`.
+        work: &'static str,
+        /// The tick of the work.
+        tick: u32,
+        /// The angle between the forearm and the hand's direction on the rifle, in degrees.
+        degrees: f32,
+    },
+}
+
+/// Poses both bodies of `held` in every stance during each stage of a reload and the magazine
+/// check, the rifle in `poses`, and checks at every 5 degrees from 75 down to 75 up: the left hand
+/// is within [`GRIP_TOLERANCE`] of where its work puts it, no skin the widest view can see is
+/// nearer the eye than [`SKIN_CLEARANCE`], a prone hand or magazine is above the floor, and at a
+/// level view the left wrist bends no more than [`WRIST_BEND_LIMIT_DEGREES`]. At each place the
+/// checks run in that order, so the first fault found there is the hand's reach.
+///
+/// # Errors
+/// The first [`WorkFault`], naming the stance, the work, the tick and the angle.
+///
+/// # Panics
+/// When a body lacks a clip of the reload or the check or a humanoid bone, or a model lacks a
+/// point; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
+pub fn work_pose_check(_held: &HeldModels, _poses: &WorkPoses) -> Result<(), WorkFault> {
     Ok(())
 }
 

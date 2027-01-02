@@ -42,6 +42,9 @@ mod test_fixtures;
 mod view_anchor;
 #[cfg(test)]
 mod view_anchor_tests;
+mod work_hand;
+#[cfg(test)]
+mod work_hand_tests;
 mod wrist_bend;
 #[cfg(test)]
 mod wrist_bend_tests;
@@ -59,7 +62,8 @@ use thiserror::Error;
 
 pub use checks::{
     BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, LowStanceFault,
-    MUZZLE_SWAY, SEAT_TOLERANCE, SeatFault, bob_check, bore_check, low_stance_check, seat_check,
+    MUZZLE_SWAY, SEAT_TOLERANCE, SeatFault, WorkFault, WorkPoses, bob_check, bore_check,
+    low_stance_check, seat_check, work_pose_check,
 };
 
 pub(crate) use elbow_rest::{
@@ -75,6 +79,8 @@ pub use shoulder_anchor::{
     Anchor, Hang, StillHolds, drawn_nodes_anchored, drawn_nodes_anchored_with,
     drawn_nodes_low_anchored,
 };
+
+pub use work_hand::{ChargeHandle, HandWork, Held, LeftHandWork};
 
 #[cfg(test)]
 pub(crate) use fist::lay_fists;
@@ -332,14 +338,14 @@ pub fn frame_pose(
 /// # Panics
 /// As [`frame_pose`].
 #[must_use]
-pub fn frame_pose_held(
+pub fn frame_pose_held<'a>(
     model: &Model,
     animator: &Animator,
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
-    pose: &HeldPose,
+    held: impl Into<Held<'a>>,
 ) -> FramePose {
-    frame_pose_held_with(model, animator, drawn, tuning, None, pose)
+    frame_pose_held_with(model, animator, drawn, tuning, None, held)
 }
 
 /// [`frame_pose`] with `fist`, when there is one, laid over the hands' fingers.
@@ -370,15 +376,15 @@ pub fn frame_pose_with(
 /// # Panics
 /// As [`frame_pose_with`].
 #[must_use]
-pub fn frame_pose_held_with(
+pub fn frame_pose_held_with<'a>(
     model: &Model,
     animator: &Animator,
     drawn: &Drawn,
     tuning: (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    pose: &HeldPose,
+    held: impl Into<Held<'a>>,
 ) -> FramePose {
-    let nodes = drawn_nodes_held(model, animator, drawn, tuning, fist, pose);
+    let nodes = drawn_nodes_held(model, animator, drawn, tuning, fist, held.into().pose);
     let root = view_anchor::pinned_root(model, &nodes, drawn, tuning.0);
     FramePose { root, nodes }
 }
