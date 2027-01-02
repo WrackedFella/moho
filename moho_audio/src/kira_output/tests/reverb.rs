@@ -108,7 +108,12 @@ fn ring(tail: f32) -> (f32, f32) {
         burst(),
         seconds(tail * 1.5 + 1.0),
     );
-    let levels: Vec<f32> = heard[AFTER_BURST..].chunks_exact(WINDOW).map(rms).collect();
+    let levels: Vec<f32> = heard[AFTER_BURST..]
+        .as_chunks::<WINDOW>()
+        .0
+        .iter()
+        .map(|window| rms(window))
+        .collect();
     let peak = levels.iter().copied().fold(0.0, f32::max);
     let peak_at = levels
         .iter()
@@ -237,7 +242,14 @@ fn leaving_a_tunnel_fades_its_echo_without_a_step() {
         without.output.start(long(false)).expect("start");
         lockstep(&mut with, &mut without, 40_000);
         let (steady, steady_echo) = lockstep(&mut with, &mut without, 20_000);
-        let steady_step = max_step(&steady);
+        // Once the echo is gone the sound itself is all that is left, so its own largest step
+        // counts as a step the sound makes too.
+        let dry: Vec<f32> = steady
+            .iter()
+            .zip(&steady_echo)
+            .map(|(a, e)| a - e)
+            .collect();
+        let steady_step = max_step(&steady).max(max_step(&dry));
         let steady_echo = rms_of(&steady_echo);
         assert!(
             steady_echo > 1e-2,

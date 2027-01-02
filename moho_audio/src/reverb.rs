@@ -1,6 +1,6 @@
 //! How one kind of place echoes, such as a hall or a tunnel.
 
-use crate::error::AudioResult;
+use crate::error::{AudioError, AudioResult};
 
 /// How one kind of place echoes, such as a hall or a tunnel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,6 +22,13 @@ impl Reverb {
     /// Returns [`AudioError::InvalidReverb`](crate::AudioError::InvalidReverb) when the tail
     /// is out of range, NaN included.
     pub fn new(tail_seconds: f32) -> AudioResult<Self> {
+        // Written as "above zero" so NaN is refused with the rest.
+        if !(tail_seconds > 0.0 && tail_seconds <= Self::MAX_TAIL_SECONDS) {
+            return Err(AudioError::InvalidReverb {
+                setting: "tail_seconds",
+                value: tail_seconds,
+            });
+        }
         Ok(Self {
             tail_seconds,
             damping: 0.3,
@@ -37,6 +44,7 @@ impl Reverb {
     /// Returns [`AudioError::InvalidReverb`](crate::AudioError::InvalidReverb) unless
     /// `damping` is between 0 and 1.
     pub fn with_damping(self, damping: f32) -> AudioResult<Self> {
+        check_fraction("damping", damping)?;
         Ok(Self { damping, ..self })
     }
 
@@ -47,6 +55,7 @@ impl Reverb {
     /// Returns [`AudioError::InvalidReverb`](crate::AudioError::InvalidReverb) unless
     /// `level` is between 0 and 1.
     pub fn with_level(self, level: f32) -> AudioResult<Self> {
+        check_fraction("level", level)?;
         Ok(Self { level, ..self })
     }
 
@@ -63,6 +72,14 @@ impl Reverb {
     /// How loud the echo is.
     pub fn level(&self) -> f32 {
         self.level
+    }
+}
+
+fn check_fraction(setting: &'static str, value: f32) -> AudioResult<()> {
+    if (0.0..=1.0).contains(&value) {
+        Ok(())
+    } else {
+        Err(AudioError::InvalidReverb { setting, value })
     }
 }
 

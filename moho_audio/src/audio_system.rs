@@ -33,6 +33,9 @@ pub struct AudioSystem<O: AudioOutput = KiraOutput> {
     music_voice: Option<O::Voice>,
 
     listener: Listener,
+
+    /// The place the listener is in, as last passed to the output.
+    reverb: Option<Reverb>,
 }
 
 impl AudioSystem {
@@ -66,6 +69,7 @@ impl<O: AudioOutput> AudioSystem<O> {
             ui_click,
             music_voice: None,
             listener: Listener::default(),
+            reverb: None,
         }
     }
 
@@ -76,8 +80,15 @@ impl<O: AudioOutput> AudioSystem<O> {
     }
 
     /// The place the listener is in; `None` is a place without an echo, such as outdoors.
-    pub fn set_reverb(&mut self, _reverb: Option<Reverb>) {
-        // Stub: the place is not passed on yet.
+    ///
+    /// A game may call this every frame: only a change of place reaches the output, since
+    /// each one restarts the glide to the new place.
+    pub fn set_reverb(&mut self, reverb: Option<Reverb>) {
+        if self.reverb == reverb {
+            return;
+        }
+        self.reverb = reverb;
+        self.output.set_reverb(reverb);
     }
 
     /// Get current audio settings
@@ -138,7 +149,10 @@ impl<O: AudioOutput> AudioSystem<O> {
             looped: source.looped(),
             pan,
             low_pass_hz,
-            echoes: false,
+            echoes: matches!(
+                source.category(),
+                AudioCategory::SoundEffect | AudioCategory::Voice
+            ),
         })?;
 
         if *source.category() == AudioCategory::Music && source.looped() {
