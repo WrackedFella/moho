@@ -68,8 +68,8 @@ capacity, sets the pace.
   drafts. A card specced before its sprint is re-checked against the current direction
   when its sprint is planned.
 - **Running.** Open questions are settled while planning. Cards meant to run together
-  (`AGENT_MAX_RUNS` allows two) have disjoint Footprints, and their new tests go in new
-  test files. Once `Card review` is `domain`, glue cards that pass the promotion checks
+  (`AGENT_MAX_RUNS` allows two) have disjoint Footprints (`Shared wiring files` in
+  `CLAUDE.md` aside), and their new tests go in new test files. Once `Card review` is `domain`, glue cards that pass the promotion checks
   queue themselves; domain cards wait for the user's approval. Refactor cards keep existing tests green as their behaviour guard.
 - **Work waiting on the user.** At most three items across all lanes wait on the user at once: PRs
   routed to a person and `agent-paused` issues. Planning holds the next human-routed card
