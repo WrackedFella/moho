@@ -94,7 +94,8 @@ impl<O: AudioOutput> AudioSystem<O> {
     ///
     /// Sound-effect and voice sources with a position are attenuated by their distance
     /// from the listener, quieter when behind it (the rear cue), and not started at all
-    /// beyond audible range; music and UI sources ignore a position.
+    /// beyond audible range (or beyond the source's own reach, when it has one); music and UI
+    /// sources ignore a position.
     pub fn play_audio_source(&mut self, source: &AudioSource) -> AudioResult<()> {
         let Some(spatial_gain) = self.spatial_gain_for(source) else {
             debug!(
@@ -149,11 +150,18 @@ impl<O: AudioOutput> AudioSystem<O> {
     }
 
     /// Distance attenuation times the rear cue for a positioned source, `None` when
-    /// out of range; 1.0 for sources heard without a position.
+    /// out of range; 1.0 for sources heard without a position. A source with a reach fades
+    /// to silence at it instead of by `distance_gain`.
     fn spatial_gain_for(&self, source: &AudioSource) -> Option<f32> {
         match Self::world_position(source) {
-            Some(position) => distance_gain(self.listener.position.distance(position))
-                .map(|gain| gain * rear_gain(&self.listener, position)),
+            Some(position) => {
+                let distance = self.listener.position.distance(position);
+                let gain = match source.reach() {
+                    Some(reach) => reach.gain(distance),
+                    None => distance_gain(distance),
+                };
+                gain.map(|gain| gain * rear_gain(&self.listener, position))
+            }
             None => Some(1.0),
         }
     }

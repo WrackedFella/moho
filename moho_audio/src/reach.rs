@@ -1,6 +1,11 @@
 //! How far a placed sound carries: a reach in metres and the fade up to it.
 
 use crate::error::{AudioError, AudioResult};
+use crate::spatial::REFERENCE_DISTANCE;
+
+/// How fast the fade falls: the larger it is, the steeper the drop just past `near`. One place
+/// to change how quickly sounds fade.
+const FADE_STEEPNESS: f32 = 9.0;
 
 /// The distance in metres at which a placed sound has faded to silence.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -9,8 +14,11 @@ pub struct Reach(f32);
 impl Reach {
     /// Errors with [`AudioError::InvalidReach`] unless `metres` is finite and above zero.
     pub fn new(metres: f32) -> AudioResult<Self> {
-        let _ = AudioError::InvalidReach(metres);
-        Ok(Self(metres))
+        if metres.is_finite() && metres > 0.0 {
+            Ok(Self(metres))
+        } else {
+            Err(AudioError::InvalidReach(metres))
+        }
     }
 
     pub fn metres(self) -> f32 {
@@ -19,8 +27,20 @@ impl Reach {
 
     /// Volume multiplier `distance` metres from the sound; `None` from the reach on, or for a
     /// non-finite distance.
-    pub fn gain(self, _distance: f32) -> Option<f32> {
-        todo!("the fade from full volume to silence at the reach")
+    ///
+    /// Full volume up to `near` (the reference distance, or half the reach if that is nearer),
+    /// then `(1 - t) / (1 + 9t)` with `t` the way from `near` to the reach, so it reaches zero
+    /// exactly at the reach.
+    pub fn gain(self, distance: f32) -> Option<f32> {
+        if !distance.is_finite() || distance >= self.0 {
+            return None;
+        }
+        let near = REFERENCE_DISTANCE.min(self.0 / 2.0);
+        if distance <= near {
+            return Some(1.0);
+        }
+        let t = (distance - near) / (self.0 - near);
+        Some((1.0 - t) / (1.0 + FADE_STEEPNESS * t))
     }
 }
 

@@ -21,6 +21,9 @@ pub struct AudioSource {
     /// World position in metres; sound effects and voices fade with distance from the listener.
     position: Option<[f32; 3]>,
 
+    /// Distance at which a positioned sound has faded to silence; none keeps the default fade.
+    reach: Option<Reach>,
+
     /// Category this audio source belongs to
     category: AudioCategory,
 }
@@ -42,6 +45,7 @@ impl AudioSource {
             volume: 1.0,
             looped: false,
             position: None,
+            reach: None,
             category: AudioCategory::SoundEffect,
         }
     }
@@ -71,6 +75,7 @@ impl AudioSource {
             volume,
             looped: false,
             position: None,
+            reach: None,
             category: AudioCategory::UserInterface,
         }
     }
@@ -82,6 +87,7 @@ impl AudioSource {
             volume,
             looped: true,
             position: None,
+            reach: None,
             category: AudioCategory::Music,
         }
     }
@@ -105,12 +111,13 @@ impl AudioSource {
     }
 
     /// Set how far the sound carries. Without a position it has no effect.
-    pub fn with_reach(self, _reach: Reach) -> Self {
+    pub fn with_reach(mut self, reach: Reach) -> Self {
+        self.reach = Some(reach);
         self
     }
 
     pub fn reach(&self) -> Option<Reach> {
-        None
+        self.reach
     }
 
     /// Set the audio category
