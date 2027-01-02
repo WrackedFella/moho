@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use glam::{Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use moho_level::LevelMarker;
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
@@ -83,6 +83,7 @@ pub(crate) fn level_marker(name: &str, position: Vec3) -> LevelMarker {
         position,
         rotation: Quat::IDENTITY,
         scale: Vec3::ONE,
+        world: Mat4::from_translation(position),
         properties: BTreeMap::new(),
     }
 }

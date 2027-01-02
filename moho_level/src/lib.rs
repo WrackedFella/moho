@@ -38,6 +38,7 @@ pub use nav::{
 };
 pub use scatter::bake;
 pub use scatter::bake::{BakeStamp, BakedPiece, BakedRule, ScatterBake};
+pub use scatter::hand::{HandMarkerError, HandMarkerReason, HandMarkers};
 pub use scatter::{
     CellCoord, Interaction, MAX_DENSITY, MAX_DENSITY_SCALE, PieceSet, SCATTER_CELL_METRES,
     ScatterField, ScatterInstance, ScatterPiece, ScatterRule, ScatterRuleError, ScatterSurface,
@@ -129,11 +130,6 @@ pub fn level_hash(path: &Path) -> Result<LevelHash, LevelError> {
 /// or the file is not glTF.
 pub fn geometry_hash(path: &Path) -> Result<LevelHash, LevelError> {
     with_sources(path, |sources, buffers| Ok(sources.hash(buffers, None)))
-}
-
-/// Whether the level at `path` can be read and its buffers resolved; reads no bake.
-pub(crate) fn check_readable(path: &Path) -> Result<(), LevelError> {
-    with_sources(path, |_, _| Ok(()))
 }
 
 /// The level at `path` without its bake, and its [`geometry_hash`], from one read.

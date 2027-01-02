@@ -534,6 +534,36 @@ fn the_default_backend_drops_a_shadow_only_draw() {
 }
 
 #[test]
+fn the_default_backend_never_draws_a_placement_hidden_in_the_main_view() {
+    let mut scene = moho_renderer::Scene::new();
+    let mut backend = DefaultShadowBackend(MockRenderer::new());
+    let sphere_handle = backend.register_mesh(&[[0.0f32; 3]]);
+    let cube_handle = backend.register_mesh(&[[0.0f32; 3]]);
+    scene.world_meshes_mut().upsert_movable(BOX, box_mesh());
+    scene
+        .world_meshes_mut()
+        .place_hidden_in_main_view(BOX, at(2.0), 0, None);
+
+    scene
+        .render::<Prop, Prop>(&mut backend, &[], &[], sphere_handle, cube_handle, camera())
+        .expect("mock renderer's begin_frame always succeeds");
+
+    assert_eq!(backend.0.uploads, 1, "the box is registered");
+    assert!(
+        backend
+            .0
+            .enqueues
+            .iter()
+            .all(|(_, mesh, _)| *mesh != FIRST_UPLOAD_HANDLE),
+        "the default must not fall back to an ordinary or unshadowed draw"
+    );
+    assert!(
+        backend.0.shadow_only.is_empty(),
+        "nor to a shadow-only draw"
+    );
+}
+
+#[test]
 fn a_shadow_only_placement_lasts_one_frame() {
     let mut scene = moho_renderer::Scene::new();
     let mut mock = MockRenderer::new();

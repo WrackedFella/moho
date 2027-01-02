@@ -3,13 +3,13 @@ use super::query::{encode_tag, HitTag};
 use super::slide::{shape_of, WorldQueries};
 use super::PhysicsWorld;
 use crate::movement::{
-    self, Anchor, CharacterBody, CharacterCommand, CharacterEffect, Impact, MoveSettings, Push,
-    Stance, Tuning,
+    self, Anchor, CharacterBody, CharacterCommand, CharacterEffect, CharacterQueries, HullPose,
+    Impact, MoveSettings, Push, Stance, Tuning,
 };
 use glam::{Quat, Vec3};
 use rapier3d::prelude::{
     Collider, ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode, Pose,
-    QueryFilter, RigidBodyBuilder, RigidBodyHandle, SharedShape,
+    QueryFilter, QueryPipeline, RigidBodyBuilder, RigidBodyHandle, SharedShape,
 };
 use serde::{Deserialize, Serialize};
 
@@ -330,47 +330,26 @@ impl PhysicsWorld {
         let mut state = character.state(pose.translation);
         let stance = state.stance;
 
-        // Transient QueryPipeline view without this character's capsule and hit volumes, nor
-        // any other character's hit volumes; capsules still meet capsules.
-        // A walker with push settings also meets loose objects heavier than its shove mass,
-        // which block it like walls (ADR-0022).
-        let blocks = |_: ColliderHandle, collider: &Collider| {
-            settings
-                .push
-                .is_none_or(|push| !is_shoved_aside(collider, &push))
-        };
-        let mut filter = QueryFilter::default()
-            .groups(CHARACTER_GROUPS)
-            .exclude_rigid_body(handle.0)
-            .exclude_sensors();
-        if settings.push.is_some() {
-            filter = filter.groups(PUSHER_GROUPS).predicate(&blocks);
-        }
-        let queries = self.broad_phase.as_query_pipeline(
-            self.narrow_phase.query_dispatcher(),
-            &self.rigid_body_set,
-            &self.collider_set,
-            filter,
-        );
-        let world = WorldQueries {
-            queries: &queries,
-            dt,
-            own_pose: body.pose(stance),
-            own_shape: self.collider_set[collider_handle].shape(),
-        };
-
-        let impacts = movement::step(
-            &mut state,
-            command,
-            &effects,
-            &Tuning {
-                body,
-                settings: *settings,
-                gravity: settings.gravity.unwrap_or(self.gravity()),
-            },
-            dt,
-            &world,
-        );
+        let impacts = self.with_blocking_queries(handle, settings, |queries| {
+            let world = WorldQueries {
+                queries,
+                dt,
+                own_pose: body.pose(stance),
+                own_shape: self.collider_set[collider_handle].shape(),
+            };
+            movement::step(
+                &mut state,
+                command,
+                &effects,
+                &Tuning {
+                    body,
+                    settings: *settings,
+                    gravity: settings.gravity.unwrap_or(self.gravity()),
+                },
+                dt,
+                &world,
+            )
+        });
 
         self.characters
             .get_mut(&handle)
@@ -468,6 +447,126 @@ impl PhysicsWorld {
             .effects
             .push(effect);
         Ok(())
+    }
+
+    /// Run `read` on the world's queries as the character's movement sees them: without its own
+    /// capsule and hit volumes, nor any other character's hit volumes; capsules still meet
+    /// capsules. A walker with push settings also meets loose objects heavier than its shove
+    /// mass, which block it like walls (ADR-0022).
+    fn with_blocking_queries<R>(
+        &self,
+        handle: CharacterHandle,
+        settings: &MoveSettings,
+        read: impl FnOnce(&QueryPipeline<'_>) -> R,
+    ) -> R {
+        let blocks = |_: ColliderHandle, collider: &Collider| {
+            settings
+                .push
+                .is_none_or(|push| !is_shoved_aside(collider, &push))
+        };
+        let mut filter = QueryFilter::default()
+            .groups(CHARACTER_GROUPS)
+            .exclude_rigid_body(handle.0)
+            .exclude_sensors();
+        if settings.push.is_some() {
+            filter = filter.groups(PUSHER_GROUPS).predicate(&blocks);
+        }
+        let queries = self.broad_phase.as_query_pipeline(
+            self.narrow_phase.query_dispatcher(),
+            &self.rigid_body_set,
+            &self.collider_set,
+            filter,
+        );
+        read(&queries)
+    }
+
+    /// Whether the character fits with its feet at `feet` in `stance`, facing as it does now,
+    /// by the rules its movement follows: the level, other characters and the loose objects
+    /// `settings` don't ignore or shove aside block it; the character itself never does. A
+    /// `feet` that is not finite fits nowhere. A stance the body lacks falls back as in the
+    /// step: prone to crouched, crouched to standing.
+    ///
+    /// Reads the world as the last [`PhysicsWorld::step`] left it, like [`Self::cast_ray`] and
+    /// the movement itself, and changes nothing.
+    ///
+    /// # Errors
+    /// [`UnknownCharacter`] if `handle` was removed.
+    pub fn character_fits(
+        &self,
+        handle: CharacterHandle,
+        stance: Stance,
+        feet: Vec3,
+        settings: &MoveSettings,
+    ) -> Result<bool, UnknownCharacter> {
+        if !feet.is_finite() {
+            self.characters.get(&handle).ok_or(UnknownCharacter)?;
+            return Ok(false);
+        }
+        self.probe(
+            handle,
+            stance,
+            feet,
+            settings,
+            |world, pose, centre, yaw| world.fits(pose, centre, yaw),
+        )
+    }
+
+    /// How far, in metres, the character gets from `feet` along `path` in `stance` before
+    /// something stops it: the length of `path` when nothing does. The hull is swept at its
+    /// true size and stops a skin short of what it meets, as the step's own sweeps do; a path
+    /// that starts where the character does not fit, that has no length or that is not
+    /// finite, like a `feet` that is not, reaches 0. Downwards it measures a drop. The path is
+    /// a straight line: a step the character would walk up counts as a stop. Blocking is as
+    /// for [`Self::character_fits`].
+    ///
+    /// Reads the world as the last [`PhysicsWorld::step`] left it, like [`Self::cast_ray`] and
+    /// the movement itself, and changes nothing.
+    ///
+    /// # Errors
+    /// [`UnknownCharacter`] if `handle` was removed.
+    pub fn character_reach(
+        &self,
+        handle: CharacterHandle,
+        stance: Stance,
+        feet: Vec3,
+        path: Vec3,
+        settings: &MoveSettings,
+    ) -> Result<f32, UnknownCharacter> {
+        if !feet.is_finite() || !path.is_finite() {
+            self.characters.get(&handle).ok_or(UnknownCharacter)?;
+            return Ok(0.0);
+        }
+        self.probe(
+            handle,
+            stance,
+            feet,
+            settings,
+            |world, pose, centre, yaw| world.reach(pose, centre, yaw, path),
+        )
+    }
+
+    /// Ask `question` about the hull the character has in `stance` with its feet at `feet`,
+    /// facing as it does now, on the world as its step sees it but moving nothing.
+    fn probe<R>(
+        &self,
+        handle: CharacterHandle,
+        stance: Stance,
+        feet: Vec3,
+        settings: &MoveSettings,
+        question: impl FnOnce(&WorldQueries<'_>, HullPose, Vec3, f32) -> R,
+    ) -> Result<R, UnknownCharacter> {
+        let character = self.characters.get(&handle).ok_or(UnknownCharacter)?;
+        let pose = character.body.pose(stance);
+        let centre = feet + Vec3::Y * character.body.centre_above_feet(stance);
+        Ok(self.with_blocking_queries(handle, settings, |queries| {
+            let world = WorldQueries {
+                queries,
+                dt: 0.0,
+                own_pose: character.body.pose(character.stance),
+                own_shape: self.collider_set[character.collider].shape(),
+            };
+            question(&world, pose, centre, character.yaw)
+        }))
     }
 
     /// The character's current state, or `None` for an unknown handle.
@@ -6382,6 +6481,7 @@ mod tests {
                 jump: t % 61 == 7,
                 stance: [Stance::Stand, Stance::Crouch, Stance::Stand, Stance::Prone][(t / 40) % 4],
                 lean: [0.0, 1.0, -1.0, 0.5][(t / 25) % 4],
+                carry: None,
             }
         }
 
