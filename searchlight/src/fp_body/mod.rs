@@ -145,10 +145,10 @@ fn bone(model: &Model, bone: Bone) -> usize {
 /// Turns `hold_r` in the posed `nodes` about its own place by the smallest rotation taking its +Z
 /// (the rifle's barrel) onto the forearm, the line from the right elbow to the right hand.
 ///
-/// A hand that holds the rifle alone, with no support hand to aim it, lets the rifle lie along
-/// the forearm; later one-handed poses reuse this. `nodes` are the posed node transforms in the
-/// body's frame and are changed in place; the hold's position does not move, and the rifle and
-/// magazine placed from it follow. A forearm of no length leaves the hold as posed.
+/// For a hand that holds the rifle alone, with no support hand to aim it. `nodes` are the posed
+/// node transforms in the body's frame and are changed in place; the hold's position does not
+/// move, and the rifle and magazine placed from it follow. A forearm of no length leaves the hold
+/// as posed.
 pub(crate) fn lay_hold_along_forearm(model: &Model, nodes: &mut [Affine3A]) {
     let Some(hold) = node_index(model, RIFLE_HAND.hold) else {
         return;
