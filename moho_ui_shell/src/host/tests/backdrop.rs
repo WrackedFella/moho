@@ -258,6 +258,78 @@ fn tooltip_panels_hold_their_painted_text() {
 }
 
 #[test]
+fn a_changed_settings_row_paints_one_dot_left_of_it_until_it_is_set_back() {
+    const MARK: [u8; 4] = [1, 2, 250, 255];
+    const SIZE: [f32; 2] = [1280.0, 720.0];
+    let settings = EngineSettings {
+        mouse_sensitivity: 2.5,
+        mouse_smoothing: false,
+        invert_mouse_y: false,
+        master_volume: 10.0,
+        sound_effect_volume: 8.0,
+        music_volume: 6.0,
+        ui_volume: 7.0,
+        shadow_quality: 3,
+        ssao_quality: 3,
+        effects_quality: 3,
+        scatter_quality: 3,
+        window_mode: moho_core::prefs::WindowMode::Windowed,
+        resolution: (1920, 1080),
+    };
+    let screen = MenuScreen {
+        items: vec![
+            MenuItem::Setting(EngineSetting::MusicVolume),
+            MenuItem::Apply,
+        ],
+        settings: Some(settings),
+        ..MenuScreen::default()
+    };
+    let row = crate::menu::layout(&screen, SIZE)[0];
+    let mut shell = shell();
+    shell.menu_mut().push(screen);
+    shell
+        .menu_mut()
+        .palette_mut()
+        .set(crate::paint_role::PaintRole::SettingChanged, MARK);
+    let fill = egui::Color32::from_rgba_unmultiplied(MARK[0], MARK[1], MARK[2], MARK[3]);
+    let dots = |shell: &mut UiShell<Cmd, Choice>| -> Vec<egui::Pos2> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(SIZE[0], SIZE[1]),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| shell.paint(ui.ctx()));
+        output.textures_delta.clear();
+        let mut shapes = Vec::new();
+        for clipped in &output.shapes {
+            flat_shapes(&clipped.shape, &mut shapes);
+        }
+        shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Circle(circle) if circle.fill == fill => Some(circle.center),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let before = dots(&mut shell);
+    shell.route(Input::Key(Key::ArrowRight), true, false);
+    let changed = dots(&mut shell);
+    shell.route(Input::Key(Key::ArrowLeft), true, false);
+    let set_back = dots(&mut shell);
+
+    assert_eq!(before, []);
+    assert_eq!(changed.len(), 1, "one dot for the one changed row");
+    assert!(changed[0].x < row.min[0], "the dot is left of the row");
+    assert_eq!(changed[0].y, (row.min[1] + row.max[1]) / 2.0);
+    assert_eq!(set_back, [], "set back, the dot is gone");
+}
+
+#[test]
 fn a_framed_grid_is_painted_with_its_gridlines_and_fills_over_the_wells() {
     use crate::lists::{Frame, GridCell, GridPos};
     let mut shell = shell();
