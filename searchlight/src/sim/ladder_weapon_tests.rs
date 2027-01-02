@@ -526,6 +526,79 @@ fn getting_on_stops_a_magazine_load() {
     );
 }
 
+#[test]
+fn a_magazine_load_asked_on_a_ladder_never_starts() {
+    let mut config = with_round_defs(config());
+    config.loadout = config
+        .loadout
+        .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+    let mut sim = on_the_ladder_with(config);
+    let before = sim.loadout().clone();
+
+    sim.tick(&loading(Source::Inventory(0), 1), DT);
+
+    assert_eq!(sim.loading(), None, "the load started on the ladder");
+    idle_for(&mut sim, 5 * L);
+    assert_eq!(sim.loadout(), &before, "rounds went in on the ladder");
+}
+
+/// A sim at the foot of the ladder whose rifle is lowered, on the ladder when `mounted`.
+fn lowered(mounted: bool) -> SearchlightSim {
+    let mut sim = at_the_bottom_with(config());
+    let lower = SearchlightCommand {
+        low_ready: Some(CarryRequest::Lower),
+        ..idle()
+    };
+    sim.tick(&lower, DT);
+    hold(&mut sim, &idle(), 5);
+    if mounted {
+        get_on(&mut sim);
+    }
+    sim
+}
+
+#[test]
+fn aiming_on_a_ladder_raises_nothing_but_on_the_floor_it_does() {
+    let aiming = SearchlightCommand {
+        aiming: true,
+        ..idle()
+    };
+    let mut floor = lowered(false);
+    let mut ladder = lowered(true);
+    let (floor_before, ladder_before) = (floor.carry_pose(), ladder.carry_pose());
+
+    hold(&mut floor, &aiming, 10);
+    hold(&mut ladder, &aiming, 10);
+
+    assert_ne!(floor.carry_pose(), floor_before, "aiming raises nothing");
+    assert_eq!(
+        ladder.carry_pose(),
+        ladder_before,
+        "aiming raised the rifle"
+    );
+}
+
+#[test]
+fn space_facing_the_rungs_leaves_clipped_by_the_wall_and_falls() {
+    let mut sim = halfway_up();
+    let wall = 5.0 - CAPSULE_RADIUS;
+
+    sim.tick(&jump_held(), DT);
+    let mut nearest = sim.player().position.z;
+    for _ in 0..240 {
+        sim.tick(&idle(), DT);
+        nearest = nearest.max(sim.player().position.z);
+    }
+
+    assert_eq!(sim.on_ladder(), None, "Space did not leave");
+    assert!(
+        nearest <= wall + 0.01,
+        "the push tunnelled into the wall: centre at z {nearest}, wall at {wall}"
+    );
+    assert!(sim.player().grounded, "the player never reached the floor");
+    assert_near(feet(&sim).y, 0.0, 0.05, "the floor");
+}
+
 /// Ticks a pull each tick from `sim` and returns the index of the first shot and of `Drawn`.
 fn first_shot_and_draw(sim: &mut SearchlightSim, ticks: usize) -> (Option<usize>, Option<usize>) {
     let feedback = run(sim, &vec![pull(); ticks]);
