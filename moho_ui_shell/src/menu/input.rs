@@ -177,7 +177,9 @@ impl<A: Clone> MenuStack<A> {
     /// [`MenuStack::drag`] follows until the left button is released.
     ///
     /// On a lists screen a `double` press picks the row's first action; elsewhere `double` is
-    /// ignored.
+    /// ignored. A press on an item with a modifier held that a live bar entry binds to a left
+    /// click selects the item and chooses that entry instead, leaving no press pending and
+    /// ignoring `double`.
     pub fn click(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
         if let Some(Layer::Lists(open)) = self.screens.last()
             && let Some(event) = open.click_prompt(point, size)
