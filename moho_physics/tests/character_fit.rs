@@ -724,7 +724,7 @@ fn a_huge_path_reaches_a_number_never_nan() {
 }
 
 #[test]
-fn a_path_of_tiny_length_reaches_nothing_or_its_length_never_nan() {
+fn a_path_of_tiny_length_on_open_floor_reaches_its_length() {
     let body = crouching_body();
     let (world, handle) = scene(&[], body, Vec3::new(-20.0, 0.0, 0.0));
 
@@ -739,9 +739,10 @@ fn a_path_of_tiny_length_reaches_nothing_or_its_length_never_nan() {
             )
             .expect("live");
 
+        assert!(!reach.is_nan(), "{tiny}: got NaN");
         assert!(
-            reach == 0.0 || reach == tiny,
-            "{tiny}: got {reach}, neither nothing nor the length"
+            (reach - tiny).abs() <= tiny * 1e-6,
+            "{tiny}: open floor is clear, so the whole length, got {reach}"
         );
     }
 }
