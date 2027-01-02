@@ -10,6 +10,7 @@ mod input;
 mod paint;
 mod settings_rows;
 mod stack;
+mod waiting;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;

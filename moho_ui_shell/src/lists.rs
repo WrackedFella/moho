@@ -65,6 +65,8 @@ mod tabs;
 #[cfg(test)]
 mod tabs_tests;
 #[cfg(test)]
+mod tap_hold_tests;
+#[cfg(test)]
 mod target_tests;
 mod tooltips;
 pub use tabs::{Tab, Tabs};
