@@ -199,6 +199,24 @@ impl<A: Clone> OpenLists<A> {
         self.select(Some((hit.list, row))).into_iter().collect()
     }
 
+    /// Focuses and selects the item under `point` as a plain press would, leaving no press
+    /// pending. `None`, with nothing changed, when a plain press there would not select an item: a
+    /// pinned tooltip, an open action list, a held row, empty space or nothing is under it.
+    pub(crate) fn select_under(
+        &mut self,
+        point: [f32; 2],
+        size: [f32; 2],
+    ) -> Option<Vec<MenuEvent<A>>> {
+        if self.on_pin(point) || self.actions.is_some() || self.held.is_some() {
+            return None;
+        }
+        let hit = self.hit(point, size)?;
+        let row = hit.row?;
+        self.grab = None;
+        self.set_focus(hit.list, row);
+        Some(self.select(Some((hit.list, row))).into_iter().collect())
+    }
+
     /// The left button let go at `point`. After a press on an item, a release `DRAG_DISTANCE` or
     /// more from it with no drag begun starts the drag there. A release of a drag on another
     /// row, cell or list places the row there as a click would, keeping the cell it was grabbed

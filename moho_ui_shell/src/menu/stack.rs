@@ -106,6 +106,12 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// Forgets the held modifiers: their release went where the stack cannot see it, so a modifier
+    /// counts again only once it is pressed again.
+    pub(crate) fn forget_modifiers(&mut self) {
+        self.modifiers = Modifiers::NONE;
+    }
+
     /// Ends a capture in progress without an event.
     pub fn cancel_capture(&mut self) {
         if let Some(Layer::Menu(open)) = self.screens.last_mut() {

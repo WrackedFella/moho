@@ -470,6 +470,8 @@ impl<G, A: Clone> UiShell<G, A> {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
+            // The console takes the release of a key held as it opens.
+            self.menu.forget_modifiers();
         }
         if routing != Routing::Game {
             return routing;
@@ -547,6 +549,10 @@ impl<G, A: Clone> UiShell<G, A> {
             };
             self.feed(event, routing);
             return routing;
+        }
+        if matches!(event, WindowEvent::Focused(false)) {
+            // A release in another window never arrives (Wayland sends none).
+            self.menu.forget_modifiers();
         }
         if let WindowEvent::MouseWheel { delta, .. } = event
             && self.menu.is_open()

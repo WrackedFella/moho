@@ -3,7 +3,7 @@
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
-use crate::key_bar::{chosen, modifiers_after};
+use crate::key_bar::{chosen, chosen_with_modifier, modifiers_after};
 use crate::lists::ListId;
 use crate::settings::Control;
 
@@ -195,6 +195,19 @@ impl<A: Clone> MenuStack<A> {
             }
         }
         if let Some(at) = self.bar_entry_at(point, size) {
+            self.dragging = None;
+            self.events.extend(self.bar_event(at));
+            return;
+        }
+        if matches!(self.screens.last(), Some(Layer::Lists(_)))
+            && self.bar_is_live()
+            && let Some(at) =
+                chosen_with_modifier(self.bar(), Input::Mouse(MouseButton::Left), self.modifiers)
+            && self.through_lists(|open| match open.select_under(point, size) {
+                Some(events) => (true, events),
+                None => (false, Vec::new()),
+            }) == Some(true)
+        {
             self.dragging = None;
             self.events.extend(self.bar_event(at));
             return;
