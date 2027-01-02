@@ -707,7 +707,7 @@ Settled entries keep their numbers so references stay stable.
 66. **Enemies at long range:** mostly answered (Justin, 2027-01-01): enemies can see far, and noticing gets much slower past about 30 m; a group shot at with no answer breaks the line (§4.11). Open: whether a strong group should instead close in on a distant shooter, which waits for group stances ([#1055](https://github.com/WrackedFella/moho/issues/1055)).
 67. **When a generated place changes:** does a generated dungeon keep its layout for the whole run, or change at some nightly resets? Decide with the later phase (§4.13).
 68. **Throwing things:** an empty magazine is the first thing thrown to make a noise. Should there also be bolts, as in STALKER, which never run out and would later find anomalies too? Which key throws, and does the throw share the grenade's aim? Lean: one throw action for all three, and bolts with the first anomalies. Decide when the throwing card gets its tech spec.
-69. **Stealth and disguise:** a fuller stealth system and disguises are a future idea that Justin is planning himself, after the prototype. No rules yet.
+69. **Stealth and disguise:** the prototype's stealth is the basic detection of §4.11, soft cover included, refined through playtests. What goes beyond it, and disguises, are a future idea that Justin is planning himself. No rules yet.
 
 ## 10 Engine fit and engine requests
 
