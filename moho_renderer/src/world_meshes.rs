@@ -210,6 +210,23 @@ impl WorldMeshes {
         self.placed_draws(&self.shadow_only)
     }
 
+    /// Stub: records nothing yet. Drawn everywhere but in the main view itself.
+    pub fn place_hidden_in_main_view(
+        &mut self,
+        id: WorldMeshId,
+        transform: glam::Affine3A,
+        material: u32,
+        texture: Option<TextureId>,
+    ) {
+        let _ = (id, transform, material, texture);
+    }
+
+    /// Stub: lists nothing yet. `(mesh handle, texture handle, instance)`, in id order and
+    /// call order.
+    pub fn hidden_in_main_view_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
+        std::iter::empty()
+    }
+
     /// Drop every placement; the renderer calls this each frame.
     pub fn clear_placements(&mut self) {
         self.placements.clear();

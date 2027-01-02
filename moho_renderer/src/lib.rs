@@ -142,6 +142,16 @@ pub trait RendererBackend {
     fn enqueue_shadow_only_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
         let _ = (mesh, instances);
     }
+    /// Queue a previously-registered mesh drawn everywhere but in the main view itself. The
+    /// default draws nothing; it must not fall back to an ordinary draw.
+    fn enqueue_hidden_in_main_view_draw(
+        &mut self,
+        mesh: u32,
+        texture: u32,
+        instances: &[InstanceGpu],
+    ) {
+        let _ = (mesh, texture, instances);
+    }
     /// Upload the skin (four joints and weights per vertex) of the mesh under `mesh`,
     /// registered by [`register_world_mesh`](Self::register_world_mesh). No-op by default.
     fn register_skin(&mut self, mesh: u32, joints: &[[u16; 4]], weights: &[[f32; 4]]) {
