@@ -750,17 +750,13 @@ impl SearchlightSim {
         let lowered = matches!(self.carry.phase(), Phase::Lowering { .. } | Phase::Down);
         let raise_ticks = self.carry_tuning.raise_ticks;
         if let Some(work) = self.hand_work.now {
-            let (pose, returns) = match work {
-                HandWork::Reload(view) => (
-                    if view.stage == Stage::Charge {
-                        charge_pose_for(self.drawn_posture())
-                    } else {
-                        SHIPPED_WORK_POSE
-                    },
-                    view.stage == Stage::Charge && view.elapsed * 4 >= view.ticks * 3,
-                ),
-                HandWork::Check(view) => (SHIPPED_WORK_POSE, view.elapsed * 4 >= view.ticks * 3),
+            let pose = match work {
+                HandWork::Reload(view) if view.stage == Stage::Charge => {
+                    charge_pose_for(self.drawn_posture())
+                }
+                HandWork::Reload(_) | HandWork::Check(_) => SHIPPED_WORK_POSE,
             };
+            let returns = work.returns();
             if returns && lowered {
                 self.held_ease
                     .aim(low_ready_for(self.drawn_posture()), WORK_LOWER_TICKS);

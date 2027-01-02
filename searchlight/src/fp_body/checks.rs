@@ -1152,8 +1152,8 @@ impl WorkTimes {
                                 moment,
                                 let_go: (stage == Some(Stage::Charge)
                                     && !moment.settled
-                                    && work_progress(moment.work).0 < LET_GO_TICKS)
-                                    .then(|| (seat_end, work_progress(moment.work).0)),
+                                    && moment.work.progress().0 < LET_GO_TICKS)
+                                    .then(|| (seat_end, moment.work.progress().0)),
                                 carry_down,
                             })
                     })
@@ -1256,7 +1256,7 @@ fn check_work_stance(
     let mut palette = Vec::new();
     for case in moments {
         let work = case.moment.work;
-        let (tick, _) = work_progress(work);
+        let (tick, _) = work.progress();
         let work_name = work_named(work, case.carry_down);
         let rifle = work_rifle_pose_carried(poses, &case.moment, prone, case.carry_down);
         let animator = played(body, &idle, work);
@@ -1308,14 +1308,6 @@ fn check_work_stance(
     Ok(())
 }
 
-/// The ticks `work` has run and the ticks it takes.
-pub(crate) fn work_progress(work: HandWork) -> (u32, u32) {
-    match work {
-        HandWork::Reload(view) => (view.elapsed, view.ticks),
-        HandWork::Check(view) => (view.elapsed, view.ticks),
-    }
-}
-
 /// The rifle's pose at `moment`, eased as the sim eases it: raised to the work pose over the
 /// carry's raise ticks from the start of the reload or the check; through the charge, eased on to
 /// the charge pose over the same ticks from the stage's first; and from 0.75 of the charge or the
@@ -1334,7 +1326,7 @@ pub(crate) fn work_rifle_pose_carried(
     prone: bool,
     carry_down: bool,
 ) -> HeldPose {
-    let (tick, ticks) = work_progress(moment.work);
+    let (tick, ticks) = moment.work.progress();
     let (rest, back_ticks) = if carry_down {
         (
             low_ready_for(if prone {
@@ -1353,14 +1345,14 @@ pub(crate) fn work_rifle_pose_carried(
     } else {
         poses.charge
     };
-    let (charging, returns) = match moment.work {
+    let charging = matches!(
+        moment.work,
         HandWork::Reload(ReloadView {
             stage: Stage::Charge,
             ..
-        }) => (true, true),
-        HandWork::Reload(_) => (false, false),
-        HandWork::Check(_) => (false, true),
-    };
+        })
+    );
+    let returns = charging || matches!(moment.work, HandWork::Check(_));
     if moment.settled {
         return if charging { charge_goal } else { poses.work };
     }

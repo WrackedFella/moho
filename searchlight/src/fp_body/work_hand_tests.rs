@@ -1396,7 +1396,7 @@ fn the_work_check_poses_only_what_the_game_draws() {
         let cases = times.moments();
 
         for case in &cases {
-            let (elapsed, _) = super::checks::work_progress(case.moment.work);
+            let (elapsed, _) = case.moment.work.progress();
             let charge = matches!(
                 case.moment.work,
                 HandWork::Reload(ReloadView {

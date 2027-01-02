@@ -40,6 +40,34 @@ pub enum HandWork {
     Check(CheckView),
 }
 
+impl HandWork {
+    /// The ticks the work has run and the ticks it takes.
+    #[must_use]
+    pub fn progress(self) -> (u32, u32) {
+        match self {
+            Self::Reload(view) => (view.elapsed, view.ticks),
+            Self::Check(view) => (view.elapsed, view.ticks),
+        }
+    }
+
+    /// Whether the rifle is on its way back from the work: the charge stage or the check, from
+    /// 0.75 of its ticks. Remove and seat never return.
+    #[must_use]
+    pub fn returns(self) -> bool {
+        let (elapsed, ticks) = self.progress();
+        let returning = match self {
+            Self::Reload(view) => view.stage == Stage::Charge,
+            Self::Check(_) => true,
+        };
+        returning && elapsed * 4 >= ticks * 3
+    }
+}
+
+/// `ticks`, or one for a work of no ticks.
+fn at_least_one(ticks: u32) -> NonZeroU32 {
+    NonZeroU32::new(ticks).unwrap_or(NonZeroU32::MIN)
+}
+
 /// The work the left hand does now, and the work it last let go of with the ticks since: plain
 /// sim state, from which a frame works out the hand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,12 +187,7 @@ pub(super) fn played(model: &Model, animator: &Animator, work: HandWork) -> Anim
         HandWork::Check(view) => (CHECK_CLIP, view.elapsed, view.ticks),
     };
     let mut played = animator.clone();
-    play_upper_body_action(
-        model,
-        &mut played,
-        clip,
-        NonZeroU32::new(ticks.max(1)).expect("at least one"),
-    );
+    play_upper_body_action(model, &mut played, clip, at_least_one(ticks));
     for _ in 0..elapsed {
         played.advance(model, 1.0 / crate::TICK_HZ as f32);
     }
@@ -197,7 +220,10 @@ fn belongs(handle: &ChargeHandle, work: HandWork, clip: Affine3A) -> Affine3A {
     else {
         return clip;
     };
-    let (place, share) = charge_path(handle.place, elapsed as f32 / ticks.max(1) as f32);
+    let (place, share) = charge_path(
+        handle.place,
+        elapsed as f32 / at_least_one(ticks).get() as f32,
+    );
     let (_, turn, _) = handle.grip.to_scale_rotation_translation();
     let onto = Affine3A::from_rotation_translation(
         turn.inverse(),
