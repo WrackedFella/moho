@@ -46,6 +46,8 @@ pub enum MenuAction {
     /// Runs the first action of the selected row that needs no second row, on an inventory
     /// screen's key bar.
     UseSelected,
+    /// Sends the selected row to the other container, on an inventory screen's key bar.
+    QuickMove,
     /// Opens a Settings page.
     Page(SettingsPage),
     /// Switches to the level at this index of [`LEVELS`].
@@ -151,6 +153,7 @@ impl MenuAction {
             MenuAction::Item(_) => "Item",
             MenuAction::ItemAction(_) => "Item action",
             MenuAction::UseSelected => "Use",
+            MenuAction::QuickMove => "Quick move",
             MenuAction::Page(page) => page.label(),
             MenuAction::Level(index) => {
                 LEVELS
@@ -945,6 +948,7 @@ mod tests {
             "E",
             "F",
             "Tab",
+            "Shift+X",
             "K",
             "Shift",
             "/",
