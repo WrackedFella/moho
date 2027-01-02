@@ -588,11 +588,12 @@ impl<A> MenuStack<A> {
     /// stays. An open action list is replaced, a mouse press still down is forgotten. Nothing
     /// opens while a row is carried or an action waits for its second row. The screen is
     /// unchanged when it returns `false`.
-    pub fn open_actions(&mut self, _on: &RowRef<A>) -> bool
+    pub fn open_actions(&mut self, on: &RowRef<A>) -> bool
     where
         A: Clone + PartialEq,
     {
-        false
+        self.through_lists(|open| (open.open_actions_on(on), Vec::new()))
+            .unwrap_or(false)
     }
 
     /// Places the carried item, or picks the second row of a waiting action, as Enter does.

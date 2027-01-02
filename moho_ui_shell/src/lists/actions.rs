@@ -205,8 +205,8 @@ impl<A> OpenLists<A> {
 
 impl<A: Clone> OpenLists<A> {
     /// The keys while the action list is open: Up and Down move among the actions and wrap, a
-    /// non-repeat Enter picks the focused one, and a non-repeat Escape, Space or right click
-    /// closes the list. Nothing else does anything.
+    /// non-repeat Enter picks the focused one, and a non-repeat Escape or right click closes the
+    /// list. Nothing else does anything.
     pub(super) fn on_key_in_actions(&mut self, input: Input, repeat: bool) -> Option<MenuEvent<A>> {
         let count = self.action_count();
         match input {
@@ -216,7 +216,7 @@ impl<A: Clone> OpenLists<A> {
                 }
             }
             Input::Key(Key::Enter) if !repeat => return self.pick_action(),
-            Input::Key(Key::Escape | Key::Space) | Input::Mouse(MouseButton::Right) if !repeat => {
+            Input::Key(Key::Escape) | Input::Mouse(MouseButton::Right) if !repeat => {
                 self.actions = None;
             }
             _ => {}
@@ -264,6 +264,25 @@ impl<A: Clone> OpenLists<A> {
 }
 
 impl<A: Clone + PartialEq> OpenLists<A> {
+    /// Opens the action list of the row `on` as a right click on it does: the row takes the focus,
+    /// an open list is replaced, a press still down is forgotten and the selection stays. `false`,
+    /// with the screen unchanged, when the row is not there, is not shown, offers no actions, or
+    /// something is held.
+    pub(crate) fn open_actions_on(&mut self, on: &RowRef<A>) -> bool {
+        let Some((list, row)) = find_row(&self.data.lists, on) else {
+            return false;
+        };
+        let shown = &self.data.lists[list];
+        let item = &shown.rows[row];
+        if self.held.is_some() || item.actions.is_empty() || !row_shown(shown, item) {
+            return false;
+        }
+        self.grab = None;
+        self.set_focus(list, row);
+        self.open_actions();
+        self.actions.is_some()
+    }
+
     /// Starts `action` on the row `on` as a pick from that row's action list would: lets go of
     /// what is held or dragged, focuses the row, opens its action list on the action and picks
     /// it. `None` when nothing started: the row or the action is not there, or the screen does
