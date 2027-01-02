@@ -28,6 +28,7 @@ fn button(label: &str, action: Choice) -> MenuItem<Choice> {
     MenuItem::Button {
         label: label.to_owned(),
         action,
+        greyed: false,
     }
 }
 

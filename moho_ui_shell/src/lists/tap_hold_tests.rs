@@ -731,6 +731,7 @@ fn on_a_menu_screen_a_press_entry_acts_on_the_press_and_a_hold_does_nothing() {
             items: vec![MenuItem::Button {
                 label: "Play".to_owned(),
                 action: 1,
+                greyed: false,
             }],
             bar,
             ..MenuScreen::default()

@@ -11,6 +11,12 @@ use super::{
     Layer, MenuItem, MenuStack, ROW_PITCH, ROW_SIZE, Rect, RowNode, RowRole, SETTING_SIZE,
 };
 
+/// Side of a mark's dot, in points.
+const MARK_SIZE: f32 = 8.0;
+/// Space between a mark's dot and its row, in points; with the dot it stays inside the panel's
+/// 16-point margin.
+const MARK_GAP: f32 = 4.0;
+
 impl<A> MenuStack<A> {
     /// The text of the top screen on a window `size` points across: its title above the rows,
     /// then one centre-anchored text per row with the focused one in its own colour.
@@ -22,6 +28,8 @@ impl<A> MenuStack<A> {
         };
         let normal = self.palette.color(PaintRole::Text);
         let focused = self.palette.color(PaintRole::TextFocused);
+        let greyed = self.palette.color(PaintRole::TextGreyed);
+        let greyed_focused = self.palette.color(PaintRole::TextGreyedFocused);
         let rows = open.rects(size);
         let visible = open.visible(size);
         let text =
@@ -68,7 +76,12 @@ impl<A> MenuStack<A> {
         }
         for row in visible {
             let (item, rect) = (&open.screen.items[row], rows[row]);
-            let color = if row == open.focus { focused } else { normal };
+            let color = match (open.is_greyed(row), row == open.focus) {
+                (true, true) => greyed_focused,
+                (true, false) => greyed,
+                (false, true) => focused,
+                (false, false) => normal,
+            };
             match item {
                 MenuItem::Button { label, .. } => texts.push(centred(label, centre_y(rect), color)),
                 MenuItem::Apply => texts.push(centred("Apply", centre_y(rect), color)),
@@ -130,6 +143,26 @@ impl<A> MenuStack<A> {
         };
         let rows = open.rects(size);
         rows[open.visible(size)].to_vec()
+    }
+
+    /// The dots of the changed rows in view of the top menu screen on a window `size` points
+    /// across, each in the margin left of its row at the row's height; empty on any other screen.
+    pub(crate) fn marks(&self, size: [f32; 2]) -> Vec<Rect> {
+        let Some(Layer::Menu(open)) = self.screens.last() else {
+            return Vec::new();
+        };
+        let rects = open.rects(size);
+        open.visible(size)
+            .filter(|row| open.is_changed(*row))
+            .map(|row| {
+                let rect = rects[row];
+                let y = centre_y(rect);
+                Rect {
+                    min: [rect.min[0] - MARK_GAP - MARK_SIZE, y - MARK_SIZE / 2.0],
+                    max: [rect.min[0] - MARK_GAP, y + MARK_SIZE / 2.0],
+                }
+            })
+            .collect()
     }
 
     /// The boxes of the grid items in view on the top lists screen on a window `size` points
@@ -249,7 +282,7 @@ impl<A> MenuStack<A> {
                     rect: rects[row],
                     label,
                     role,
-                    enabled: true,
+                    enabled: !open.is_greyed(row),
                 })
             })
             .collect()
@@ -526,7 +559,10 @@ mod tests {
                 },
             ),
             node(rects[4], "Field of view", RowRole::Slider { value: 90.0 }),
-            node(rects[5], "Apply", RowRole::Button),
+            RowNode {
+                enabled: false,
+                ..node(rects[5], "Apply", RowRole::Button)
+            },
         ];
         assert_eq!(nodes, expected, "Control and Details rows give none");
         assert_eq!(

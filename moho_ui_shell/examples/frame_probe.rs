@@ -170,6 +170,7 @@ fn fixed_shell() -> Result<UiShell<(), Choice>> {
     let button = |label: &str, action| MenuItem::Button {
         label: label.to_owned(),
         action,
+        greyed: false,
     };
     shell.menu_mut().push(MenuScreen {
         title: Some("Frame probe".to_owned()),

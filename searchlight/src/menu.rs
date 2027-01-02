@@ -133,6 +133,7 @@ impl MenuAction {
         MenuItem::Button {
             label: self.label().to_owned(),
             action: self,
+            greyed: false,
         }
     }
 
@@ -397,6 +398,7 @@ pub fn controls_rows_with(
                 Chevron::Closed
             }),
             mode: action.toggleable().then(|| draft.mode(action)),
+            changed: false,
         });
         if is_open {
             for slot in [Slot::Primary, Slot::Secondary] {
@@ -1227,7 +1229,7 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                MenuItem::Button { label, action } => Some((label.clone(), *action)),
+                MenuItem::Button { label, action, .. } => Some((label.clone(), *action)),
                 _ => None,
             })
             .collect()

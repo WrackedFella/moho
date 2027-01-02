@@ -80,6 +80,7 @@ fn settings_screen() -> MenuScreen<()> {
     items.push(MenuItem::Button {
         label: "Back".to_owned(),
         action: (),
+        greyed: false,
     });
     MenuScreen {
         title: Some("Settings".to_owned()),
@@ -99,6 +100,7 @@ fn controls_screen() -> MenuScreen<()> {
             note: None,
             chevron: None,
             mode: None,
+            changed: false,
         })
         .collect();
     MenuScreen {
@@ -219,6 +221,7 @@ fn short_labels_on_wide_rows_still_get_a_panel_as_wide_as_the_row_column() {
             .map(|label| MenuItem::Button {
                 label: label.to_owned(),
                 action: (),
+                greyed: false,
             })
             .to_vec(),
         back: None,

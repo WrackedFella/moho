@@ -70,6 +70,7 @@ fn painted(cells: &[CellPaint], greyed: &[FillPaint], tip: &TooltipPaint) -> Pai
                 headers: &[],
                 cells,
                 greyed,
+                marks: &[],
                 tooltips: std::slice::from_ref(tip),
                 bar: &[],
             },

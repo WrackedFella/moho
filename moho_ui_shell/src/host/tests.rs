@@ -42,6 +42,7 @@ fn main_screen() -> MenuScreen<Choice> {
     let button = |label: &str, action| MenuItem::Button {
         label: label.to_owned(),
         action,
+        greyed: false,
     };
     MenuScreen {
         title: None,
@@ -149,6 +150,7 @@ fn controls_shell() -> UiShell<Cmd, Choice> {
             note: None,
             chevron: None,
             mode: None,
+            changed: false,
         })
         .collect();
     let mut shell = shell();

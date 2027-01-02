@@ -1295,6 +1295,7 @@ mod settings_tests {
         MenuItem::Button {
             label: "Back".to_owned(),
             action: MenuAction::Back,
+            greyed: false,
         }
     }
 
@@ -1351,6 +1352,7 @@ mod settings_tests {
             &MenuItem::Button {
                 label: page.label().to_owned(),
                 action: MenuAction::Page(page),
+                greyed: false,
             },
         );
         press_keys(game, ctx, &[Key::Enter]);
@@ -1729,6 +1731,12 @@ mod settings_tests {
             let mut shell = game.stage.shell();
             shell.menu_mut().top().and_then(|screen| screen.settings)
         };
+        change(
+            &mut game,
+            &mut ctx,
+            EngineSetting::SsaoQuality,
+            &[Key::ArrowLeft],
+        );
         click_apply(&mut game, &mut ctx);
 
         assert_eq!(after_back, (None, Saved::Windowed));

@@ -149,6 +149,7 @@ fn with_nothing_to_open_the_game_is_told_and_the_screen_does_not_change() {
         items: vec![MenuItem::Button {
             label: "Resume".to_owned(),
             action: 5,
+            greyed: false,
         }],
         ..MenuScreen::default()
     });

@@ -605,6 +605,7 @@ fn a_bound_click_on_a_menu_screen_chooses_what_a_plain_one_does() {
     let button = |label: &str, action| MenuItem::Button {
         label: label.to_owned(),
         action,
+        greyed: false,
     };
     let mut stack = MenuStack::new();
     stack.push(MenuScreen {

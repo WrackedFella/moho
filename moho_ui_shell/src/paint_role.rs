@@ -87,6 +87,12 @@ pub enum PaintRole {
     TabCurrent,
     /// A header's greyed tab.
     TabGreyed,
+    /// A greyed menu row.
+    TextGreyed,
+    /// The focused menu row when it is greyed: a dim yellow.
+    TextGreyedFocused,
+    /// The dot left of a settings row whose value is changed and not applied.
+    SettingChanged,
     /// A role the game names itself.
     Game(GameRole),
 }
@@ -110,6 +116,9 @@ impl PaintRole {
             | Self::Game(_) => [220, 220, 220, 255],
             Self::TabCurrent => [235, 235, 235, 255],
             Self::TabGreyed => [90, 90, 90, 255],
+            Self::TextGreyed => [130, 130, 130, 255],
+            Self::TextGreyedFocused => [150, 130, 50, 255],
+            Self::SettingChanged => [120, 190, 255, 255],
             Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
                 [255, 220, 80, 255]
             }

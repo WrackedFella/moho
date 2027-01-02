@@ -345,6 +345,7 @@ fn a_start_on_a_menu_screen_or_no_screen_says_so() {
         items: vec![MenuItem::Button {
             label: "Resume".to_owned(),
             action: 5,
+            greyed: false,
         }],
         ..MenuScreen::default()
     });
