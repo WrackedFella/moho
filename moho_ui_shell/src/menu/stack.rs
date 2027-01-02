@@ -67,7 +67,7 @@ impl<A> MenuStack<A> {
     fn opening(&mut self) {
         self.dragging = None;
         if self.screens.is_empty() {
-            self.modifiers = Modifiers::NONE;
+            self.forget_modifiers();
         }
     }
 
@@ -81,7 +81,7 @@ impl<A> MenuStack<A> {
     /// Closes every screen.
     pub fn clear(&mut self) {
         self.dragging = None;
-        self.modifiers = Modifiers::NONE;
+        self.forget_modifiers();
         self.screens.clear();
     }
 

@@ -203,9 +203,9 @@ impl<A: Clone> MenuStack<A> {
             && self.bar_is_live()
             && let Some(at) =
                 chosen_with_modifier(self.bar(), Input::Mouse(MouseButton::Left), self.modifiers)
-            && self.through_lists(|open| match open.select_under(point, size) {
-                Some(events) => (true, events),
-                None => (false, Vec::new()),
+            && self.through_lists(|open| {
+                open.select_under(point, size)
+                    .map_or((false, Vec::new()), |events| (true, events))
             }) == Some(true)
         {
             self.dragging = None;

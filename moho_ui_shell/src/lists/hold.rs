@@ -163,8 +163,7 @@ impl<A: Clone> OpenLists<A> {
         };
         if double && let Some(row) = hit.row {
             self.held = None;
-            self.set_focus(hit.list, row);
-            let mut events: Vec<_> = self.select(Some((hit.list, row))).into_iter().collect();
+            let mut events = self.focus_and_select(hit.list, row);
             self.open_actions();
             events.extend(self.pick_action());
             return events;
@@ -213,8 +212,13 @@ impl<A: Clone> OpenLists<A> {
         let hit = self.hit(point, size)?;
         let row = hit.row?;
         self.grab = None;
-        self.set_focus(hit.list, row);
-        Some(self.select(Some((hit.list, row))).into_iter().collect())
+        Some(self.focus_and_select(hit.list, row))
+    }
+
+    /// Focuses `row` of `list` and selects it, reporting the change.
+    fn focus_and_select(&mut self, list: usize, row: usize) -> Vec<MenuEvent<A>> {
+        self.set_focus(list, row);
+        self.select(Some((list, row))).into_iter().collect()
     }
 
     /// The left button let go at `point`. After a press on an item, a release `DRAG_DISTANCE` or
