@@ -545,7 +545,7 @@ mod tests {
             let mut stack = three();
             presses(&mut stack, Key::ArrowRight, at);
             let closed = tip_texts(&stack);
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             let open = stack.texts(SIZE);
             let open_tips = tip_texts(&stack);
             press(&mut stack, Key::Escape);
@@ -657,7 +657,7 @@ mod tests {
         stack.hover(over_slot(0, 1), SIZE);
         let slot = cell_of(&stack, "Carbine");
         let tipped = tip_texts(&stack);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let open = stack.texts(SIZE);
         let open_tips = tip_texts(&stack);
         press(&mut stack, Key::Enter);
@@ -676,7 +676,7 @@ mod tests {
             "the tooltip is level with the slot: {}",
             y_of(tip)
         );
-        assert!(is_shown(&open, "Unequip"), "Space opens the actions");
+        assert!(is_shown(&open, "Unequip"), "opening the actions shows them");
         assert!(
             !is_shown(&open_tips, "Short barrel."),
             "they take the tooltip's place"
@@ -911,7 +911,7 @@ mod tests {
             let moved_by_key = shown(&stack);
             stack.hover(on_bandage(), SIZE);
             let back = shown(&stack).len();
-            press(&mut stack, Key::Space);
+            stack.open_focused_actions();
             let with_actions_open = shown(&stack);
 
             assert_eq!(on_it, 2);

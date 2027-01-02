@@ -672,7 +672,7 @@ fn a_focused_header_reports_no_focused_row_and_clears_the_selection() {
     let events = stack.take_events();
     let card = tips(&stack);
     press(&mut stack, Key::Enter);
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     let opened = tips(&stack)
         .iter()
         .any(|paint| paint.role == PaintRole::ActionPanel);
@@ -691,7 +691,7 @@ fn a_focused_header_reports_no_focused_row_and_clears_the_selection() {
             .all(|text| text.text != "Semi-auto."),
         "the short card is empty: {card:?}"
     );
-    assert!(!held && !opened, "Enter and Space do nothing");
+    assert!(!held && !opened, "Enter and opening the actions do nothing");
     assert_eq!(after_keys, []);
     assert_eq!(choice, [chosen_on(on_list(1), None)], "no row is focused");
 }
@@ -826,7 +826,7 @@ fn no_prompt_is_live_under_an_open_action_list() {
     let mut by_click = pack(vec![prompt(Element::Details)]);
     let (_, shown) = card_prompt(&by_click);
 
-    press(&mut by_key, Key::Space);
+    by_key.open_focused_actions();
     let opened = tips(&by_key)
         .iter()
         .any(|paint| paint.role == PaintRole::ActionPanel);
@@ -837,7 +837,7 @@ fn no_prompt_is_live_under_an_open_action_list() {
     by_key.take_events();
     press(&mut by_key, Key::Alt);
     let closed_again = by_key.take_events();
-    press(&mut by_click, Key::Space);
+    by_click.open_focused_actions();
     click(&mut by_click, centre_of_text(&shown));
     let clicked = by_click.take_events();
 
@@ -1020,13 +1020,13 @@ fn grid_beside_rows(prompts: Vec<Prompt<u32>>) -> MenuStack<u32> {
 }
 
 #[test]
-fn enter_and_space_on_a_focused_header_send_nothing_and_keep_the_focus() {
+fn enter_and_opening_the_actions_on_a_focused_header_send_nothing_and_keep_the_focus() {
     let mut stack = actionable_pack();
     press(&mut stack, Key::ArrowUp);
     stack.take_events();
 
     press(&mut stack, Key::Enter);
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     let events = stack.take_events();
     let opened = tips(&stack)
         .iter()

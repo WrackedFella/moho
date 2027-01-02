@@ -56,7 +56,7 @@ fn loading_stack(load: RowAction<u32>) -> MenuStack<u32> {
 
 /// Starts Load on the magazine the way a player does from its action list.
 fn start_from_the_action_list(stack: &mut MenuStack<u32>) {
-    press(stack, Key::Space);
+    stack.open_focused_actions();
     press(stack, Key::Enter);
 }
 

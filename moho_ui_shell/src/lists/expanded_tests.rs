@@ -469,7 +469,7 @@ fn a_covered_focused_row_still_takes_enter_and_opens_its_actions_in_the_window()
     let covered = !shows(&stack, "Rifle");
 
     press(&mut stack, Key::ArrowDown);
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     let open = stack.tooltips(SIZE, &ten);
     let panel = open
         .iter()
@@ -524,7 +524,7 @@ fn a_press_on_the_expanded_card_reaches_no_slot_beneath() {
     stack.left_release(medkit, SIZE);
     stack.right_click(medkit, SIZE);
     let events = stack.take_events();
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     press(&mut stack, Key::Enter);
     let picked = quiet(stack.take_events());
 
@@ -808,7 +808,7 @@ fn left_and_right_on_a_covered_slots_panel_leave_it_without_moving_its_focus() {
     stack.pin_tooltip(long_gun_pin());
     stack.tooltips(SIZE, &ten);
 
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     press(&mut stack, Key::Enter);
     let picked = quiet(stack.take_events());
     press(&mut stack, Key::ArrowRight);
@@ -928,7 +928,7 @@ fn with_every_list_covered_left_and_right_keep_the_focus_and_enter_still_acts() 
     for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight] {
         press(&mut stack, key);
     }
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     press(&mut stack, Key::Enter);
     let picked = quiet(stack.take_events());
 

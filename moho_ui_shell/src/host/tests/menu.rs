@@ -493,7 +493,7 @@ fn r_on_a_screen_over_play_chooses_its_bar_entry_and_routes_to_the_menu() {
 }
 
 #[test]
-fn enter_escape_arrows_space_and_every_mouse_button_stay_with_a_screen_over_play() {
+fn enter_escape_arrows_and_every_mouse_button_stay_with_a_screen_over_play() {
     let mut shell = over_play_shell();
     let inputs = [
         Input::Key(Key::Enter),
@@ -502,7 +502,6 @@ fn enter_escape_arrows_space_and_every_mouse_button_stay_with_a_screen_over_play
         Input::Key(Key::ArrowDown),
         Input::Key(Key::ArrowLeft),
         Input::Key(Key::ArrowRight),
-        Input::Key(Key::Space),
         Input::Mouse(MouseButton::Left),
         Input::Mouse(MouseButton::Right),
         Input::Mouse(MouseButton::Middle),

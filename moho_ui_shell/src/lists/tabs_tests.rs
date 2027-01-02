@@ -1085,8 +1085,8 @@ fn an_open_action_list_takes_the_tab_keys_and_clicks_away() {
     let mut by_key = open(data());
     let mut by_click = open(data());
     let parts = at(&tab_text(&by_click, "Parts"));
-    press(&mut by_key, Key::Space);
-    press(&mut by_click, Key::Space);
+    by_key.open_focused_actions();
+    by_click.open_focused_actions();
     by_key.take_events();
     by_click.take_events();
 

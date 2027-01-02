@@ -725,7 +725,7 @@ fn the_card_stays_while_the_action_list_is_open() {
     );
 
     let closed = card(&stack);
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     let open_card = card(&stack);
     let open_others = beside(&stack);
     let open_popup = stack.popup();

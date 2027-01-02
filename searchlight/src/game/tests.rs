@@ -6739,12 +6739,9 @@ fn picking_wear_on_a_gear_screen_rig_row_queues_a_wear() {
     tap_keys(
         &mut game,
         &mut ctx,
-        &[
-            vec![Key::ArrowRight; inventory_at],
-            vec![Key::ArrowDown, Key::Space, Key::Enter],
-        ]
-        .concat(),
+        &[vec![Key::ArrowRight; inventory_at], vec![Key::ArrowDown]].concat(),
     );
+    open_the_selected_list_and_press(&mut game, &[Key::Enter]);
     let command = game.command();
 
     assert_eq!(command.inventory, Some(InventoryCommand::Wear { from: 1 }));
@@ -6752,9 +6749,7 @@ fn picking_wear_on_a_gear_screen_rig_row_queues_a_wear() {
 
 /// Picks `Load` on the focused magazine row with the keys.
 fn pick_load_on_the_focused_row(game: &mut SearchlightGame) {
-    let events_clock = GameClock::default();
-    let mut ctx = EventContext::new(&events_clock, None, None);
-    tap_keys(game, &mut ctx, &[Key::Space, Key::Enter]);
+    open_the_selected_list_and_press(game, &[Key::Enter]);
 }
 
 fn gear_keys(game: &mut SearchlightGame, keys: &[Key]) {
@@ -6880,7 +6875,7 @@ fn picking_put_in_a_slot_queues_a_move_to_the_slots() {
     let (mut game, _clock) =
         gear_screen_over(config_with_free_slots(1, vec![Item::Magazine(mag(30, 17))]));
 
-    gear_keys(&mut game, &[Key::Space, Key::ArrowDown, Key::Enter]);
+    open_the_selected_list_and_press(&mut game, &[Key::ArrowDown, Key::Enter]);
     let command = game.command();
 
     assert_eq!(
@@ -6898,7 +6893,7 @@ fn picking_put_in_a_slot_with_no_free_slot_says_so_and_queues_nothing() {
     let (mut game, _clock) =
         gear_screen_over(config_with_free_slots(0, vec![Item::Magazine(mag(30, 17))]));
 
-    gear_keys(&mut game, &[Key::Space, Key::ArrowDown, Key::Enter]);
+    open_the_selected_list_and_press(&mut game, &[Key::ArrowDown, Key::Enter]);
     let command = game.command();
 
     assert_eq!(command.inventory, None);
@@ -6913,7 +6908,7 @@ fn picking_equip_on_a_pack_weapon_queues_an_equip() {
         .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
     let (mut game, _clock) = gear_screen_over(config);
 
-    gear_keys(&mut game, &[Key::Space, Key::Enter]);
+    open_the_selected_list_and_press(&mut game, &[Key::Enter]);
     let command = game.command();
 
     assert_eq!(
@@ -6934,7 +6929,7 @@ fn picking_equip_with_no_free_slot_says_so_and_queues_nothing() {
         .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
     let (mut game, _clock) = gear_screen_over(config);
 
-    gear_keys(&mut game, &[Key::Space, Key::Enter]);
+    open_the_selected_list_and_press(&mut game, &[Key::Enter]);
     let command = game.command();
 
     assert_eq!(command.inventory, None);
@@ -6954,11 +6949,9 @@ fn picking_equip_on_a_bodys_weapon_or_a_pack_weapon_on_the_loot_screen_queues_an
     let (mut from_the_body, _clock) = game_looting(config.clone());
     let (mut from_the_pack, _clock) = game_looting(config);
 
-    gear_keys(&mut from_the_body, &[Key::Space, Key::Enter]);
-    gear_keys(
-        &mut from_the_pack,
-        &[Key::ArrowRight, Key::Space, Key::Enter],
-    );
+    open_the_selected_list_and_press(&mut from_the_body, &[Key::Enter]);
+    gear_keys(&mut from_the_pack, &[Key::ArrowRight]);
+    open_the_selected_list_and_press(&mut from_the_pack, &[Key::Enter]);
 
     assert_eq!(
         from_the_body.command().inventory,
@@ -6990,7 +6983,8 @@ fn game_whose_rows_went_stale_when_a_box_emptied() -> (SearchlightGame, GameCloc
     ];
     let (mut game, mut clock) =
         gear_screen_over(with_round_defs(config_with_free_slots(1, inventory)));
-    gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
+    gear_keys(&mut game, &[Key::ArrowRight]);
+    open_the_selected_list_and_press(&mut game, &[Key::Enter]);
     gear_keys(&mut game, &[Key::ArrowLeft, Key::Enter]);
     for _ in 0..LOAD_TICKS {
         tick_and_frame(&mut game, &mut clock);
@@ -7031,7 +7025,8 @@ fn a_put_in_a_slot_picked_on_a_row_that_went_stale_moves_nothing() {
     let (mut game, mut clock) = game_whose_rows_went_stale_when_a_box_emptied();
     let before = game.sim().loadout().clone();
 
-    gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
+    gear_keys(&mut game, &[Key::ArrowRight]);
+    open_the_selected_list_and_press(&mut game, &[Key::Enter]);
     let command = game.command();
     tick_with(&mut game, &mut clock, &command);
 
@@ -7080,14 +7075,8 @@ fn game_whose_rows_shifted_at_the_same_length() -> (SearchlightGame, GameClock) 
     for _ in 0..6 {
         tick_and_frame(&mut game, &mut clock);
     }
-    gear_keys(
-        &mut game,
-        &[
-            vec![Key::ArrowRight; hands_to_inventory],
-            vec![Key::Space, Key::Enter, Key::ArrowLeft, Key::Enter],
-        ]
-        .concat(),
-    );
+    gear_keys(&mut game, &vec![Key::ArrowRight; hands_to_inventory]);
+    open_the_selected_list_and_press(&mut game, &[Key::Enter, Key::ArrowLeft, Key::Enter]);
     tick_and_frame(&mut game, &mut clock);
     assert!(game.sim().loading().is_some(), "the load began");
     tick_and_frame(&mut game, &mut clock);
@@ -7107,7 +7096,8 @@ fn a_put_in_a_slot_picked_after_a_same_length_shift_moves_nothing() {
     let (mut game, mut clock) = game_whose_rows_shifted_at_the_same_length();
     let before = game.sim().loadout().clone();
 
-    gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
+    gear_keys(&mut game, &[Key::ArrowRight]);
+    open_the_selected_list_and_press(&mut game, &[Key::Enter]);
     let command = game.command();
     tick_with(&mut game, &mut clock, &command);
 

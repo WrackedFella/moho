@@ -358,12 +358,12 @@ fn interruptions() -> Vec<Interruption> {
         },
         Interruption {
             name: "an action list opens",
-            act: |stack| press(stack, Key::Space),
+            act: |stack| stack.open_focused_actions(),
         },
         Interruption {
             name: "an action list opens and closes",
             act: |stack| {
-                press(stack, Key::Space);
+                stack.open_focused_actions();
                 press(stack, Key::Escape);
             },
         },
@@ -702,12 +702,12 @@ fn with_an_action_list_open_neither_entry_runs() {
     let mut opened_first = screen(bar());
     let mut closed_after = screen(bar());
 
-    press(&mut opened_first, Key::Space);
+    opened_first.open_focused_actions();
     opened_first.take_events();
     press(&mut opened_first, Key::F);
     opened_first.advance(ms(1000));
     release(&mut opened_first, Key::F);
-    press(&mut closed_after, Key::Space);
+    closed_after.open_focused_actions();
     closed_after.take_events();
     press(&mut closed_after, Key::F);
     press(&mut closed_after, Key::Escape);

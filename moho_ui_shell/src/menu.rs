@@ -581,6 +581,21 @@ impl<A> MenuStack<A> {
         .unwrap_or(false)
     }
 
+    /// Opens the action list of the row `on`, as a right click on it does. Returns whether the
+    /// list is open.
+    ///
+    /// The row takes the focus and must be shown by its list and offer actions; the selection
+    /// stays. An open action list is replaced, a mouse press still down is forgotten. Nothing
+    /// opens while a row is carried or an action waits for its second row. The screen is
+    /// unchanged when it returns `false`.
+    pub fn open_actions(&mut self, on: &RowRef<A>) -> bool
+    where
+        A: Clone + PartialEq,
+    {
+        self.through_lists(|open| (open.open_actions_on(on), Vec::new()))
+            .unwrap_or(false)
+    }
+
     /// Places the carried item, or picks the second row of a waiting action, as Enter does.
     /// Returns whether the hold ended: placed, picked or let go. A waiting action with nowhere
     /// to go goes on waiting and gives `false`.

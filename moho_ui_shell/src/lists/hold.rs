@@ -1440,12 +1440,12 @@ mod tests {
     fn a_release_while_the_action_list_is_open_does_nothing() {
         let mut stack = rb_stack();
         stack.hover(over(0, 2, 0), SIZE);
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
 
         stack.left_release(over(1, 2, 0), SIZE);
 
-        assert!(opened, "Space opened the action list");
+        assert!(opened, "the action list opened");
         assert_eq!(stack.take_events(), []);
         assert_eq!(marked(&stack), Vec::<String>::new());
         assert!(
@@ -1633,15 +1633,18 @@ mod tests {
         let mut stack = stack_of(vec![grid_list(1, "Pack", 4, vec![hidden])]);
         let at = over_cell(544.0, CELL, 0, 0);
 
-        press(&mut stack, Key::Space);
-        let after_space = is_shown(&stack.texts(SIZE), "Unload");
+        stack.open_focused_actions();
+        let after_the_call = is_shown(&stack.texts(SIZE), "Unload");
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Enter);
         stack.right_click(at, SIZE);
         stack.click(at, SIZE, false);
         let after_all = is_shown(&stack.texts(SIZE), "Unload");
 
-        assert!(!after_space, "Space opens nothing on a row the grid hides");
+        assert!(
+            !after_the_call,
+            "opening the actions does nothing on a row the grid hides"
+        );
         assert!(!after_all);
         assert_eq!(stack.cells(SIZE), []);
         assert_eq!(stack.take_events(), [pressed_empty(Some(1))]);

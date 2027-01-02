@@ -325,7 +325,7 @@ fn a_framed_action_list_sits_beside_its_row_inside_the_window() {
     let [_, body_top] = body_origin(wells[0]);
     let window = rect([0.0, 0.0], SIZE);
 
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     let actions = action_rects(&stack, SIZE, 2);
     let panel = action_panel(&stack, SIZE);
     let texts = stack.texts(SIZE);
@@ -401,7 +401,7 @@ fn a_framed_action_list_goes_left_of_an_item_when_the_right_has_no_room() {
     let item = cell_labelled(&stack, size, "Rifle").rect;
 
     stack.hover([item.min[0] + 30.0, top + 30.0], size);
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     let actions = action_rects(&stack, size, 2);
 
     assert!(left < item.min[0], "the item is the last column");
@@ -707,15 +707,11 @@ fn a_frame_with_no_lists_or_a_tiny_window_does_not_panic() {
                 stack.visible_rows(size),
                 stack.tooltips(size, &ten),
             );
-            for key in [
-                Key::ArrowRight,
-                Key::ArrowDown,
-                Key::Space,
-                Key::ArrowDown,
-                Key::Enter,
-                Key::Escape,
-                Key::Enter,
-            ] {
+            for key in [Key::ArrowRight, Key::ArrowDown] {
+                press(&mut stack, key);
+            }
+            stack.open_focused_actions();
+            for key in [Key::ArrowDown, Key::Enter, Key::Escape, Key::Enter] {
                 press(&mut stack, key);
             }
             for point in [
@@ -782,7 +778,7 @@ fn a_framed_action_list_too_wide_for_either_side_is_clamped_into_the_window() {
         ],
         size,
     );
-    press(&mut stack, Key::Space);
+    stack.open_focused_actions();
     let actions = action_rects(&stack, size, 2);
     let panel = action_panel(&stack, size);
 

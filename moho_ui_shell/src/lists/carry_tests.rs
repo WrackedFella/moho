@@ -509,7 +509,7 @@ fn an_action_waiting_for_its_second_item_is_not_a_carry_and_the_game_can_place_o
     let waiting = marked_cells(&by_game);
     let placed = by_game.place();
     let place_events = by_game.take_events();
-    press(&mut by_keys, Key::Space);
+    by_keys.open_focused_actions();
     press(&mut by_keys, Key::Enter);
     let key_events = by_keys.take_events();
     ended.start_action(&at(MAGAZINE, INV), &LOAD);
@@ -715,7 +715,7 @@ fn on_a_menu_screen_or_no_screen_each_call_says_so() {
 #[test]
 fn picking_up_closes_an_open_action_list_and_replaces_a_waiting_action() {
     let mut open = stack();
-    press(&mut open, Key::Space);
+    open.open_focused_actions();
     open.take_events();
     let opened = is_shown(&open.texts(SIZE), LOAD_LABEL);
     let mut waiting = stack();

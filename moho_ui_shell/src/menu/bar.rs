@@ -168,7 +168,7 @@ impl<A: Clone> MenuStack<A> {
         );
         match self.screens.last() {
             Some(Layer::Menu(_)) => common || input == Input::Key(Key::Backspace),
-            Some(Layer::Lists(_)) => common || input == Input::Key(Key::Space),
+            Some(Layer::Lists(_)) => common,
             None => false,
         }
     }

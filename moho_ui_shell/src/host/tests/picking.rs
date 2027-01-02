@@ -60,7 +60,7 @@ fn press(shell: &mut Shell, key: Key) {
 
 /// Starts "Load" from the medkit's action list, as a player does.
 fn start_from_the_action_list(shell: &mut Shell) {
-    press(shell, Key::Space);
+    shell.menu_mut().open_focused_actions();
     press(shell, Key::Enter);
 }
 

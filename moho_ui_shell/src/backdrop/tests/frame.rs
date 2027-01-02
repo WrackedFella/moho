@@ -1,6 +1,3 @@
-use moho_input::bindings::Input;
-use moho_input::key::Key;
-
 use super::*;
 use crate::lists::{
     ActionTarget, Frame, GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout, ListRow,
@@ -99,7 +96,7 @@ fn a_framed_action_list_paints_its_panel_over_the_cells() {
         Some(Frame::default()),
     );
     stack.palette_mut().set(PaintRole::ActionPanel, ACTION_FILL);
-    stack.on_key(Input::Key(Key::Space), true, false);
+    stack.open_focused_actions();
 
     let tips = stack.tooltips(SIZE, &ten);
     let cells = stack.cells(SIZE);

@@ -206,7 +206,6 @@ impl<A: Clone> OpenLists<A> {
             return self.on_key_in_actions(input, repeat);
         }
         match input {
-            Input::Key(Key::Space) if !repeat && self.held.is_none() => self.open_actions(),
             Input::Key(Key::ArrowDown) => return self.arrow_selecting(Direction::Down),
             Input::Key(Key::ArrowUp) => return self.arrow_selecting(Direction::Up),
             Input::Key(Key::ArrowLeft) => return self.arrow_selecting(Direction::Left),
@@ -1349,14 +1348,14 @@ mod tests {
     }
 
     #[test]
-    fn space_enter_escape_the_wheel_and_a_right_press_keep_the_selection() {
+    fn opening_the_actions_enter_escape_the_wheel_and_a_right_press_keep_the_selection() {
         let mut stack = rb_stack();
         stack.click(over(0, 2, 1), SIZE, false);
         stack.left_release(over(0, 2, 1), SIZE);
         let fill = stack.selection_paint(SIZE);
         stack.take_events();
 
-        press(&mut stack, Key::Space);
+        stack.open_focused_actions();
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Escape);

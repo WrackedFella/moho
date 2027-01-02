@@ -88,13 +88,9 @@ fn drag_the_other_onto_the_magazine(game: &mut SearchlightGame) {
 fn load_from_the_menu(game: &mut SearchlightGame) {
     let (magazine, other) = magazine_and_other(game);
     let rows = grid_rows(game);
-    let keys = [
-        steps(&rows, 0, magazine),
-        vec![Key::Space, Key::Enter],
-        steps(&rows, magazine, other),
-        vec![Key::Enter],
-    ]
-    .concat();
+    press_keys_on(game, &steps(&rows, 0, magazine));
+    open_the_selected_list_and_press(game, &[Key::Enter]);
+    let keys = [steps(&rows, magazine, other), vec![Key::Enter]].concat();
     press_keys_on(game, &keys);
 }
 
