@@ -1,6 +1,6 @@
 # 0012 — Engine capabilities land as modules first; the crate map for M1–M2
 
-**Status:** Accepted (2026-10-08); extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (seam 13, scatter rules) and [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (scene import carries paint; seam 14, ground looks)
+**Status:** Accepted (2026-10-08); extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (seam 13, scatter rules), [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (scene import carries paint; seam 14, ground looks) and [0053](0053-a-game-moves-solids-and-they-stop-at-bodies.md) (seam 4 takes solids the game moves)
 
 **Applies to:** `scripts/layering.txt`
 

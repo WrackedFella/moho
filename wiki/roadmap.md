@@ -52,7 +52,7 @@ Engine item numbers are those of the [engine roadmap](engine/roadmap.md).
 | FPS-M2 | Unload a level and load another by name | 2.27 ENG-F14-04 #750, -05 #752 |
 | FPS-M3 | Large level load budget, loading screen, authored boundary; enemy routes across it; scatter and distant detail levels | 3.4i ENG-F46 #746; 3.4r ENG-F60 #1885; ENG-F14-06 #751; 3.4j ENG-F52 #962; 3.4k ENG-F53 #963 |
 | After FPS-M3 entry | Gameplay scatter: solid and soft pieces baked into levels, physical props knocked by shots and shoved by walkers, baked pieces visible across the level; distant impostors | 3.4o (ENG-F52 second path, ENG-F48-08, ENG-F34-01); 3.4k ENG-F53 |
-| FPS-F39 doors | A moved solid that stops against bodies; ways that shut and open for enemy routes | 3.4s ENG-F34-02 #1953; 3.4r ENG-F60-04 #1954 |
+| FPS-F39 doors | A moved solid that stops against bodies; ways that shut and open for enemy routes | 3.4s ENG-F34-02 #1953, ENG-F34-03 #1973; 3.4r ENG-F60-04 #1954 |
 | FPS-F9-05 (after FPS-M2) | Ragdoll bodies | 3.4l ENG-F54 #988 (#615) |
 | FPS enemy AI slice 2 | Positional audio; hidden routes and cover | 2.4 ENG-F16; 2.13.1 ENG-F42 |
 | FPS-M3.1 | Beam and dot; first-person view | 3.4d ENG-F40; 2.22.2 ENG-F56 |
