@@ -339,7 +339,7 @@ carry-verdict-test:
     echo "carry-verdict: OK"
 
 # Self-test of the chain rules: each case edits two queued items' facts and expects
-# decide's lines (tabs shown as ":"). The last check reads the paths of one Footprint list.
+# decide's lines (tabs shown as ":"). The later checks cover the script's parsers and gather.
 chain-test:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -357,6 +357,8 @@ chain-test:
         fi
     done < "$f/cases.txt"
     diff <(scripts/chain.sh footprint < "$f/footprint.md" | tr -d '\r') <(tr -d '\r' < "$f/footprint.txt") >&2
+    # Only existing files on the setting's own line are shared; anything else still holds.
+    diff <(scripts/chain.sh shared "$f/shared.md" | tr -d '\r') <(printf 'justfile\nscripts/chain.sh\n') >&2
     # A run that wakes the chain from its own last job no longer holds a slot.
     # Git Bash can inherit `$PWD` in Windows form, whose drive colon splits `PATH`.
     bin="$(cd "$f/bin" && pwd -P)"

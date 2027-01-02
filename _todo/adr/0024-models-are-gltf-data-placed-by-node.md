@@ -1,6 +1,6 @@
 # 0024 — Models are glTF data the game places node by node
 
-**Status:** Accepted on merge of #651; amended by #654; extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (detail levels and impostors). Amended 2026-12-21 (Justin): detail-level node names, impostor files and the collision node of a piece model. Amended 2026-12-27 (Justin): default switch sizes and which detail-level nodes are refused
+**Status:** Accepted on merge of #651; amended by #654; extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (detail levels and impostors). Amended 2026-12-21 (Justin): detail-level node names, impostor files and the collision node of a piece model. Amended 2026-12-27 (Justin): default switch sizes and which detail-level nodes are refused. Amended 2027-01-02 (Justin): the soft shapes of a piece model
 
 **Applies to:** `moho_level/src/model.rs`, `moho_level/src/rig.rs`, `moho_level/src/socket.rs`, `moho_level/src/buffers.rs`
 
@@ -58,3 +58,9 @@ places world meshes per frame at final transforms the game composes.
   [#1475](https://github.com/WrackedFella/moho/issues/1475),
   [#1476](https://github.com/WrackedFella/moho/issues/1476)). The asset repo's CONVENTIONS.md
   follows these three.
+- *Amended 2027-01-02:* a piece model names a soft shape, such as part of a tree's crown, with a node
+  called `soft_collider` or ending in `_soft_collider`. Each such node is one shape, the convex hull
+  of the meshes at or under it, and it is never drawn. Solid and soft pieces use them, and they are
+  not part of the collision shape above
+  ([ENG-F52-19, #1967](https://github.com/WrackedFella/moho/issues/1967)). The asset repo's
+  CONVENTIONS.md follows.

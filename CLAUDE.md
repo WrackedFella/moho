@@ -97,6 +97,11 @@ cargo run -p searchlight           # the FPS prototype
   it is approved; the approving thread files the issue and deletes the file
   (`_todo/_STANDARDS.md`, Drafts).
 - **ADRs:** `_todo/adr/`. Order of work: `wiki/roadmap.md`.
+- **Shared wiring files:** none
+  (the Chain's Footprint hold ignores these, so queued cards that share only such a file run
+  at once. Replace `none` with exact file paths, each in backticks on the line above; a
+  directory, glob or missing file is ignored and still holds. List only files that cards edit
+  in separate places: cards that change the same function need a `blocked by` link.)
 - **Wiki shared pages:** pages many work items change; `/devflow:wiki` writes a proposal
   to `wiki/_proposals/<ID>.md` for them instead of editing, and `wiki-fold.yml` folds the
   proposals into the pages daily in one PR:
