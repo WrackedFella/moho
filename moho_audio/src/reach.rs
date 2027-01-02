@@ -205,4 +205,61 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_extreme_reaches_are_accepted_and_keep_the_gain_in_range() {
+        let extremes = [f32::MAX, f32::MIN_POSITIVE, 1e-45];
+
+        for metres in extremes {
+            let sound = Reach::new(metres)
+                .unwrap_or_else(|error| panic!("reach {metres:e} was refused: {error}"));
+
+            let at_the_sound = sound.gain(0.0);
+            let last_inside = sound.gain(metres.next_down());
+
+            assert_eq!(at_the_sound, Some(1.0), "reach {metres:e} at 0 m");
+            let gain =
+                last_inside.unwrap_or_else(|| panic!("reach {metres:e} just inside was silent"));
+            assert!(
+                gain.is_finite() && (0.0..=1.0).contains(&gain),
+                "reach {metres:e} just inside: {gain}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reach_of_four_metres_fades_from_two_without_a_jump() {
+        let sound = reach(4.0);
+
+        let at_near = sound.gain(2.0);
+        let just_past = sound.gain(2.0 + 1e-3);
+
+        assert_eq!(at_near, Some(1.0));
+        let just_past = just_past.expect("2.001 m is inside a reach of 4 m");
+        assert!(just_past <= 1.0 && just_past > 0.99, "{just_past}");
+    }
+
+    #[test]
+    fn a_negative_distance_is_as_near_as_none_and_infinity_is_silent() {
+        let sound = reach(8.0);
+
+        for distance in [-1.0, -0.0, -1e30, f32::MIN] {
+            assert_eq!(sound.gain(distance), Some(1.0), "at {distance} m");
+        }
+        for distance in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert_eq!(sound.gain(distance), None, "at {distance} m");
+        }
+    }
+
+    #[test]
+    fn with_reach_applied_twice_keeps_the_last_reach() {
+        let first = reach(8.0);
+        let last = reach(300.0);
+
+        let source = crate::AudioSource::new("sounds/boom.wav")
+            .with_reach(first)
+            .with_reach(last);
+
+        assert_eq!(source.reach(), Some(last));
+    }
 }
