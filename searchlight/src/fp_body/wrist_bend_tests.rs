@@ -1448,7 +1448,7 @@ fn no_elbow_jumps_through_a_reload() {
     let elbows = [Bone::LowerArmL, Bone::LowerArmR].map(|bone_of| bone(&full, bone_of));
     let mut compared = 0;
 
-    for stand in [Stand::Standing, Stand::Crouched] {
+    for stand in [Stand::Standing, Stand::Crouched, Stand::Prone] {
         for (lean_name, lean) in leans() {
             for clip in [
                 reload_clip(Stage::Remove),
