@@ -7,7 +7,8 @@ use crate::types::{DrawKey, GpuInstance, MeshEntry, RetainedDraw};
 use wgpu::{BindGroup, Buffer, CommandEncoder, RenderPipeline, TextureView};
 
 /// What every planar pass draws, as the main pass draws it: the skybox, then this frame's
-/// pending draws lit with this frame's shadow maps. The shadow passes read their draws from
+/// pending draws lit with this frame's shadow maps. A reflection also draws what the main
+/// view leaves out ([`crate::types::Passes::drawn_in`]). The shadow passes read their draws from
 /// it too. The retained draws are recorded only in a pass that draws retained sets
 /// ([`crate::types::DrawPass::draws_retained_sets`]).
 pub(crate) struct SceneDraws<'a> {

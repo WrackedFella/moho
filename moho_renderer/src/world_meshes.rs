@@ -62,6 +62,8 @@ pub struct WorldMeshes {
     unshadowed: BTreeMap<WorldMeshId, Vec<Placement>>,
     /// Placements that cast a shadow and are not drawn in view.
     shadow_only: BTreeMap<WorldMeshId, Vec<Placement>>,
+    /// Placements drawn everywhere but in the main view itself.
+    hidden_in_main_view: BTreeMap<WorldMeshId, Vec<Placement>>,
     /// Skinned placements in call order.
     skinned: Vec<SkinnedPlacement>,
     /// Mesh ids already warned about, so a bad skinned placement warns once, not per frame;
@@ -210,7 +212,10 @@ impl WorldMeshes {
         self.placed_draws(&self.shadow_only)
     }
 
-    /// Stub: records nothing yet. Drawn everywhere but in the main view itself.
+    /// Append a placement of the mesh under `id` for this frame that is drawn everywhere but
+    /// in the main view itself, listed by
+    /// [`hidden_in_main_view_draws`](Self::hidden_in_main_view_draws) only. A texture id that
+    /// is not live when drawn draws white.
     pub fn place_hidden_in_main_view(
         &mut self,
         id: WorldMeshId,
@@ -218,18 +223,26 @@ impl WorldMeshes {
         material: u32,
         texture: Option<TextureId>,
     ) {
-        let _ = (id, transform, material, texture);
+        self.hidden_in_main_view
+            .entry(id)
+            .or_default()
+            .push(Placement {
+                transform,
+                material,
+                texture,
+            });
     }
 
-    /// Stub: lists nothing yet. `(mesh handle, texture handle, instance)`, in id order and
-    /// call order.
+    /// Placements hidden in the main view of live ids as `(mesh handle, texture handle,
+    /// instance)`, in id order and call order.
     pub fn hidden_in_main_view_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
-        std::iter::empty()
+        self.textured_placed_draws(&self.hidden_in_main_view)
     }
 
     /// Drop every placement; the renderer calls this each frame.
     pub fn clear_placements(&mut self) {
         self.placements.clear();
+        self.hidden_in_main_view.clear();
         self.unshadowed.clear();
         self.shadow_only.clear();
         self.skinned.clear();
@@ -347,7 +360,16 @@ impl WorldMeshes {
             )),
             Kind::Movable => None,
         });
-        let placed = self.placements.iter().flat_map(move |(id, placements)| {
+        statics.chain(self.textured_placed_draws(&self.placements))
+    }
+
+    /// The placements in `map` of live ids as `(mesh handle, texture handle, instance)`, in
+    /// id order and call order.
+    fn textured_placed_draws<'a>(
+        &'a self,
+        map: &'a BTreeMap<WorldMeshId, Vec<Placement>>,
+    ) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + 'a {
+        map.iter().flat_map(move |(id, placements)| {
             let handle = self.live.get(id).map(|live| live.handle);
             handle.into_iter().flat_map(move |handle| {
                 placements.iter().map(move |placement| {
@@ -356,8 +378,7 @@ impl WorldMeshes {
                     (handle, texture, instance(model, placement.material))
                 })
             })
-        });
-        statics.chain(placed)
+        })
     }
 
     /// Skinned placements of live skinned meshes in call order, as `(mesh handle, texture

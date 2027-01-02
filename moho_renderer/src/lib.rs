@@ -346,6 +346,14 @@ impl RendererBackend for Renderer<'_> {
     fn enqueue_shadow_only_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
         self.enqueue_shadow_only_draw(mesh, instances);
     }
+    fn enqueue_hidden_in_main_view_draw(
+        &mut self,
+        mesh: u32,
+        texture: u32,
+        instances: &[InstanceGpu],
+    ) {
+        self.enqueue_hidden_in_main_view_draw(mesh, texture, instances);
+    }
     fn register_skin(&mut self, mesh: u32, joints: &[[u16; 4]], weights: &[[f32; 4]]) {
         self.register_skin(mesh, joints, weights);
     }

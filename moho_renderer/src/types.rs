@@ -77,18 +77,15 @@ pub(crate) enum Passes {
 }
 
 impl Passes {
-    /// Stub: the real answer is not written yet, so every draw is in no pass.
+    /// Whether a draw of this kind is recorded in `pass`. Reflections draw what the main view
+    /// draws and what it leaves out. Matches on the pass with no catch-all, so a pass added
+    /// later must say what it leaves out.
     pub(crate) fn drawn_in(self, pass: DrawPass) -> bool {
-        let _ = (self, pass);
-        false
-    }
-
-    pub(crate) fn in_main_pass(self) -> bool {
-        matches!(self, Self::Both | Self::MainOnly)
-    }
-
-    pub(crate) fn in_shadow_pass(self) -> bool {
-        matches!(self, Self::Both | Self::ShadowOnly)
+        match pass {
+            DrawPass::Main => matches!(self, Self::Both | Self::MainOnly),
+            DrawPass::Shadow => !matches!(self, Self::MainOnly),
+            DrawPass::PlanarReflection => !matches!(self, Self::ShadowOnly),
+        }
     }
 }
 

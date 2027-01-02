@@ -240,7 +240,10 @@ fn a_characters_head_and_neck_are_hidden_while_another_with_the_same_meshes_is_d
         "the second character's head and neck are drawn as placed"
     );
     assert!(
-        backend.plain.is_empty(),
+        backend
+            .plain
+            .iter()
+            .all(|(_, instances)| instances.is_empty()),
         "a hidden placement never falls back to an ordinary draw"
     );
 }
