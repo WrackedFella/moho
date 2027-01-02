@@ -244,7 +244,8 @@ be asserted, so those go under Verification instead.
   of one feature are sliced along files and modules so their footprints are disjoint;
   cards that must share a file are ordered by dependency. New tests go in a new test
   file, not appended to a shared test module, so cards running in parallel don't
-  collide there.
+  collide there. Declare it in the module it tests (`sim/ladder.rs` declares
+  `sim/ladder/speed_tests.rs`), not in the folder's `mod.rs`.
 - Test map: each scenario → the test that proves it
   (`crate::module::tests::scenario_expected_result`), and its gate class:
   **domain** (the paths `CLAUDE.md` lists under Domain-logic paths: tests reviewed
