@@ -461,3 +461,116 @@ fn a_sound_past_the_limit_is_an_error_and_the_rest_play_on() {
     room.skip(SETTLE_FRAMES);
     room.assert_frame(FILE_LEVEL * 0.5 * 2.0, FILE_LEVEL * 0.5 * 2.0);
 }
+
+/// Volumes at or under the floor, where Kira's own tolerance would hide a sound that is
+/// still faintly audible.
+const FLOOR_AND_BELOW: [f32; 4] = [0.001, 1e-6, 0.0, -1.0];
+const STRICT: f32 = 1e-6;
+
+#[test]
+fn a_volume_at_or_under_the_floor_starts_silent() {
+    for volume in FLOOR_AND_BELOW {
+        for (kind, request) in decoded_and_streamed() {
+            let mut room = Room::new();
+            let request = Playback { volume, ..request };
+
+            let voice = room.output.start(request);
+
+            assert!(voice.is_ok(), "{kind} at {volume}");
+            room.skip(SETTLE_FRAMES);
+            assert!(
+                (0..SILENT_WINDOW).all(|_| near(room.next_frame(), 0.0, 0.0, STRICT)),
+                "{kind} at {volume} is audible"
+            );
+        }
+    }
+}
+
+#[test]
+fn set_volume_at_or_under_the_floor_falls_silent() {
+    for volume in FLOOR_AND_BELOW {
+        for (kind, request) in decoded_and_streamed() {
+            let mut room = Room::new();
+            let mut voice = room.output.start(request).expect("start");
+            room.await_level(FILE_LEVEL, FILE_LEVEL);
+
+            room.output.set_volume(&mut voice, volume);
+
+            room.skip(SETTLE_FRAMES);
+            assert!(
+                (0..SILENT_WINDOW).all(|_| near(room.next_frame(), 0.0, 0.0, STRICT)),
+                "{kind} at {volume} is audible"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_nan_volume_is_silent_and_does_not_panic() {
+    let decibels = super::to_decibels(f32::NAN);
+
+    assert_eq!(decibels.as_amplitude(), 0.0);
+}
+
+#[test]
+fn an_infinite_volume_gives_a_finite_level() {
+    let decibels = super::to_decibels(f32::INFINITY);
+
+    assert!(decibels.0.is_finite(), "{decibels:?}");
+}
+
+#[test]
+fn a_gain_in_one_ear_pans_hard_to_that_ear() {
+    let (_, left_only) = super::ear_levels(
+        1.0,
+        StereoGain {
+            left: 1.0,
+            right: 0.0,
+        },
+    );
+    let (_, right_only) = super::ear_levels(
+        1.0,
+        StereoGain {
+            left: 0.0,
+            right: 1.0,
+        },
+    );
+
+    assert_eq!(left_only, kira::Panning::LEFT);
+    assert_eq!(right_only, kira::Panning::RIGHT);
+}
+
+#[test]
+fn gains_of_zero_give_volume_zero() {
+    let (volume, _) = super::ear_levels(
+        1.0,
+        StereoGain {
+            left: 0.0,
+            right: 0.0,
+        },
+    );
+
+    assert_eq!(volume, 0.0);
+}
+
+#[test]
+fn a_placed_looped_voice_muted_and_raised_is_heard_again() {
+    let mut room = Room::new();
+    let request = Playback {
+        pan: Some(StereoGain {
+            left: 1.0,
+            right: 1.0,
+        }),
+        ..playback(10_000, 1.0, true)
+    };
+    let mut voice = room.output.start(request).expect("start");
+    room.await_level(FILE_LEVEL, FILE_LEVEL);
+    room.output.set_volume(&mut voice, 0.0);
+    room.skip(SETTLE_FRAMES);
+    assert!((0..SILENT_WINDOW).all(|_| near(room.next_frame(), 0.0, 0.0, STRICT)));
+
+    room.output.set_volume(&mut voice, 0.5);
+
+    room.skip(SETTLE_FRAMES);
+    room.await_level(FILE_LEVEL * 0.5, FILE_LEVEL * 0.5);
+}
