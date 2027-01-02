@@ -665,3 +665,210 @@ fn under_piece(piece: &bake::BakedPiece, min: (f32, f32), max: (f32, f32)) -> bo
     let at = piece.position;
     at.x > min.0 && at.x < max.0 && at.z > min.1 && at.z < max.1
 }
+
+#[test]
+fn solids_with_no_area_or_no_finite_corner_cut_nothing_and_harm_nothing() {
+    let rules = meadow(4.0, [1.0, 1.0], "none");
+    let ground = ground();
+    let (min, max) = FOOTPRINT;
+    let real_slab = flat_quad((min.0, min.1), (min.0 + 4.0, min.1 + 4.0), 0.2);
+    let collinear = mesh_of(
+        vec![
+            [min.0, 0.2, min.1],
+            [max.0, 0.2, max.1 - 5.0],
+            [(min.0 + max.0) / 2.0, 0.2, (min.1 + max.1 - 5.0) / 2.0],
+        ],
+        vec![0, 1, 2],
+    );
+    let a_point = mesh_of(vec![[15.0, 0.2, 15.0]; 3], vec![0, 1, 2]);
+    let not_a_number = mesh_of(
+        vec![
+            [f32::NAN, 0.2, min.1],
+            [max.0, 0.2, min.1],
+            [max.0, 0.2, max.1],
+        ],
+        vec![0, 1, 2],
+    );
+    let infinite = mesh_of(
+        vec![
+            [min.0, f32::INFINITY, min.1],
+            [max.0, 0.2, min.1],
+            [max.0, 0.2, max.1],
+        ],
+        vec![0, 1, 2],
+    );
+    let baseline = grass_field(&ground, &rules).place_all();
+    let under_the_real_slab = (min, (min.0 + 4.0, min.1 + 4.0));
+    let expected = without(&baseline, |instance| {
+        under(instance, under_the_real_slab.0, under_the_real_slab.1)
+    });
+    assert!(count(&baseline) - count(&expected) > 20);
+
+    let kept = grass_field(&ground, &rules)
+        .kept_clear_of(
+            [
+                &ground,
+                &collinear,
+                &a_point,
+                &not_a_number,
+                &infinite,
+                &real_slab,
+            ],
+            piece_height,
+        )
+        .place_all();
+
+    assert_eq!(kept, expected);
+}
+
+#[test]
+fn a_slab_whose_edge_is_a_cell_border_cuts_under_it_and_nothing_across_it() {
+    let rules = meadow(4.0, [1.0, 1.0], "none");
+    let ground = flat_quad((-48.0, -48.0), (48.0, 48.0), 0.0);
+    let baseline = grass_field(&ground, &rules).place_all();
+    // Footprints on the borders x = 16 and z = -16 (negative cells), alone in a cell or
+    // spilling over a border.
+    let footprints = [
+        ("two cells, edges on borders", (16.0, -32.0), (32.0, -16.0)),
+        ("beside a border at x = 16", (16.0, -47.0), (24.0, -33.0)),
+        (
+            "right on the border of one cell",
+            (16.0, -20.0),
+            (20.0, -16.0),
+        ),
+        ("well inside one cell", (17.0, -19.0), (19.0, -17.0)),
+        ("across the origin cells", (-16.0, -16.0), (16.0, 16.0)),
+    ];
+
+    for (name, min, max) in footprints {
+        let slab = flat_quad(min, max, 0.2);
+        let expected = without(&baseline, |instance| under(instance, min, max));
+        assert!(
+            count(&baseline) > count(&expected),
+            "{name}: no pieces under"
+        );
+
+        let kept = grass_field(&ground, &rules)
+            .kept_clear_of([&ground, &slab], piece_height)
+            .place_all();
+
+        assert_eq!(kept, expected, "{name}: wrong pieces left");
+    }
+}
+
+#[test]
+fn a_piece_height_of_nothing_sensible_is_never_cut() {
+    let rules = meadow(4.0, [0.5, 1.5], "none");
+    let ground = ground();
+    let slab = flat_quad(FOOTPRINT.0, FOOTPRINT.1, 0.05);
+    let baseline = grass_field(&ground, &rules).place_all();
+    assert!(
+        baseline
+            .iter()
+            .flat_map(|set| &set.instances)
+            .any(|instance| under(instance, FOOTPRINT.0, FOOTPRINT.1))
+    );
+    let heights = [
+        ("zero", 0.0),
+        ("negative", -1.0),
+        ("not a number", f32::NAN),
+        ("minus infinity", f32::NEG_INFINITY),
+    ];
+
+    for (name, height) in heights {
+        let kept = grass_field(&ground, &rules)
+            .kept_clear_of([&ground, &slab], |_, _| height)
+            .place_all();
+
+        assert_eq!(kept, baseline, "a piece of height {name} was cut");
+    }
+}
+
+#[test]
+fn no_solids_leave_every_cell_as_a_field_without_the_call_places_it() {
+    let rules = meadow(4.0, [0.5, 1.5], "none");
+    let ground = ground();
+    let plain = grass_field(&ground, &rules);
+    let kept = grass_field(&ground, &rules).kept_clear_of(std::iter::empty(), piece_height);
+
+    assert_eq!(kept.place_all(), plain.place_all());
+    for cell in plain.cells() {
+        assert_eq!(kept.place_cell(cell), plain.place_cell(cell), "{cell:?}");
+    }
+}
+
+#[test]
+fn a_solid_twenty_kilometres_wide_cuts_the_pieces_under_it_in_reasonable_time() {
+    let rules = meadow(4.0, [1.0, 1.0], "none");
+    let ground = flat_quad((6000.0, 6000.0), (6056.0, 6056.0), 0.0);
+    let roof = flat_quad((5000.0, 5000.0), (25000.0, 25000.0), 0.2);
+    let high_roof = flat_quad((5000.0, 5000.0), (25000.0, 25000.0), 3.0);
+    let baseline = grass_field(&ground, &rules).place_all();
+    assert!(count(&baseline) > 1000);
+
+    let started = std::time::Instant::now();
+    let cut = grass_field(&ground, &rules)
+        .kept_clear_of([&roof], piece_height)
+        .place_all();
+    let kept = grass_field(&ground, &rules)
+        .kept_clear_of([&high_roof], piece_height)
+        .place_all();
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "two 20 km solids took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(cut, Vec::new(), "pieces stand under a low 20 km roof");
+    assert_eq!(kept, baseline, "a high 20 km roof cut pieces");
+}
+
+#[test]
+fn a_near_vertical_triangle_is_skipped_or_cuts_correctly_never_by_chance() {
+    let rules = meadow(100.0, [1.0, 1.0], "none");
+    let ground = flat_quad((0.0, 0.0), (40.0, 40.0), 0.0);
+    let baseline = grass_field(&ground, &rules).place_all();
+    // A 12 m base along X at z = 10 and y = 0.1, leaning a horizontal `lean` over 50 m.
+    let wall = |lean: f32| {
+        mesh_of(
+            vec![
+                [10.0, 0.1, 10.0],
+                [22.0, 0.1, 10.0],
+                [16.0, 50.1, 10.0 + lean],
+            ],
+            vec![0, 1, 2],
+        )
+    };
+    // Its upness is about lean / 50, against the limit of sin 1 degree = 0.01745. Square to
+    // such a wall a foot is within 5 mm of it until it is far above the foot, so only a band
+    // of the ground between 5 mm / upness and the piece's height cuts.
+    let rows = [
+        ("just under the limit", 0.85, true),
+        ("just over it", 0.885, false),
+        ("well over it", 2.5, false),
+    ];
+
+    for (name, lean, skipped) in rows {
+        let wall = wall(lean);
+        let upness = f64::from(lean) / f64::from(lean).hypot(50.0);
+        let expected = if skipped {
+            baseline.clone()
+        } else {
+            without(&baseline, |instance| {
+                lowest_crossing(&wall, instance.position).is_some_and(|rise| {
+                    rise < f64::from(PIECE_HEIGHT * instance.scale) && rise * upness > 0.005
+                })
+            })
+        };
+        assert!(
+            skipped || count(&baseline) > count(&expected) || lean < 1.0,
+            "{name}: the fixture cuts nothing"
+        );
+
+        let kept = grass_field(&ground, &rules)
+            .kept_clear_of([&wall], piece_height)
+            .place_all();
+
+        assert_eq!(kept, expected, "{name}: wrong pieces left");
+    }
+}
