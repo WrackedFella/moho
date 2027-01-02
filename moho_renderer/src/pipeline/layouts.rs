@@ -239,6 +239,65 @@ pub fn create_main_pipeline_layout(
     })
 }
 
+/// Create the surface-look bind group layout (group 3 of the surface pipelines).
+///
+/// This layout has 3 bindings, all fragment-only:
+/// - Binding 0: The looks, a read-only storage buffer of 32-byte rows
+/// - Binding 1: The look textures, one layer each (2D array, filterable float)
+/// - Binding 2: Their filtering sampler
+pub fn create_surface_look_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("surface-look-bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    })
+}
+
+/// Create the surface pipeline layout: the main layout's groups, then group 3, the looks.
+pub fn create_surface_pipeline_layout(
+    device: &wgpu::Device,
+    main_groups: [&wgpu::BindGroupLayout; 3],
+    look_bgl: &wgpu::BindGroupLayout,
+) -> wgpu::PipelineLayout {
+    let [camera_bgl, shadow_bgl, texture_bgl] = main_groups;
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("surface-pipeline-layout"),
+        bind_group_layouts: &[
+            Some(camera_bgl),
+            Some(shadow_bgl),
+            Some(texture_bgl),
+            Some(look_bgl),
+        ],
+        immediate_size: 0,
+    })
+}
+
 /// Create the skybox pipeline layout.
 ///
 /// This layout uses 1 bind group:

@@ -72,15 +72,20 @@ pub(crate) enum Passes {
     MainOnly,
     /// Casts a shadow, not drawn in view.
     ShadowOnly,
+    /// Drawn and casting a shadow everywhere but in the main view itself.
+    HiddenInMainView,
 }
 
 impl Passes {
-    pub(crate) fn in_main_pass(self) -> bool {
-        matches!(self, Self::Both | Self::MainOnly)
-    }
-
-    pub(crate) fn in_shadow_pass(self) -> bool {
-        matches!(self, Self::Both | Self::ShadowOnly)
+    /// Whether a draw of this kind is recorded in `pass`. Reflections draw what the main view
+    /// draws and what it leaves out. Matches on the pass with no catch-all, so a pass added
+    /// later must say what it leaves out.
+    pub(crate) fn drawn_in(self, pass: DrawPass) -> bool {
+        match pass {
+            DrawPass::Main => matches!(self, Self::Both | Self::MainOnly),
+            DrawPass::Shadow => !matches!(self, Self::MainOnly),
+            DrawPass::PlanarReflection => !matches!(self, Self::ShadowOnly),
+        }
     }
 }
 
@@ -144,14 +149,24 @@ pub(crate) fn retained_due(retained: &[RetainedDraw], recorded: usize, draw_inde
             .count()
 }
 
-/// What a queued draw binds: its mesh (always the index buffer), the vertex source and the
-/// base-colour texture of the main pass.
+/// How a draw's colour is worked out in the main pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shading {
+    /// From the instance's material and the draw's base-colour texture.
+    Material,
+    /// From the look whose index the instance's `object_type` carries.
+    SurfaceLook,
+}
+
+/// What a queued draw binds: its mesh (always the index buffer), the vertex source, the
+/// base-colour texture of the main pass and how it is shaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawKey {
     pub(crate) mesh: u32,
     pub(crate) texture: u32,
     pub(crate) source: VertexSource,
     pub(crate) passes: Passes,
+    pub(crate) shading: Shading,
 }
 
 impl DrawKey {
@@ -162,6 +177,7 @@ impl DrawKey {
             texture,
             source: VertexSource::Arena { first_vertex },
             passes: Passes::Both,
+            shading: Shading::Material,
         }
     }
 
@@ -195,20 +211,19 @@ mod tests {
     use std::mem::{offset_of, size_of};
 
     #[test]
-    fn shadow_only_is_in_the_shadow_pass_and_not_the_main_pass() {
-        let passes = [
-            (Passes::Both, true, true),
-            (Passes::MainOnly, true, false),
-            (Passes::ShadowOnly, false, true),
+    fn each_kind_of_draw_is_recorded_in_its_own_passes() {
+        let kinds = [
+            (Passes::Both, [true, true, true]),
+            (Passes::MainOnly, [true, false, true]),
+            (Passes::ShadowOnly, [false, true, false]),
+            (Passes::HiddenInMainView, [false, true, true]),
         ];
+        let passes = [DrawPass::Main, DrawPass::Shadow, DrawPass::PlanarReflection];
 
-        for (variant, main, shadow) in passes {
-            assert_eq!(variant.in_main_pass(), main, "{variant:?} in the main pass");
-            assert_eq!(
-                variant.in_shadow_pass(),
-                shadow,
-                "{variant:?} in the shadow pass"
-            );
+        for (kind, drawn) in kinds {
+            for (pass, expected) in passes.into_iter().zip(drawn) {
+                assert_eq!(kind.drawn_in(pass), expected, "{kind:?} in {pass:?}");
+            }
         }
     }
 

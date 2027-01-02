@@ -1,6 +1,6 @@
 # Rendering
 
-**Source:** `moho_render_api/src/` (`world_geometry.rs`, `texture.rs`, `reflective_plane.rs`), `moho_renderer/src/` (`scene.rs`, `sky.rs`,
+**Source:** `moho_render_api/src/` (`world_geometry.rs`, `texture.rs`, `reflective_plane.rs`, `surface_look.rs`), `moho_renderer/src/` (`scene.rs`, `surface_looks.rs`, `sky.rs`,
 `world_meshes.rs`, `effects.rs`, `detail.rs`, `reflective_planes.rs`, `planar/`, `render_ops/planar_pass_ops.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `exposure.rs`, `exposure_pass.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
 `shaders/`, `moho_level/src/`.
 **Decisions:** [ADR-0001](../../_todo/adr/0001-render-api-boundary.md),
@@ -76,8 +76,16 @@ of the placement's upper 3x3 (`normal_to_world`, 2.2), so non-uniform scale ligh
 `WorldMeshes::place_shadow_only(id, transform)` adds a copy that casts a shadow and is not
 drawn in view (material 0, no texture). `Scene::render` groups these per mesh and hands them to
 `RendererBackend::enqueue_shadow_only_draw`, whose default draws nothing. Each queued draw's
-`DrawKey` carries a `Passes` value (`Both`, `MainOnly`, `ShadowOnly`) that the main and shadow
-passes filter on.
+`DrawKey` carries a `Passes` value (`Both`, `MainOnly`, `ShadowOnly`, `HiddenInMainView`); each
+pass asks `Passes::drawn_in(DrawPass)`, which has no catch-all, so a new pass must say what it
+leaves out.
+
+`WorldMeshes::place_hidden_in_main_view(id, transform, material, texture)` adds a copy drawn
+everywhere but in the main view: mirrors, water and shadows draw it
+([ADR-0052](../../_todo/adr/0052-a-placed-mesh-can-be-left-out-of-one-view.md)). It lasts one
+frame like other placements and is never a property of a mesh or character. `Scene::render` groups
+the draws per mesh and texture for `RendererBackend::enqueue_hidden_in_main_view_draw`, whose
+default draws nothing.
 
 A rigged mesh carries a skin: `WorldMesh::with_skin` adds four joint indices and weights per
 vertex (`skin()` reads them back). `WorldMeshes::place_skinned(id, transform, material,
@@ -464,6 +472,35 @@ for (i, t) in model.placements(root) {
 }
 ```
 
+### 2.6 Surface looks
+
+A static mesh can draw with the look its surface name has, instead of its material
+(`moho_render_api/src/surface_look.rs`, `moho_renderer/src/surface_looks.rs`):
+
+- `SurfaceLook` is a linear RGB colour and an optional `SurfaceTexture` (an `Rgba8Image` and the
+  metres of ground one repeat covers). `SurfaceLooks::new` validates a name-keyed set and refuses
+  the whole set on a bad colour, bad metres (not finite, not above 0, or a reciprocal that
+  overflows), a texture that is not a power-of-two square, textures of different sizes, or more than
+  `MAX_LOOKS` (256, one array layer each) looks (`SurfaceLookError`). `index_of(name)` is the
+  index in name order.
+- `WorldMeshes::set_surface_looks(looks)` queues a replacement applied at `flush` through
+  `RendererBackend::set_surface_looks`; `upsert_surface(id, mesh, surface, material_idx)` is
+  `upsert` with a surface name. At draw time a static mesh whose name has a look goes to
+  `enqueue_surface_draw(mesh, look, instances)`; one without (or with no name) keeps the
+  `material_idx` path of 2. The default `enqueue_surface_draw` draws as `enqueue_draw`.
+- The renderer carries the look index in the instance's `object_type` from bit 16 up
+  (`object_type_with_look`, `LOOK_SHIFT`) and marks the draw `Shading::SurfaceLook` in its
+  `DrawKey`. The main and planar passes select `fs_surface` / `fs_surface_planar`
+  (`shaders/surface_look.wgsl`) for those draws, the same `shade` as every other fragment with a
+  matte material.
+- The texture lays on by world position alone, triplanar: the normal weights the x, y and z
+  projections (faces within 30 degrees of an axis read one, between 30 and 60 two), so neighbouring
+  meshes line up and no UVs are read. A look without a texture is its colour.
+- Bindings: group 3 of the surface pipelines ([GPU ABI](../reference/gpu-abi.md)). `LookTable`
+  rebuilds the rows and the whole texture array on each set; an empty set binds one blank row and a
+  1x1 layer. When the GPU has no memory for the set's textures, the set applies with its colours
+  only (an error is logged).
+
 ## 3 Cut-face caps
 
 The strategy HUD's view-height slider (`RtsHud`, `ViewHeightHud`) chooses the cut as a block
@@ -505,11 +542,12 @@ sequenceDiagram
     S->>S: place effects, flush world meshes
     S->>B: scatter update: free retired and far sets, build near cells<br/>(register_instances), set_scatter_fade, choose this frame's draws
     S->>S: prepare: collect instances, dedup materials,<br/>split opaque / transparent
-    S->>S: group placements per mesh (shadowed, unshadowed<br/>and shadow-only), clear placements
+    S->>S: group placements per mesh (shadowed, unshadowed,<br/>shadow-only and hidden in the main view), clear placements
     S->>B: begin_frame(camera)<br/>upload camera, update shadow matrices,<br/>acquire surface
     S->>B: enqueue_draw(cubes, spheres, each world mesh<br/>with all its instances)
     S->>B: enqueue_unshadowed_draw(effects)
     S->>B: enqueue_shadow_only_draw(shadow-only placements)
+    S->>B: enqueue_hidden_in_main_view_draw(placements hidden in the main view)
     S->>B: enqueue_retained_draw(scatter parts), after the opaque draws<br/>and before the transparent ones
     S->>B: enqueue_draw(transparent, sorted back-to-front)
     S->>B: enqueue_reflective_planes(planes)
@@ -564,7 +602,7 @@ flowchart LR
 
 The egui UI is drawn by the UI pass from paint data (below); `finish_frame` only submits
 and presents. Shader sources are `shaders/*.wgsl` (`common`, `sky`, `vertex`,
-`normal`, `skin`, `fragment`, `reflection`, `octahedral`, `shadow`, `skybox`, `mirror_surface`, `gtao`, `shadow_filter`, `ssao_blur`, `ssr_trace`, `ssr_composite`, `instance`, `ui`, `marker`, `bloom`, `luminance_histogram`, `tonemap`).
+`normal`, `skin`, `fragment`, `surface_look`, `reflection`, `octahedral`, `shadow`, `skybox`, `mirror_surface`, `gtao`, `shadow_filter`, `ssao_blur`, `ssr_trace`, `ssr_composite`, `instance`, `ui`, `marker`, `bloom`, `luminance_histogram`, `tonemap`).
 
 The skybox and main pipelines render into an `Rgba16Float` HDR target (`tone_map::HdrTarget`,
 recreated on resize), not the swapchain, and into two surface attachments for the reflection
@@ -896,7 +934,8 @@ a mirrored camera and a surface uniform.
   the infinite reversed-Z projection), so geometry behind the mirror is clipped.
 - The pass (`render_ops/planar_pass_ops.rs`) draws the skybox and the frame's pending draws with
   the main pipeline's mirrored variant (clockwise front faces, since reflection flips winding, and
-  the colour-only `fs_planar` entry point), the frame's shadow maps and the view-height cut. It draws no markers, UI or other mirrors, takes no
+  the colour-only `fs_planar` entry point), the frame's shadow maps and the view-height cut. It
+  draws what the main view draws and what it leaves out (`Passes::HiddenInMainView`). It draws no markers, UI or other mirrors, takes no
   screen AO (a 1x1 white texture is bound) and does not recurse.
 - After the main pass and the screen-space reflections, `planar/surface.rs` draws each rectangle over the main colour, depth-tested
   and writing the main depth, from `PlaneSurfaceGpu` ([GPU ABI](../reference/gpu-abi.md)); the

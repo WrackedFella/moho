@@ -235,39 +235,76 @@ pub(super) struct WorldQueries<'a> {
     pub own_shape: &'a dyn Shape,
 }
 
+impl WorldQueries<'_> {
+    /// How far, in metres, the hull `pose` with its centre at `centre` travels along `path`
+    /// before it is a skin from what it meets: the length of `path` when nothing is met, 0 when
+    /// the hull starts overlapping something. The answer is always finite: a path longer than
+    /// `f32::MAX` is measured as that long.
+    ///
+    /// The hull is swept at its true size, like [`CharacterQueries::fits`] tests it: a grounded
+    /// character rests a skin above the floor, so a hull grown by the skin would catch on the
+    /// floor it stands on.
+    pub(super) fn reach(&self, pose: HullPose, centre: Vec3, yaw: f32, path: Vec3) -> f32 {
+        // Measured against the longest component so that squaring it cannot overflow or
+        // underflow: a path of 1e30 m is 1e30 m, and one of 1e-20 m is not rounded.
+        let scale = path.abs().max_element();
+        if scale == 0.0 || !self.fits(pose, centre, yaw) {
+            return 0.0;
+        }
+        let unit = path / scale;
+        let direction = unit.normalize();
+        let length = (scale * unit.length()).min(f32::MAX);
+        let hit = self.with_shape(pose, |shape| {
+            self.queries.cast_shape(
+                &Pose::from_parts(centre, Quat::from_rotation_y(yaw)),
+                direction,
+                shape,
+                ShapeCastOptions {
+                    stop_at_penetration: true,
+                    compute_impact_geometry_on_penetration: false,
+                    ..cast_within(length)
+                },
+            )
+        });
+        hit.map_or(length, |(_, hit)| {
+            (hit.time_of_impact - SKIN).clamp(0.0, length)
+        })
+    }
+
+    /// Run `read` on the shape of the hull `pose`: the character's own collider shape while
+    /// `pose` is the one it was built from, a fresh one otherwise.
+    fn with_shape<R>(&self, pose: HullPose, read: impl FnOnce(&dyn Shape) -> R) -> R {
+        if pose == self.own_pose {
+            read(self.own_shape)
+        } else {
+            read(shape_of(pose).as_ref())
+        }
+    }
+}
+
 impl CharacterQueries for WorldQueries<'_> {
     /// Slides the `pose` given, which differs from the collider's shape on the tick the stance
     /// changed it, before the adapter reshapes the collider.
     fn slide(&self, from: &CharacterState, pose: HullPose, asked: Vec3) -> Slide {
-        let built;
-        let shape = if pose == self.own_pose {
-            self.own_shape
-        } else {
-            built = shape_of(pose);
-            built.as_ref()
-        };
-        let slider = Slider {
-            queries: self.queries,
-            shape,
-            footing: Footing::of(pose),
-            dt: self.dt,
-        };
-        let start = Pose::from_parts(from.position, Quat::from_rotation_y(from.yaw));
-        slider.slide(&start, asked, from.grounded)
+        self.with_shape(pose, |shape| {
+            let slider = Slider {
+                queries: self.queries,
+                shape,
+                footing: Footing::of(pose),
+                dt: self.dt,
+            };
+            let start = Pose::from_parts(from.position, Quat::from_rotation_y(from.yaw));
+            slider.slide(&start, asked, from.grounded)
+        })
     }
 
     /// The hull at its true size: a grounded character rests a skin above the floor, so
     /// growing it by the skin would make every crouch in the open touch the floor.
     fn fits(&self, pose: HullPose, centre: Vec3, yaw: f32) -> bool {
         let at = Pose::from_parts(centre, Quat::from_rotation_y(yaw));
-        let built;
-        let shape = if pose == self.own_pose {
-            self.own_shape
-        } else {
-            built = shape_of(pose);
-            built.as_ref()
-        };
-        let hit = self.queries.intersect_shape(at, shape).next().is_some();
+        let hit = self.with_shape(pose, |shape| {
+            self.queries.intersect_shape(at, shape).next().is_some()
+        });
         !hit
     }
 

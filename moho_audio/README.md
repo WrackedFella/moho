@@ -31,6 +31,24 @@ audio_system.handle_event(AudioEvent::ButtonClick);
 audio_system.play_music("assets/music/menu_theme.ogg")?;
 ```
 
+### 2.1 How far a placed sound carries
+
+A placed sound fades by distance and is not played past 100 m. A game can give it a reach
+instead: the distance in metres at which it has faded to silence. Volume and reach stay two
+values, so a game makes a soft step soft with its volume.
+
+```rust
+use moho_audio::{AudioSource, Reach};
+
+let step = AudioSource::new("assets/sfx/step.wav")
+    .with_volume(0.4)
+    .with_position([3.0, 0.0, -2.0])
+    .with_reach(Reach::new(8.0)?); // an invalid reach (zero, negative, NaN, infinite) is an error
+audio_system.play_audio_source(&step)?;
+```
+
+A reach has no effect on a sound without a position.
+
 ## 3 Event-Driven Audio
 
 Use `AudioEvent` for UI interactions to ensure responsive, low-latency playback:

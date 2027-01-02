@@ -105,14 +105,16 @@ impl Scene {
             cube_mesh_handle,
         );
 
-        let mut world_draws: Vec<((u32, u32), Vec<InstanceGpu>)> = Vec::new();
-        for (mesh, texture, instance) in self.world_meshes.textured_draws() {
-            let key = (mesh, texture);
-            match world_draws.last_mut() {
-                Some((last, instances)) if *last == key => instances.push(instance),
-                _ => world_draws.push((key, vec![instance])),
-            }
-        }
+        let world_draws = group_by_mesh(
+            self.world_meshes
+                .textured_draws()
+                .map(|(mesh, texture, instance)| ((mesh, texture), instance)),
+        );
+        let surface_draws = group_by_mesh(
+            self.world_meshes
+                .surface_draws()
+                .map(|(mesh, look, instance)| ((mesh, look), instance)),
+        );
         let skinned_draws: Vec<_> = self
             .world_meshes
             .skinned_draws()
@@ -123,6 +125,11 @@ impl Scene {
             .collect();
         let unshadowed_draws = group_by_mesh(self.world_meshes.unshadowed_draws());
         let shadow_only_draws = group_by_mesh(self.world_meshes.shadow_only_draws());
+        let hidden_draws = group_by_mesh(
+            self.world_meshes
+                .hidden_in_main_view_draws()
+                .map(|(mesh, texture, instance)| ((mesh, texture), instance)),
+        );
         // Cleared before begin_frame so a skipped frame consumes its placements too.
         self.world_meshes.clear_placements();
 
@@ -136,6 +143,10 @@ impl Scene {
             renderer.enqueue_textured_draw(*mesh, *texture, instances);
         }
 
+        for ((mesh, look), instances) in &surface_draws {
+            renderer.enqueue_surface_draw(*mesh, *look, instances);
+        }
+
         for (mesh, texture, instance, palette) in skinned_draws {
             renderer.enqueue_skinned_draw(mesh, texture, &palette, instance);
         }
@@ -146,6 +157,10 @@ impl Scene {
 
         for (mesh, instances) in &shadow_only_draws {
             renderer.enqueue_shadow_only_draw(*mesh, instances);
+        }
+
+        for ((mesh, texture), instances) in &hidden_draws {
+            renderer.enqueue_hidden_in_main_view_draw(*mesh, *texture, instances);
         }
 
         self.scatter.submit(renderer, &self.world_meshes);
@@ -203,13 +218,16 @@ impl Scene {
     }
 }
 
-/// Batch consecutive draws of the same mesh into one instance list each.
-fn group_by_mesh(draws: impl Iterator<Item = (u32, InstanceGpu)>) -> Vec<(u32, Vec<InstanceGpu>)> {
-    let mut grouped: Vec<(u32, Vec<InstanceGpu>)> = Vec::new();
-    for (mesh, instance) in draws {
+/// Batch consecutive draws with the same key (a mesh, or a mesh and its texture) into one
+/// instance list each.
+fn group_by_mesh<K: PartialEq>(
+    draws: impl Iterator<Item = (K, InstanceGpu)>,
+) -> Vec<(K, Vec<InstanceGpu>)> {
+    let mut grouped: Vec<(K, Vec<InstanceGpu>)> = Vec::new();
+    for (key, instance) in draws {
         match grouped.last_mut() {
-            Some((last, instances)) if *last == mesh => instances.push(instance),
-            _ => grouped.push((mesh, vec![instance])),
+            Some((last, instances)) if *last == key => instances.push(instance),
+            _ => grouped.push((key, vec![instance])),
         }
     }
     grouped

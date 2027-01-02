@@ -20,11 +20,17 @@ pub fn key_bar_entries(
             MenuAction::UseSelected,
         )
     };
+    // Never greyed: a greyed Shift+X would fall through to plain X.
+    let quick_move = KeyBarEntry {
+        bindings: bindings.get(SearchlightAction::QuickMove).to_vec(),
+        hidden: true,
+        ..KeyBarEntry::new("Quick move", MenuAction::QuickMove)
+    };
     let close = KeyBarEntry {
         bindings: bindings.get(SearchlightAction::Inventory).to_vec(),
         ..KeyBarEntry::new("Close", MenuAction::Back)
     };
-    vec![item, close]
+    vec![item, quick_move, close]
 }
 
 /// The first action of row `row` on `lists` that needs no second row, so the label, the key
@@ -47,7 +53,7 @@ pub fn default_action<'a>(
 
 #[cfg(test)]
 mod tests {
-    use moho_input::bindings::Binding;
+    use moho_input::bindings::{Binding, Modifiers};
     use moho_input::key::Key;
     use moho_ui_shell::ActionTarget;
 
@@ -94,8 +100,12 @@ mod tests {
 
         let entries = key_bar_entries(&bindings, None);
 
-        assert_eq!(entries.len(), 2, "the item entry, then Close");
-        let close = &entries[1];
+        assert_eq!(
+            entries.len(),
+            3,
+            "the item entry, the hidden Quick move, then Close"
+        );
+        let close = &entries[2];
         assert_eq!(close.label, "Close");
         assert_eq!(
             close.bindings,
@@ -113,8 +123,48 @@ mod tests {
 
         let entries = key_bar_entries(&bindings, None);
 
-        assert_eq!(entries.len(), 2, "the item entry, then Close");
-        assert_eq!(entries[1].bindings, [Binding::key(Key::O)]);
+        assert_eq!(
+            entries.len(),
+            3,
+            "the item entry, the hidden Quick move, then Close"
+        );
+        assert_eq!(entries[2].bindings, [Binding::key(Key::O)]);
+    }
+
+    #[test]
+    fn quick_move_is_hidden_and_never_greyed() {
+        let bindings = default_bindings();
+        let shift_x = Binding::key(Key::X).with(Modifiers::SHIFT);
+
+        for default in [None, Some(action_labelled("Take"))] {
+            let entries = key_bar_entries(&bindings, default.as_ref());
+
+            assert_eq!(entries.len(), 3, "{default:?}");
+            let quick_move = &entries[1];
+            assert_eq!(quick_move.label, "Quick move", "{default:?}");
+            assert_eq!(quick_move.bindings, [shift_x], "{default:?}");
+            assert_eq!(quick_move.action, MenuAction::QuickMove, "{default:?}");
+            assert!(quick_move.hidden, "{default:?}: the bar does not draw it");
+            assert!(
+                !quick_move.greyed,
+                "{default:?}: greyed, Shift+X would fall through to plain X"
+            );
+            assert_eq!(entries[0].action, MenuAction::UseSelected, "{default:?}");
+            assert_eq!(entries[2].action, MenuAction::Back, "{default:?}");
+        }
+    }
+
+    #[test]
+    fn the_quick_move_entry_follows_a_rebound_key() {
+        let mut bindings = default_bindings();
+        let ctrl_m = Binding::key(Key::M).with(Modifiers::CTRL);
+        bindings.set(SearchlightAction::QuickMove, vec![ctrl_m]);
+
+        let entries = key_bar_entries(&bindings, None);
+
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[1].action, MenuAction::QuickMove);
+        assert_eq!(entries[1].bindings, [ctrl_m]);
     }
 
     #[test]
@@ -145,14 +195,15 @@ mod tests {
 
         let entries = key_bar_entries(&bindings, None);
 
-        assert_eq!(entries.len(), 2, "the entry stays, so Close does not move");
+        assert_eq!(entries.len(), 3, "the entry stays, so Close does not move");
         let first = &entries[0];
         assert_eq!(first.label, "Use");
         assert_eq!(first.bindings, [Binding::key(Key::F)]);
         assert_eq!(first.action, MenuAction::UseSelected);
         assert!(first.greyed);
         assert!(!first.hidden, "dimmed, not hidden");
-        assert!(!entries[1].greyed, "Close stays lit");
+        assert!(!entries[1].greyed, "Quick move stays lit");
+        assert!(!entries[2].greyed, "Close stays lit");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 use crate::MeshRenderer;
+use crate::render_ops::planar_pass_ops::ShadingPipelines;
 use crate::shadow::ShadowSystem;
 use crate::types::{
-    DrawKey, GpuInstance, MeshEntry, NO_VERTEX_MATERIAL, Passes, Vertex, VertexSource,
+    DrawKey, GpuInstance, MeshEntry, NO_VERTEX_MATERIAL, Passes, Shading, Vertex, VertexSource,
 };
 use moho_render_api::{ViewCamera, WorldMesh};
 use wgpu::util::DeviceExt;
@@ -14,9 +15,10 @@ pub struct Renderer<'a> {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     present_modes: Vec<wgpu::PresentMode>,
-    pipeline: wgpu::RenderPipeline,
-    /// The main pipeline with clockwise front faces, for the planar passes.
-    mirrored_pipeline: wgpu::RenderPipeline,
+    pipelines: ShadingPipelines,
+    /// The same pipelines with clockwise front faces, for the planar passes.
+    mirrored_pipelines: ShadingPipelines,
+    surface_looks: crate::surface_looks::LookTable,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     camera_bind_group_layout: wgpu::BindGroupLayout,
@@ -175,6 +177,11 @@ impl<'a> Renderer<'a> {
             &device_setup.queue,
             pipeline_setup.texture_bind_group_layout().clone(),
         );
+        let surface_looks = crate::surface_looks::LookTable::new(
+            &device_setup.device,
+            &device_setup.queue,
+            pipeline_setup.surface_look_bind_group_layout().clone(),
+        );
         let planar = crate::planar::PlanarSystem::new(
             &device_setup.device,
             &device_setup.queue,
@@ -194,8 +201,9 @@ impl<'a> Renderer<'a> {
             queue: device_setup.queue,
             config: device_setup.config,
             present_modes: device_setup.present_modes,
-            pipeline: pipeline_setup.main_pipeline().clone(),
-            mirrored_pipeline: pipeline_setup.mirrored_main_pipeline().clone(),
+            pipelines: pipeline_setup.main_pipelines().clone(),
+            mirrored_pipelines: pipeline_setup.mirrored_pipelines().clone(),
+            surface_looks,
             camera_buffer: resources.camera_buffer,
             camera_bind_group: resources.camera_bind_group,
             camera_bind_group_layout: pipeline_setup.camera_bind_group_layout().clone(),
@@ -748,8 +756,42 @@ impl<'a> Renderer<'a> {
             texture,
             source: VertexSource::Mesh,
             passes: Passes::Both,
+            shading: Shading::Material,
         };
         self.queue_draw(key, instances);
+    }
+
+    /// Queue a previously-registered mesh for drawing this frame with the look at index
+    /// `look` of the set last given to `set_surface_looks`, in every pass a plain draw is in.
+    pub fn enqueue_surface_draw(
+        &mut self,
+        mesh: u32,
+        look: u32,
+        instances: &[moho_render_api::InstanceGpu],
+    ) {
+        if !MeshRenderer::validate_mesh(mesh, &self.mesh_table) {
+            return;
+        }
+        let key = DrawKey {
+            mesh,
+            texture: crate::textures::WHITE_TEXTURE,
+            source: VertexSource::Mesh,
+            passes: Passes::Both,
+            shading: Shading::SurfaceLook,
+        };
+        let Some(mut instances_gpu) = self.prepare_instances_for_upload(instances) else {
+            return;
+        };
+        for instance in &mut instances_gpu {
+            instance.object_type =
+                crate::surface_looks::object_type_with_look(instance.object_type, look);
+        }
+        self.pending_draws.push((key, instances_gpu));
+    }
+
+    /// Replace every surface look with `looks`, uploading the set whole.
+    pub fn set_surface_looks(&mut self, looks: &moho_render_api::SurfaceLooks) {
+        self.surface_looks.replace(&self.device, &self.queue, looks);
     }
 
     /// Queue a previously-registered mesh for drawing this frame in the main pass only: it
@@ -767,6 +809,7 @@ impl<'a> Renderer<'a> {
             texture: crate::textures::WHITE_TEXTURE,
             source: VertexSource::Mesh,
             passes: Passes::MainOnly,
+            shading: Shading::Material,
         };
         self.queue_draw(key, instances);
     }
@@ -786,6 +829,28 @@ impl<'a> Renderer<'a> {
             texture: crate::textures::WHITE_TEXTURE,
             source: VertexSource::Mesh,
             passes: Passes::ShadowOnly,
+            shading: Shading::Material,
+        };
+        self.queue_draw(key, instances);
+    }
+
+    /// Queue a previously-registered mesh for drawing with `texture` bound everywhere but in
+    /// the main view itself: reflections and shadows draw it, the main pass does not.
+    pub fn enqueue_hidden_in_main_view_draw(
+        &mut self,
+        mesh: u32,
+        texture: u32,
+        instances: &[moho_render_api::InstanceGpu],
+    ) {
+        if !MeshRenderer::validate_mesh(mesh, &self.mesh_table) {
+            return;
+        }
+        let key = DrawKey {
+            mesh,
+            texture,
+            source: VertexSource::Mesh,
+            passes: Passes::HiddenInMainView,
+            shading: Shading::Material,
         };
         self.queue_draw(key, instances);
     }
@@ -1115,12 +1180,13 @@ impl<'a> Renderer<'a> {
             arena,
             retained: &self.pending_retained,
             retained_sets: &self.retained_sets,
+            look_bind_group: self.surface_looks.bind_group(),
         };
         crate::render_ops::shadow_ops::render_shadow_passes(&mut encoder, &planar_draws);
         crate::render_ops::planar_pass_ops::render_planar_passes(
             &mut encoder,
             self.planar.pass_targets(),
-            &self.mirrored_pipeline,
+            &self.mirrored_pipelines,
             &planar_draws,
         );
 
@@ -1129,7 +1195,7 @@ impl<'a> Renderer<'a> {
             &mut encoder,
             [self.hdr_target.view(), surface_a, surface_b],
             &self.depth_texture_view,
-            &self.pipeline,
+            &self.pipelines,
             &self.camera_bind_group,
             &crate::render_ops::planar_pass_ops::SceneDraws {
                 skybox_pipeline: &self.skybox_pipeline,

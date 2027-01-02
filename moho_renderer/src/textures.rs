@@ -49,28 +49,7 @@ impl TextureTable {
         image: &Rgba8Image,
     ) -> u32 {
         let texture = device.create_texture(&texture_descriptor(image));
-        for (level, mip) in (0u32..).zip(mip_chain(image)) {
-            let [width, height] = mip.size();
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: level,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                mip.pixels().as_flattened(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * width),
-                    rows_per_image: Some(height),
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+        write_mips(queue, &texture, image, 0);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("base-colour-bind-group"),
@@ -118,6 +97,42 @@ impl TextureTable {
             .and_then(Option::as_ref)
             .unwrap_or_else(white);
         &slot.bind_group
+    }
+}
+
+/// Write `image` and its whole mip chain into `layer` of `texture`, which must have been
+/// created from [`texture_descriptor`] of an image of the same size.
+pub(crate) fn write_mips(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    image: &Rgba8Image,
+    layer: u32,
+) {
+    for (level, mip) in (0u32..).zip(mip_chain(image)) {
+        let [width, height] = mip.size();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: level,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            mip.pixels().as_flattened(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * width),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }
 
