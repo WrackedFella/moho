@@ -1,4 +1,5 @@
 use crate::error::{AudioError, AudioResult};
+use crate::reach::Reach;
 use std::path::Path;
 
 /// Represents an audio source/asset in the engine.
@@ -19,6 +20,9 @@ pub struct AudioSource {
 
     /// World position in metres; sound effects and voices fade with distance from the listener.
     position: Option<[f32; 3]>,
+
+    /// Distance at which a positioned sound has faded to silence; none keeps the default fade.
+    reach: Option<Reach>,
 
     /// Category this audio source belongs to
     category: AudioCategory,
@@ -41,6 +45,7 @@ impl AudioSource {
             volume: 1.0,
             looped: false,
             position: None,
+            reach: None,
             category: AudioCategory::SoundEffect,
         }
     }
@@ -70,6 +75,7 @@ impl AudioSource {
             volume,
             looped: false,
             position: None,
+            reach: None,
             category: AudioCategory::UserInterface,
         }
     }
@@ -81,6 +87,7 @@ impl AudioSource {
             volume,
             looped: true,
             position: None,
+            reach: None,
             category: AudioCategory::Music,
         }
     }
@@ -101,6 +108,16 @@ impl AudioSource {
     pub fn with_position(mut self, position: [f32; 3]) -> Self {
         self.position = Some(position);
         self
+    }
+
+    /// Set how far the sound carries. Without a position it has no effect.
+    pub fn with_reach(mut self, reach: Reach) -> Self {
+        self.reach = Some(reach);
+        self
+    }
+
+    pub fn reach(&self) -> Option<Reach> {
+        self.reach
     }
 
     /// Set the audio category

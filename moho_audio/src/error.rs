@@ -5,6 +5,7 @@ pub type AudioResult<T> = Result<T, AudioError>;
 
 /// Errors that can occur during audio operations
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum AudioError {
     #[error("Failed to initialize audio system: {0}")]
     InitializationFailed(String),
@@ -23,6 +24,9 @@ pub enum AudioError {
 
     #[error("Audio device error: {0}")]
     DeviceError(String),
+
+    #[error("A reach must be finite and above zero metres, got {0}")]
+    InvalidReach(f32),
 
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
