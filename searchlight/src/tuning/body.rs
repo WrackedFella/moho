@@ -341,7 +341,8 @@ pub const SHIPPED_WORK_POSE: HeldPose = HeldPose {
 };
 
 /// Where the standing and the crouched player's rifle sits while a reload's charge stage runs:
-/// out from the body with the muzzle level, the charging handle and the pull on screen.
+/// 2 cm lower, 12 cm further out and 2 cm to the left of shouldered, the muzzle 37 degrees down and
+/// the top tipped 12 degrees to the left, so the charging handle and the pull are on screen.
 pub const SHIPPED_CHARGE_POSE: HeldPose = HeldPose {
     down: 0.02,
     back: -0.12,
@@ -351,8 +352,9 @@ pub const SHIPPED_CHARGE_POSE: HeldPose = HeldPose {
     roll: 12.0_f32.to_radians(),
 };
 
-/// Where the prone player's rifle sits while the charge stage runs: the standing charge pose puts
-/// the magazine into the floor.
+/// Where the prone player's rifle sits while the charge stage runs: 2 cm higher, 16 cm further out
+/// and 3 cm to the right of shouldered, the muzzle 25 degrees down and the top tipped 45 degrees
+/// to the left. The standing charge pose puts the magazine into the floor.
 pub const SHIPPED_PRONE_CHARGE_POSE: HeldPose = HeldPose {
     down: -0.02,
     back: -0.16,

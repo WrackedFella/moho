@@ -25,7 +25,7 @@ use crate::lean::lean_offset;
 use crate::tuning::{
     LowStance, SHIPPED_BODY, SHIPPED_CARRY, SHIPPED_CHARGE_POSE, SHIPPED_HELD_BODY,
     SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_PRONE_CHARGE_POSE, SHIPPED_WORK_POSE,
-    SHIPPED_WRIST_BEND, low_ready_for, low_stance_for,
+    SHIPPED_WRIST_BEND, WORK_RETURN_TICKS, low_ready_for, low_stance_for,
 };
 use searchlight_rules::Stage;
 use searchlight_rules::Stance as Posture;
@@ -918,10 +918,53 @@ pub enum WorkFault {
 /// When a body lacks a clip of the reload or the check or a humanoid bone, or a model lacks a
 /// point; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
 pub fn work_pose_check(held: &HeldModels, poses: &WorkPoses) -> Result<(), WorkFault> {
+    work_pose_check_of(held, poses, WorkParts::ALL)
+}
+
+/// Which parts of [`work_pose_check`] run, so a test can look at one without the others' faults
+/// hiding it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkParts {
+    /// The left hand's reach.
+    pub(crate) reach: bool,
+    /// The skin's clearance from the eye.
+    pub(crate) clearance: bool,
+    /// The prone hand and magazine above the floor.
+    pub(crate) floor: bool,
+    /// The left wrist's bend at a level view.
+    pub(crate) wrist: bool,
+}
+
+impl WorkParts {
+    /// Every part: what [`work_pose_check`] runs.
+    pub(crate) const ALL: Self = Self {
+        reach: true,
+        clearance: true,
+        floor: true,
+        wrist: true,
+    };
+}
+
+/// [`work_pose_check`] running only `parts`.
+///
+/// # Errors
+/// As [`work_pose_check`].
+///
+/// # Panics
+/// As [`work_pose_check`].
+pub(crate) fn work_pose_check_of(
+    held: &HeldModels,
+    poses: &WorkPoses,
+    parts: WorkParts,
+) -> Result<(), WorkFault> {
     let handle = ChargeHandle::load(held)
         .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    let moments: Vec<WorkMoment> = SHIPPED_WORK_TIMES
+        .iter()
+        .flat_map(WorkTimes::moments)
+        .collect();
     for stance in shipped_stances() {
-        check_work_stance(held, poses, &handle, &stance)?;
+        check_work_stance(held, poses, &handle, (&stance, &moments, parts))?;
     }
     Ok(())
 }
@@ -963,10 +1006,104 @@ fn shipped_stances() -> [WorkStance; 3] {
     ]
 }
 
-/// How many ticks a work runs in the work check, and the ticks of it the body is posed at: the
-/// start, the charge's spans (0.35, 0.5 and 0.65 of it) and the end.
-const WORK_CHECK_TICKS: u32 = 40;
-const WORK_CHECK_AT: [u32; 8] = [0, 8, 14, 17, 20, 24, 30, 39];
+/// The ticks a weapon's reload stages and magazine check run for.
+#[derive(Clone, Copy, Debug)]
+struct WorkTimes {
+    remove: u32,
+    seat: u32,
+    charge: u32,
+    check: u32,
+}
+
+/// The rifle's, the pistol's and the submachine gun's times, as `content/items.toml` ships them.
+const SHIPPED_WORK_TIMES: [WorkTimes; 3] = [
+    WorkTimes {
+        remove: 39,
+        seat: 75,
+        charge: 60,
+        check: 54,
+    },
+    WorkTimes {
+        remove: 26,
+        seat: 50,
+        charge: 40,
+        check: 54,
+    },
+    WorkTimes {
+        remove: 33,
+        seat: 62,
+        charge: 50,
+        check: 54,
+    },
+];
+
+/// A moment of work the check poses the body at: the work with its ticks, and how many ticks of
+/// the reload ran before its stage.
+#[derive(Clone, Copy, Debug)]
+struct WorkMoment {
+    work: HandWork,
+    before: u32,
+    /// Whether the rifle is on the pose of the work itself, not part way to it.
+    settled: bool,
+}
+
+/// The ticks of a work of `ticks` ticks the body is posed at: every fourth of the first 13, while
+/// the rifle is still rising, then every eighth of the work (the charge's spans at 0.35, 0.5 and
+/// 0.65 of it fall between them, and 0.75 of it, where the rifle starts back, is one), and its
+/// last tick.
+fn sampled_ticks(ticks: u32) -> Vec<u32> {
+    let mut at: Vec<u32> = (0..=12).step_by(4).collect();
+    at.extend((1..=8).map(|eighth| ticks * eighth / 8));
+    at.push(ticks.saturating_sub(1));
+    at.retain(|tick| *tick < ticks);
+    at.sort_unstable();
+    at.dedup();
+    at
+}
+
+impl WorkTimes {
+    /// Every moment of the remove, seat and charge stages and the check the check poses.
+    fn moments(&self) -> Vec<WorkMoment> {
+        let stages = [
+            (Some(Stage::Remove), self.remove, 0),
+            (Some(Stage::Seat), self.seat, self.remove),
+            (Some(Stage::Charge), self.charge, self.remove + self.seat),
+            (None, self.check, 0),
+        ];
+        stages
+            .into_iter()
+            .flat_map(|(stage, ticks, before)| {
+                let work_at = move |elapsed| match stage {
+                    Some(stage) => HandWork::Reload(ReloadView {
+                        stage,
+                        elapsed,
+                        ticks,
+                    }),
+                    None => HandWork::Check(CheckView { elapsed, ticks }),
+                };
+                // The pose of the work itself first, at the stage's start, or half way through
+                // the charge where the hand is on the handle, then the rifle as it is eased.
+                let settled_at = if stage == Some(Stage::Charge) {
+                    ticks / 2
+                } else {
+                    0
+                };
+                let settled = WorkMoment {
+                    work: work_at(settled_at),
+                    before,
+                    settled: true,
+                };
+                std::iter::once(settled).chain(sampled_ticks(ticks).into_iter().map(
+                    move |elapsed| WorkMoment {
+                        work: work_at(elapsed),
+                        before,
+                        settled: false,
+                    },
+                ))
+            })
+            .collect()
+    }
+}
 
 /// A stance as the work check poses it.
 struct WorkStance {
@@ -1023,7 +1160,7 @@ fn check_work_stance(
     held: &HeldModels,
     poses: &WorkPoses,
     handle: &ChargeHandle,
-    stance: &WorkStance,
+    (stance, moments, parts): (&WorkStance, &[WorkMoment], WorkParts),
 ) -> Result<(), WorkFault> {
     let WorkStance {
         name: stance_name,
@@ -1052,95 +1189,109 @@ fn check_work_stance(
     let left_arm = arms(body).left;
     let idle = idle_animator(body);
     let mut palette = Vec::new();
-    for stage in [
-        Some(Stage::Remove),
-        Some(Stage::Seat),
-        Some(Stage::Charge),
-        None,
-    ] {
-        for tick in WORK_CHECK_AT {
-            let work = match stage {
-                Some(stage) => HandWork::Reload(ReloadView {
-                    stage,
-                    elapsed: tick,
-                    ticks: WORK_CHECK_TICKS,
-                }),
-                None => HandWork::Check(CheckView {
-                    elapsed: tick,
-                    ticks: WORK_CHECK_TICKS,
-                }),
+    for moment in moments {
+        let work = moment.work;
+        let (tick, _) = work_progress(work);
+        let work_name = work_named(work);
+        let rifle = work_rifle_pose(poses, moment, prone);
+        let animator = played(body, &idle, work);
+        let left = LeftHandWork {
+            now: Some(work),
+            let_go: None,
+        };
+        let want = hand_belongs(body, &idle, handle, work);
+        for pitch in LOW_GRIP_PITCHES.step_by(5) {
+            let drawn = Drawn {
+                yaw: 0.0,
+                pitch: (pitch as f32).to_radians(),
+                eye: Vec3::Y * eye,
+                feet: Vec3::ZERO,
+                lean: Lean::default(),
+                hold,
             };
-            let work_name = work_named(work);
-            let rifle = work_rifle_pose(poses, work, prone);
-            let animator = played(body, &idle, work);
-            let left = LeftHandWork {
-                now: Some(work),
-                let_go: None,
+            let held_now = Held {
+                pose: &rifle,
+                work: Some((&left, handle)),
             };
-            let want = hand_belongs(body, &idle, handle, work);
-            for pitch in LOW_GRIP_PITCHES.step_by(5) {
-                let drawn = Drawn {
-                    yaw: 0.0,
-                    pitch: (pitch as f32).to_radians(),
-                    eye: Vec3::Y * eye,
-                    feet: Vec3::ZERO,
-                    lean: Lean::default(),
-                    hold,
-                };
-                let held_now = Held {
-                    pose: &rifle,
-                    work: Some((&left, handle)),
-                };
-                let pose = match &low_body {
-                    None => frame_pose_held_with(body, &animator, &drawn, tuning, None, held_now),
-                    Some(low_body) => frame_pose_low_on(
-                        body,
-                        &animator,
-                        low_body,
-                        &drawn,
-                        tuning,
-                        None,
-                        (held_now, &ground),
-                    ),
-                };
-                let at = WorkPlace {
-                    posture,
-                    stance: stance_name,
-                    work: work_name,
-                    tick,
-                    pitch,
-                };
-                check_work_place(
-                    (held, work),
-                    (&pose, &drawn),
-                    (want, left_hold, &left_arm),
-                    (&at, &mut palette),
-                )?;
-            }
+            let pose = match &low_body {
+                None => frame_pose_held_with(body, &animator, &drawn, tuning, None, held_now),
+                Some(low_body) => frame_pose_low_on(
+                    body,
+                    &animator,
+                    low_body,
+                    &drawn,
+                    tuning,
+                    None,
+                    (held_now, &ground),
+                ),
+            };
+            let at = WorkPlace {
+                posture,
+                stance: stance_name,
+                work: work_name,
+                tick,
+                pitch,
+            };
+            check_work_place(
+                (held, work, parts),
+                (&pose, &drawn),
+                (want, left_hold, &left_arm),
+                (&at, &mut palette),
+            )?;
         }
     }
     Ok(())
 }
 
-/// The rifle's pose for `work`: `poses.work` for the stages before the charge and the check, and
-/// for the charge the pose eased to from it over the carry's raise ticks, as the sim does, so the
-/// first tick of the charge, with the hand still on the handguard, has the rifle where it was.
-fn work_rifle_pose(poses: &WorkPoses, work: HandWork, prone: bool) -> HeldPose {
-    let HandWork::Reload(ReloadView {
-        stage: Stage::Charge,
-        elapsed,
-        ..
-    }) = work
-    else {
-        return poses.work;
-    };
-    let goal = if prone {
+/// The ticks `work` has run and the ticks it takes.
+fn work_progress(work: HandWork) -> (u32, u32) {
+    match work {
+        HandWork::Reload(view) => (view.elapsed, view.ticks),
+        HandWork::Check(view) => (view.elapsed, view.ticks),
+    }
+}
+
+/// The rifle's pose at `moment`, eased as the sim eases it: raised to the work pose over the
+/// carry's raise ticks from the start of the reload or the check; through the charge, eased on to
+/// the charge pose over the same ticks from the stage's first; and from 0.75 of the charge or the
+/// check, back to shouldered over [`WORK_RETURN_TICKS`] from where it is then.
+fn work_rifle_pose(poses: &WorkPoses, moment: &WorkMoment, prone: bool) -> HeldPose {
+    let (tick, ticks) = work_progress(moment.work);
+    let raise = SHIPPED_CARRY.raise_ticks.max(1) as f32;
+    let charge_goal = if prone {
         poses.prone_charge
     } else {
         poses.charge
     };
-    let t = (elapsed as f32 / SHIPPED_CARRY.raise_ticks.max(1) as f32).min(1.0);
-    poses.work.toward(goal, smoothstep(t))
+    let (charging, returns) = match moment.work {
+        HandWork::Reload(ReloadView {
+            stage: Stage::Charge,
+            ..
+        }) => (true, true),
+        HandWork::Reload(_) => (false, false),
+        HandWork::Check(_) => (false, true),
+    };
+    if moment.settled {
+        return if charging { charge_goal } else { poses.work };
+    }
+    let before_the_return = |tick: u32| {
+        let raised = HeldPose::SHOULDERED.toward(
+            poses.work,
+            smoothstep((moment.before + tick) as f32 / raise),
+        );
+        if charging {
+            raised.toward(charge_goal, smoothstep(tick as f32 / raise))
+        } else {
+            raised
+        }
+    };
+    let starts_back = (3 * ticks).div_ceil(4);
+    if returns && tick >= starts_back {
+        let t = (tick - starts_back) as f32 / WORK_RETURN_TICKS as f32;
+        before_the_return(starts_back).toward(HeldPose::SHOULDERED, smoothstep(t))
+    } else {
+        before_the_return(tick)
+    }
 }
 
 /// Where the work check is looking, for a fault's message.
@@ -1156,7 +1307,7 @@ struct WorkPlace {
 /// rifle's frame the work puts the left hold point `left_hold` (of arm `left_arm`), checks reach,
 /// clearance, the prone floor and, at a level view, the left wrist, in that order.
 fn check_work_place(
-    (held, work): (&HeldModels, HandWork),
+    (held, work, parts): (&HeldModels, HandWork, WorkParts),
     (pose, drawn): (&FramePose, &Drawn),
     (want, left_hold, left_arm): (Vec3, usize, &moho_level::anim::Arm),
     (at, palette): (&WorkPlace, &mut Vec<Affine3A>),
@@ -1168,7 +1319,7 @@ fn check_work_place(
         .inverse()
         .transform_point3(pose.world(left_hold).translation.into());
     let distance = hand.distance(want);
-    if distance > GRIP_TOLERANCE {
+    if parts.reach && distance > GRIP_TOLERANCE {
         return Err(WorkFault::HandShort {
             stance: at.stance,
             work: at.work,
@@ -1178,7 +1329,11 @@ fn check_work_place(
         });
     }
     let view = View::new(drawn.eye, view_forward(0.0, drawn.pitch), 0.0);
-    if let Some((bone, distance)) = skin_in_view(body, pose, &view, palette) {
+    if let Some((bone, distance)) = parts
+        .clearance
+        .then(|| skin_in_view(body, pose, &view, palette))
+        .flatten()
+    {
         return Err(WorkFault::SkinTooNear {
             stance: at.stance,
             work: at.work,
@@ -1188,7 +1343,7 @@ fn check_work_place(
             distance,
         });
     }
-    if at.posture == Posture::Prone {
+    if parts.floor && at.posture == Posture::Prone {
         let magazine = lowest_magazine(held, pose, work).map(|lowest| ("magazine", lowest));
         let hand = Some(("hand", pose.world(left_hold).translation.y));
         let under = [hand, magazine]
@@ -1206,7 +1361,8 @@ fn check_work_place(
             });
         }
     }
-    if at.pitch == 0
+    if parts.wrist
+        && at.pitch == 0
         && let Some(degrees) = wrist_bend_degrees(body, pose, left_arm)
         && degrees > WRIST_BEND_LIMIT_DEGREES
     {

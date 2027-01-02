@@ -918,6 +918,98 @@ fn a_work_pose_out_of_reach_is_refused() {
     );
 }
 
+/// Only the reach of [`work_pose_check`].
+const REACH_ONLY: WorkParts = WorkParts {
+    reach: true,
+    clearance: false,
+    floor: false,
+    wrist: false,
+};
+
+/// Only the prone floor of [`work_pose_check`].
+const FLOOR_ONLY: WorkParts = WorkParts {
+    reach: false,
+    clearance: false,
+    floor: true,
+    wrist: false,
+};
+
+/// Only the wrist of [`work_pose_check`].
+const WRIST_ONLY: WorkParts = WorkParts {
+    reach: false,
+    clearance: false,
+    floor: false,
+    wrist: true,
+};
+
+#[test]
+fn the_shipped_poses_reach_their_work_on_the_placeholder_at_every_sampled_moment() {
+    let held = held_models();
+
+    let reach = work_pose_check_of(&held, &WorkPoses::SHIPPED, REACH_ONLY);
+
+    assert_eq!(reach, Ok(()));
+}
+
+#[test]
+fn a_prone_pose_pushed_under_the_floor_is_refused() {
+    let held = held_models();
+    let sunk = HeldPose {
+        down: 0.4,
+        ..SHIPPED_WORK_POSE
+    };
+    let poses = WorkPoses {
+        work: sunk,
+        charge: sunk,
+        prone_charge: sunk,
+    };
+
+    let refused = work_pose_check_of(&held, &poses, FLOOR_ONLY);
+
+    let Err(WorkFault::UnderFloor {
+        stance,
+        part,
+        under,
+        ..
+    }) = refused
+    else {
+        panic!("a rifle 40 cm down passes the floor check, or fails it otherwise: {refused:?}");
+    };
+    assert_eq!(stance, "prone");
+    assert!(["hand", "magazine"].contains(&part), "{part}");
+    assert!(under > 0.0, "{under}");
+    let message = refused.expect_err("refused").to_string();
+    for named in ["prone", "under the floor"] {
+        assert!(message.contains(named), "{message} does not name {named}");
+    }
+}
+
+#[test]
+fn a_pose_that_bends_the_left_wrist_at_a_level_view_is_refused() {
+    // The placeholder's hold points are not at hand length, so the rule never acts on it and the
+    // check never looks at its wrists; the fixture's are.
+    let held = HeldModels {
+        body: Arc::new(super::test_fixtures::body_with_holds_at_hand_length(
+            PLAYER_BODY,
+        )),
+        ..held_models()
+    };
+
+    let with_the_rule = work_pose_check_of(&held, &WorkPoses::SHIPPED, WRIST_ONLY);
+    let refused =
+        super::wrist_bend::without(|| work_pose_check_of(&held, &WorkPoses::SHIPPED, WRIST_ONLY));
+
+    assert_eq!(with_the_rule, Ok(()), "the rule leaves the wrist bent");
+    let Err(WorkFault::WristBent { work, degrees, .. }) = refused else {
+        panic!("a wrist bent with no rule passes the check, or fails it otherwise: {refused:?}");
+    };
+    assert!(degrees > 16.0, "{degrees}");
+    let message = refused.expect_err("refused").to_string();
+    for named in ["wrist", "standing", work] {
+        assert!(message.contains(named), "{message} does not name {named}");
+    }
+}
+
 #[test]
 fn a_reload_cut_and_started_again_within_the_let_go_does_not_jump_the_hand() {
     let scene = Scene::load();

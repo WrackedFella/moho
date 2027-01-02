@@ -66,6 +66,8 @@ pub use checks::{
     low_stance_check, seat_check, work_pose_check,
 };
 
+#[cfg(test)]
+pub(crate) use checks::{WorkParts, work_pose_check_of};
 pub(crate) use elbow_rest::{
     ELBOW_BALL_RADIUS, ElbowSurfaces, Ground, arm_places, surface_from_reach,
 };
