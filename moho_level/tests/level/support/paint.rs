@@ -14,7 +14,7 @@ use super::textured::ImageData;
 /// `(x, z)`, so a world point over the quad reads the paint at its own position.
 pub const PAINT_UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
-/// One quad, on the second UV set `uv1` and the first `uv0`, in its own node.
+/// One quad in its own node, with optional UV sets `uv0` and `uv1`.
 #[derive(Clone)]
 pub struct PaintPrim {
     /// Index into [`PaintModel::materials`].
