@@ -23,6 +23,7 @@ pub(super) fn button(label: &str, action: Act) -> MenuItem<Act> {
     MenuItem::Button {
         label: label.to_owned(),
         action,
+        greyed: false,
     }
 }
 
@@ -126,6 +127,7 @@ pub(super) fn control(index: usize, slots: [Option<Binding>; 2]) -> MenuItem<Bin
         note: None,
         chevron: None,
         mode: None,
+        changed: false,
     }
 }
 
@@ -137,6 +139,7 @@ pub(super) fn noted(index: usize, note: &str) -> MenuItem<Bind> {
         note: Some(note.to_owned()),
         chevron: None,
         mode: None,
+        changed: false,
     }
 }
 
@@ -148,6 +151,7 @@ pub(super) fn bind_button(label: &str, action: Bind) -> MenuItem<Bind> {
     MenuItem::Button {
         label: label.to_owned(),
         action,
+        greyed: false,
     }
 }
 

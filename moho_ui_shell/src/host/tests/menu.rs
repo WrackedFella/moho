@@ -163,6 +163,9 @@ fn volume_after(press_x: f64, held_xs: &[f64], free_xs: &[f64]) -> f32 {
     let left = Input::Mouse(MouseButton::Left);
     let mut shell = shell();
     shell.menu_mut().push(screen);
+    // Applying sends nothing while nothing is changed, and a drag can end on the applied value, so
+    // the first row, which has the focus, is stepped.
+    shell.route(Input::Key(Key::ArrowRight), true, false);
 
     cursor_at(&mut shell, [press_x, slider_y]);
     shell.route(left, true, false);
@@ -311,6 +314,7 @@ fn an_expanded_controls_page_with_a_checkbox_draws_a_frame() {
         note: None,
         chevron: Some(chevron),
         mode: Some(mode),
+        changed: false,
     };
     let details = |slot, trigger, modifiers| MenuItem::Details {
         action: Choice::Play,
@@ -328,6 +332,7 @@ fn an_expanded_controls_page_with_a_checkbox_draws_a_frame() {
             MenuItem::Button {
                 label: "Reset".to_owned(),
                 action: Choice::Quit,
+                greyed: false,
             },
             control(
                 "Sprint",
@@ -581,6 +586,7 @@ fn a_capturing_controls_screen_pushed_over_a_screen_over_play_takes_w() {
             note: None,
             chevron: None,
             mode: None,
+            changed: false,
         }],
         back: None,
         settings: None,

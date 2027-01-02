@@ -4,6 +4,9 @@
 
 mod bar;
 mod bindings;
+mod changed;
+#[cfg(test)]
+mod changed_tests;
 #[cfg(test)]
 mod fixtures;
 mod input;
@@ -53,8 +56,13 @@ impl<A> Default for MenuScreen<A> {
 /// One row of a screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuItem<A> {
-    /// A labelled button that chooses `action`.
-    Button { label: String, action: A },
+    /// A labelled button that chooses `action`. A greyed button takes the focus and chooses
+    /// nothing.
+    Button {
+        label: String,
+        action: A,
+        greyed: bool,
+    },
     /// One of the engine's settings rows, changing the values staged on its screen.
     Setting(EngineSetting),
     /// Hands the game the staged settings values.
@@ -69,6 +77,8 @@ pub enum MenuItem<A> {
         chevron: Option<Chevron>,
         /// The hold/toggle checkbox state; `None` draws no checkbox.
         mode: Option<ActionMode>,
+        /// Whether the game holds a change to this row that is not applied; the row is marked.
+        changed: bool,
     },
     /// One slot's kind and modifier pickers, shown under an open action.
     Details {

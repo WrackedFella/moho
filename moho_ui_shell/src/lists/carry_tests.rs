@@ -676,6 +676,7 @@ fn on_a_menu_screen_or_no_screen_each_call_says_so() {
         items: vec![MenuItem::Button {
             label: "Resume".to_owned(),
             action: 5,
+            greyed: false,
         }],
         ..MenuScreen::default()
     };

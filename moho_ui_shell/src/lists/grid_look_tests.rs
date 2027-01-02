@@ -730,6 +730,7 @@ fn the_wheel_over_a_menu_screen_ignores_the_pointer() {
                 .map(|at| MenuItem::Button {
                     label: format!("Item {at}"),
                     action: at,
+                    greyed: false,
                 })
                 .collect(),
             ..MenuScreen::default()

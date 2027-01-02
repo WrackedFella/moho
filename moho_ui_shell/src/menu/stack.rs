@@ -535,6 +535,7 @@ mod tests {
                 items: vec![MenuItem::Button {
                     label: "Back".to_owned(),
                     action: 0,
+                    greyed: false,
                 }],
                 ..MenuScreen::default()
             }

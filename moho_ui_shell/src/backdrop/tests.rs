@@ -10,6 +10,7 @@ mod corners;
 mod frame;
 mod greyed;
 mod headers;
+mod marks;
 mod overlay;
 mod panel;
 mod roles;

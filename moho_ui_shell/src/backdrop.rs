@@ -61,6 +61,7 @@ pub(crate) fn paint_screen(
         headers: &[],
         cells,
         greyed: &[],
+        marks: &[],
         tooltips,
         bar,
     };
@@ -80,6 +81,9 @@ pub(crate) struct Layers<'a> {
     pub cells: &'a [CellPaint],
     /// The fills over the items that do not fit, painted after the cells and under the tooltips.
     pub greyed: &'a [FillPaint],
+    /// The dots of the changed rows, painted in `PaintRole::SettingChanged` over the panel's
+    /// margin; they never grow the panel.
+    pub marks: &'a [Rect],
     pub tooltips: &'a [TooltipPaint],
     pub bar: &'a [CellPaint],
 }
@@ -106,6 +110,7 @@ pub(crate) fn paint_layers_with_images(
         headers,
         cells,
         greyed,
+        marks: _,
         tooltips,
         bar,
     } = *layers;

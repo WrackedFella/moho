@@ -1023,6 +1023,7 @@ mod tests {
             note: None,
             chevron,
             mode,
+            changed: false,
         }
     }
 
@@ -1034,6 +1035,7 @@ mod tests {
             note: None,
             chevron: None,
             mode: None,
+            changed: false,
         }
     }
 

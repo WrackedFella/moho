@@ -374,6 +374,7 @@ impl<G, A: PartialEq> UiShell<G, A> {
                     headers: &self.menu.headers(size, &measure),
                     cells: &self.menu.cells(size),
                     greyed: &self.menu.greyed_paint(size),
+                    marks: &self.menu.marks(size),
                     tooltips: &self.menu.tooltips(size, &measure),
                     bar: &self.menu.bar_cells(size),
                 },

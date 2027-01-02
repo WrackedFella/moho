@@ -76,6 +76,7 @@ fn layers(cells: &[CellPaint]) -> Layers<'_> {
         headers: &[],
         cells,
         greyed: &[],
+        marks: &[],
         tooltips: &[],
         bar: &[],
     }

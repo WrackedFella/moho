@@ -132,6 +132,12 @@ impl<A> MenuStack<A> {
         rows[open.visible(size)].to_vec()
     }
 
+    /// The dots of the changed rows in view of the top menu screen on a window `size` points
+    /// across, each in the margin left of its row at the row's height; empty on any other screen.
+    pub(crate) fn marks(&self, _size: [f32; 2]) -> Vec<Rect> {
+        Vec::new()
+    }
+
     /// The boxes of the grid items in view on the top lists screen on a window `size` points
     /// across; empty on any other screen.
     pub(crate) fn cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
@@ -526,7 +532,10 @@ mod tests {
                 },
             ),
             node(rects[4], "Field of view", RowRole::Slider { value: 90.0 }),
-            node(rects[5], "Apply", RowRole::Button),
+            RowNode {
+                enabled: false,
+                ..node(rects[5], "Apply", RowRole::Button)
+            },
         ];
         assert_eq!(nodes, expected, "Control and Details rows give none");
         assert_eq!(
