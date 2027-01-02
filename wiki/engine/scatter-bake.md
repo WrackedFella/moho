@@ -19,7 +19,7 @@ a bake that is unreadable, of an unknown version or malformed is a `LevelErrorKi
 a level pins its gameplay pieces too. `geometry_hash` is the same hash without the bake; the stamp
 holds it so a stale bake (changed geometry, or a changed rule) is detectable.
 
-## 2 Hand markers
+## 1.1 Hand markers
 
 Marker nodes in the level adjust the bake (`moho_level/src/scatter/hand.rs`, `HandMarkers`;
 `ScatterBake::bake` applies them). Markers without these extras are ignored.
@@ -40,7 +40,7 @@ both extras, names an unknown or cosmetic rule, has a `moho_piece` that is not a
 position or rotation), is a clear box its parents flatten, lies outside ±8 192 m on X or Z, or has a
 `moho_scatter_clear` other than `true`. The markers are checked even when `scatter.toml` has no gameplay rule left.
 
-## 3 Bake program
+## 2 Bake program
 
 The `bake_scatter` program writes the bake. This is **CLI contract v1**; the Blender add-on lane and
 any other tool that calls it depend on exactly this.
@@ -71,7 +71,7 @@ program exits 1 on any other id.
 | Code | Meaning |
 |---|---|
 | `0` | Baked, or an existing bake removed, or nothing to do; also `--help` and `--version` |
-| `1` | A bake error: unreadable level or rules file, malformed rules, more than 65 536 gameplay rules, a refused hand marker (section 2), a write failure |
+| `1` | A bake error: unreadable level or rules file, malformed rules, more than 65 536 gameplay rules, a refused hand marker (section 1.1), a write failure |
 | `2` | A usage error: a missing or unknown argument, a bad seed |
 
 **stderr.** On failure it holds exactly one line, newline-terminated and nothing else:
