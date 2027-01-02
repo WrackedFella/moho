@@ -29,9 +29,9 @@ impl<A> Open<A> {
     /// row the engine stages is changed; a `Button` is greyed as its game says.
     pub(super) fn is_greyed(&self, row: usize) -> bool {
         match self.screen.items.get(row) {
-            Some(MenuItem::Apply) => !(0..self.screen.items.len()).any(|other| {
+            Some(MenuItem::Apply) => !self.screen.items.iter().enumerate().any(|(other, item)| {
                 matches!(
-                    self.screen.items[other],
+                    item,
                     MenuItem::Setting(_) | MenuItem::GameSlider(_) | MenuItem::GameChoice(_)
                 ) && self.is_changed(other)
             }),
