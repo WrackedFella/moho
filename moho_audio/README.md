@@ -106,7 +106,7 @@ Audio sources are categorized for volume control:
 
 ## 8 Thread Safety
 
-`AudioSystem` is **not** `Send` or `Sync` because Kira's audio device handle stays on the thread that opened it. Always create and use `AudioSystem` on the main thread.
+The main loop owns `AudioSystem`. Other threads reach it through a channel, never by holding it. (Kira's manager and sound handles are themselves `Send + Sync`; this is our rule, not a library limit.)
 
 ## 9 Testing
 

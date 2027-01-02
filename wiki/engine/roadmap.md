@@ -353,7 +353,7 @@ Standing rules that order the work above. Each links its record.
 
 **Dependencies and licences**
 - Third-party licences allow closed-source commercial sale ([ADR-0007](../../_todo/adr/0007-third-party-licence-policy.md)). winit stays, with the Wayland title bar dropped to clear `ttf-parser` ([ADR-0008](../../_todo/adr/0008-keep-winit-for-windowing-and-input.md)).
-- No dependency is assumed. The audit gives a keep, replace, fork, homebrew or drop verdict per crate and large well-maintained crates are green-lit; follow-ups go under ENG-F2 or the feature reworking that code ([ENG-F13](https://github.com/WrackedFella/moho/issues/83)). `noise`, `crossbeam-channel`, `pollster`, `phf` and `log`/`env_logger` leave; `ini` stays; ENG-F16 uses `rodio` with its own gain and pan ([audit](../../_todo/engine/ENG-F13-dependency-audit/audit.md)).
+- No dependency is assumed. The audit gives a keep, replace, fork, homebrew or drop verdict per crate and large well-maintained crates are green-lit; follow-ups go under ENG-F2 or the feature reworking that code ([ENG-F13](https://github.com/WrackedFella/moho/issues/83)). `noise`, `crossbeam-channel`, `pollster`, `phf` and `log`/`env_logger` leave; `ini` stays; ENG-F16 plays through Kira with its own gain and pan (ENG-F59-03) ([audit](../../_todo/engine/ENG-F13-dependency-audit/audit.md)).
 - Fast-moving stacks (wgpu/egui, rapier/glam) upgrade once per milestone close, behind the containment in [ENG-F20](https://github.com/WrackedFella/moho/issues/104). The `paste` ignore sits with ENG-F2-04 ([ENG-F8](https://github.com/WrackedFella/moho/issues/61), G3).
 
 **Content, console and UI**
