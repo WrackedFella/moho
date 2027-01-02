@@ -28,7 +28,8 @@ before="$({ git grep -l too_many_lines "$merge_base" -- '*.rs' || true; } |
 after="$({ git grep --untracked -l too_many_lines -- '*.rs' || true; } |
     while IFS= read -r file; do cat "$file"; echo; done | count)"
 
-wide="$({ git grep --untracked -lE 'clippy::(too_many_lines|pedantic|all)\b' -- '*.rs' || true; } |
+# The prefilter has no `\b`: git grep on macOS does not match it. Perl below checks the whole name.
+wide="$({ git grep --untracked -lE 'clippy::(too_many_lines|pedantic|all)' -- '*.rs' || true; } |
     while IFS= read -r file; do
         FILE="$file" perl -0777 -ne '
             while (/\ballow\s*\([^\]]*?clippy::(?:too_many_lines|pedantic|all)\b

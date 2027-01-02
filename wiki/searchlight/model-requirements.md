@@ -73,6 +73,13 @@ Run `cargo run -p searchlight --example check_weapons -- <export folder>` before
 | Gear may be asymmetric | Gear is moved with the body, never mirrored, so a left-handed player wears the same kit | — |
 | Loose objects: one `col_*` node, `mass_kg` and `surface` | The engine's loose objects use primitive shapes | CONVENTIONS |
 
+## Level pieces
+
+| Requirement | Why | Checked by |
+|---|---|---|
+| Every ladder a player can climb has two side rails with their middles 0.6 m apart, a rung every 0.3 m from the floor, and is 1.5 m tall or more. The rails end level with the platform | One size reads at a glance and one slide pose fits it. A taller rail stops a player stepping off the top | planned: a warning at level load, [#1911](https://github.com/WrackedFella/moho/issues/1911) |
+| A ladder that can't be climbed doesn't look like one | The player learns to trust the shape | — |
+
 ## Open
 
 - Skin, not just bones, near the eye. On the v0.1.1 body the left clavicle sits about 0.1 m

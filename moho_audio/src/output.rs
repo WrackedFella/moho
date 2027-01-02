@@ -1,6 +1,7 @@
 //! The seam between the audio rules and the thing that makes sound.
 
 use crate::error::AudioResult;
+use crate::reverb::Reverb;
 use crate::spatial::StereoGain;
 
 /// One sound to start: its encoded file bytes and how to play them.
@@ -16,6 +17,10 @@ pub struct Playback {
     pub looped: bool,
     /// Per-ear gains for a positioned sound; `None` plays the file's own channels.
     pub pan: Option<StereoGain>,
+    /// Tones above this many hertz are taken away; `None` leaves the sound unfiltered.
+    pub low_pass_hz: Option<f32>,
+    /// Whether the listener's place echoes this sound.
+    pub echoes: bool,
 }
 
 /// Plays sounds on behalf of [`AudioSystem`](crate::AudioSystem).
@@ -38,4 +43,7 @@ pub trait AudioOutput {
 
     /// Lets a voice play to its end without further control.
     fn detach(&mut self, voice: Self::Voice);
+
+    /// Sets the place the listener is in; `None` is a place without an echo.
+    fn set_reverb(&mut self, reverb: Option<Reverb>);
 }

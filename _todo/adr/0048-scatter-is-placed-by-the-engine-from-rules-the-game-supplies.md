@@ -1,6 +1,6 @@
 # 0048 — Scatter is placed by the engine from rules the game supplies: cosmetic at run time, gameplay pieces baked into the level
 
-**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame; extended by [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (rules match painted grounds). Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level. Amended 2026-12-26 (Justin): cosmetic scatter keeps full density through a zoomed view.
+**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame; extended by [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (rules match painted grounds). Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level. Amended 2026-12-26 (Justin): cosmetic scatter keeps full density through a zoomed view. Amended 2027-01-02 (Justin): cosmetic pieces are left out where the level's solid geometry would cut them. Amended 2027-01-02 (Justin): cosmetic pieces cast shadows at every shadow quality but Off.
 
 **Applies to:** `moho_level/src/scatter.rs`, `moho_level/src/scatter/**`, `moho_renderer/src/scatter.rs`, `moho_renderer/src/scatter/**`, `searchlight/content/scatter.toml`
 
@@ -85,3 +85,14 @@ ADR-0025 rejects retained instances, which does not fit tens of thousands of sta
 - *Amended 2026-12-26:* cosmetic scatter keeps full density through a zoomed view, so its cost grows
   with the zoom (about four times the pieces at 4x). Looks come first here; thinning or GPU culling is
   a later optimisation ([ENG-F52-02, #1458](https://github.com/WrackedFella/moho/issues/1458)).
+- *Amended 2027-01-02:* a cosmetic piece is left out where solid level geometry lies above its ground
+  and lower than the piece is tall. The level's geometry is then an input to decision 2's sampler for
+  `none` rules. It only removes pieces and moves none, and the same level still gives the same pieces.
+  Baked pieces ignore it: they change cover, so a designer clears them by hand
+  ([#1566](https://github.com/WrackedFella/moho/issues/1566), [ENG-F52-18, #1932](https://github.com/WrackedFella/moho/issues/1932)).
+- *Amended 2027-01-02:* cosmetic pieces cast sun and moon shadows at every shadow quality but Off, as far
+  as they are drawn. A shadow sways and fades with its piece, and there is no separate setting. The cost
+  grows with scatter detail and zoom. If that is too much, a shorter reach comes first, then a darkened
+  ground. Scatter is still not reflected, so a mirror shows the ground with grass shadows and without the
+  grass. Shadows of baked pieces wait for their own decision
+  ([ENG-F52-16, #1766](https://github.com/WrackedFella/moho/issues/1766)).
