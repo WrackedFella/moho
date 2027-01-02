@@ -380,6 +380,18 @@ fn soft_and_loose_pieces_are_not_solid() {
 }
 
 #[test]
+#[should_panic(expected = "a loaded bake has the rule of every piece")]
+fn a_piece_of_a_missing_rule_is_not_skipped() {
+    let bake = bake_of(
+        vec![rule("rock", Interaction::Solid)],
+        vec![piece(7, (0, 0), at(2.0, 3.0), 0.0, 1.0)],
+    );
+    let cube = unit_cube();
+
+    let _ = solid_cells(&bake, &|_, _| &cube);
+}
+
+#[test]
 fn a_pieces_baked_placement_moves_its_collision() {
     // An off-centre 2 x 1 x 1 slab, scaled 2, turned a quarter about +Y, then moved. A turn the
     // wrong way round would leave z at -4..0.

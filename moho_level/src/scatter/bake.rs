@@ -206,7 +206,8 @@ impl ScatterBake {
         postcard::to_allocvec(self).expect("a bake is plain data, which postcard always serialises")
     }
 
-    /// Reads a sidecar file; refuses an unknown version, a truncated file and trailing bytes.
+    /// Reads a sidecar file; refuses an unknown version, a truncated file, trailing bytes and a
+    /// piece whose rule or model the bake lacks.
     pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let (version, _) = postcard::take_from_bytes::<u16>(bytes)
             .map_err(|error| format!("cannot read the version: {error}"))?;
@@ -217,11 +218,33 @@ impl ScatterBake {
         }
         let (bake, rest) = postcard::take_from_bytes::<Self>(bytes)
             .map_err(|error| format!("malformed: {error}"))?;
-        if rest.is_empty() {
-            Ok(bake)
-        } else {
-            Err(format!("{} bytes follow the bake", rest.len()))
+        if !rest.is_empty() {
+            return Err(format!("{} bytes follow the bake", rest.len()));
         }
+        bake.check_indices()?;
+        Ok(bake)
+    }
+
+    /// Refuses the first piece whose `rule` or `piece` index is out of range, naming it.
+    fn check_indices(&self) -> Result<(), String> {
+        for (index, piece) in self.pieces.iter().enumerate() {
+            let rule = self.rules.get(usize::from(piece.rule)).ok_or_else(|| {
+                format!(
+                    "piece {index} names rule {}, but the bake has {} rules",
+                    piece.rule,
+                    self.rules.len()
+                )
+            })?;
+            if usize::from(piece.piece) >= rule.models.len() {
+                return Err(format!(
+                    "piece {index} names model {} of rule `{}`, which has {} models",
+                    piece.piece,
+                    rule.id,
+                    rule.models.len()
+                ));
+            }
+        }
+        Ok(())
     }
 }
 

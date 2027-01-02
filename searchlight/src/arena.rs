@@ -533,14 +533,23 @@ pub fn load(path: &Path) -> Result<(Level, ArenaMarkers), ArenaError> {
     Ok((level, markers))
 }
 
-/// A physics world whose static colliders are `level`'s meshes, all tagged
+/// A physics world whose static colliders are `level`'s meshes and the baked solid cells
+/// `solids` (see [`baked_solids`]; empty for a world without them), all tagged
 /// [`SurfaceTag::World`](crate::tag::SurfaceTag::World).
 ///
 /// The world is stepped once so the colliders are queryable before the first tick.
-///
-/// It holds no baked solids; [`physics_world_with_solids`] adds them.
-pub fn physics_world(level: &Level) -> PhysicsWorld {
-    physics_world_with_solids(level, &[])
+pub fn physics_world(level: &Level, solids: &[(CellCoord, WorldMesh)]) -> PhysicsWorld {
+    let mut world = PhysicsWorld::new();
+    for (index, level_mesh) in level.meshes.iter().enumerate() {
+        world.set_world_mesh(
+            arena_mesh_id(index),
+            &level_mesh.mesh,
+            SurfaceTag::World.into(),
+        );
+    }
+    register_baked_solids(&mut world, solids);
+    world.step(SETTLE_DT);
+    world
 }
 
 /// Loads the model of every baked solid piece of `level` from `assets` and merges the pieces'
@@ -591,22 +600,6 @@ pub fn baked_solids(
             .get(&(rule, piece))
             .expect("every solid piece's shape was loaded above")
     }))
-}
-
-/// [`physics_world`] with the baked solid cells `solids` (see [`baked_solids`]) registered too,
-/// as [`Arena::physics_world`] registers its own.
-pub fn physics_world_with_solids(level: &Level, solids: &[(CellCoord, WorldMesh)]) -> PhysicsWorld {
-    let mut world = PhysicsWorld::new();
-    for (index, level_mesh) in level.meshes.iter().enumerate() {
-        world.set_world_mesh(
-            arena_mesh_id(index),
-            &level_mesh.mesh,
-            SurfaceTag::World.into(),
-        );
-    }
-    register_baked_solids(&mut world, solids);
-    world.step(SETTLE_DT);
-    world
 }
 
 /// Registers each baked solid cell as world geometry under its [`baked_mesh_id`].
@@ -2283,7 +2276,7 @@ mod tests {
             markers: Vec::new(),
         };
 
-        let mut world = physics_world(&level);
+        let mut world = physics_world(&level, &[]);
         world.step(1.0 / 60.0);
         let hit = world.cast_ray(&RayQuery {
             origin: Vec3::new(0.0, 1.0, 0.0),
@@ -2345,7 +2338,7 @@ mod shipped_cover_tests {
     fn shipped() -> (PhysicsWorld, ArenaMarkers) {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
         let (level, markers) = load(&path).expect("the shipped arena loads");
-        (physics_world(&level), markers)
+        (physics_world(&level, &[]), markers)
     }
 
     #[test]

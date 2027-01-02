@@ -15,7 +15,7 @@ use super::test_fixtures::*;
 use super::*;
 use crate::arena::{
     ArenaError, ArenaMarkers, arena_mesh_id, baked_mesh_id, baked_solids, control_mesh_id,
-    physics_world_with_solids,
+    physics_world,
 };
 use crate::game::SCATTER_MESH_BASE;
 use crate::tag::SurfaceTag;
@@ -143,7 +143,7 @@ fn the_free_physics_world_holds_the_rock_too() {
     let level = rock_level();
     let solids = baked_solids(&level, &assets).expect("the rock loads");
 
-    let world = physics_world_with_solids(&level, &solids);
+    let world = physics_world(&level, &solids);
     let hit = ray_along_z(&world, 0.0).expect("the ray meets the rock");
 
     assert!((hit.distance - (ROCK_FACE - RAY_START)).abs() < 0.05);
@@ -395,7 +395,7 @@ fn a_solid_piece_whose_model_has_no_vertices_leaves_the_floor_alone() {
         "nothing stands where the empty piece is, at {:?}",
         walker.player().position
     );
-    let world = physics_world_with_solids(&level, &arena.baked_solids);
+    let world = physics_world(&level, &arena.baked_solids);
     assert!(ray_along_z(&world, 0.0).is_none());
 }
 
@@ -415,7 +415,7 @@ fn degenerate_collision_leaves_the_floor_alone() {
         let arena = arena_of(&level, &assets);
 
         assert_floor_only(&arena, what);
-        let world = physics_world_with_solids(&level, &arena.baked_solids);
+        let world = physics_world(&level, &arena.baked_solids);
         assert!(ray_along_z(&world, 0.0).is_none(), "{what}");
     }
 }

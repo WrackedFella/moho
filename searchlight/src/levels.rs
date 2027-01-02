@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn the_proving_ground_cover_stands_0_6_1_0_and_1_4_m() {
         let (level, _) = shipped("proving_ground.glb");
-        let world = arena::physics_world(&level);
+        let world = arena::physics_world(&level, &[]);
         let top_at = |x: f32, z: f32| {
             world
                 .cast_ray(&RayQuery {
@@ -889,8 +889,12 @@ mod tests {
             ) -> Self {
                 let facing = facing(marker);
                 let start = marker.position - facing * start_back;
-                let mut sim =
-                    SearchlightSim::new(arena::physics_world(level), start, &[], config.clone());
+                let mut sim = SearchlightSim::new(
+                    arena::physics_world(level, &[]),
+                    start,
+                    &[],
+                    config.clone(),
+                );
                 let turn = SearchlightCommand {
                     movement: CharacterCommand {
                         yaw_delta: facing.x.atan2(facing.z),

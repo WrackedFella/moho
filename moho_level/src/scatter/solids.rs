@@ -130,19 +130,20 @@ pub fn piece_collision(model: &Model) -> WorldMesh {
 /// `collision` gives the shape of a piece by its rule and piece index; each piece's shape is
 /// scaled, turned about +Y and moved as its placement says.
 ///
-/// A piece whose rule index the bake lacks is skipped here; a game refuses such a bake before
-/// calling this (see `baked_solids` in the Searchlight arena).
+/// # Panics
+/// With a piece whose rule index the bake lacks. Loading a level refuses such a bake, so only
+/// one built by hand can hold it.
 pub fn solid_cells<'a>(
     bake: &ScatterBake,
     collision: &dyn Fn(u16, u16) -> &'a WorldMesh,
 ) -> Vec<(CellCoord, WorldMesh)> {
     let mut cells: BTreeMap<CellCoord, Merge> = BTreeMap::new();
     for piece in &bake.pieces {
-        let solid = bake
+        let rule = bake
             .rules
             .get(usize::from(piece.rule))
-            .is_some_and(|rule| rule.interaction == Interaction::Solid);
-        if !solid {
+            .expect("a loaded bake has the rule of every piece");
+        if rule.interaction != Interaction::Solid {
             continue;
         }
         let placement = Affine3A::from_scale_rotation_translation(

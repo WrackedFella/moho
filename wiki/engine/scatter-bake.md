@@ -54,6 +54,9 @@ add none. The game resolves and loads the piece models, so an unresolvable model
 navmesh build and registers them with the physics world as world geometry, each under
 `baked_mesh_id(index)`.
 
+Loading a level refuses a bake with a piece whose rule or model index is out of range, naming the
+piece, so a damaged file cannot lose a rock unnoticed.
+
 ## 2 Bake program
 
 The `bake_scatter` program writes the bake. This is **CLI contract v1**; the Blender add-on lane and
