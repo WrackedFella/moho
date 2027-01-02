@@ -639,3 +639,71 @@ fn a_modifier_held_before_the_screen_opened_is_not_held_for_a_click() {
     );
     assert_eq!(after, [selected(11, 7), chose(QUICK, 11, 7)]);
 }
+
+#[test]
+fn a_bound_click_on_the_already_selected_item_tells_only_the_choice() {
+    let mut stack = screen(shift_bar());
+
+    press(&mut stack, Key::Shift);
+    stack.click(over(0, 2, 1), SIZE, false);
+
+    assert_eq!(stack.take_events(), [chose(QUICK, 11, 7)]);
+}
+
+#[test]
+fn an_extra_held_modifier_lets_the_click_and_the_key_choose_alike() {
+    let mut by_click = screen(shift_bar());
+    let mut by_key = screen(shift_bar());
+    let mut ctrl_only_click = screen(shift_bar());
+    let mut ctrl_only_key = screen(shift_bar());
+
+    holding(&mut by_click, &[Key::Ctrl, Key::Shift]);
+    by_click.click(over(0, 2, 0), SIZE, false);
+    holding(&mut by_key, &[Key::Ctrl, Key::Shift]);
+    by_key.hover(over(0, 2, 0), SIZE);
+    press(&mut by_key, Key::X);
+    holding(&mut ctrl_only_click, &[Key::Ctrl]);
+    ctrl_only_click.click(over(0, 2, 0), SIZE, false);
+    holding(&mut ctrl_only_key, &[Key::Ctrl]);
+    press(&mut ctrl_only_key, Key::X);
+
+    let chosen_by_click = by_click.take_events().contains(&chose(QUICK, 10, 7));
+    let chosen_by_key = by_key
+        .take_events()
+        .iter()
+        .any(|event| matches!(event, MenuEvent::BarChosen { action, .. } if *action == QUICK));
+    assert!(chosen_by_click, "Ctrl+Shift+click picks the Shift entry");
+    assert!(chosen_by_key, "Ctrl+Shift+X picks the same entry");
+    assert!(
+        !ctrl_only_click
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, MenuEvent::BarChosen { .. })),
+        "Ctrl alone is no click binding"
+    );
+    assert!(
+        !ctrl_only_key
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, MenuEvent::BarChosen { .. })),
+        "nor a key binding"
+    );
+}
+
+#[test]
+fn a_bound_click_moves_the_keyboard_focus_and_the_selection_to_the_item() {
+    let mut stack = screen(shift_bar());
+    press(&mut stack, Key::ArrowRight);
+    let before = super::fixtures::focused_labels(&stack);
+    stack.take_events();
+
+    press(&mut stack, Key::Shift);
+    stack.click(over(0, 2, 0), SIZE, false);
+
+    assert_eq!(
+        before, "Rounds,60",
+        "the keyboard focus sits in the backpack"
+    );
+    assert_eq!(stack.take_events(), [selected(10, 7), chose(QUICK, 10, 7)]);
+    assert_eq!(super::fixtures::focused_labels(&stack), "Magazine,2");
+}
