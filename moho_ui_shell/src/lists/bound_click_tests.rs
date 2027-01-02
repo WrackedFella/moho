@@ -187,9 +187,8 @@ struct Case {
     expected: Vec<MenuEvent<u32>>,
 }
 
-#[test]
-fn every_other_click_does_what_a_plain_click_does_there() {
-    let cases = vec![
+fn cases() -> Vec<Case> {
+    vec![
         Case {
             name: "no modifier held",
             bar: shift_bar(),
@@ -281,9 +280,12 @@ fn every_other_click_does_what_a_plain_click_does_there() {
             },
             expected: vec![selected(10, 7)],
         },
-    ];
+    ]
+}
 
-    for case in cases {
+#[test]
+fn every_other_click_does_what_a_plain_click_does_there() {
+    for case in cases() {
         let mut bound = screen(case.bar);
         (case.act)(&mut bound);
         let mut plain = screen(key_only_bar());
