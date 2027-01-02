@@ -100,6 +100,7 @@ pub struct WorldMesh {
     indices: Vec<u32>,
     materials: Option<Vec<u32>>,
     uvs: Option<Vec<[f32; 2]>>,
+    paint_uvs: Option<Vec<[f32; 2]>>,
     skin: Option<Skin>,
 }
 
@@ -161,6 +162,7 @@ impl WorldMesh {
             indices,
             materials: None,
             uvs: None,
+            paint_uvs: None,
             skin: None,
         })
     }
@@ -202,6 +204,24 @@ impl WorldMesh {
     /// The per-vertex texture coordinates; `None` when the game never set them.
     pub fn uvs(&self) -> Option<&[[f32; 2]]> {
         self.uvs.as_deref()
+    }
+
+    /// Attach per-vertex paint coordinates (the second UV set), one `[u, v]` per vertex.
+    pub fn with_paint_uvs(mut self, uvs: Vec<[f32; 2]>) -> Result<Self, WorldMeshError> {
+        if uvs.len() != self.positions.len() {
+            return Err(WorldMeshError::ChannelLengthMismatch {
+                channel: "paint_uvs",
+                expected: self.positions.len(),
+                actual: uvs.len(),
+            });
+        }
+        self.paint_uvs = Some(uvs);
+        Ok(self)
+    }
+
+    /// The per-vertex paint coordinates; `None` when none were set.
+    pub fn paint_uvs(&self) -> Option<&[[f32; 2]]> {
+        self.paint_uvs.as_deref()
     }
 
     /// Attach the skin: four joint indices and their weights per vertex. Joint indices

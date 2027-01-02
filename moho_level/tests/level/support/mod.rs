@@ -1,6 +1,7 @@
 //! Writes small glTF/GLB levels from an in-code scene description.
 
 pub mod humanoid;
+pub mod paint;
 pub mod rig;
 pub mod textured;
 

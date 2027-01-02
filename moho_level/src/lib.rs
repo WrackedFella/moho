@@ -13,6 +13,7 @@ mod marker;
 mod mesh;
 mod model;
 pub mod nav;
+mod paint;
 mod rig;
 mod scatter;
 mod socket;
@@ -36,6 +37,7 @@ pub use nav::{
     AgentProfile, CellCost, CellMesh, CellMeshError, CostMultiplier, CostMultiplierError,
     NavBuildError, NavCell, NavMesh,
 };
+pub use paint::{GroundPaint, GroundWeights, MAX_GROUNDS, MeshPaint};
 pub use scatter::bake;
 pub use scatter::bake::{BakeStamp, BakedPiece, BakedRule, ScatterBake};
 pub use scatter::hand::{HandMarkerError, HandMarkerReason, HandMarkers};
@@ -62,6 +64,7 @@ pub struct LevelMesh {
     pub mesh: WorldMesh,
     /// Name of the glTF material, if the primitive has a named one.
     pub material: Option<String>,
+    pub paint: MeshPaint,
 }
 
 /// Load a `.gltf` or `.glb` level from `path`.
@@ -258,6 +261,7 @@ fn build(
 ) -> Result<(Vec<LevelMesh>, Vec<LevelMarker>), LevelErrorKind> {
     let mut walk = Walk {
         buffers,
+        paint: paint::PaintReader::new(buffers),
         seen: vec![false; document.nodes().len()],
         meshes: Vec::new(),
         markers: Vec::new(),
@@ -294,6 +298,7 @@ fn multiple_parents(node: &gltf::Node<'_>) -> LevelErrorKind {
 /// graphs must be trees and a cycle would otherwise recurse forever.
 struct Walk<'a> {
     buffers: &'a [Cow<'a, [u8]>],
+    paint: paint::PaintReader<'a>,
     seen: Vec<bool>,
     meshes: Vec<LevelMesh>,
     markers: Vec<LevelMarker>,
@@ -309,9 +314,11 @@ impl Walk<'_> {
             for primitive in mesh::triangle_primitives(&mesh) {
                 let converted =
                     mesh::convert(&mesh, &primitive, world, flip_winding, self.buffers)?;
+                let (converted, paint) = self.paint.read(&mesh, &primitive, converted)?;
                 self.meshes.push(LevelMesh {
                     mesh: converted,
                     material: primitive.material().name().map(str::to_owned),
+                    paint,
                 });
             }
         }

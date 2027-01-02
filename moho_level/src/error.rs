@@ -69,6 +69,9 @@ pub enum LevelErrorKind {
     /// [`crate::load_image`].
     #[error("image `{image}`: {reason}")]
     BadImage { image: String, reason: String },
+    /// `material` is the glTF material's name, or `#<index>` when it has none.
+    #[error("paint of material `{material}`: {reason}")]
+    BadPaint { material: String, reason: String },
     #[error("mesh {mesh}: {reason}")]
     BadMesh { mesh: usize, reason: String },
     #[error("skin {skin}: {reason}")]

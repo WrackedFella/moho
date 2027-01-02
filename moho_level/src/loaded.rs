@@ -98,7 +98,7 @@ impl LoadedLevel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::LevelMesh;
+    use crate::{LevelMesh, MeshPaint};
     use moho_render_api::WorldMesh;
 
     fn floor(y: f32) -> WorldMesh {
@@ -126,6 +126,7 @@ mod tests {
                 .map(|i| LevelMesh {
                     mesh: floor(i as f32 * 5.0),
                     material: None,
+                    paint: MeshPaint::Unpainted,
                 })
                 .collect(),
             markers: Vec::new(),
