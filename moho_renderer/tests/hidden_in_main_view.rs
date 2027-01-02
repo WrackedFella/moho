@@ -98,14 +98,12 @@ impl RendererBackend for Recorder {
 }
 
 impl Recorder {
-    /// Forget what the last frame recorded.
     fn next_frame(&mut self) {
         self.textured.clear();
         self.hidden.clear();
         self.plain.clear();
     }
 
-    /// The mesh handle of the `n`th upload.
     fn mesh(&self, n: usize) -> u32 {
         self.meshes[n]
     }
