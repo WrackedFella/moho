@@ -94,7 +94,8 @@ impl<A: Clone> MenuStack<A> {
                     return;
                 }
             }
-            let holds = matches!(self.screens.last(), Some(Layer::Lists(_)));
+            let holds = matches!(input, Input::Key(_))
+                && matches!(self.screens.last(), Some(Layer::Lists(_)));
             match press_of(self.bar(), input, self.modifiers, holds) {
                 Some(Press::Act(at)) => {
                     self.events.extend(self.bar_event(at));

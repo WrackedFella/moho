@@ -878,3 +878,28 @@ fn a_repeat_after_an_interruption_starts_no_wait() {
     assert_eq!(on_the_repeat, []);
     assert_eq!(stack.take_events(), [], "no hold and no tap");
 }
+
+#[test]
+fn a_hold_bound_to_a_mouse_button_does_nothing_and_the_press_entry_acts_on_the_press() {
+    let middle = Input::Mouse(moho_input::key::MouseButton::Middle);
+    let on_middle = Binding::mouse(moho_input::key::MouseButton::Middle);
+    let mut stack = screen(vec![
+        KeyBarEntry {
+            bindings: vec![on_middle],
+            ..KeyBarEntry::new("Equip", EQUIP)
+        },
+        hidden("Item menu", MENU, vec![on_middle.held()]),
+    ]);
+
+    stack.on_key(middle, true, false);
+    let on_the_press = stack.take_events();
+    stack.advance(ms(1000));
+    stack.on_key(middle, false, false);
+
+    assert_eq!(on_the_press, [chose(EQUIP)]);
+    assert_eq!(
+        stack.take_events(),
+        [],
+        "no hold, and the release is nothing"
+    );
+}
