@@ -148,6 +148,9 @@ pub enum MenuEvent<A> {
     /// The player chose the key bar entry of `action`, by its key or a click. `focused` is the
     /// focused row of the focused list on a lists screen, `None` on an empty list and always
     /// `None` on a menu screen. The screen is unchanged; the game answers as it sees fit.
+    ///
+    /// After a tap or a hold of a key, `focused` and `selected` name the rows at the press. A
+    /// hold arrives in [`MenuStack::advance`], with no input.
     BarChosen {
         action: A,
         focused: Option<RowRef<A>>,
@@ -401,6 +404,10 @@ pub struct MenuStack<A> {
     palette: Palette,
     /// The Ctrl, Shift and Alt keys held, as far as the stack has seen.
     modifiers: Modifiers,
+    /// The keys down that could still be a tap or a hold, oldest first.
+    waiting: Vec<waiting::Waiting<A>>,
+    /// How long a key must stay down to be a hold, kept for the stack's lifetime.
+    hold_time: std::time::Duration,
 }
 
 impl<A> Default for MenuStack<A> {
@@ -417,6 +424,8 @@ impl<A> MenuStack<A> {
             dragging: None,
             palette: Palette::default(),
             modifiers: Modifiers::NONE,
+            waiting: Vec::new(),
+            hold_time: waiting::DEFAULT_HOLD_TIME,
         }
     }
 
@@ -548,6 +557,10 @@ impl<A> MenuStack<A> {
             self.events.push(MenuEvent::CarryChanged {
                 carried: open.carried_row(),
             });
+        }
+        if open.actions_open() {
+            // An action list owns every key, so no key down before it opened is a tap or a hold.
+            self.waiting.clear();
         }
         self.events.extend(events);
         Some(result)
