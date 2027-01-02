@@ -12,6 +12,9 @@ pub enum SurfaceTag {
     Part { target: u16, part: BodyPart },
     /// One body part of the player.
     Player(BodyPart),
+    /// The arena control numbered by its place in the arena's control list: stops a ray,
+    /// damages nothing.
+    Control(u16),
 }
 
 /// The engine tag does not encode any [`SurfaceTag`].
@@ -52,6 +55,7 @@ impl From<SurfaceTag> for HitTag {
         match tag {
             SurfaceTag::World => HitTag(WORLD),
             SurfaceTag::Player(part) => HitTag(PLAYER_BASE + part_index(part)),
+            SurfaceTag::Control(_) => HitTag(WORLD),
             SurfaceTag::Part { target, part } => {
                 HitTag(PART_BASE + ((u32::from(target) << PART_BITS) | part_index(part)))
             }
@@ -101,6 +105,7 @@ mod tests {
             Just(SurfaceTag::World),
             (any::<u16>(), proptest::sample::select(PARTS.to_vec()))
                 .prop_map(|(target, part)| SurfaceTag::Part { target, part }),
+            any::<u16>().prop_map(SurfaceTag::Control),
         ]
     }
 
@@ -195,5 +200,67 @@ mod player_encoding_tests {
         assert_eq!(head, HitTag(524_289));
         assert_eq!(right_leg, HitTag(524_294));
         assert!(last_target_part.0 < head.0);
+    }
+}
+
+#[cfg(test)]
+mod control_encoding_tests {
+    use super::*;
+
+    const PARTS: [BodyPart; 6] = [
+        BodyPart::Head,
+        BodyPart::Torso,
+        BodyPart::LeftArm,
+        BodyPart::RightArm,
+        BodyPart::LeftLeg,
+        BodyPart::RightLeg,
+    ];
+
+    #[test]
+    fn control_tags_sit_above_every_player_tag_and_count_up_with_the_index() {
+        let last_player = PARTS
+            .iter()
+            .map(|&part| HitTag::from(SurfaceTag::Player(part)).0)
+            .max()
+            .expect("there are parts");
+
+        let first = HitTag::from(SurfaceTag::Control(0));
+        let second = HitTag::from(SurfaceTag::Control(1));
+        let last = HitTag::from(SurfaceTag::Control(u16::MAX));
+
+        assert!(first.0 > last_player, "{first:?} vs {last_player}");
+        assert_eq!(second.0, first.0 + 1);
+        assert_eq!(last.0, first.0 + u32::from(u16::MAX));
+    }
+
+    #[test]
+    fn control_tags_round_trip_at_the_ends_of_their_range() {
+        for index in [0, 1, u16::MAX - 1, u16::MAX] {
+            let tag = SurfaceTag::Control(index);
+
+            let back = SurfaceTag::try_from(HitTag::from(tag));
+
+            assert_eq!(back, Ok(tag), "control {index}");
+        }
+    }
+
+    #[test]
+    fn a_tag_past_the_last_control_is_rejected() {
+        let past = HitTag::from(SurfaceTag::Control(u16::MAX)).0 + 1;
+
+        let decoded = SurfaceTag::try_from(HitTag(past));
+
+        assert_eq!(decoded, Err(UnknownTag(past)));
+    }
+
+    #[test]
+    fn a_control_is_not_a_world_surface_and_no_player_part_is_a_control() {
+        let control = HitTag::from(SurfaceTag::Control(0));
+
+        assert_ne!(SurfaceTag::try_from(control), Ok(SurfaceTag::World));
+        for part in PARTS {
+            let decoded = SurfaceTag::try_from(HitTag::from(SurfaceTag::Player(part)));
+            assert_eq!(decoded, Ok(SurfaceTag::Player(part)));
+        }
     }
 }

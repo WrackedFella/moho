@@ -16,8 +16,9 @@ use searchlight_rules::{
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
+use crate::control::ControlAction;
 use crate::input::SearchlightAction;
 use crate::mode::ArenaMode;
 use crate::sim::SimConfig;
@@ -225,12 +226,44 @@ pub(crate) fn arena_with(
     enemies: &[Vec3],
     route: &[Vec3],
 ) -> Arc<Arena> {
+    arena_with_controls(boxes, player, enemies, route, &[])
+}
+
+/// The post a control at the floor point `at` stands as: 0.4 m by 0.4 m and 1.2 m tall.
+pub(crate) fn control_post(at: Vec3) -> WorldMesh {
+    box_mesh(
+        at + Vec3::new(-0.2, 0.0, -0.2),
+        at + Vec3::new(0.2, 1.2, 0.2),
+    )
+}
+
+/// [`arena_with`] plus one control post at each `(floor point, action)` pair, numbered by
+/// position in the slice.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(Vec3, ControlAction)],
+) -> Arc<Arena> {
     let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
         .collect();
-    let nav = Arc::new(NavMesh::build(&meshes, nav_profile()).expect("box worlds build a navmesh"));
+    let controls: Vec<ArenaControl> = controls
+        .iter()
+        .map(|&(at, action)| ArenaControl {
+            action,
+            mesh: control_post(at),
+        })
+        .collect();
+    let solids: Vec<WorldMesh> = meshes
+        .iter()
+        .cloned()
+        .chain(controls.iter().map(|control| control.mesh.clone()))
+        .collect();
+    let nav = Arc::new(NavMesh::build(&solids, nav_profile()).expect("box worlds build a navmesh"));
     Arc::new(Arena {
         material_names: vec![None; meshes.len()],
         meshes,
@@ -241,7 +274,15 @@ pub(crate) fn arena_with(
         enemy_spawns: enemies.to_vec(),
         route: route.to_vec(),
         covers: Vec::new(),
+        controls,
     })
+}
+
+/// A level marker like [`level_marker`] with the extra property `key` set to `value`.
+pub(crate) fn marker_with(name: &str, position: Vec3, key: &str, value: &str) -> LevelMarker {
+    let mut marker = level_marker(name, position);
+    marker.properties.insert(key.to_owned(), value.to_owned());
+    marker
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

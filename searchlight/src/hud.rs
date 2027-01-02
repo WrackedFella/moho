@@ -3,6 +3,7 @@
 use glam::Vec3;
 use searchlight_rules::{BodyPart, MagazineLevel};
 
+use crate::control::ControlAction;
 use crate::mode::Tally;
 use crate::sim::Feedback;
 
@@ -108,6 +109,11 @@ pub fn god_mode_text(vitals: &str, god_mode: bool) -> String {
 /// What the dead player reads in the title, or `None` while alive.
 pub fn death_text(dead: bool) -> Option<&'static str> {
     dead.then_some("Dead - press F8 to restart")
+}
+
+/// The prompt for using a control: the `key` that uses it in brackets, then what it does.
+pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
+    String::new()
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
@@ -323,5 +329,28 @@ mod part_wording_tests {
 
         let expected: Vec<&str> = parts.iter().map(|&(_, w)| w).collect();
         assert_eq!(words, expected);
+    }
+}
+
+#[cfg(test)]
+mod use_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn the_use_prompt_names_the_key_and_next_wave() {
+        let prompt = use_prompt("F", ControlAction::NextWave);
+
+        assert_eq!(prompt, "[F] Next wave");
+    }
+
+    #[test]
+    fn the_use_prompt_shows_whatever_key_is_bound() {
+        let on_g = use_prompt("G", ControlAction::NextWave);
+        let on_a_named_key = use_prompt("Left Shift", ControlAction::NextWave);
+        let unbound = use_prompt("unbound", ControlAction::NextWave);
+
+        assert_eq!(on_g, "[G] Next wave");
+        assert_eq!(on_a_named_key, "[Left Shift] Next wave");
+        assert_eq!(unbound, "[unbound] Next wave");
     }
 }

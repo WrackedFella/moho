@@ -5342,3 +5342,183 @@ mod enemy_and_hud_tests {
         assert_eq!(mesh.vertices[2].pos, [800.0, 600.0]);
     }
 }
+
+#[cfg(test)]
+mod use_prompt_tests {
+    use std::time::Duration;
+
+    use moho_app::GameClock;
+    use moho_input::bindings::ActionBindings;
+
+    use super::*;
+    use crate::arena::{arena_mesh_id, control_mesh_id};
+    use crate::control::ControlAction;
+    use crate::test_support::{
+        arena_with_controls, mag, rifle_from, set_eye_above_centre, test_config, wave_tuning,
+    };
+
+    /// A game whose player, at the origin facing +Z, has a next-wave button 1.5 m ahead when
+    /// `with_button`.
+    fn game_with(with_button: bool) -> SearchlightGame {
+        let controls: &[(Vec3, ControlAction)] = if with_button {
+            &[(Vec3::new(0.0, 0.0, 1.5), ControlAction::NextWave)]
+        } else {
+            &[]
+        };
+        let arena = arena_with_controls(&[], Vec3::ZERO, &[], &[], controls);
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        set_eye_above_centre(&mut config, 0.0);
+        let mode = ArenaMode::new(arena, config, wave_tuning(1));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+    }
+
+    fn frame(game: &mut SearchlightGame) {
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, None, None);
+        game.frame(&mut ctx, 0.5);
+    }
+
+    fn tick(game: &mut SearchlightGame, command: &SearchlightCommand) {
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut ctx = TickContext {
+            tick: 0,
+            tick_length: Duration::from_secs_f32(1.0 / 60.0),
+            clock: &mut clock,
+        };
+        game.tick(&mut ctx, command);
+    }
+
+    fn press_escape(game: &mut SearchlightGame) {
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
+    }
+
+    /// Whether the shell has anything to paint while the console and menus are closed: only
+    /// the prompt, in a playing game.
+    fn shows_text(game: &SearchlightGame) -> bool {
+        game.stage.shell().ui_frame([1280, 720]).is_some()
+    }
+
+    /// The vertices the shell paints for the last frame, menu text included.
+    fn painted_vertices(game: &SearchlightGame) -> usize {
+        game.stage.shell().ui_frame([1280, 720]).map_or(0, |frame| {
+            frame.meshes.iter().map(|mesh| mesh.vertices.len()).sum()
+        })
+    }
+
+    fn turn_around() -> SearchlightCommand {
+        SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta: std::f32::consts::PI,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        }
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut near = game_with(true);
+        let mut none = game_with(false);
+
+        frame(&mut near);
+        frame(&mut none);
+
+        assert!(shows_text(&near), "no prompt while facing the button");
+        assert!(!shows_text(&none), "a prompt with no button");
+    }
+
+    #[test]
+    fn the_prompt_is_set_again_every_frame_and_goes_with_the_frame() {
+        let mut game = game_with(true);
+        frame(&mut game);
+        let first = shows_text(&game);
+
+        let unpainted = shows_text(&game);
+        frame(&mut game);
+        let second = shows_text(&game);
+
+        assert!(first, "the first frame shows the prompt");
+        assert!(!unpainted, "the shell clears the text it painted");
+        assert!(second, "the next frame shows it again");
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = game_with(true);
+        frame(&mut game);
+        let facing = shows_text(&game);
+
+        tick(&mut game, &turn_around());
+        frame(&mut game);
+        let away = shows_text(&game);
+        tick(&mut game, &turn_around());
+        frame(&mut game);
+        let back = shows_text(&game);
+
+        assert!(facing, "the prompt shows while facing the button");
+        assert!(!away, "the prompt stayed after looking away");
+        assert!(back, "the prompt returns on looking back");
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut alive = game_with(true);
+        frame(&mut alive);
+        let before = shows_text(&alive);
+        let mut dead = game_with(true);
+        dead.mode.sim_mut().kill_player();
+        let mut paused = game_with(true);
+        press_escape(&mut paused);
+        let mut paused_without_a_button = game_with(false);
+        press_escape(&mut paused_without_a_button);
+
+        frame(&mut dead);
+        frame(&mut paused);
+        frame(&mut paused_without_a_button);
+
+        assert!(before, "the prompt shows while alive and playing");
+        assert!(!shows_text(&dead), "a dead player sees a prompt");
+        assert_eq!(paused.screen, Screen::Paused);
+        assert_eq!(
+            painted_vertices(&paused),
+            painted_vertices(&paused_without_a_button),
+            "the pause menu is the only text while paused"
+        );
+    }
+
+    #[test]
+    fn no_prompt_on_the_main_menu() {
+        let mut menu = game_with(true).with_main_menu();
+        let mut menu_without_a_button = game_with(false).with_main_menu();
+
+        frame(&mut menu);
+        frame(&mut menu_without_a_button);
+
+        assert_eq!(
+            painted_vertices(&menu),
+            painted_vertices(&menu_without_a_button),
+            "the main menu is the only text behind it"
+        );
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        let last_enemy_id = ENEMY_MESH_BASE + (u64::from(u16::MAX) + 1) * ENEMY_MESH_SLOTS - 1;
+        let controls: Vec<u64> = [0, 1, 7, 1000, usize::from(u16::MAX)]
+            .into_iter()
+            .map(|index| control_mesh_id(index).0)
+            .collect();
+
+        let mut distinct = controls.clone();
+        distinct.dedup();
+        assert_eq!(distinct, controls, "every control has an id of its own");
+        for id in controls {
+            assert!(id > last_enemy_id, "{id} is in the enemy range");
+            assert!(id > DUMMY_MESH_BASE, "{id} is in the dummy range");
+            assert!(id > arena_mesh_id(1 << 20).0, "{id} is in the arena range");
+        }
+    }
+}

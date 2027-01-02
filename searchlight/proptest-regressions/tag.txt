@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 2ce7b161ea60c5d67e107c5f725426a0c2d0ab1709a97939a1e868fe79f9f197 # shrinks to a = World, b = Part { target: 0, part: Head }
 cc d20b2b806532bdc98d9eead0badaaa2ec0e8260a6b4a5f0738391aba82172408 # shrinks to tag = World
+cc 6f48492be7bc5cd48ee93255fccae72970517b8960506434e551345f0e71ffc5 # shrinks to a = World, b = Control(0)
