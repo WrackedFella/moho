@@ -51,7 +51,7 @@ mod wrist_bend_tests;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use glam::{Affine3A, Quat, Vec2, Vec3};
+use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3};
 use moho_level::Model;
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose, Region};
 use moho_level::humanoid::Bone;
@@ -164,7 +164,7 @@ pub(crate) fn lay_hold_along_forearm(model: &Model, nodes: &mut [Affine3A]) {
     };
     let turn = Quat::from_rotation_arc(barrel, forearm);
     nodes[hold] = Affine3A {
-        matrix3: glam::Mat3A::from_quat(turn) * placed.matrix3,
+        matrix3: Mat3A::from_quat(turn) * placed.matrix3,
         translation: placed.translation,
     };
 }
