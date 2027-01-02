@@ -311,7 +311,7 @@ recorded as an optional high-end tier instead of being dropped.
 |---|---|---|---|
 | R.1 | Netcode for host-authoritative co-op | Which model fits ADR-0011: host runs AI, actors replicate behaviour to clients | Netcode ADR, ENG-M5+ |
 | R.2 | Determinism | What bit-equality costs across platforms (rapier `enhanced-determinism`, float order) beyond the ENG-M3 two-sim proof | Feeds R.1; researched, quick wins in [ENG-F45](https://github.com/WrackedFella/moho/issues/714) (2.26) |
-| R.3 | Audio | Whether rodio carries reverb (one setting per area, named by the game), spatial mixing, a cue for above and below, per-sound handles and a filtered mix bus, or a mixer sits above it; and whether the engine should work out what blocks a sound and the way round it | Before ENG-F41 and [ENG-F59](https://github.com/WrackedFella/moho/issues/1866)'s height card; runs next |
+| R.3 | Audio | Whether rodio carries reverb, spatial mixing, a cue for above and below, per-sound handles and a filtered mix bus, or a mixer sits above it; and whether the engine should work out what blocks a sound and the way round it | Before ENG-F41 and [ENG-F59](https://github.com/WrackedFella/moho/issues/1866)'s height card; runs next |
 | R.8a | Particles and decals | CPU or GPU particles, decal method, cost on a GTX 1080 | Before ENG-F40 slice 3 |
 | R.4 | Mod scripting | WASM, Lua or data-only extension; sandbox and API surface | Scripted-mods ADR, ENG-M5+ |
 | R.5 | Asset pipeline and streaming | Import, bake, hot reload, async load at level scale (where shipped files resolve, and their fallback order, is [ENG-F51](https://github.com/WrackedFella/moho/issues/951), row 2.30) | Before ENG-M4 packaging |
