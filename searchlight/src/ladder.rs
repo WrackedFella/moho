@@ -51,6 +51,8 @@ pub struct LadderTuning {
     pub reach: f32,
     /// The least cosine between the view and the direction to the nearest rung.
     pub view_cos: f32,
+    /// Metres a second a climber leaves at when pushing off with Space.
+    pub push_speed: f32,
 }
 
 /// What the climber asks of the ladder this tick.

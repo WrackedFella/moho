@@ -90,6 +90,8 @@ mod checkpoint_tests;
 #[cfg(test)]
 mod drag_load_tests;
 #[cfg(test)]
+mod ladder_view_tests;
+#[cfg(test)]
 mod later_build_tests;
 #[cfg(test)]
 mod level_switch_tests;
@@ -843,7 +845,7 @@ impl SearchlightGame {
             ActionMode::Hold => latches.walk,
             ActionMode::Toggle => self.walking != (latches.walk != seen.walk),
         };
-        self.look_scale = if self.aiming {
+        self.look_scale = if self.zooming() {
             look_scale(self.zoom)
         } else {
             1.0
@@ -915,7 +917,7 @@ impl Game for SearchlightGame {
         }
         self.previous_bob = self.bob;
         let player = self.mode.sim().player();
-        // A dead player's sim stops moving them, so their last velocity must not keep the view bobbing.
+        // A dead player does not walk, and a fall is no step, so the last velocity must not keep the view bobbing.
         self.bob = if self.mode.sim().player_body().is_dead() {
             Bob::REST
         } else {
@@ -1096,6 +1098,7 @@ impl Game for SearchlightGame {
         self.stage.refresh_title(&vitals);
         self.stage.refresh_hud(dead);
         self.stage.show_spread(self.mode.sim().player_spread());
+        self.stage.show_bars(!self.mode.sim().is_away());
         if self.screen == Screen::Paused {
             self.stage.hide_hud();
         }
@@ -1140,7 +1143,8 @@ impl Game for SearchlightGame {
                 let behind = view * Mat4::from_translation(drawn.eye - orbit.eye);
                 self.stage.draw_at(renderer, (behind, orbit.eye), fov);
             } else {
-                if let Some(pose) = &held_pose {
+                // First person draws nothing of a body whose hands are on the rungs.
+                if let Some(pose) = held_pose.as_ref().filter(|_| !sim.is_away()) {
                     self.stage.place_held_body(sim, pose);
                 }
                 self.stage.draw_at(renderer, (view, drawn.eye), fov);

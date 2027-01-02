@@ -6,12 +6,13 @@
 //! deltas still turn the view.
 
 use glam::Vec3;
-use moho_physics::{CharacterCommand, CharacterEffect, MoveSettings, first_person_view};
+use moho_core::sim_math::sin_cos;
+use moho_physics::{CharacterCommand, MoveSettings, first_person_view};
 use searchlight_rules::prelude::*;
 
 use super::{CAPSULE_RADIUS, SearchlightSim, feet_of};
 use crate::brain::flat_distance;
-use crate::input::SearchlightCommand;
+use crate::input::{InventoryCommand, SearchlightCommand};
 use crate::ladder::{ACROSS_WITHIN, EDGE_CLEARANCE, Ladder, LadderTuning, Want};
 
 /// Ticks getting on may make no progress before the player lets go: something the check before
@@ -57,14 +58,30 @@ enum Phase {
 }
 
 /// `command` without what a climb clears for the tick: sprint, lean, crouch, prone and use, so
-/// the press that lets go opens and crouches nothing.
+/// the press that lets go opens and crouches nothing, and everything busy hands cannot do: fire,
+/// reload, check, a weapon switch, low ready, aim, and the inventory's magazine loads and hand
+/// reloads.
 pub(super) fn without_the_keys_of_a_climb(command: &SearchlightCommand) -> SearchlightCommand {
+    let inventory = command.inventory.filter(|request| {
+        !matches!(
+            request,
+            InventoryCommand::Load { .. } | InventoryCommand::HandReload { .. }
+        )
+    });
     SearchlightCommand {
         sprint: false,
         lean: None,
         crouch: false,
         prone: false,
         use_pressed: false,
+        fire: false,
+        fire_held: false,
+        reload: false,
+        check: false,
+        switch: None,
+        low_ready: None,
+        aiming: false,
+        inventory,
         ..*command
     }
 }
@@ -129,6 +146,7 @@ impl SearchlightSim {
             .expect("`ladder_in_reach` names a ladder of the arena");
         let feet = feet_of(&self.body, &self.player());
         let from_top = shape.is_upper_half(feet.y);
+        self.put_away();
         self.ladder = Some(OnLadder {
             ladder,
             phase: Phase::GettingOn {
@@ -142,23 +160,26 @@ impl SearchlightSim {
     /// The player's move for a tick that began on a ladder: the look turns the view, the climb
     /// sets the velocity, and nothing else is read.
     pub(super) fn move_on_ladder(&mut self, command: &SearchlightCommand, dt: f32) {
+        let push = command.movement.jump && !self.stance_input.jump_held;
         self.stance_input
             .hold_keys(command.sprint, command.movement.jump);
         self.leaning_held = false;
         let sheet = self.carry_sheet();
         let speed = sheet.stat(Stat::MovementSpeed);
-        let movement = CharacterCommand {
-            yaw_delta: command.movement.yaw_delta,
-            pitch_delta: command.movement.pitch_delta,
-            ..CharacterCommand::default()
-        };
         let settings = MoveSettings {
             max_speed: self.move_settings.max_speed * speed,
             ..self.move_settings
         };
         // Leaving stops the character on the spot: the tick it leaves on is carried too.
-        let velocity = self.step_ladder(command, speed, dt).unwrap_or(Vec3::ZERO);
-        let settings = self.carried(velocity, settings);
+        let velocity = self
+            .step_ladder(command, (speed, push), dt)
+            .unwrap_or(Vec3::ZERO);
+        let movement = CharacterCommand {
+            yaw_delta: command.movement.yaw_delta,
+            pitch_delta: command.movement.pitch_delta,
+            carry: Some(velocity),
+            ..CharacterCommand::default()
+        };
         self.stamina.step(
             false,
             sheet.stat(Stat::Stamina),
@@ -170,24 +191,21 @@ impl SearchlightSim {
             .expect("the sim never removes the player");
     }
 
-    /// The climb's velocity as the tick's settings and a queued effect: no gravity, friction or
-    /// acceleration, so the character's own velocity carries it.
-    fn carried(&mut self, velocity: Vec3, settings: MoveSettings) -> MoveSettings {
-        self.world
-            .queue_effect(self.player, CharacterEffect::SetVelocity(velocity))
-            .expect("the sim never removes the player");
-        MoveSettings {
-            gravity: Some(0.0),
-            friction: 0.0,
-            ground_accel: 0.0,
-            air_accel: 0.0,
-            ..settings
-        }
+    /// The velocity a push off the ladder leaves at: level along the view, at the tuned speed.
+    fn push_velocity(&self) -> Vec3 {
+        let (sin, cos) = sin_cos(self.player().yaw);
+        Vec3::new(sin, 0.0, cos) * self.config().ladder.push_speed
     }
 
     /// Advances the climb by a tick and returns the velocity to move at, or `None` when the
-    /// player leaves the ladder on this tick.
-    fn step_ladder(&mut self, command: &SearchlightCommand, speed: f32, dt: f32) -> Option<Vec3> {
+    /// player leaves the ladder on this tick. `(speed, push)` is the movement speed and whether
+    /// Space went down this tick.
+    fn step_ladder(
+        &mut self,
+        command: &SearchlightCommand,
+        (speed, push): (f32, bool),
+        dt: f32,
+    ) -> Option<Vec3> {
         let on = self.ladder?;
         let ladder = *self
             .origin
@@ -230,6 +248,10 @@ impl SearchlightSim {
                 target
             }
             Phase::Climbing { forward_released } => {
+                if push {
+                    self.ladder = None;
+                    return Some(self.push_velocity());
+                }
                 if command.crouch || command.use_pressed {
                     return self.leave_ladder();
                 }

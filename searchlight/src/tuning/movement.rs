@@ -46,6 +46,7 @@ pub const SHIPPED_LADDER: LadderTuning = LadderTuning {
     top_rest: 1.0,
     reach: 1.2,
     view_cos: 0.5,
+    push_speed: 3.0,
 };
 
 /// The ticks a leg of `seconds` takes.

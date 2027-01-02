@@ -771,7 +771,9 @@ impl Stage {
         };
         let world = self.scene.world_meshes_mut();
         place_skinned_body(&held.enemy_body, &pose, &mut held.palette, world);
-        held.place_observer_rifle(&pose, world, sim);
+        if !sim.is_away() {
+            held.place_observer_rifle(&pose, world, sim);
+        }
     }
 
     /// The pose of the player's full body for the observer view with the elbows resting on

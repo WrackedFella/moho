@@ -99,6 +99,8 @@ pub(super) struct Crosshair {
     pub(super) edges: [u8; 4],
     /// Whether a menu owns the view's overlay: nothing is drawn.
     hidden: bool,
+    /// Whether the four bars show; they go while the player's hands are on a ladder.
+    bars: bool,
     /// Half-angle in radians of the cone the next shot leaves in; the gap opens to mark it.
     pub(super) spread: f32,
 }
@@ -112,6 +114,7 @@ impl Default for Crosshair {
             dead: false,
             edges: [0; 4],
             hidden: false,
+            bars: true,
             spread: 0.0,
         }
     }
@@ -164,7 +167,7 @@ impl UiFrameSource for Crosshair {
         if let Some(tint) = hud::death_overlay(self.dead, size_in_pixels) {
             push_quad(&mut vertices, &mut indices, tint.min, tint.max, tint.rgba);
         }
-        if self.opacity > 0 {
+        if self.opacity > 0 && self.bars {
             let alpha = (255.0 * self.opacity as f32 / 100.0).round() as u8;
             for (min, max) in bars {
                 push_quad(
@@ -232,6 +235,14 @@ impl Stage {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .spread = spread;
+    }
+
+    /// Shows or hides the crosshair's four bars; the damage edges stay.
+    pub(super) fn show_bars(&self, shown: bool) {
+        self.crosshair
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .bars = shown;
     }
 
     pub(super) fn hide_hud(&self) {
@@ -361,7 +372,7 @@ impl SearchlightGame {
                 });
             }
         }
-        if live && self.weapon_panel {
+        if live && self.weapon_panel && !sim.is_away() {
             let rows = weapon_panel::rows(&sim.weapon_readout(), &mut self.panel_latch);
             let middle = (rows.len() as f32 - 1.0) / 2.0;
             texts.extend(rows.into_iter().enumerate().map(|(index, row)| ScreenText {
