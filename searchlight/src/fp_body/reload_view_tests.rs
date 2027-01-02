@@ -28,7 +28,7 @@ fn rifle_root(held: &HeldModels, pose: &FramePose) -> Affine3A {
 }
 
 fn off_hand(held: &HeldModels, pose: &FramePose) -> Affine3A {
-    pose.world(node(&held.body, "hand_l"))
+    pose.world(node(&held.body, "hold_l"))
 }
 
 /// Where the rifle's well holds the magazine in `pose`.

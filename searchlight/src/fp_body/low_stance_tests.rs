@@ -649,6 +649,7 @@ const SPLAYED_REST: crate::tuning::ElbowRest = crate::tuning::ElbowRest {
     outward: 0.45,
     down: 0.6,
     forward: 0.1,
+    carries_side: true,
 };
 
 #[test]
