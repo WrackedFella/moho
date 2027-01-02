@@ -21,7 +21,9 @@ two and the other links to it. If a rule here clashes with a tenet, the tenet wi
 Checks and distances are starting values until a walk has tested them. A walk can change a number; only Justin
 changes a rule. Proposed rules name what they rest on; the evidence is weighed in the
 [level research](https://claude.ai/artifact/MfTGR48jKa1tWoXA27C2JX). "Excerpt" means we saw only a search summary of the
-source.
+source. The DayZ distances are ours, measured from the building positions
+[Bohemia publishes for server owners](https://github.com/BohemiaInteractive/DayZ-Central-Economy); the ranges depend on how
+close buildings must stand to count as one place (75 to 150 m).
 
 ## Order of work
 
@@ -92,7 +94,8 @@ scatter.
 - *Check (plan):* mark the three parts for each way in. The cover comes before the first spot an enemy post can see.
 - **Proposed.** [Bungie's Halo 3 slides](https://archive.org/details/GDC2008Zak);
   [Gears of War 3's Trenches](https://media.gdcvault.com/gdc2012/slides/Jim_Brown_LevelDesignInADay_LegacyOfFail.pdf)
-  failed once with no front and once with no flank
+  failed once with no front and once with no flank. In Hullett's study, two heavily defended choke points with no cover
+  raised neither tension nor challenge as intended: taking cover away is not a way to make a fight harder
 
 **G7. Each place and room has one lopsided feature.** A cliff, a big wall or a machine stands on one side only, so a
 player who has spun around in a fight still knows which way they face.
@@ -103,12 +106,16 @@ player who has spun around in a fight still knows which way they face.
 for fighting, and they give a slow trip its rests and its detours.
 - From outside, a looting place looks like the small places that do hold something, and a few of those exist. If small
   always meant safe, the player would stop being careful.
+- There are about two for each named place. In DayZ's Chernarus, Livonia and Sakhal, places of one to four buildings
+  outnumber villages and towns by two to four to one.
 - It says what happened there, and its find is modest: worth the detour, never the reason for the trip.
 - *Check (contents):* the plan marks each one. It is one or two rooms, or a spot crossed in about 10 s at a walk
   (20 m), and smaller than every fight place in the level. A new player can't say from outside which small places are
   safe.
 - **Justin** for the empty places and their size against fights; **Proposed** for the rest. STALKER 2 players complained
-  of a large building site with nobody in it (excerpt), which supports keeping them small
+  of a large building site with nobody in it (excerpt), which supports keeping them small. In
+  DayZ an empty house is tense because another player may come. Here only people walking in from the edge do that (GDD
+  §4.10), so until they exist these places may feel flat
 
 ## Open levels (O): exploring outdoors, with fights
 
@@ -128,7 +135,9 @@ scouting or for shooting.
   walkable ways up, unless only the player is meant to reach it.
 - No height sees every named place, and none looks into the middle of a base or trading place.
 - *Check (plan):* compute what each height sees from the ground heights, and read the four points off the map.
-- **Approved**, from Justin's ask to plan when high ground is used
+- **Approved**, from Justin's ask to plan when high ground is used. A study of 39 players backs the price: giving the
+  player a sniping spot lowered the pace or the challenge each time, even where the designers meant to raise the pace
+  ([Hullett 2012](https://users.soe.ucsc.edu/~ejw/dissertations/Ken-Hullett-dissertation.pdf), chapter 7)
 
 **O3. No spot on a route is exposed from every side.** Tenet 7 measures distance to cover and misses this: cover 5 m
 away is little use when it has no safe side.
@@ -151,7 +160,9 @@ path. Quiet is wanted (GDD §5.1, Pace); empty is not.
   not places.
 - **Proposed.** [The Witcher 3's 40 s rule](https://www.tweaktown.com/news/59420/witcher-3s-40-second-rule-kept-players-engaged/index.html)
   (excerpt), which is 75 m at our walk and 240 m at our jog, and STALKER 2 players' complaints about empty walks
-  (excerpts). Justin wants it sparser than the faster games it comes from; the distance is ours
+  (excerpts). Justin wants it sparser than the faster games it comes from; the distance is ours. DayZ agrees: from one
+  building or cluster to the nearest other is 190 to 330 m (median), and from one village to the next 400 to 630 m in
+  Chernarus and 410 to 730 m in Livonia, which players call too empty (excerpts)
 
 **O6. Plants follow water, shade and the level's history.** Reeds and thickets where it is wet, patches with bare
 ground between them where it is dry, old trees only where trees could stand before the change, and a belt of shrubs
@@ -239,6 +250,8 @@ Plan around these, and remove a row when its issue closes.
 | No anomaly, creature or nightly reset exists | Use rough stand-ins |
 
 ## How a rule changes
+
+Walks decide, not plans. In Hullett's study, spaces built on purpose to change pace, tension or challenge often didn't.
 
 1. A walk in the game tests it, at a named spot that tests only that rule.
 2. Write what happened in the thread that owns the level. "It felt exposed" counts.
