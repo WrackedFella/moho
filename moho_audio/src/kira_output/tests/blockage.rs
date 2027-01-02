@@ -6,7 +6,7 @@ const HIGH_HZ: f32 = 3_200.0;
 const FULLY_BLOCKED_HZ: f32 = 800.0;
 const HALF_BLOCKED_HZ: f32 = 4_000.0;
 const AMPLITUDE: i16 = 16_384;
-/// Frames measured: whole periods of every tone used here are not needed at this length.
+/// Long enough that a partial period does not skew the RMS of any tone used here.
 const WINDOW: usize = 4_410;
 const FILE_FRAMES: u32 = 40_000;
 
