@@ -75,6 +75,7 @@ use crate::{TICK_HZ, hud};
 
 mod audio;
 mod console;
+mod grounds;
 mod hud_draw;
 mod inventory_screens;
 mod level_switch;
@@ -116,6 +117,7 @@ mod walk_key_tests;
 mod weapon_panel_tests;
 
 use self::audio::CalloutSounds;
+use self::grounds::GroundMeshes;
 use self::hud_draw::Crosshair;
 use self::staging::{EnemyRig, HeldStage, Paint, Segment, push_quad};
 use self::tracers::impact_style;
@@ -143,6 +145,8 @@ struct Stage {
     /// Drawn instead of `scene` behind the main menu of a level without menu cameras.
     backdrop: Scene,
     segments: Vec<Segment>,
+    /// The level's textured ground.
+    grounds: GroundMeshes,
     dummy_material: u32,
     struck_material: u32,
     tracer_material: u32,
