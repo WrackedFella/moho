@@ -508,3 +508,166 @@ fn set_items_keeps_the_mark_of_a_staged_game_row() {
 
     assert_eq!(marked_rows(&stack), [HEAD_BOB]);
 }
+
+#[test]
+fn a_game_slider_changed_alone_lights_apply_and_stepping_back_greys_it() {
+    let mut stack = page();
+
+    raise(&mut stack, HEAD_BOB);
+    let away = marked_rows(&stack);
+    focus(&mut stack, BACK);
+    let lit_away = colour_of(&stack, "Apply");
+    lower(&mut stack, HEAD_BOB);
+    let back = marked_rows(&stack);
+    focus(&mut stack, BACK);
+
+    assert_eq!(away, [HEAD_BOB]);
+    assert_eq!(lit_away, lit());
+    assert_eq!(back, Vec::<usize>::new());
+    assert_eq!(colour_of(&stack, "Apply"), greyed());
+}
+
+#[test]
+fn a_game_choice_changed_alone_lights_apply_and_stepping_back_greys_it() {
+    let mut stack = page();
+
+    raise(&mut stack, AMMO);
+    let away = marked_rows(&stack);
+    focus(&mut stack, BACK);
+    let lit_away = colour_of(&stack, "Apply");
+    lower(&mut stack, AMMO);
+    let back = marked_rows(&stack);
+    focus(&mut stack, BACK);
+
+    assert_eq!(away, [AMMO]);
+    assert_eq!(lit_away, lit());
+    assert_eq!(back, Vec::<usize>::new());
+    assert_eq!(colour_of(&stack, "Apply"), greyed());
+}
+
+#[test]
+fn a_greyed_button_with_the_focus_chooses_nothing_keeps_escape_and_wraps() {
+    use crate::menu::fixtures::{bind_button, key_c};
+    let screen = || {
+        let mut items = controls(false, true);
+        items.push(bind_button("Back", Bind::Back));
+        controls_screen(items)
+    };
+    let mut by_enter = MenuStack::new();
+    by_enter.push(screen());
+    let mut by_click = MenuStack::new();
+    by_click.push(screen());
+    let mut by_escape = MenuStack::new();
+    by_escape.push(screen());
+
+    let entered = enter_on(&mut by_enter, 2);
+    click(&mut by_click, 2);
+    let clicked = by_click.take_events();
+    focus(&mut by_escape, 2);
+    key_c(&mut by_escape, Key::Escape);
+    let escaped = by_escape.take_events();
+    key_c(&mut by_enter, Key::ArrowDown);
+    let below = colour_of(&by_enter, "Back");
+    key_c(&mut by_enter, Key::ArrowUp);
+    let again = colour_of(&by_enter, "Apply");
+
+    assert_eq!(entered, []);
+    assert_eq!(clicked, []);
+    assert_eq!(escaped, [MenuEvent::Chosen(Bind::Back)]);
+    assert_eq!(below, PaintRole::TextFocused.default_color());
+    assert_eq!(again, PaintRole::TextGreyedFocused.default_color());
+}
+
+#[test]
+fn marks_are_only_for_rows_in_view() {
+    const SMALL: [f32; 2] = [1280.0, 720.0];
+    let sliders = (0..20)
+        .map(|at| {
+            MenuItem::GameSlider(GameSlider {
+                key: format!("k{at}"),
+                label: format!("Slider {at}"),
+                ..head_bob()
+            })
+        })
+        .collect();
+    let mut stack = stack_of(MenuScreen {
+        items: sliders,
+        ..MenuScreen::default()
+    });
+    press(&mut stack, Key::ArrowRight);
+    let in_view = stack.marks(SMALL);
+
+    press(&mut stack, Key::ArrowUp);
+    let scrolled_away = stack.marks(SMALL);
+    press(&mut stack, Key::ArrowRight);
+    let last = stack.marks(SMALL);
+
+    assert_eq!(in_view.len(), 1, "the changed first row is in view");
+    assert_eq!(scrolled_away, [], "the first row is scrolled out of view");
+    let bottom = *stack.visible_rows(SMALL).last().expect("rows are in view");
+    assert_eq!(last.len(), 1, "one dot, for the changed row in view");
+    assert_eq!(
+        (last[0].min[1] + last[0].max[1]) / 2.0,
+        rect_centre(&bottom)[1]
+    );
+}
+
+#[test]
+fn an_engine_choice_on_a_screen_without_settings_changes_nothing() {
+    let mut stack = stack_of(MenuScreen {
+        items: vec![
+            MenuItem::Setting(EngineSetting::ShadowQuality),
+            MenuItem::Apply,
+        ],
+        settings: None,
+        ..MenuScreen::default()
+    });
+
+    press(&mut stack, Key::ArrowRight);
+    press(&mut stack, Key::Enter);
+    let marked = marked_rows(&stack);
+    let events = enter_on(&mut stack, 1);
+    focus(&mut stack, 0);
+
+    assert_eq!(marked, Vec::<usize>::new());
+    assert_eq!(colour_of(&stack, "Apply"), greyed());
+    assert_eq!(events, []);
+}
+
+#[test]
+fn a_click_on_a_greyed_apply_beside_a_changed_control_row_sends_nothing() {
+    let mut stack = MenuStack::new();
+    stack.push(MenuScreen {
+        settings: Some(scrolled_base()),
+        ..controls_screen(vec![
+            MenuItem::Setting(EngineSetting::MusicVolume),
+            control_row(0, true),
+            MenuItem::Apply,
+        ])
+    });
+
+    click(&mut stack, 2);
+    let events = stack.take_events();
+
+    assert_eq!(events, []);
+    assert_eq!(marked_rows(&stack), [1], "the Control row keeps its mark");
+}
+
+#[test]
+fn after_apply_only_a_different_changed_row_is_marked() {
+    let mut stack = page();
+    raise(&mut stack, HEAD_BOB);
+    enter_on(&mut stack, APPLY);
+    let mut items = page_with(scrolled_base()).items;
+    items[HEAD_BOB] = MenuItem::GameSlider(GameSlider {
+        value: 55,
+        ..head_bob()
+    });
+    stack.set_items(items);
+    let after_apply = marked_rows(&stack);
+
+    raise(&mut stack, AMMO);
+
+    assert_eq!(after_apply, Vec::<usize>::new());
+    assert_eq!(marked_rows(&stack), [AMMO]);
+}
