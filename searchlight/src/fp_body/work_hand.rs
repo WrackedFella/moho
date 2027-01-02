@@ -17,7 +17,7 @@ use super::{
     play_upper_body_action, reload_clip,
 };
 use crate::body::{CHECK_CLIP, is_under};
-use crate::held_pose::HeldPose;
+use crate::held_pose::{HeldPose, smoothstep};
 
 /// The rifle's node the charging handle's meshes hang from: the asset contract with the art.
 const HANDLE_NODE: &str = "charging_handle";
@@ -122,11 +122,6 @@ impl<'a> From<&'a HeldPose> for Held<'a> {
     }
 }
 
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// Where the charge puts the hand in the rifle's frame at `t` of the stage, and how much of the way
 /// from the clip's hold it is there: off to the left of the handle, onto it, back with it, held,
 /// and off to the left again, each span smoothstepped.
@@ -134,14 +129,14 @@ fn charge_path(handle: Vec3, t: f32) -> (Vec3, f32) {
     let left = Vec3::X * OFF_TO_THE_LEFT;
     let back = -Vec3::Z * PULL;
     if t < 0.35 {
-        let share = smooth(t / 0.35);
+        let share = smoothstep(t / 0.35);
         (handle + left * (1.0 - share), share)
     } else if t < 0.5 {
-        (handle + back * smooth((t - 0.35) / 0.15), 1.0)
+        (handle + back * smoothstep((t - 0.35) / 0.15), 1.0)
     } else if t < 0.65 {
         (handle + back, 1.0)
     } else {
-        let share = smooth((t - 0.65) / 0.35);
+        let share = smoothstep((t - 0.65) / 0.35);
         (handle + back + left * share, 1.0 - share)
     }
 }
@@ -181,7 +176,8 @@ pub(super) fn played(model: &Model, animator: &Animator, work: HandWork) -> Anim
 fn clip_hold(model: &Model, animator: &Animator, work: HandWork) -> Affine3A {
     let mut played = played(model, animator, work);
     played.set_aim_pitch(0.0);
-    let nodes = played.pose(model).nodes().to_vec();
+    let pose = played.pose(model);
+    let nodes = pose.nodes();
     let hold = |name: &str| {
         nodes[node_index(model, name)
             .unwrap_or_else(|| panic!("the player body was checked for the point {name}"))]
@@ -246,7 +242,7 @@ pub(super) fn lay_left_hand(
     let clip = match work.let_go {
         Some((gone, since)) if since < LET_GO_TICKS => {
             let held = belongs(handle, gone, clip_hold(model, source, gone));
-            blend(held, clip, smooth(since as f32 / LET_GO_TICKS as f32))
+            blend(held, clip, smoothstep(since as f32 / LET_GO_TICKS as f32))
         }
         _ => clip,
     };

@@ -20,7 +20,7 @@ use super::{
 use crate::TICK_HZ;
 use crate::body::{RIFLE, is_under, node_name, reload_clip};
 use crate::head_bob::{Bob, HeadBobLevel};
-use crate::held_pose::HeldPose;
+use crate::held_pose::{HeldPose, smoothstep};
 use crate::lean::lean_offset;
 use crate::tuning::{
     LowStance, SHIPPED_BODY, SHIPPED_CARRY, SHIPPED_CHARGE_POSE, SHIPPED_HELD_BODY,
@@ -777,28 +777,16 @@ pub enum LowStanceFault {
 /// When a body lacks the low stance's clip, `rifle_idle` or a humanoid bone, or a model lacks a
 /// point; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
 pub fn low_stance_check(held: &HeldModels) -> Result<(), LowStanceFault> {
-    let crouched_eye = SHIPPED_BODY
-        .crouched
-        .map_or(SHIPPED_BODY.standing.eye_height, |stature| {
-            stature.eye_height
-        });
-    let prone_eye = SHIPPED_BODY
-        .prone
-        .map_or(crouched_eye, |stature| stature.eye_height);
-    for (name, posture, eye, lift) in [
-        (
-            "crouched",
-            Posture::Crouched,
-            crouched_eye,
-            SHIPPED_HELD_BODY.crouch_lift,
-        ),
-        (
-            "prone",
-            Posture::Prone,
-            prone_eye,
-            SHIPPED_HELD_BODY.prone_lift,
-        ),
-    ] {
+    for WorkStance {
+        name,
+        posture,
+        eye,
+        hold,
+    } in shipped_stances()
+    {
+        let VerticalHold::Eye { lift } = hold else {
+            continue;
+        };
         let stance = low_stance_for(posture).expect("the shipped stances draw a low body");
         check_stance(
             held,
@@ -932,6 +920,15 @@ pub enum WorkFault {
 pub fn work_pose_check(held: &HeldModels, poses: &WorkPoses) -> Result<(), WorkFault> {
     let handle = ChargeHandle::load(held)
         .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
+    for stance in shipped_stances() {
+        check_work_stance(held, poses, &handle, &stance)?;
+    }
+    Ok(())
+}
+
+/// The shipped stances as the checks pose them, standing first. A body without a crouch or a
+/// prone stature takes the eye height of the stance above it.
+fn shipped_stances() -> [WorkStance; 3] {
     let crouched_eye = SHIPPED_BODY
         .crouched
         .map_or(SHIPPED_BODY.standing.eye_height, |stature| {
@@ -940,39 +937,30 @@ pub fn work_pose_check(held: &HeldModels, poses: &WorkPoses) -> Result<(), WorkF
     let prone_eye = SHIPPED_BODY
         .prone
         .map_or(crouched_eye, |stature| stature.eye_height);
-    for (name, posture, eye, hold) in [
-        (
-            "standing",
-            Posture::Standing,
-            SHIPPED_BODY.standing.eye_height,
-            VerticalHold::Floor,
-        ),
-        (
-            "crouched",
-            Posture::Crouched,
-            crouched_eye,
-            VerticalHold::Eye {
+    [
+        WorkStance {
+            name: "standing",
+            posture: Posture::Standing,
+            eye: SHIPPED_BODY.standing.eye_height,
+            hold: VerticalHold::Floor,
+        },
+        WorkStance {
+            name: "crouched",
+            posture: Posture::Crouched,
+            eye: crouched_eye,
+            hold: VerticalHold::Eye {
                 lift: SHIPPED_HELD_BODY.crouch_lift,
             },
-        ),
-        (
-            "prone",
-            Posture::Prone,
-            prone_eye,
-            VerticalHold::Eye {
+        },
+        WorkStance {
+            name: "prone",
+            posture: Posture::Prone,
+            eye: prone_eye,
+            hold: VerticalHold::Eye {
                 lift: SHIPPED_HELD_BODY.prone_lift,
             },
-        ),
-    ] {
-        let stance = WorkStance {
-            name,
-            posture,
-            eye,
-            hold,
-        };
-        check_work_stance(held, poses, &handle, &stance)?;
-    }
-    Ok(())
+        },
+    ]
 }
 
 /// How many ticks a work runs in the work check, and the ticks of it the body is posed at: the
@@ -1116,6 +1104,7 @@ fn check_work_stance(
                     ),
                 };
                 let at = WorkPlace {
+                    posture,
                     stance: stance_name,
                     work: work_name,
                     tick,
@@ -1151,11 +1140,12 @@ fn work_rifle_pose(poses: &WorkPoses, work: HandWork, prone: bool) -> HeldPose {
         poses.charge
     };
     let t = (elapsed as f32 / SHIPPED_CARRY.raise_ticks.max(1) as f32).min(1.0);
-    poses.work.toward(goal, t * t * (3.0 - 2.0 * t))
+    poses.work.toward(goal, smoothstep(t))
 }
 
 /// Where the work check is looking, for a fault's message.
 struct WorkPlace {
+    posture: Posture,
     stance: &'static str,
     work: &'static str,
     tick: u32,
@@ -1198,7 +1188,7 @@ fn check_work_place(
             distance,
         });
     }
-    if at.stance == "prone" {
+    if at.posture == Posture::Prone {
         let magazine = lowest_magazine(held, pose, work).map(|lowest| ("magazine", lowest));
         let hand = Some(("hand", pose.world(left_hold).translation.y));
         let under = [hand, magazine]

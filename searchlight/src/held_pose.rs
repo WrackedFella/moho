@@ -57,6 +57,12 @@ pub struct HeldPoseEase {
     done: u32,
 }
 
+/// The smoothstep curve at `t`, which is clamped to 0 to 1 first: 0 at 0, 1 at 1, flat at both.
+pub(crate) fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// How far the rifle is raised in `pose`: 1 shouldered, 0 in every other pose.
 fn raised_in(pose: HeldPose) -> f32 {
     if pose == HeldPose::SHOULDERED {
@@ -122,7 +128,7 @@ impl HeldPoseEase {
             self.raised_now = self.goal_raised;
         } else {
             let t = self.done as f32 / self.ticks as f32;
-            let eased = t * t * (3.0 - 2.0 * t);
+            let eased = smoothstep(t);
             self.now = self.from.toward(self.goal, eased);
             self.raised_now = self.raised_from + (self.goal_raised - self.raised_from) * eased;
         }

@@ -287,57 +287,44 @@ fn still_holds(
         .unwrap_or_else(|error| panic!("the body was checked for {idle}: {error}"));
     still.set_aim_pitch(0.0);
     still.set_aim_yaw(0.0);
-    let nodes = match low {
-        None => {
-            // The clip says where the left hand holds the rifle relative to the right, not where
-            // the rifle is: the shoulder and the right hold are the body's without the action.
-            let with_clip = still.pose(model).nodes().to_vec();
-            if still.action().is_none() {
-                with_clip
-            } else {
-                still.cancel_action();
-                let mut bare = still.pose(model).nodes().to_vec();
-                let hold = |nodes: &[Affine3A], name: &str| {
-                    nodes[node_index(model, name).unwrap_or_else(|| {
-                        panic!("the player body was checked for the point {name}")
-                    })]
-                };
-                let (right, left) = (
-                    hold(&with_clip, RIFLE_HAND.hold),
-                    hold(&with_clip, LEFT_HAND.hold),
-                );
-                let bare_right = hold(&bare, RIFLE_HAND.hold);
-                let left_index = node_index(model, LEFT_HAND.hold)
-                    .unwrap_or_else(|| panic!("the player body was checked for the point hold_l"));
-                bare[left_index] = bare_right * right.inverse() * left;
-                bare
-            }
-        }
-        Some((low, drawn, tuning)) => {
-            let level = Drawn {
-                pitch: 0.0,
-                lean: Lean::default(),
-                ..*drawn
-            };
-            drawn_nodes_low(
-                model,
-                &still,
-                low,
-                &level,
-                tuning,
-                None,
-                &HeldPose::SHOULDERED,
-            )
-        }
+    let holds_in = |nodes: &[Affine3A]| {
+        let hold = |name: &str| {
+            nodes[node_index(model, name)
+                .unwrap_or_else(|| panic!("the player body was checked for the point {name}"))]
+        };
+        (
+            Vec3::from(nodes[bone(model, Bone::UpperArmR)].translation),
+            [hold(LEFT_HAND.hold), hold(RIFLE_HAND.hold)],
+        )
     };
-    let hold = |name: &str| {
-        nodes[node_index(model, name)
-            .unwrap_or_else(|| panic!("the player body was checked for the point {name}"))]
+    let Some((low, drawn, tuning)) = low else {
+        // The clip says where the left hand holds the rifle relative to the right, not where the
+        // rifle is: the shoulder and the right hold are the body's without the action.
+        let with_clip = still.pose(model);
+        let (shoulder, [left, right]) = holds_in(with_clip.nodes());
+        if still.action().is_none() {
+            return (shoulder, [left, right]);
+        }
+        still.cancel_action();
+        let bare = still.pose(model);
+        let (shoulder, [_, bare_right]) = holds_in(bare.nodes());
+        return (shoulder, [bare_right * right.inverse() * left, bare_right]);
     };
-    (
-        Vec3::from(nodes[bone(model, Bone::UpperArmR)].translation),
-        [hold(LEFT_HAND.hold), hold(RIFLE_HAND.hold)],
-    )
+    let level = Drawn {
+        pitch: 0.0,
+        lean: Lean::default(),
+        ..*drawn
+    };
+    let nodes = drawn_nodes_low(
+        model,
+        &still,
+        low,
+        &level,
+        tuning,
+        None,
+        &HeldPose::SHOULDERED,
+    );
+    holds_in(&nodes)
 }
 
 /// What a standing body's still pose gives the rifle and the hands, worked out once from the

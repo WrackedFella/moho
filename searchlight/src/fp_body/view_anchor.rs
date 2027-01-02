@@ -155,8 +155,9 @@ fn level_holds(
     let holds_of = |animator: &Animator| {
         let mut level_source = animator.clone();
         level_source.set_aim_pitch(0.0);
-        let nodes = level_source.pose(model).nodes().to_vec();
-        let in_the_world = pinned_root(model, &nodes, &standing, held);
+        let pose = level_source.pose(model);
+        let nodes = pose.nodes();
+        let in_the_world = pinned_root(model, nodes, &standing, held);
         [LEFT_HAND.hold, RIFLE_HAND.hold]
             .map(|name| lifted * level_view * in_the_world * nodes[hold_node(model, name)])
     };
