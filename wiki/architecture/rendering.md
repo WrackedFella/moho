@@ -498,7 +498,8 @@ A static mesh can draw with the look its surface name has, instead of its materi
   meshes line up and no UVs are read. A look without a texture is its colour.
 - Bindings: group 3 of the surface pipelines ([GPU ABI](../reference/gpu-abi.md)). `LookTable`
   rebuilds the rows and the whole texture array on each set; an empty set binds one blank row and a
-  1x1 layer.
+  1x1 layer. When the GPU has no memory for the set's textures, the set applies with its colours
+  only (an error is logged).
 
 ## 3 Cut-face caps
 
