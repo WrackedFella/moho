@@ -11,11 +11,14 @@ use crate::menu::{BAND, CONTROL_HEIGHT, Rect};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyBarEntry<A> {
     pub label: String,
-    /// Shown in order inside one bracket ("Sort [T / Y]"); press bindings also run the entry.
+    /// Shown in order inside one bracket ("Sort [T / Y]"); press bindings also run the entry. On
+    /// an item screen a press binding on the left button with at least one modifier also runs it,
+    /// on a click on an item with those modifiers held; a left click with no modifier is never
+    /// the entry's.
     pub bindings: Vec<Binding>,
-    /// Drawn greyed; neither its keys nor a click choose it.
+    /// Drawn greyed; neither its keys nor a click, its own or a bound one, choose it.
     pub greyed: bool,
-    /// Not drawn and not clickable, takes no width; its keys still choose it.
+    /// Not drawn and not clickable, takes no width; its keys and its bound click still choose it.
     pub hidden: bool,
     pub action: A,
 }
@@ -143,6 +146,27 @@ pub(crate) fn chosen<'a, A: 'a>(
     input: Input,
     held: Modifiers,
 ) -> Option<usize> {
+    best_match(entries, input, held).map(|(at, _)| at)
+}
+
+/// [`chosen`], refusing a winner that needs no modifier, so a plain click stays the screen's
+/// whatever is bound to it.
+pub(crate) fn chosen_with_modifier<'a, A: 'a>(
+    entries: impl IntoIterator<Item = &'a KeyBarEntry<A>>,
+    input: Input,
+    held: Modifiers,
+) -> Option<usize> {
+    best_match(entries, input, held)
+        .filter(|(_, modifiers)| *modifiers > 0)
+        .map(|(at, _)| at)
+}
+
+/// The winning entry's index and its binding's modifier count.
+fn best_match<'a, A: 'a>(
+    entries: impl IntoIterator<Item = &'a KeyBarEntry<A>>,
+    input: Input,
+    held: Modifiers,
+) -> Option<(usize, usize)> {
     let mut best: Option<(usize, usize)> = None;
     for (at, entry) in entries.into_iter().enumerate().filter(|(_, e)| !e.greyed) {
         if let Some(most) = pressed_by(&entry.bindings, input, held)
@@ -151,7 +175,7 @@ pub(crate) fn chosen<'a, A: 'a>(
             best = Some((at, most));
         }
     }
-    best.map(|(at, _)| at)
+    best
 }
 
 #[cfg(test)]

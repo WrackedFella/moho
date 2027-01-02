@@ -15,6 +15,8 @@ use crate::tooltip::{self, Compared, Role, Shown, Side, Tooltip, TooltipPaint};
 
 mod actions;
 mod bar;
+#[cfg(test)]
+mod bound_click_tests;
 mod carry;
 #[cfg(test)]
 mod carry_tests;

@@ -3,7 +3,7 @@
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
-use crate::key_bar::{chosen, modifiers_after};
+use crate::key_bar::{chosen, chosen_with_modifier, modifiers_after};
 use crate::lists::ListId;
 use crate::settings::Control;
 
@@ -177,7 +177,9 @@ impl<A: Clone> MenuStack<A> {
     /// [`MenuStack::drag`] follows until the left button is released.
     ///
     /// On a lists screen a `double` press picks the row's first action; elsewhere `double` is
-    /// ignored.
+    /// ignored. A press on an item with a modifier held that a live bar entry binds to a left
+    /// click selects the item and chooses that entry instead, leaving no press pending and
+    /// ignoring `double`.
     pub fn click(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
         if let Some(Layer::Lists(open)) = self.screens.last()
             && let Some(event) = open.click_prompt(point, size)
@@ -195,6 +197,19 @@ impl<A: Clone> MenuStack<A> {
             }
         }
         if let Some(at) = self.bar_entry_at(point, size) {
+            self.dragging = None;
+            self.events.extend(self.bar_event(at));
+            return;
+        }
+        if matches!(self.screens.last(), Some(Layer::Lists(_)))
+            && self.bar_is_live()
+            && let Some(at) =
+                chosen_with_modifier(self.bar(), Input::Mouse(MouseButton::Left), self.modifiers)
+            && self.through_lists(|open| {
+                open.select_under(point, size)
+                    .map_or((false, Vec::new()), |events| (true, events))
+            }) == Some(true)
+        {
             self.dragging = None;
             self.events.extend(self.bar_event(at));
             return;

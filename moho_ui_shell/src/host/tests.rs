@@ -15,6 +15,7 @@ use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
 use crate::settings::{EngineSetting, EngineSettings};
 
 mod backdrop;
+mod bound_click;
 mod console;
 mod lists;
 mod menu;

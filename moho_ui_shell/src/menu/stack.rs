@@ -67,7 +67,7 @@ impl<A> MenuStack<A> {
     fn opening(&mut self) {
         self.dragging = None;
         if self.screens.is_empty() {
-            self.modifiers = Modifiers::NONE;
+            self.forget_modifiers();
         }
     }
 
@@ -81,7 +81,7 @@ impl<A> MenuStack<A> {
     /// Closes every screen.
     pub fn clear(&mut self) {
         self.dragging = None;
-        self.modifiers = Modifiers::NONE;
+        self.forget_modifiers();
         self.screens.clear();
     }
 
@@ -104,6 +104,12 @@ impl<A> MenuStack<A> {
         if let Some(Layer::Lists(open)) = self.screens.last_mut() {
             self.events.extend(open.replace(lists));
         }
+    }
+
+    /// Forgets the held modifiers: their release went where the stack cannot see it, so a modifier
+    /// counts again only once it is pressed again.
+    pub(crate) fn forget_modifiers(&mut self) {
+        self.modifiers = Modifiers::NONE;
     }
 
     /// Ends a capture in progress without an event.
