@@ -22,26 +22,34 @@ pub(crate) struct LookRow {
     padding: [f32; 3],
 }
 
+impl LookRow {
+    /// A look of `colour` with no texture.
+    fn untextured(colour: [f32; 3]) -> Self {
+        Self {
+            colour,
+            layer: NO_LAYER,
+            per_metre: 1.0,
+            padding: [0.0; 3],
+        }
+    }
+}
+
 /// A row for each look, in name order.
 pub(crate) fn rows(looks: &SurfaceLooks) -> Vec<LookRow> {
     let mut next_layer = 0;
     looks
         .iter()
-        .map(|look| {
-            let (layer, per_metre) = match &look.texture {
-                Some(texture) => {
-                    let layer = next_layer;
-                    next_layer += 1;
-                    (layer, 1.0 / texture.metres)
+        .map(|look| match &look.texture {
+            Some(texture) => {
+                let layer = next_layer;
+                next_layer += 1;
+                LookRow {
+                    layer,
+                    per_metre: 1.0 / texture.metres,
+                    ..LookRow::untextured(look.colour)
                 }
-                None => (NO_LAYER, 1.0),
-            };
-            LookRow {
-                colour: look.colour,
-                layer,
-                per_metre,
-                padding: [0.0; 3],
             }
+            None => LookRow::untextured(look.colour),
         })
         .collect()
 }
@@ -111,12 +119,7 @@ impl LookTable {
     ) -> Self {
         let mut rows = rows(looks);
         if rows.is_empty() {
-            rows.push(LookRow {
-                colour: [0.0; 3],
-                layer: NO_LAYER,
-                per_metre: 1.0,
-                padding: [0.0; 3],
-            });
+            rows.push(LookRow::untextured([0.0; 3]));
         }
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("surface-look-rows"),
@@ -174,32 +177,7 @@ fn upload_layers(
         u32::try_from(images.len()).expect("a set holds at most MAX_LOOKS layers");
     let texture = device.create_texture(&descriptor);
     for (layer, image) in (0u32..).zip(images) {
-        for (level, mip) in (0u32..).zip(crate::textures::mip_chain(image)) {
-            let [width, height] = mip.size();
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: level,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                mip.pixels().as_flattened(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * width),
-                    rows_per_image: Some(height),
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+        crate::textures::write_mips(queue, &texture, image, layer);
     }
     texture
 }

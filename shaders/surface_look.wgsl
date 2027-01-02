@@ -79,22 +79,24 @@ fn look_colour(
     return look.colour * texel;
 }
 
-// A look is matte and does not glow: its material has no gloss, fuzz or emission.
-fn surface_shaded(in: VsOut, dx: vec3<f32>, dy: vec3<f32>) -> Shaded {
+// A look is matte and does not glow: its material has no gloss, fuzz or emission. Called
+// from the entry points before any branch, so the derivatives stay in uniform control flow.
+fn surface_shaded(in: VsOut) -> Shaded {
+    let dx = dpdx(in.world_pos);
+    let dy = dpdy(in.world_pos);
     let last = arrayLength(&surface_looks) - 1u;
     let look = surface_looks[min(look_index(in.object_type), last)];
     let albedo = look_colour(look, in.world_pos, normalize(in.normal), dx, dy);
     return shade(in, albedo, Material(vec4<f32>(albedo, 0.0), vec4<f32>(0.0)));
 }
 
-// The derivatives are taken here, ahead of any branch, so they stay in uniform control flow.
 @fragment
 fn fs_surface(in: VsOut) -> Shaded {
-    return surface_shaded(in, dpdx(in.world_pos), dpdy(in.world_pos));
+    return surface_shaded(in);
 }
 
 // The planar passes' entry point: their targets hold colour only.
 @fragment
 fn fs_surface_planar(in: VsOut) -> @location(0) vec4<f32> {
-    return surface_shaded(in, dpdx(in.world_pos), dpdy(in.world_pos)).color;
+    return surface_shaded(in).color;
 }

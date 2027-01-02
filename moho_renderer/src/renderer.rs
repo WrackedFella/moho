@@ -15,12 +15,9 @@ pub struct Renderer<'a> {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     present_modes: Vec<wgpu::PresentMode>,
-    pipeline: wgpu::RenderPipeline,
-    /// The main pipeline with clockwise front faces, for the planar passes.
-    mirrored_pipeline: wgpu::RenderPipeline,
-    /// The pipelines of surface-look draws, and their clockwise twin for the planar passes.
-    surface_pipeline: wgpu::RenderPipeline,
-    mirrored_surface_pipeline: wgpu::RenderPipeline,
+    pipelines: ShadingPipelines,
+    /// The same pipelines with clockwise front faces, for the planar passes.
+    mirrored_pipelines: ShadingPipelines,
     surface_looks: crate::surface_looks::LookTable,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -204,10 +201,8 @@ impl<'a> Renderer<'a> {
             queue: device_setup.queue,
             config: device_setup.config,
             present_modes: device_setup.present_modes,
-            pipeline: pipeline_setup.main_pipeline().clone(),
-            mirrored_pipeline: pipeline_setup.mirrored_main_pipeline().clone(),
-            surface_pipeline: pipeline_setup.surface_pipeline().clone(),
-            mirrored_surface_pipeline: pipeline_setup.mirrored_surface_pipeline().clone(),
+            pipelines: pipeline_setup.main_pipelines().clone(),
+            mirrored_pipelines: pipeline_setup.mirrored_pipelines().clone(),
             surface_looks,
             camera_buffer: resources.camera_buffer,
             camera_bind_group: resources.camera_bind_group,
@@ -1194,10 +1189,7 @@ impl<'a> Renderer<'a> {
         crate::render_ops::planar_pass_ops::render_planar_passes(
             &mut encoder,
             self.planar.pass_targets(),
-            &ShadingPipelines {
-                material: &self.mirrored_pipeline,
-                surface: &self.mirrored_surface_pipeline,
-            },
+            &self.mirrored_pipelines,
             &planar_draws,
         );
 
@@ -1206,10 +1198,7 @@ impl<'a> Renderer<'a> {
             &mut encoder,
             [self.hdr_target.view(), surface_a, surface_b],
             &self.depth_texture_view,
-            &ShadingPipelines {
-                material: &self.pipeline,
-                surface: &self.surface_pipeline,
-            },
+            &self.pipelines,
             &self.camera_bind_group,
             &crate::render_ops::planar_pass_ops::SceneDraws {
                 skybox_pipeline: &self.skybox_pipeline,

@@ -29,16 +29,17 @@ pub(crate) struct SceneDraws<'a> {
 }
 
 /// The pipeline of each [`Shading`], both with the same front-face winding.
-pub(crate) struct ShadingPipelines<'a> {
-    pub material: &'a RenderPipeline,
-    pub surface: &'a RenderPipeline,
+#[derive(Clone)]
+pub(crate) struct ShadingPipelines {
+    pub material: RenderPipeline,
+    pub surface: RenderPipeline,
 }
 
-impl ShadingPipelines<'_> {
+impl ShadingPipelines {
     pub(crate) fn get(&self, shading: Shading) -> &RenderPipeline {
         match shading {
-            Shading::Material => self.material,
-            Shading::SurfaceLook => self.surface,
+            Shading::Material => &self.material,
+            Shading::SurfaceLook => &self.surface,
         }
     }
 }

@@ -127,7 +127,7 @@ fn record_scene_pass(
     rpass.draw(0..draws.skybox_vertex_count, 0..1);
 
     // Then render main scene
-    rpass.set_pipeline(pipelines.material);
+    rpass.set_pipeline(&pipelines.material);
     rpass.set_bind_group(0, camera_bind_group, &[]);
     rpass.set_bind_group(1, &draws.shadow.csm_shadow_bind_group, &[]);
 

@@ -135,6 +135,14 @@ impl WorldMeshes {
     /// Static meshes whose name has a look as `(mesh handle, look index, instance)`, each at
     /// identity, in id order.
     pub fn surface_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
+        self.static_draws()
+            .filter_map(|(mesh, look, instance)| Some((mesh, look?, instance)))
+    }
+
+    /// Every static mesh at identity as `(mesh handle, look index, instance)`, in id order;
+    /// the look is `None` when its name has none. [`surface_draws`](Self::surface_draws) and
+    /// [`textured_draws`](Self::textured_draws) split these between them.
+    fn static_draws(&self) -> impl Iterator<Item = (u32, Option<u32>, InstanceGpu)> + '_ {
         self.live.values().filter_map(move |live| {
             let Kind::Static {
                 material_idx,
@@ -143,18 +151,15 @@ impl WorldMeshes {
             else {
                 return None;
             };
-            let look = self.look_of(surface.as_deref())?;
+            let look = surface
+                .as_deref()
+                .and_then(|name| self.looks.index_of(name));
             Some((
                 live.handle,
                 look,
                 instance(glam::Mat4::IDENTITY, *material_idx),
             ))
         })
-    }
-
-    /// The index of the look a static mesh named `surface` draws with, if it has one.
-    fn look_of(&self, surface: Option<&str>) -> Option<u32> {
-        self.looks.index_of(surface?)
     }
 
     /// Queue adding or replacing a mesh that draws only where placed, so moving it
@@ -423,17 +428,10 @@ impl WorldMeshes {
     /// instance)`. The texture handle is 0, the white default, for statics, for
     /// [`place`](Self::place) and for a texture id that is not live.
     pub fn textured_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
-        let statics = self.live.values().filter_map(move |live| match &live.kind {
-            Kind::Static {
-                material_idx,
-                surface,
-            } if self.look_of(surface.as_deref()).is_none() => Some((
-                live.handle,
-                WHITE_TEXTURE,
-                instance(glam::Mat4::IDENTITY, *material_idx),
-            )),
-            Kind::Static { .. } | Kind::Movable => None,
-        });
+        let statics = self
+            .static_draws()
+            .filter(|(_, look, _)| look.is_none())
+            .map(|(mesh, _, instance)| (mesh, WHITE_TEXTURE, instance));
         statics.chain(self.textured_placed_draws(&self.placements))
     }
 
