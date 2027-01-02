@@ -135,7 +135,8 @@ fn is_flac(bytes: &[u8]) -> bool {
 /// Volume in decibels, held at Kira's floor so a silent volume never reaches minus infinity,
 /// and at full level for an infinite one so no fade is given a non-finite target.
 fn to_decibels(volume: f32) -> Decibels {
-    if volume <= 0.0 || volume.is_nan() {
+    // Not "above zero" covers zero, negatives and NaN in one comparison.
+    if volume.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
         return Decibels::SILENCE;
     }
     if volume.is_infinite() {

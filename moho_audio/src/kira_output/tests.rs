@@ -574,3 +574,58 @@ fn a_placed_looped_voice_muted_and_raised_is_heard_again() {
     room.skip(SETTLE_FRAMES);
     room.await_level(FILE_LEVEL * 0.5, FILE_LEVEL * 0.5);
 }
+
+#[test]
+fn a_looping_unplaced_wav_is_streamed() {
+    let mut room = Room::new();
+
+    let voice = room.output.start(playback(10_000, 1.0, true));
+
+    assert!(matches!(voice, Ok(super::KiraVoice::Streamed(_))));
+}
+
+#[test]
+fn a_looping_unplaced_flac_is_decoded_in_full() {
+    let mut room = Room::new();
+    let request = Playback {
+        path: "tone.flac".to_owned(),
+        bytes: flac_bytes(10_000, 16_384),
+        ..playback(0, 1.0, true)
+    };
+
+    let voice = room.output.start(request);
+
+    assert!(matches!(voice, Ok(super::KiraVoice::Decoded(_))));
+}
+
+#[test]
+fn a_placed_looping_wav_and_an_unlooped_wav_are_decoded_in_full() {
+    let placed = Playback {
+        pan: Some(StereoGain {
+            left: 1.0,
+            right: 1.0,
+        }),
+        ..playback(10_000, 1.0, true)
+    };
+    let mut room = Room::new();
+
+    let placed_voice = room.output.start(placed);
+    let unlooped_voice = room.output.start(playback(10_000, 1.0, false));
+
+    assert!(matches!(placed_voice, Ok(super::KiraVoice::Decoded(_))));
+    assert!(matches!(unlooped_voice, Ok(super::KiraVoice::Decoded(_))));
+}
+
+#[test]
+fn volumes_without_a_level_take_the_floor_or_full_level() {
+    let silent = [0.0, -1.0, f32::NEG_INFINITY, f32::NAN];
+
+    for volume in silent {
+        assert_eq!(
+            super::to_decibels(volume),
+            kira::Decibels::SILENCE,
+            "{volume}"
+        );
+    }
+    assert_eq!(super::to_decibels(f32::INFINITY), kira::Decibels::IDENTITY);
+}
