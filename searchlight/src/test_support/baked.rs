@@ -69,6 +69,21 @@ pub(crate) fn box_glb(mesh_node: &str, min: Vec3, max: Vec3, markers: &[&str]) -
     Gltf { json, bin }.pack()
 }
 
+/// A glTF binary with one node, `rock`, and no mesh at all: a model with no vertices.
+pub(crate) fn empty_glb() -> Vec<u8> {
+    let json = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "name": "rock" }],
+    });
+    Gltf {
+        json,
+        bin: Vec::new(),
+    }
+    .pack()
+}
+
 /// A glTF binary of a 2 m cube from y = 0 up, centred on x and z, on the node `rock`.
 pub(crate) fn rock_glb() -> Vec<u8> {
     box_glb(

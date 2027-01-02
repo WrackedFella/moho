@@ -325,3 +325,128 @@ fn rocks_in_two_cells_both_stop_a_ray() {
     let cells: Vec<CellCoord> = arena.baked_solids.iter().map(|(cell, _)| *cell).collect();
     assert_eq!(cells, [CellCoord { x: 0, z: 0 }, CellCoord { x: 1, z: 0 }]);
 }
+
+/// A folder holding `rock.glb` with the given bytes.
+fn assets_with_rock(bytes: &[u8]) -> (tempfile::TempDir, AssetRoots) {
+    let dir = tempfile::tempdir().expect("temp folder");
+    std::fs::write(dir.path().join("rock.glb"), bytes).expect("write the rock");
+    let assets = AssetRoots::placeholders(dir.path()).expect("the folder exists");
+    (dir, assets)
+}
+
+/// Asserts the floor is still there at the rock's place and beside it, and that the player can
+/// still walk where the rock was placed.
+fn assert_floor_only(arena: &Arc<Arena>, what: &str) {
+    let sim = sim_on(arena);
+    for x in [0.0, 3.0] {
+        let hit = sim
+            .world()
+            .cast_ray(&RayQuery {
+                origin: Vec3::new(x, 1.0, 3.0),
+                direction: Vec3::NEG_Y,
+                max_distance: 5.0,
+                ignore: None,
+            })
+            .unwrap_or_else(|| panic!("{what}: no floor below x = {x}"));
+        assert!(
+            (hit.distance - 1.0).abs() < 0.05,
+            "{what}: {}",
+            hit.distance
+        );
+    }
+    assert!(
+        arena
+            .nav
+            .path(Vec3::new(-6.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 0.0))
+            .is_some(),
+        "{what}: the floor lost its navmesh"
+    );
+}
+
+#[test]
+fn a_solid_piece_whose_model_has_no_vertices_leaves_the_floor_alone() {
+    let (_dir, assets) = assets_with_rock(&crate::test_support::empty_glb());
+    let level = rock_level();
+
+    let arena = arena_of(&level, &assets);
+    let mut walker = sim_on(&arena);
+    hold(&mut walker, &forward(), 90);
+
+    assert_floor_only(&arena, "empty model");
+    assert!(
+        walker.player().position.z > ROCK_FACE + 1.0,
+        "nothing stands where the empty piece is, at {:?}",
+        walker.player().position
+    );
+    let world = physics_world_with_solids(&level, &arena.baked_solids);
+    assert!(ray_along_z(&world, 0.0).is_none());
+}
+
+#[test]
+fn degenerate_collision_leaves_the_floor_alone() {
+    let flat = crate::test_support::box_glb("rock", Vec3::ZERO, Vec3::ZERO, &[]);
+    let cases = [
+        ("a zero-size model", flat, 1.0),
+        ("a zero-scale piece", crate::test_support::rock_glb(), 0.0),
+    ];
+    for (what, glb, scale) in cases {
+        let (_dir, assets) = assets_with_rock(&glb);
+        let mut piece = rock_at(Vec3::new(0.0, 0.0, 3.0), 0.0);
+        piece.scale = scale;
+        let level = baked_level("rock.glb", vec![piece]);
+
+        let arena = arena_of(&level, &assets);
+
+        assert_floor_only(&arena, what);
+        let world = physics_world_with_solids(&level, &arena.baked_solids);
+        assert!(ray_along_z(&world, 0.0).is_none(), "{what}");
+    }
+}
+
+#[test]
+fn a_rocks_side_face_returns_its_own_normal() {
+    let (_dir, assets) = rock_assets();
+    let level = baked_level("rock.glb", vec![rock_at(Vec3::new(0.0, 0.0, 3.0), 0.0)]);
+    let sim = sim_on(&arena_of(&level, &assets));
+    let from_the_east = |origin: Vec3, direction: Vec3| {
+        sim.world().cast_ray(&RayQuery {
+            origin,
+            direction,
+            max_distance: 10.0,
+            ignore: None,
+        })
+    };
+
+    let east = from_the_east(Vec3::new(5.0, 1.0, 3.0), Vec3::NEG_X).expect("hits the east face");
+    let top = from_the_east(Vec3::new(0.0, 5.0, 3.0), Vec3::NEG_Y).expect("hits the top");
+
+    assert!(east.normal.dot(Vec3::X) > 0.99, "{:?}", east.normal);
+    assert!(top.normal.dot(Vec3::Y) > 0.99, "{:?}", top.normal);
+    assert!((top.distance - 3.0).abs() < 0.05, "{}", top.distance);
+}
+
+#[test]
+fn a_walker_sliding_along_a_rock_stays_out_of_it() {
+    let (_dir, assets) = rock_assets();
+    let level = baked_level("rock.glb", vec![rock_at(Vec3::new(-2.0, 0.0, 3.0), 0.0)]);
+    let mut walker = sim_on(&arena_of(&level, &assets));
+    // Right of a player facing +Z is -X.
+    let diagonal = moving(1.0, 1.0, None, false);
+
+    for tick in 0..60 {
+        walker.tick(&diagonal, DT);
+
+        let at = walker.player().position;
+        let inside = at.x > -3.0 && at.x < -1.0 && at.z > 2.0 && at.z < 4.0;
+        assert!(
+            !inside,
+            "tick {tick}: the walker is inside the rock at {at:?}"
+        );
+    }
+
+    assert!(
+        walker.player().position.x < -1.0,
+        "the walker never reached the rock, at {:?}",
+        walker.player().position
+    );
+}
