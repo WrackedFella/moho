@@ -112,8 +112,11 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 }
 
 /// The prompt for using a control: the `key` that uses it in brackets, then what it does.
-pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
-    String::new()
+pub fn use_prompt(key: &str, action: ControlAction) -> String {
+    let what = match action {
+        ControlAction::NextWave => "Next wave",
+    };
+    format!("[{key}] {what}")
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
