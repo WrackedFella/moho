@@ -905,8 +905,8 @@ pub enum WorkFault {
 }
 
 /// Poses the first-person body of `held` in every stance during each stage of a reload and the
-/// magazine check, the rifle in `poses`, and checks at every 5 degrees from 75 down to 75 up: the left hand
-/// is within [`GRIP_TOLERANCE`] of where its work puts it, no skin the widest view can see is
+/// magazine check, the rifle in `poses`, and checks at every 5 degrees from 75 down to 75 up: the
+/// left hand is within [`GRIP_TOLERANCE`] of where its work puts it, no skin the widest view can see is
 /// nearer the eye than [`SKIN_CLEARANCE`], and at a level view a prone hand or magazine is above
 /// the floor and the left wrist bends no more than [`WRIST_BEND_LIMIT_DEGREES`]. At each place the
 /// checks run in that order, so the first fault found there is the hand's reach. It poses only what
