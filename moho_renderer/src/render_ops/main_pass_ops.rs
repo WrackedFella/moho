@@ -2,10 +2,37 @@
 //!
 //! This module handles rendering the main color pass with skybox and scene geometry.
 
-use crate::render_ops::planar_pass_ops::SceneDraws;
+use crate::render_ops::planar_pass_ops::{SceneDraws, ShadingPipelines};
 use crate::resources::RetainedSets;
-use crate::types::{DrawPass, GpuInstance, MeshEntry, RetainedDraw, retained_due};
-use wgpu::{BindGroup, CommandEncoder, RenderPipeline, TextureView};
+use crate::types::{DrawPass, GpuInstance, MeshEntry, RetainedDraw, Shading, retained_due};
+use wgpu::{BindGroup, CommandEncoder, TextureView};
+
+/// What the pass has bound so far, so a pipeline or texture is set only when a draw differs.
+struct Bound {
+    shading: Shading,
+    texture: Option<u32>,
+}
+
+impl Bound {
+    /// Set the pipeline of `shading` unless it is the one bound. The looks are bound with the
+    /// surface pipeline, whose layout adds them as group 3.
+    fn shading(
+        &mut self,
+        rpass: &mut wgpu::RenderPass<'_>,
+        pipelines: &ShadingPipelines,
+        draws: &SceneDraws,
+        shading: Shading,
+    ) {
+        if self.shading == shading {
+            return;
+        }
+        rpass.set_pipeline(pipelines.get(shading));
+        if shading == Shading::SurfaceLook {
+            rpass.set_bind_group(3, draws.look_bind_group, &[]);
+        }
+        self.shading = shading;
+    }
+}
 
 /// Render a planar scene pass: `draws` into the single colour target `colour` (cleared to
 /// black), depth-tested against `depth_view` (cleared to the reversed-Z far value), with
@@ -14,7 +41,7 @@ pub(crate) fn render_planar_pass(
     encoder: &mut CommandEncoder,
     colour: &TextureView,
     depth_view: &TextureView,
-    pipeline: &RenderPipeline,
+    pipelines: &ShadingPipelines,
     camera_bind_group: &BindGroup,
     draws: &SceneDraws,
 ) {
@@ -22,7 +49,7 @@ pub(crate) fn render_planar_pass(
         encoder,
         &[cleared(colour, wgpu::Color::BLACK)],
         depth_view,
-        pipeline,
+        pipelines,
         camera_bind_group,
         draws,
         DrawPass::PlanarReflection,
@@ -36,7 +63,7 @@ pub(crate) fn render_main_pass_with_surfaces(
     encoder: &mut CommandEncoder,
     [hdr, surface_a, surface_b]: [&TextureView; 3],
     depth_view: &TextureView,
-    main_pipeline: &RenderPipeline,
+    pipelines: &ShadingPipelines,
     camera_bind_group: &BindGroup,
     draws: &SceneDraws,
 ) {
@@ -48,7 +75,7 @@ pub(crate) fn render_main_pass_with_surfaces(
             cleared(surface_b, wgpu::Color::TRANSPARENT),
         ],
         depth_view,
-        main_pipeline,
+        pipelines,
         camera_bind_group,
         draws,
         DrawPass::Main,
@@ -72,7 +99,7 @@ fn record_scene_pass(
     encoder: &mut CommandEncoder,
     color_attachments: &[Option<wgpu::RenderPassColorAttachment>],
     depth_view: &TextureView,
-    main_pipeline: &RenderPipeline,
+    pipelines: &ShadingPipelines,
     camera_bind_group: &BindGroup,
     draws: &SceneDraws,
     pass: DrawPass,
@@ -100,21 +127,24 @@ fn record_scene_pass(
     rpass.draw(0..draws.skybox_vertex_count, 0..1);
 
     // Then render main scene
-    rpass.set_pipeline(main_pipeline);
+    rpass.set_pipeline(pipelines.material);
     rpass.set_bind_group(0, camera_bind_group, &[]);
     rpass.set_bind_group(1, &draws.shadow.csm_shadow_bind_group, &[]);
 
     // Iterate draws and issue draw calls
-    let mut bound_texture = None;
+    let mut bound = Bound {
+        shading: Shading::Material,
+        texture: None,
+    };
     let mut recorded_retained = 0;
     for (i, (key, insts)) in draws.pending_draws.iter().enumerate() {
         let due = retained_due(draws.retained, recorded_retained, i);
         record_retained_run(
             &mut rpass,
             pass,
-            draws,
+            (pipelines, draws),
             &draws.retained[recorded_retained..due],
-            &mut bound_texture,
+            &mut bound,
         );
         recorded_retained = due;
         if !key.passes.drawn_in(pass) {
@@ -128,9 +158,10 @@ fn record_scene_pass(
             let Some(vertices) = key.vertex_slice(me, draws.arena) else {
                 continue;
             };
-            if bound_texture != Some(key.texture) {
+            bound.shading(&mut rpass, pipelines, draws, key.shading);
+            if bound.texture != Some(key.texture) {
                 rpass.set_bind_group(2, draws.textures.bind_group(key.texture), &[]);
-                bound_texture = Some(key.texture);
+                bound.texture = Some(key.texture);
             }
             rpass.set_vertex_buffer(0, vertices);
 
@@ -159,31 +190,32 @@ fn record_scene_pass(
     record_retained_run(
         &mut rpass,
         pass,
-        draws,
+        (pipelines, draws),
         &draws.retained[recorded_retained..],
-        &mut bound_texture,
+        &mut bound,
     );
 }
 
-/// Record `run` of retained draws with the white texture bound, noting the binding in
-/// `bound_texture`; nothing when `pass` draws no retained sets or `run` is empty.
+/// Record `run` of retained draws with the material pipeline and the white texture bound,
+/// noting both in `bound`; nothing when `pass` draws no retained sets or `run` is empty.
 fn record_retained_run(
     rpass: &mut wgpu::RenderPass<'_>,
     pass: DrawPass,
-    draws: &SceneDraws,
+    (pipelines, draws): (&ShadingPipelines, &SceneDraws),
     run: &[RetainedDraw],
-    bound_texture: &mut Option<u32>,
+    bound: &mut Bound,
 ) {
     if !pass.draws_retained_sets() || run.is_empty() {
         return;
     }
-    if *bound_texture != Some(crate::textures::WHITE_TEXTURE) {
+    bound.shading(rpass, pipelines, draws, Shading::Material);
+    if bound.texture != Some(crate::textures::WHITE_TEXTURE) {
         rpass.set_bind_group(
             2,
             draws.textures.bind_group(crate::textures::WHITE_TEXTURE),
             &[],
         );
-        *bound_texture = Some(crate::textures::WHITE_TEXTURE);
+        bound.texture = Some(crate::textures::WHITE_TEXTURE);
     }
     record_retained_draws(rpass, pass, run, draws.retained_sets, draws.mesh_table);
 }

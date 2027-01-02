@@ -352,6 +352,12 @@ impl RendererBackend for Renderer<'_> {
     fn enqueue_textured_draw(&mut self, mesh: u32, texture: u32, instances: &[InstanceGpu]) {
         self.enqueue_textured_draw(mesh, texture, instances);
     }
+    fn set_surface_looks(&mut self, looks: &SurfaceLooks) {
+        self.set_surface_looks(looks);
+    }
+    fn enqueue_surface_draw(&mut self, mesh: u32, look: u32, instances: &[InstanceGpu]) {
+        self.enqueue_surface_draw(mesh, look, instances);
+    }
     fn enqueue_unshadowed_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
         self.enqueue_unshadowed_draw(mesh, instances);
     }

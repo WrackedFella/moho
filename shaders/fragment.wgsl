@@ -251,18 +251,19 @@ fn material_colour(in: VsOut) -> vec3<f32> {
 @fragment
 fn fs_main(in: VsOut) -> Shaded {
     let base_texel = textureSample(base_colour_texture, base_colour_sampler, in.uv);
-    return shade(in, material_colour(in) * base_texel.rgb);
+    return shade(in, material_colour(in) * base_texel.rgb, materials[in.material]);
 }
 
 // The planar passes' entry point: their targets hold colour only.
 @fragment
 fn fs_planar(in: VsOut) -> @location(0) vec4<f32> {
     let base_texel = textureSample(base_colour_texture, base_colour_sampler, in.uv);
-    return shade(in, material_colour(in) * base_texel.rgb).color;
+    return shade(in, material_colour(in) * base_texel.rgb, materials[in.material]).color;
 }
 
-// Lights the fragment `in`, whose textured material colour is `final_albedo`.
-fn shade(in: VsOut, final_albedo: vec3<f32>) -> Shaded {
+// Lights the fragment `in`, whose colour is `final_albedo` and whose surface properties are
+// those of `mat`.
+fn shade(in: VsOut, final_albedo: vec3<f32>, mat: Material) -> Shaded {
     if (in.world_pos.y > camera.cam_pos.w || faded_out(in)) {
         discard;
     }
@@ -319,7 +320,6 @@ fn shade(in: VsOut, final_albedo: vec3<f32>) -> Shaded {
     // Apply SSAO to both smooth and blocky geometry to ensure contact shadows in crevices
     let ao = vertex_ao * screen_ssao;
 
-    let mat = materials[in.material];
     // For terrain (object_type 0) params.xyz encodes the side-face colour, not
     // material properties — zero them out so we don't accidentally enter the
     // dielectric or metal branches below.

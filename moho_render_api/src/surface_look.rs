@@ -102,14 +102,55 @@ impl SurfaceLooks {
 
     /// Validate `looks` into a set; a bad one refuses the whole set.
     pub fn new(looks: BTreeMap<String, SurfaceLook>) -> Result<Self, SurfaceLookError> {
-        let _ = looks;
-        todo!("SurfaceLooks::new")
+        if looks.len() > Self::MAX_LOOKS {
+            return Err(SurfaceLookError::TooManyLooks { count: looks.len() });
+        }
+        let mut first_size: Option<(&str, u32)> = None;
+        for (name, look) in &looks {
+            if look.colour.iter().any(|c| !c.is_finite() || *c < 0.0) {
+                return Err(SurfaceLookError::BadColour { name: name.clone() });
+            }
+            let Some(texture) = &look.texture else {
+                continue;
+            };
+            if !texture.metres.is_finite() || texture.metres <= 0.0 {
+                return Err(SurfaceLookError::BadMetres {
+                    name: name.clone(),
+                    metres: texture.metres,
+                });
+            }
+            let size = texture.image.size();
+            if size[0] != size[1] || !size[0].is_power_of_two() {
+                return Err(SurfaceLookError::BadTextureSize {
+                    name: name.clone(),
+                    size,
+                });
+            }
+            match first_size {
+                Some((other, other_side)) if other_side != size[0] => {
+                    return Err(SurfaceLookError::MixedTextureSizes {
+                        name: name.clone(),
+                        side: size[0],
+                        other: other.to_string(),
+                        other_side,
+                    });
+                }
+                Some(_) => {}
+                None => first_size = Some((name, size[0])),
+            }
+        }
+        Ok(Self {
+            looks: looks.into_iter().collect(),
+        })
     }
 
     /// The index of the look named `name`, in name order.
     pub fn index_of(&self, name: &str) -> Option<u32> {
-        let _ = name;
-        todo!("SurfaceLooks::index_of")
+        let index = self
+            .looks
+            .binary_search_by(|(other, _)| other.as_str().cmp(name))
+            .ok()?;
+        u32::try_from(index).ok()
     }
 
     /// The looks in name order.
