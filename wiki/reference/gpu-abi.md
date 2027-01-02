@@ -44,6 +44,15 @@ shadow map array (`texture_depth_2d_array`, binding 1), and a comparison sampler
 base-colour texture (`texture_2d<f32>`, `Rgba8UnormSrgb`, binding 0) and a filtering sampler (1);
 untextured draws bind a 1×1 white texture (handle 0).
 
+Surface-look draws (`Shading::SurfaceLook`) bind group 3 instead of reading a material
+(`shaders/surface_look.wgsl`): binding 0 a storage array of `LookRow` (32 B: linear `colour`
+`vec3<f32>`, `u32` `layer` (`u32::MAX` = no texture), `f32` `per_metre`, 12 B padding;
+`moho_renderer/src/surface_looks.rs`, `SurfaceLook` in the shader), binding 1 a
+`texture_2d_array<f32>` of the looks' textures (full mip chain, one layer per textured look, in
+name order), binding 2 a filtering sampler. The look's index rides in `InstanceGpu.object_type`
+from bit 16 up (`LOOK_SHIFT`, mirrored in the shader); the low bits keep the object kind. The
+shader clamps the index to the last row.
+
 ## Field layouts
 
 | Struct | Field | Contents |

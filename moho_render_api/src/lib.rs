@@ -8,6 +8,7 @@ mod marker;
 mod material;
 mod persistence;
 mod reflective_plane;
+mod surface_look;
 mod texture;
 mod ui_paint;
 mod view;
@@ -20,6 +21,7 @@ pub use persistence::{CameraDesc, LightDesc};
 pub use reflective_plane::{
     ReflectiveKind, ReflectivePlane, ReflectivePlaneError, ReflectivePlaneId, WaterLook,
 };
+pub use surface_look::{SurfaceLook, SurfaceLookError, SurfaceLooks, SurfaceTexture};
 pub use texture::{ImageSizeError, Rgba8Image, TextureId};
 pub use ui_paint::{
     UiFilter, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource, UiTextureId,

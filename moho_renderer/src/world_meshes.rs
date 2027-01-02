@@ -2,13 +2,20 @@
 
 use crate::RendererBackend;
 use crate::textures::WHITE_TEXTURE;
-use moho_render_api::{InstanceGpu, Rgba8Image, TextureId, WorldMesh, WorldMeshId, WorldMeshRange};
+use moho_render_api::{
+    InstanceGpu, Rgba8Image, SurfaceLooks, TextureId, WorldMesh, WorldMeshId, WorldMeshRange,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How a mesh draws: once at identity, or only where placed.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Kind {
-    Static { material_idx: u32 },
+    /// Draws at identity with the look named `surface` when it has one, else with
+    /// `material_idx`.
+    Static {
+        material_idx: u32,
+        surface: Option<String>,
+    },
     Movable,
 }
 
@@ -16,7 +23,7 @@ enum Kind {
 type Pending = Option<(WorldMesh, Kind)>;
 
 /// A mesh uploaded to the backend.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Live {
     handle: u32,
     kind: Kind,
@@ -73,6 +80,10 @@ pub struct WorldMeshes {
     live_textures: BTreeMap<TextureId, u32>,
     /// A texture waiting for the next `flush`; `None` is a queued remove.
     pending_textures: BTreeMap<TextureId, Option<Rgba8Image>>,
+    /// The looks surfaces are drawn with, as of the last `flush`.
+    looks: SurfaceLooks,
+    /// A set waiting for the next `flush`.
+    pending_looks: Option<SurfaceLooks>,
 }
 
 impl WorldMeshes {
@@ -82,12 +93,73 @@ impl WorldMeshes {
 
     /// Queue adding or replacing the mesh under `id`. An empty mesh is a remove.
     pub fn upsert(&mut self, id: WorldMeshId, mesh: WorldMesh, material_idx: u32) {
+        self.upsert_static(id, mesh, None, material_idx);
+    }
+
+    fn upsert_static(
+        &mut self,
+        id: WorldMeshId,
+        mesh: WorldMesh,
+        surface: Option<String>,
+        material_idx: u32,
+    ) {
         if mesh.is_empty() {
             self.remove(id);
         } else {
-            self.pending
-                .insert(id, Some((mesh, Kind::Static { material_idx })));
+            let kind = Kind::Static {
+                material_idx,
+                surface,
+            };
+            self.pending.insert(id, Some((mesh, kind)));
         }
+    }
+
+    /// Queue replacing every surface look with `looks`, applied at the next `flush`.
+    pub fn set_surface_looks(&mut self, looks: SurfaceLooks) {
+        self.pending_looks = Some(looks);
+    }
+
+    /// Queue adding or replacing the static mesh under `id`, drawn with the look named
+    /// `surface` when it has one and as [`upsert`](Self::upsert) does with `material_idx`
+    /// when it has not. An empty mesh is a remove.
+    pub fn upsert_surface(
+        &mut self,
+        id: WorldMeshId,
+        mesh: WorldMesh,
+        surface: &str,
+        material_idx: u32,
+    ) {
+        self.upsert_static(id, mesh, Some(surface.to_string()), material_idx);
+    }
+
+    /// Static meshes whose name has a look as `(mesh handle, look index, instance)`, each at
+    /// identity, in id order.
+    pub fn surface_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
+        self.static_draws()
+            .filter_map(|(mesh, look, instance)| Some((mesh, look?, instance)))
+    }
+
+    /// Every static mesh at identity as `(mesh handle, look index, instance)`, in id order;
+    /// the look is `None` when its name has none. [`surface_draws`](Self::surface_draws) and
+    /// [`textured_draws`](Self::textured_draws) split these between them.
+    fn static_draws(&self) -> impl Iterator<Item = (u32, Option<u32>, InstanceGpu)> + '_ {
+        self.live.values().filter_map(move |live| {
+            let Kind::Static {
+                material_idx,
+                surface,
+            } = &live.kind
+            else {
+                return None;
+            };
+            let look = surface
+                .as_deref()
+                .and_then(|name| self.looks.index_of(name));
+            Some((
+                live.handle,
+                look,
+                instance(glam::Mat4::IDENTITY, *material_idx),
+            ))
+        })
     }
 
     /// Queue adding or replacing a mesh that draws only where placed, so moving it
@@ -270,10 +342,14 @@ impl WorldMeshes {
         self.live.get(&id).map(|live| live.handle)
     }
 
-    /// Apply queued changes: register new meshes, skins and textures, unregister replaced or
-    /// removed ones, then drop skinned placements whose palette is too short for their mesh
+    /// Apply queued changes: hand queued surface looks to the backend first, register new
+    /// meshes, skins and textures, unregister replaced or removed ones, then drop skinned placements whose palette is too short for their mesh
     /// (one warning per mesh id).
     pub fn flush(&mut self, backend: &mut dyn RendererBackend) {
+        if let Some(looks) = self.pending_looks.take() {
+            backend.set_surface_looks(&looks);
+            self.looks = looks;
+        }
         for (id, change) in std::mem::take(&mut self.pending_textures) {
             if let Some(old) = self.live_textures.remove(&id) {
                 backend.unregister_texture(old);
@@ -292,10 +368,10 @@ impl WorldMeshes {
                 continue;
             };
             // An empty slice makes the backend defer every vertex to the instance material.
-            let material: Vec<u32> = match (mesh.materials(), kind) {
+            let material: Vec<u32> = match (mesh.materials(), &kind) {
                 (Some(materials), _) => materials.to_vec(),
-                (None, Kind::Static { material_idx }) => {
-                    vec![material_idx; mesh.positions().len()]
+                (None, Kind::Static { material_idx, .. }) => {
+                    vec![*material_idx; mesh.positions().len()]
                 }
                 (None, Kind::Movable) => Vec::new(),
             };
@@ -341,8 +417,9 @@ impl WorldMeshes {
         });
     }
 
-    /// Instances as `(backend handle, instance)`: each static mesh at identity, then
-    /// every placement of a live id in id order and call order.
+    /// Instances as `(backend handle, instance)`: each static mesh whose name has no look at
+    /// identity, then every placement of a live id in id order and call order. A static mesh
+    /// whose name has a look is drawn by [`surface_draws`](Self::surface_draws) instead.
     pub fn draws(&self) -> impl Iterator<Item = (u32, InstanceGpu)> + '_ {
         self.textured_draws()
             .map(|(mesh, _texture, instance)| (mesh, instance))
@@ -350,16 +427,13 @@ impl WorldMeshes {
 
     /// The same instances as [`draws`](Self::draws), as `(mesh handle, texture handle,
     /// instance)`. The texture handle is 0, the white default, for statics, for
-    /// [`place`](Self::place) and for a texture id that is not live.
+    /// [`place`](Self::place) and for a texture id that is not live. A static mesh whose name
+    /// has a look is left out; [`surface_draws`](Self::surface_draws) returns it.
     pub fn textured_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
-        let statics = self.live.values().filter_map(move |live| match live.kind {
-            Kind::Static { material_idx } => Some((
-                live.handle,
-                WHITE_TEXTURE,
-                instance(glam::Mat4::IDENTITY, material_idx),
-            )),
-            Kind::Movable => None,
-        });
+        let statics = self
+            .static_draws()
+            .filter(|(_, look, _)| look.is_none())
+            .map(|(mesh, _, instance)| (mesh, WHITE_TEXTURE, instance));
         statics.chain(self.textured_placed_draws(&self.placements))
     }
 

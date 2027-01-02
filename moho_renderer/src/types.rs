@@ -149,14 +149,24 @@ pub(crate) fn retained_due(retained: &[RetainedDraw], recorded: usize, draw_inde
             .count()
 }
 
-/// What a queued draw binds: its mesh (always the index buffer), the vertex source and the
-/// base-colour texture of the main pass.
+/// How a draw's colour is worked out in the main pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shading {
+    /// From the instance's material and the draw's base-colour texture.
+    Material,
+    /// From the look whose index the instance's `object_type` carries.
+    SurfaceLook,
+}
+
+/// What a queued draw binds: its mesh (always the index buffer), the vertex source, the
+/// base-colour texture of the main pass and how it is shaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawKey {
     pub(crate) mesh: u32,
     pub(crate) texture: u32,
     pub(crate) source: VertexSource,
     pub(crate) passes: Passes,
+    pub(crate) shading: Shading,
 }
 
 impl DrawKey {
@@ -167,6 +177,7 @@ impl DrawKey {
             texture,
             source: VertexSource::Arena { first_vertex },
             passes: Passes::Both,
+            shading: Shading::Material,
         }
     }
 
