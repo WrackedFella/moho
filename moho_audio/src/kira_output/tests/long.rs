@@ -613,3 +613,93 @@ fn a_long_sound_echoes() {
     assert!(in_a_tunnel > 1e-3, "the tunnel rings: {in_a_tunnel}");
     assert!(outdoors < 1e-6, "outdoors nothing follows: {outdoors}");
 }
+
+#[test]
+fn a_layer_silenced_out_of_reach_is_still_silent_on_return() {
+    let mut room = Room::new();
+    let mut voice = room
+        .output
+        .start_long(long(
+            vec![
+                layer(wav_bytes(100_000, 16_384), 1.0),
+                layer(wav_bytes(100_000, 8_192), 1.0),
+            ],
+            false,
+            Some(open()),
+        ))
+        .expect("start");
+    room.skip(SETTLE_FRAMES);
+    room.assert_frame(0.75, 0.75);
+    room.output.set_heard(&mut voice, None).expect("leave");
+    room.skip(GLIDE_SETTLED);
+
+    room.output.set_layer_volume(&mut voice, 1, 0.0);
+    room.output
+        .set_heard(&mut voice, Some(open()))
+        .expect("return");
+
+    room.skip(GLIDE_SETTLED);
+    room.assert_frame(0.5, 0.5);
+}
+
+#[test]
+fn each_layer_returns_at_its_own_place_in_its_own_length() {
+    // (the layer heard, its length in frames)
+    for (heard_layer, length) in [(0usize, 13_230usize), (1, 22_050)] {
+        let ramp = |frames: usize| {
+            let samples: Vec<i16> = (0..frames).map(|n| n as i16).collect();
+            wav_from_samples(&samples)
+        };
+        let mut room = Room::new();
+        let mut voice = room
+            .output
+            .start_long(long(
+                vec![
+                    layer(ramp(13_230), if heard_layer == 0 { 1.0 } else { 0.0 }),
+                    layer(ramp(22_050), if heard_layer == 1 { 1.0 } else { 0.0 }),
+                ],
+                true,
+                Some(open()),
+            ))
+            .expect("start");
+        room.skip(1_000);
+        room.output.set_heard(&mut voice, None).expect("leave");
+        // Out of reach for 0.7 s.
+        room.skip(30_870);
+        room.output
+            .set_heard(&mut voice, Some(open()))
+            .expect("return");
+        room.skip(3_000);
+        let frame = room.next_frame();
+
+        let expected = ((1_000 + 30_870 + 3_000) % length) as f32;
+        let position = frame.left * 32_768.0;
+        assert!(
+            (position - expected).abs() <= POSITION_SLACK,
+            "layer {heard_layer}: at {position}, should be at {expected}"
+        );
+    }
+}
+
+#[test]
+fn changing_an_ended_sound_is_clean() {
+    let mut room = Room::new();
+    let mut voice = room
+        .output
+        .start_long(one_file(wav_bytes(5_000, 16_384), false, Some(open())))
+        .expect("start");
+    room.skip(10_000);
+    assert!(room.output.has_ended(&voice));
+
+    let first = room.output.set_heard(&mut voice, None);
+    let second = room.output.set_heard(&mut voice, None);
+    let back = room.output.set_heard(&mut voice, Some(open()));
+
+    assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+    if let Err(error) = &back {
+        assert!(!error.to_string().is_empty());
+    }
+    assert!(room.output.has_ended(&voice), "it stays over");
+    room.skip(SETTLE_FRAMES);
+    room.assert_silent();
+}

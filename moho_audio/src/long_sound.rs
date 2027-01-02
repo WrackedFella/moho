@@ -29,7 +29,7 @@ impl Layer {
     pub fn new<P: AsRef<Path>>(path: P, volume: f32) -> Self {
         Self {
             path: path.as_ref().to_path_buf(),
-            volume: volume.clamp(0.0, 1.0),
+            volume: held(volume),
         }
     }
 
@@ -39,6 +39,15 @@ impl Layer {
 
     pub(crate) fn volume(&self) -> f32 {
         self.volume
+    }
+}
+
+/// A volume held to 0 to 1; a volume that is not a number is silent.
+pub(crate) fn held(volume: f32) -> f32 {
+    if volume.is_nan() {
+        0.0
+    } else {
+        volume.clamp(0.0, 1.0)
     }
 }
 

@@ -4,7 +4,7 @@ use super::AudioSystem;
 use crate::audio_source::{AudioCategory, AudioSource};
 use crate::blockage::Blockage;
 use crate::error::{AudioError, AudioResult};
-use crate::long_sound::{Layer, Placement, Playing, SoundId};
+use crate::long_sound::{Layer, Placement, Playing, SoundId, held};
 use crate::output::{AudioOutput, Heard, LongLayer, LongPlayback};
 use crate::reach::Reach;
 use crate::spatial::stereo_pan;
@@ -87,7 +87,7 @@ impl<O: AudioOutput> AudioSystem<O> {
     /// is over is left alone.
     pub fn set_sound_volume(&mut self, id: SoundId, volume: f32) {
         self.change_long_sound(id, |placement| {
-            placement.volume = volume.clamp(0.0, 1.0);
+            placement.volume = held(volume);
         });
     }
 
@@ -119,7 +119,7 @@ impl<O: AudioOutput> AudioSystem<O> {
             return Err(AudioError::NoSuchLayer(layer));
         }
         self.output
-            .set_layer_volume(&mut playing.voice, layer, volume.clamp(0.0, 1.0));
+            .set_layer_volume(&mut playing.voice, layer, held(volume));
         Ok(())
     }
 

@@ -501,3 +501,114 @@ fn a_sound_that_cannot_return_is_over() {
     assert_eq!(output.longs()[0].heard, None, "it is not tried again");
     assert!(!system.is_playing(id));
 }
+
+/// Every level, gain and layer volume the output was given is finite.
+#[track_caller]
+fn assert_all_finite(output: &RecordingOutput) {
+    for (index, long) in output.longs().iter().enumerate() {
+        if let Some(heard) = long.heard {
+            assert!(
+                heard.volume.is_finite()
+                    && heard.gain.left.is_finite()
+                    && heard.gain.right.is_finite(),
+                "sound {index}: {heard:?}"
+            );
+        }
+        for layer in &long.layers {
+            assert!(layer.volume.is_finite(), "sound {index}: {}", layer.volume);
+        }
+    }
+}
+
+#[test]
+fn a_volume_that_is_not_a_number_is_silent_and_never_reaches_the_output() {
+    let (mut system, output) = long_system(full_volume());
+    system.set_listener(Listener::default());
+    let id = system
+        .start_long_sound(
+            &radio(LEFT),
+            &[Layer::new(RATTLE, f32::NAN), Layer::new(RATTLE, 0.5)],
+        )
+        .expect("starts");
+    assert_volume_eq(output.longs()[0].layers[1].volume, 0.0);
+
+    system.set_sound_volume(id, f32::NAN);
+    let layer = system.set_layer_volume(id, 2, f32::NAN);
+
+    assert!(layer.is_ok(), "{layer:?}");
+    assert_all_finite(&output);
+    assert_eq!(
+        output.longs()[0].heard,
+        None,
+        "a sound at volume 0 is unheard"
+    );
+    assert_volume_eq(output.longs()[0].layers[2].volume, 0.0);
+    assert!(system.is_playing(id));
+    system.set_sound_volume(id, 1.0);
+    assert_volume_eq(heard(&output, 0).volume, five_metres_of_thirty());
+}
+
+#[test]
+fn a_position_that_is_not_finite_leaves_the_sound_unheard_and_playing() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let (mut system, output) = long_system(full_volume());
+        system.set_listener(Listener::default());
+        let id = start(&mut system, &radio(LEFT));
+
+        system.move_sound(id, [bad, 0.0, 0.0]);
+
+        assert_eq!(output.longs()[0].heard, None, "{bad}");
+        assert!(system.is_playing(id), "{bad}");
+        assert_all_finite(&output);
+        system.set_listener(listener_at(Vec3::new(1.0, 0.0, 0.0)));
+        assert_eq!(output.longs()[0].heard, None, "{bad}: still unheard");
+        system.move_sound(id, LEFT);
+        assert!(output.longs()[0].heard.is_some(), "{bad}: heard again");
+        assert_all_finite(&output);
+    }
+}
+
+#[test]
+fn stopping_a_category_stops_only_its_long_sounds() {
+    let (mut system, output) = long_system(full_volume().with_voice_volume(1.0));
+    system.set_listener(Listener::default());
+    let effect = start(&mut system, &radio(LEFT));
+    let voice = start(
+        &mut system,
+        &radio(LEFT).with_category(AudioCategory::Voice),
+    );
+
+    system.stop_audio(Some(AudioCategory::Music));
+
+    assert!(system.is_playing(effect) && system.is_playing(voice));
+    assert!(output.longs().iter().all(|long| !long.dropped));
+    system.stop_audio(Some(AudioCategory::Voice));
+    assert!(!system.is_playing(voice), "the voice is stopped");
+    assert!(output.longs()[1].dropped);
+    assert!(system.is_playing(effect), "the sound effect keeps playing");
+    assert!(!output.longs()[0].dropped);
+    assert!(output.longs()[0].heard.is_some());
+}
+
+#[test]
+fn a_missing_layer_file_fails_the_start_and_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let missing = dir.path().join("absent.wav");
+    let (mut system, output) = long_system(full_volume());
+    system.set_listener(Listener::default());
+
+    let result = system.start_long_sound(&radio(LEFT), &[Layer::new(&missing, 0.5)]);
+
+    match result {
+        Err(AudioError::FileNotFound(message)) => {
+            assert!(message.contains("absent.wav"), "{message}");
+        }
+        other => panic!("expected FileNotFound, got {other:?}"),
+    }
+    assert!(output.longs().is_empty(), "nothing was started");
+    let first = start(&mut system, &radio(LEFT));
+    let second = start(&mut system, &radio(LEFT));
+    assert_ne!(first, second);
+    assert!(system.is_playing(first) && system.is_playing(second));
+    assert_eq!(output.longs().len(), 2);
+}
