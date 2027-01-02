@@ -24,6 +24,8 @@ mod fist_tests;
 mod gait_tests;
 #[cfg(test)]
 mod grip_tests;
+#[cfg(test)]
+mod hold_along_forearm_tests;
 mod low_stance;
 #[cfg(test)]
 mod low_stance_tests;
