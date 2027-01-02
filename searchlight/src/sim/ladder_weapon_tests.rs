@@ -641,7 +641,14 @@ fn a_player_killed_in_mid_jump_lands() {
 #[test]
 fn a_climb_restored_halfway_plays_on_the_same() {
     let mut original = halfway_up();
+    original.tick(&turning(0.4, 0.3), DT);
+    hold(&mut original, &idle(), 2);
     assert!(original.is_away(), "the climb put the weapon away");
+    assert!(
+        original.player().yaw.abs() > 0.1 && original.player().pitch.abs() > 0.1,
+        "the view to save is not turned: {:?}",
+        original.player()
+    );
     let record = original
         .world
         .character_record(original.player)
