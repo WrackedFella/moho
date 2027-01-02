@@ -24,6 +24,8 @@ mod fist_tests;
 mod gait_tests;
 #[cfg(test)]
 mod grip_tests;
+#[cfg(test)]
+mod hold_along_forearm_tests;
 mod low_stance;
 #[cfg(test)]
 mod low_stance_tests;
@@ -52,7 +54,7 @@ mod wrist_bend_tests;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use glam::{Affine3A, Quat, Vec2, Vec3};
+use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3};
 use moho_level::Model;
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose, Region};
 use moho_level::humanoid::Bone;
@@ -149,6 +151,33 @@ fn bone(model: &Model, bone: Bone) -> usize {
     let name = bone.name();
     node_index(model, name)
         .unwrap_or_else(|| panic!("the player body was checked for the humanoid bone {name}"))
+}
+
+/// Turns `hold_r` in the posed `nodes` about its own place by the smallest rotation taking its +Z
+/// (the rifle's barrel) onto the forearm, the line from the right elbow to the right hand.
+///
+/// For a hand that holds the rifle alone, with no support hand to aim it. `nodes` are the posed
+/// node transforms in the body's frame and are changed in place; the hold's position does not
+/// move, and the rifle and magazine placed from it follow. A forearm of no length leaves the hold
+/// as posed.
+pub(crate) fn lay_hold_along_forearm(model: &Model, nodes: &mut [Affine3A]) {
+    let Some(hold) = node_index(model, RIFLE_HAND.hold) else {
+        return;
+    };
+    let elbow = Vec3::from(nodes[bone(model, Bone::LowerArmR)].translation);
+    let hand = Vec3::from(nodes[bone(model, Bone::HandR)].translation);
+    let placed = nodes[hold];
+    let (Some(forearm), Some(barrel)) = (
+        (hand - elbow).try_normalize(),
+        Vec3::from(placed.matrix3.z_axis).try_normalize(),
+    ) else {
+        return;
+    };
+    let turn = Quat::from_rotation_arc(barrel, forearm);
+    nodes[hold] = Affine3A {
+        matrix3: Mat3A::from_quat(turn) * placed.matrix3,
+        translation: placed.translation,
+    };
 }
 
 /// The three models the player holds the rifle with.
