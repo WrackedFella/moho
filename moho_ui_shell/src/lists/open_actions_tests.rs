@@ -418,3 +418,145 @@ fn a_button_still_down_on_an_item_drags_nothing_once_its_list_is_open() {
     assert_eq!(holding, Vec::<String>::new());
     assert_eq!(after_release, (vec![], vec![]), "the release moves nothing");
 }
+
+mod challenge {
+    use std::time::Duration;
+
+    use moho_input::bindings::Binding;
+    use moho_input::key::Key;
+
+    use super::super::fixtures::{
+        LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, UNLOAD, acting, action_picked, gcell,
+        grid_list, is_shown, list, lists_of, load, magazine, marked, on_grid, press, rb_stack, rig,
+        row, stack_of, unload,
+    };
+    use super::{at, look, stack_with};
+    use crate::key_bar::KeyBarEntry;
+
+    #[test]
+    fn a_refused_open_leaves_another_rows_open_list_and_its_focused_action_alone() {
+        let medkit_without_a_cell = acting(row("Medkit", None, None, 2), vec![load()]);
+        let mut stack = stack_of(vec![grid_list(
+            10,
+            "Inventory",
+            8,
+            vec![
+                acting(
+                    on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                    vec![load(), unload()],
+                ),
+                medkit_without_a_cell,
+            ],
+        )]);
+        assert!(stack.open_actions(&at(1, 10)));
+        press(&mut stack, Key::ArrowDown);
+        stack.take_events();
+        let before = look(&stack);
+
+        let refused = stack.open_actions(&at(2, 10));
+        let after = look(&stack);
+        let events = stack.take_events();
+        press(&mut stack, Key::Enter);
+        let picked = stack.take_events();
+
+        assert!(!refused, "the screen does not show Medkit");
+        assert_eq!(after, before, "the open list, focus and selection stay");
+        assert_eq!(events, []);
+        assert_eq!(
+            picked,
+            [action_picked(UNLOAD, 1, 10, None)],
+            "Rifle's list is still open on its second action"
+        );
+    }
+
+    #[test]
+    fn an_equal_item_in_two_lists_opens_the_row_of_the_list_named() {
+        let mut stack = stack_of(vec![
+            rig(vec![magazine(vec![load()])]),
+            list(8, "Pack", vec![magazine(vec![unload()])]),
+        ]);
+
+        let opened = stack.open_actions(&at(10, 8));
+        let texts = stack.texts(SIZE);
+        press(&mut stack, Key::Enter);
+        let picked = stack.take_events();
+
+        assert!(opened);
+        assert!(is_shown(&texts, "Unload"), "the second list's action");
+        assert!(!is_shown(&texts, LOAD_LABEL), "not the first list's");
+        assert_eq!(picked, [action_picked(UNLOAD, 10, 8, None)]);
+    }
+
+    #[test]
+    fn a_key_waiting_for_tap_or_hold_gives_neither_once_the_list_is_open() {
+        const TAP: u32 = 80;
+        const HOLD: u32 = 81;
+        let f = Binding::key(Key::F);
+        let mut stack = rb_stack();
+        stack.set_bar(vec![
+            KeyBarEntry {
+                bindings: vec![f],
+                ..KeyBarEntry::new("Equip", TAP)
+            },
+            KeyBarEntry {
+                bindings: vec![f.held()],
+                hidden: true,
+                ..KeyBarEntry::new("Menu", HOLD)
+            },
+        ]);
+        press(&mut stack, Key::F);
+        stack.take_events();
+
+        let opened = stack.open_actions(&at(10, 7));
+        stack.advance(Duration::from_millis(1000));
+        stack.on_key(moho_input::bindings::Input::Key(Key::F), false, false);
+        stack.advance(Duration::from_millis(1000));
+
+        assert!(opened);
+        assert_eq!(stack.take_events(), [], "neither a tap nor a hold");
+        assert!(is_shown(&stack.texts(SIZE), LOAD_LABEL), "the list is open");
+    }
+
+    #[test]
+    fn opening_the_same_row_twice_leaves_one_list_on_its_first_action() {
+        let mut stack = rb_stack();
+        assert!(stack.open_actions(&at(10, 7)));
+        press(&mut stack, Key::ArrowDown);
+
+        let again = stack.open_actions(&at(10, 7));
+        let texts = stack.texts(SIZE);
+        press(&mut stack, Key::Enter);
+
+        assert!(again);
+        assert_eq!(
+            texts.iter().filter(|t| t.text == "Unload").count(),
+            1,
+            "one list"
+        );
+        assert_eq!(
+            marked(&stack),
+            [PICKING_LOAD_FROM_MAGAZINE],
+            "the focus is back on the first action, Load"
+        );
+    }
+
+    #[test]
+    fn a_waiting_action_refuses_an_open_and_escape_still_ends_the_wait() {
+        let mut stack = stack_with(lists_of(vec![rig(vec![magazine(vec![load(), unload()])])]));
+        assert!(stack.start_action(&at(10, 7), &LOAD));
+        stack.take_events();
+
+        let opened = stack.open_actions(&at(10, 7));
+        let waiting = marked(&stack);
+        press(&mut stack, Key::Escape);
+
+        assert!(!opened);
+        assert_eq!(waiting, [PICKING_LOAD_FROM_MAGAZINE]);
+        assert_eq!(
+            marked(&stack),
+            Vec::<String>::new(),
+            "Escape ended the wait"
+        );
+        assert!(!is_shown(&stack.texts(SIZE), LOAD_LABEL), "no list opened");
+    }
+}
