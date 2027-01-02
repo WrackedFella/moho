@@ -251,7 +251,6 @@ fn baked_mesh_ids_are_distinct_and_clear_of_the_other_bases() {
     assert_eq!(all.len(), others.len() * COUNT, "some ids collide");
 }
 
-/// Ticks of the replay run.
 const REPLAY_TICKS: usize = 600;
 
 /// Walking into the rock, jumping now and then and firing on a steady beat.

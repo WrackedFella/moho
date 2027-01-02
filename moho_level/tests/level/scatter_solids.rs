@@ -137,7 +137,7 @@ fn the_fallback_box_has_its_eight_corners_and_faces_outward() {
         .collect();
     assert_eq!(positions.len(), 8, "{positions:?}");
     let mut uses = [0_usize; 8];
-    for corner in 0..8_usize {
+    for (corner, uses_of_corner) in uses.iter_mut().enumerate() {
         let expected = Vec3::new(
             if corner & 1 == 0 { min.x } else { max.x },
             if corner & 2 == 0 { min.y } else { max.y },
@@ -148,7 +148,7 @@ fn the_fallback_box_has_its_eight_corners_and_faces_outward() {
             .collect();
         assert_eq!(matches.len(), 1, "corner {expected:?} in {positions:?}");
         for index in collision.indices() {
-            uses[corner] += usize::from(*index as usize == matches[0]);
+            *uses_of_corner += usize::from(*index as usize == matches[0]);
         }
     }
     assert_eq!(collision.indices().len(), 36);
