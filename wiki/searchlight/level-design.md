@@ -94,7 +94,7 @@ scatter.
 - *Check (plan):* mark the three parts for each way in. The cover comes before the first spot an enemy post can see.
 - **Proposed.** [Bungie's Halo 3 slides](https://archive.org/details/GDC2008Zak);
   [Gears of War 3's Trenches](https://media.gdcvault.com/gdc2012/slides/Jim_Brown_LevelDesignInADay_LegacyOfFail.pdf)
-  failed once with no front and once with no flank. In Hullett's study, two heavily defended choke points with no cover
+  failed once with no front and once with no flank. In Hullett's study, two choke points with many enemies and no cover
   raised neither tension nor challenge as intended: taking cover away is not a way to make a fight harder
 
 **G7. Each place and room has one lopsided feature.** A cliff, a big wall or a machine stands on one side only, so a
@@ -106,8 +106,8 @@ player who has spun around in a fight still knows which way they face.
 for fighting, and they give a slow trip its rests and its detours.
 - From outside, a looting place looks like the small places that do hold something, and a few of those exist. If small
   always meant safe, the player would stop being careful.
-- There are about two for each named place. In DayZ's Chernarus, Livonia and Sakhal, places of one to four buildings
-  outnumber villages and towns by two to four to one.
+- A level has a few; more is fine if walks feel empty. In DayZ's Chernarus, Livonia and Sakhal, places of one to four
+  buildings outnumber villages and towns by two to four to one.
 - It says what happened there, and its find is modest: worth the detour, never the reason for the trip.
 - *Check (contents):* the plan marks each one. It is one or two rooms, or a spot crossed in about 10 s at a walk
   (20 m), and smaller than every fight place in the level. A new player can't say from outside which small places are
@@ -147,8 +147,8 @@ away is little use when it has no safe side.
   (excerpt); the numbers are ours
 
 **O4. The ground hides the next place, then shows it.** Big landforms are seen from afar and steer the player.
-Middle-sized ones block the view between neighbouring places until the player rounds or tops them. Places pull unequally: evenly spread
-towers felt like a guided tour in Nintendo's tests. O2 limits what a height sees; this is about the routes.
+Middle-sized ones block the view between neighbouring places until the player rounds or tops them. Places pull
+unequally: evenly spread towers felt like a guided tour in Nintendo's tests. O2 limits what a height sees; this is about the routes.
 - *Check (ground):* walking a main route, a neighbour comes into view at one clear moment, not from the start. The
   level's one or two biggest landmarks are exempt.
 - **Proposed.** [Nintendo's talk on Zelda's terrain](https://gist.github.com/idbrii/e39fe96279aa1670319bfa521d907399)
@@ -156,8 +156,8 @@ towers felt like a guided tour in Nintendo's tests. O2 limits what a height sees
 
 **O5. Quiet stretches hold something to notice.** Not a fight: a wreck, a view, tracks, a far sound, a choice of
 path. Quiet is wanted (GDD §5.1, Pace); empty is not.
-- *Check (contents):* on each route, no more than about 200 m (105 s at a walk, 33 s at a jog) passes without one. Most are cheap scenery,
-  not places.
+- *Check (contents):* on each route, no more than about 200 m (105 s at a walk, 33 s at a jog) passes without
+  one. Most are cheap scenery, not places.
 - **Proposed.** [The Witcher 3's 40 s rule](https://www.tweaktown.com/news/59420/witcher-3s-40-second-rule-kept-players-engaged/index.html)
   (excerpt), which is 75 m at our walk and 240 m at our jog, and STALKER 2 players' complaints about empty walks
   (excerpts). Justin wants it sparser than the faster games it comes from; the distance is ours. DayZ agrees: from one
