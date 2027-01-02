@@ -239,6 +239,21 @@ fn the_border_pixel_holds_to_the_edge() {
         &edge,
         &[("grass", 0.0), ("dirt", 1.0), ("stone", 0.0), ("sand", 0.0)],
     );
+
+    // A partial-strength border pixel: extrapolating past the edge would give more dirt.
+    let half_dirt = [[0, 128, 0, 0], [0, 0, 0, 0]];
+    let wide = GroundPaint::from_maps(names(3), map([2, 1], &half_dirt), None);
+    let tall = GroundPaint::from_maps(names(3), map([1, 2], &half_dirt), None);
+    let left_edge = at(&wide, 0.0, 0.0);
+    let top_edge = at(&tall, 0.0, 0.0);
+    assert_weights(
+        &left_edge,
+        &[("grass", 0.498), ("dirt", 0.502), ("stone", 0.0)],
+    );
+    assert_weights(
+        &top_edge,
+        &[("grass", 0.498), ("dirt", 0.502), ("stone", 0.0)],
+    );
 }
 
 #[test]
