@@ -964,18 +964,25 @@ fn a_prone_pose_pushed_under_the_floor_is_refused() {
         prone_charge: sunk,
     };
 
-    let refused = work_pose_check_of(&held, &poses, FLOOR_ONLY);
+    let shipped = work_pose_check_at(&held, &WorkPoses::SHIPPED, FLOOR_ONLY, &[0]);
+    let refused = work_pose_check_at(&held, &poses, FLOOR_ONLY, &[0]);
 
+    assert_eq!(
+        shipped,
+        Ok(()),
+        "the shipped poses are under the floor at a level view"
+    );
     let Err(WorkFault::UnderFloor {
         stance,
         part,
         under,
+        pitch,
         ..
     }) = refused
     else {
         panic!("a rifle 40 cm down passes the floor check, or fails it otherwise: {refused:?}");
     };
-    assert_eq!(stance, "prone");
+    assert_eq!((stance, pitch), ("prone", 0));
     assert!(["hand", "magazine"].contains(&part), "{part}");
     assert!(under > 0.0, "{under}");
     let message = refused.expect_err("refused").to_string();
@@ -1186,4 +1193,120 @@ fn a_reload_of_a_very_short_charge_keeps_the_hand_finite_every_tick() {
     }
 
     assert!(charged >= 5, "the charge ran {charged} ticks");
+}
+
+#[test]
+fn the_work_check_times_are_the_ones_the_shipped_weapons_run_for() {
+    let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+        .expect("the shipped content folder");
+    let items =
+        moho_core::content::load_kind::<searchlight_rules::prelude::ItemDef>(&roots, "items")
+            .expect("the shipped items.toml loads");
+
+    for (id, times) in ["rifle", "pistol", "smg"].iter().zip(SHIPPED_WORK_TIMES) {
+        let searchlight_rules::prelude::ItemKind::Weapon(weapon) = &items
+            .require(id)
+            .unwrap_or_else(|e| panic!("the shipped items lack {id}: {e}"))
+            .kind
+        else {
+            panic!("{id} is not a weapon");
+        };
+        assert_eq!(
+            (times.remove, times.seat, times.charge, times.check),
+            (
+                weapon.remove_ticks,
+                weapon.seat_ticks,
+                weapon.charge_ticks,
+                weapon.check_ticks
+            ),
+            "the work check's times for the {id}"
+        );
+    }
+}
+
+/// A sim with the player's body whose reload stages and check run for `times`, with the shipped
+/// carry, settled with the rifle shouldered.
+fn timed_sim(times: (u32, u32, u32, u32), rounds: u32, spares: Vec<Magazine>) -> SearchlightSim {
+    let mut config = test_config(rifle_from(mag(30, rounds)), spares);
+    config.remove_ticks = times.0;
+    config.seat_ticks = times.1;
+    config.charge_ticks = times.2;
+    config.check_ticks = times.3;
+    config.move_settings.crouch_ticks = 18;
+    config.move_settings.prone_ticks = 42;
+    config.rifle_carry = SHIPPED_CARRY;
+    let model = Arc::new(load(PLAYER_BODY));
+    let mut sim = SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
+        .with_player_body(Arc::clone(&model), measured_gaits(&model));
+    for _ in 0..30 {
+        sim.tick(&idle(), DT);
+    }
+    sim
+}
+
+#[test]
+fn the_held_pose_is_the_one_the_work_check_poses_at_every_tick_of_a_reload_and_a_check() {
+    for (name, times) in ["rifle", "pistol", "smg"].iter().zip(SHIPPED_WORK_TIMES) {
+        for prone in [false, true] {
+            for checking in [false, true] {
+                let timing = (times.remove, times.seat, times.charge, times.check);
+                let mut sim = if checking {
+                    timed_sim(timing, 30, vec![])
+                } else {
+                    timed_sim(timing, 0, vec![mag(30, 30)])
+                };
+                if prone {
+                    lie_down(&mut sim);
+                }
+                let mut compared = 0;
+                for index in 0..400 {
+                    let command = SearchlightCommand {
+                        reload: !checking && index == 0,
+                        check: checking && index == 0,
+                        ..idle()
+                    };
+                    sim.tick(&command, DT);
+                    let work = match (sim.reload_view(), sim.check_view()) {
+                        (Some(view), _) => HandWork::Reload(view),
+                        (None, Some(view)) => HandWork::Check(view),
+                        (None, None) if index > 0 => break,
+                        (None, None) => continue,
+                    };
+                    let before = match work {
+                        HandWork::Reload(view) => match view.stage {
+                            Stage::Remove => 0,
+                            Stage::Seat => times.remove,
+                            Stage::Charge => times.remove + times.seat,
+                        },
+                        HandWork::Check(_) => 0,
+                    };
+                    let moment = WorkMoment {
+                        work,
+                        before,
+                        settled: false,
+                    };
+                    let want = crate::held_pose_tests::fields(&work_rifle_pose(
+                        &WorkPoses::SHIPPED,
+                        &moment,
+                        prone,
+                    ));
+                    let got = crate::held_pose_tests::fields(&sim.held_pose());
+                    for field in 0..6 {
+                        assert!(
+                            (got[field] - want[field]).abs() < 1e-5,
+                            "{name}, prone {prone}, check {checking}, {work:?}: field {field} \
+                             is {} in the sim and {} in the check (sim {got:?}, check {want:?})",
+                            got[field],
+                            want[field]
+                        );
+                    }
+                    compared += 1;
+                }
+                assert!(
+                    compared > 40,
+                    "{name}, prone {prone}, check {checking}: {compared}"
+                );
+            }
+        }
+    }
 }

@@ -957,6 +957,23 @@ pub(crate) fn work_pose_check_of(
     poses: &WorkPoses,
     parts: WorkParts,
 ) -> Result<(), WorkFault> {
+    let pitches: Vec<i32> = LOW_GRIP_PITCHES.step_by(5).collect();
+    work_pose_check_at(held, poses, parts, &pitches)
+}
+
+/// [`work_pose_check_of`] looking at `pitches`, in degrees up, instead of every 5 degrees.
+///
+/// # Errors
+/// As [`work_pose_check`].
+///
+/// # Panics
+/// As [`work_pose_check`].
+pub(crate) fn work_pose_check_at(
+    held: &HeldModels,
+    poses: &WorkPoses,
+    parts: WorkParts,
+    pitches: &[i32],
+) -> Result<(), WorkFault> {
     let handle = ChargeHandle::load(held)
         .unwrap_or_else(|error| panic!("the models were checked for their points: {error}"));
     let moments: Vec<WorkMoment> = SHIPPED_WORK_TIMES
@@ -964,7 +981,7 @@ pub(crate) fn work_pose_check_of(
         .flat_map(WorkTimes::moments)
         .collect();
     for stance in shipped_stances() {
-        check_work_stance(held, poses, &handle, (&stance, &moments, parts))?;
+        check_work_stance(held, poses, &handle, (&stance, &moments, (parts, pitches)))?;
     }
     Ok(())
 }
@@ -1008,15 +1025,15 @@ fn shipped_stances() -> [WorkStance; 3] {
 
 /// The ticks a weapon's reload stages and magazine check run for.
 #[derive(Clone, Copy, Debug)]
-struct WorkTimes {
-    remove: u32,
-    seat: u32,
-    charge: u32,
-    check: u32,
+pub(crate) struct WorkTimes {
+    pub(crate) remove: u32,
+    pub(crate) seat: u32,
+    pub(crate) charge: u32,
+    pub(crate) check: u32,
 }
 
 /// The rifle's, the pistol's and the submachine gun's times, as `content/items.toml` ships them.
-const SHIPPED_WORK_TIMES: [WorkTimes; 3] = [
+pub(crate) const SHIPPED_WORK_TIMES: [WorkTimes; 3] = [
     WorkTimes {
         remove: 39,
         seat: 75,
@@ -1040,11 +1057,11 @@ const SHIPPED_WORK_TIMES: [WorkTimes; 3] = [
 /// A moment of work the check poses the body at: the work with its ticks, and how many ticks of
 /// the reload ran before its stage.
 #[derive(Clone, Copy, Debug)]
-struct WorkMoment {
-    work: HandWork,
-    before: u32,
+pub(crate) struct WorkMoment {
+    pub(crate) work: HandWork,
+    pub(crate) before: u32,
     /// Whether the rifle is on the pose of the work itself, not part way to it.
-    settled: bool,
+    pub(crate) settled: bool,
 }
 
 /// The ticks of a work of `ticks` ticks the body is posed at: every fourth of the first 13, while
@@ -1160,7 +1177,7 @@ fn check_work_stance(
     held: &HeldModels,
     poses: &WorkPoses,
     handle: &ChargeHandle,
-    (stance, moments, parts): (&WorkStance, &[WorkMoment], WorkParts),
+    (stance, moments, (parts, pitches)): (&WorkStance, &[WorkMoment], (WorkParts, &[i32])),
 ) -> Result<(), WorkFault> {
     let WorkStance {
         name: stance_name,
@@ -1200,7 +1217,7 @@ fn check_work_stance(
             let_go: None,
         };
         let want = hand_belongs(body, &idle, handle, work);
-        for pitch in LOW_GRIP_PITCHES.step_by(5) {
+        for &pitch in pitches {
             let drawn = Drawn {
                 yaw: 0.0,
                 pitch: (pitch as f32).to_radians(),
@@ -1255,7 +1272,7 @@ fn work_progress(work: HandWork) -> (u32, u32) {
 /// carry's raise ticks from the start of the reload or the check; through the charge, eased on to
 /// the charge pose over the same ticks from the stage's first; and from 0.75 of the charge or the
 /// check, back to shouldered over [`WORK_RETURN_TICKS`] from where it is then.
-fn work_rifle_pose(poses: &WorkPoses, moment: &WorkMoment, prone: bool) -> HeldPose {
+pub(crate) fn work_rifle_pose(poses: &WorkPoses, moment: &WorkMoment, prone: bool) -> HeldPose {
     let (tick, ticks) = work_progress(moment.work);
     let raise = SHIPPED_CARRY.raise_ticks.max(1) as f32;
     let charge_goal = if prone {
