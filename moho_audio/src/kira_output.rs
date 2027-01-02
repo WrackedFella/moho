@@ -5,6 +5,7 @@ use crate::output::{AudioOutput, Heard, LongPlayback, Playback};
 use crate::reverb::Reverb;
 use crate::spatial::StereoGain;
 use kira::backend::{Backend, DefaultBackend};
+use kira::clock::{ClockHandle, ClockSpeed};
 use kira::effect::Effect;
 use kira::effect::filter::FilterBuilder;
 use kira::effect::reverb::{ReverbBuilder, ReverbHandle};
@@ -50,6 +51,8 @@ pub struct KiraOutput<B: Backend = DefaultBackend> {
     manager: AudioManager<B>,
     world: TrackHandle,
     room: Room,
+    /// Counts the time a long sound has been rendered, heard or not.
+    clock: ClockHandle,
 }
 
 /// The send track that holds the reverb, and the reverb's own handle.
@@ -148,10 +151,15 @@ impl KiraOutput {
 impl<B: Backend> KiraOutput<B> {
     fn with_tracks(mut manager: AudioManager<B>) -> AudioResult<Self> {
         let (world, room) = add_tracks(&mut manager)?;
+        let mut clock = manager
+            .add_clock(ClockSpeed::TicksPerSecond(long::CLOCK_TICKS_PER_SECOND))
+            .map_err(track_failed("clock"))?;
+        clock.start();
         Ok(Self {
             manager,
             world,
             room,
+            clock,
         })
     }
 }
@@ -168,20 +176,20 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
     type Voice = KiraVoice;
     type LongVoice = KiraLongVoice;
 
-    fn start_long(&mut self, _playback: LongPlayback) -> AudioResult<KiraLongVoice> {
-        todo!("start a long sound on one track")
+    fn start_long(&mut self, playback: LongPlayback) -> AudioResult<KiraLongVoice> {
+        self.start_long_voice(playback)
     }
 
-    fn set_heard(&mut self, _voice: &mut KiraLongVoice, _heard: Option<Heard>) -> AudioResult<()> {
-        todo!("change how a long sound is heard")
+    fn set_heard(&mut self, voice: &mut KiraLongVoice, heard: Option<Heard>) -> AudioResult<()> {
+        self.set_long_heard(voice, heard)
     }
 
-    fn set_layer_volume(&mut self, _voice: &mut KiraLongVoice, _layer: usize, _volume: f32) {
-        todo!("change one layer's volume")
+    fn set_layer_volume(&mut self, voice: &mut KiraLongVoice, layer: usize, volume: f32) {
+        self.set_long_layer_volume(voice, layer, volume);
     }
 
-    fn has_ended(&self, _voice: &KiraLongVoice) -> bool {
-        todo!("tell whether the sound has ended")
+    fn has_ended(&self, voice: &KiraLongVoice) -> bool {
+        self.long_has_ended(voice)
     }
 
     fn start(&mut self, playback: Playback) -> AudioResult<KiraVoice> {

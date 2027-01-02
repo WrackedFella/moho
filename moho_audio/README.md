@@ -86,6 +86,37 @@ audio_system.set_reverb(None); // outdoors
 Starting values to tune by ear: a small room is 0.7 s with damping 0.5, a hall 1.3 s with 0.3,
 a tunnel 3.1 s with 0.1. A change of place glides over half a second.
 
+### 2.4 A sound that plays for as long as the game wants
+
+A radio, a generator or a long line of speech is a long sound. It stays in its place as the
+listener walks round it, fades out of reach and is heard again, further on in its programme, on
+return. The game describes it with an `AudioSource`, as for a short sound, and keeps the
+`SoundId` it gets back. A source without a place (no position, or an interface or music
+category) is refused with `AudioError::NoPlace`.
+
+```rust
+use moho_audio::{AudioSource, Layer, Reach};
+
+// A generator: a hum and a quieter rattle that start together and stay in step.
+let hum = AudioSource::new("assets/sfx/hum.ogg")
+    .with_looping(true)
+    .with_position([4.0, 0.0, -6.0])
+    .with_reach(Reach::new(30.0)?);
+let generator = audio_system.start_long_sound(&hum, &[Layer::new("assets/sfx/rattle.ogg", 0.3)])?;
+
+audio_system.set_layer_volume(generator, 1, 0.9)?; // layer 0 is the hum
+audio_system.move_sound(generator, [5.0, 0.0, -6.0]);
+audio_system.stop_sound(generator);
+```
+
+A sound that is over is not an error: a call on it does nothing, and `is_playing` tells
+whether it is over. `is_playing` must not decide anything in the simulation. `stop_audio` also
+fades out the long sounds of the category it is given, or all of them for `None`.
+
+Every layer of a long sound is decoded in full when it starts, not streamed: a stream cannot
+return to a place part-way through. A minute at 44.1 kHz takes about 21 MB, and a sound a few
+seconds long starts in milliseconds.
+
 ## 3 Event-Driven Audio
 
 Use `AudioEvent` for UI interactions to ensure responsive, low-latency playback:
@@ -140,6 +171,7 @@ Audio sources are categorized for volume control:
 - **Memory Usage**: ~1-5MB for cached UI sounds
 - **Background Music**: Streamed, decoded on its own thread while it plays (a looping FLAC is decoded in full, because Kira 0.12.6 cannot return a FLAC stream to its start)
 - **Other sounds**: Decoded in full when they start
+- **Long sounds**: Every layer decoded in full when it starts (21 MB a minute at 44.1 kHz); about 0.3% of a core while heard, nothing out of reach
 
 ## 8 Thread Safety
 
