@@ -87,7 +87,7 @@ impl WgslEval {
 
     fn run(&self, block: &naga::Block, frame: &mut Frame) -> Option<Value> {
         let function = frame.function.expect("a call has a function");
-        for statement in block.iter() {
+        for statement in block {
             match statement {
                 Statement::Emit(range) => {
                     for handle in range.clone() {
@@ -117,6 +117,40 @@ impl WgslEval {
             }
         }
         None
+    }
+
+    /// A math function call or a conversion to float, over its evaluated operands.
+    fn eval_applied(
+        &self,
+        arena: &Arena<Expression>,
+        expression: &Expression,
+        frame: &mut Frame,
+    ) -> Value {
+        match expression {
+            Expression::Math {
+                fun,
+                arg,
+                arg1,
+                arg2,
+                ..
+            } => {
+                let args: Vec<Value> = [Some(*arg), *arg1, *arg2]
+                    .into_iter()
+                    .flatten()
+                    .map(|a| self.eval(arena, a, frame))
+                    .collect();
+                math(*fun, &args)
+            }
+            Expression::As {
+                expr,
+                kind: naga::ScalarKind::Float,
+                convert: Some(_),
+            } => match self.eval(arena, *expr, frame) {
+                Value::Uint(v) => Value::floats(&[v as f32]),
+                other => panic!("conversion of {other:?} is unsupported"),
+            },
+            other => panic!("expression {other:?} is unsupported"),
+        }
     }
 
     fn eval(
@@ -210,28 +244,9 @@ impl WgslEval {
                 Value::Bool(false) => sub!(*reject),
                 other => panic!("select on {other:?} is unsupported"),
             },
-            Expression::Math {
-                fun,
-                arg,
-                arg1,
-                arg2,
-                ..
-            } => {
-                let args: Vec<Value> = [Some(*arg), *arg1, *arg2]
-                    .into_iter()
-                    .flatten()
-                    .map(|a| sub!(a))
-                    .collect();
-                math(*fun, &args)
+            applied @ (Expression::Math { .. } | Expression::As { .. }) => {
+                self.eval_applied(arena, applied, frame)
             }
-            Expression::As {
-                expr,
-                kind: naga::ScalarKind::Float,
-                convert: Some(_),
-            } => match sub!(*expr) {
-                Value::Uint(v) => Value::floats(&[v as f32]),
-                other => panic!("conversion of {other:?} is unsupported"),
-            },
             other => panic!("expression {other:?} is unsupported"),
         }
     }

@@ -77,7 +77,7 @@ fn a_texture_is_laid_from_world_position_and_no_mesh_coordinates() {
     let p = Vec3::new(3.0, -2.0, 5.0);
     let shift = Vec3::new(-7.0, 11.0, 13.0);
 
-    let by_axis = [0, 1, 2].map(|axis| position(&eval, axis, p));
+    let by_axis = [0, 1, 2].map(|axis| position(eval, axis, p));
 
     assert_eq!(
         eval.arity("look_position"),
@@ -90,10 +90,10 @@ fn a_texture_is_laid_from_world_position_and_no_mesh_coordinates() {
         "x: (z, -y), y: (x, z), z: (x, -y)"
     );
     for axis in 0..3 {
-        let here = position(&eval, axis, p);
-        let there = position(&eval, axis, p + shift);
-        let origin = position(&eval, axis, Vec3::ZERO);
-        let shifted = position(&eval, axis, shift);
+        let here = position(eval, axis, p);
+        let there = position(eval, axis, p + shift);
+        let origin = position(eval, axis, Vec3::ZERO);
+        let shifted = position(eval, axis, shift);
         assert_close(
             &[there[0] - here[0], there[1] - here[1]],
             &[shifted[0] - origin[0], shifted[1] - origin[1]],
@@ -114,11 +114,11 @@ proptest! {
     ) {
         let eval = shader();
         let floor = Vec3::Y;
-        let axis = dominant_axis(&eval, floor);
+        let axis = dominant_axis(eval,floor);
         let from = Vec3::new(x, y, z);
         let along = if along_x { Vec3::X } else { Vec3::Z };
 
-        let step = moved(&eval, axis, from, along * metres * repeats as f32);
+        let step = moved(eval,axis, from, along * metres * repeats as f32);
 
         let in_texture = [step[0] / metres, step[1] / metres];
         for component in in_texture {
@@ -150,14 +150,14 @@ fn a_floor_and_a_wall_in_each_direction_read_one_undistorted_projection() {
             .collect::<Vec<_>>();
         let from = Vec3::new(1.5, -2.5, 4.0);
 
-        let w = weights(&eval, normal);
+        let w = weights(eval, normal);
         let (a, b) = (
-            moved(&eval, axis, from, in_plane[0]),
-            moved(&eval, axis, from, in_plane[1]),
+            moved(eval, axis, from, in_plane[0]),
+            moved(eval, axis, from, in_plane[1]),
         );
 
         assert_close(&w, &expected, &format!("weights of {normal:?}"));
-        assert_eq!(dominant_axis(&eval, normal), axis, "{normal:?}");
+        assert_eq!(dominant_axis(eval, normal), axis, "{normal:?}");
         assert_close(
             &[a[0] * a[0] + a[1] * a[1]],
             &[1.0],
@@ -181,7 +181,7 @@ fn floor_turns_into_wall_between_thirty_and_sixty_degrees() {
     let eval = shader();
     let tilted = |degrees: f32| {
         let (sin, cos) = degrees.to_radians().sin_cos();
-        weights(&eval, Vec3::new(sin, cos, 0.0))
+        weights(eval, Vec3::new(sin, cos, 0.0))
     };
 
     let floor: Vec<[f32; 3]> = [0.0, 15.0, 29.9].map(tilted).to_vec();
@@ -222,7 +222,7 @@ proptest! {
     fn the_projections_always_share_out_to_one(normal in unit_normal()) {
         let eval = shader();
 
-        let w = weights(&eval, normal);
+        let w = weights(eval,normal);
 
         prop_assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{w:?} for {normal:?}");
         prop_assert!(w.iter().all(|share| *share >= 0.0), "{w:?} for {normal:?}");
@@ -231,14 +231,14 @@ proptest! {
     #[test]
     fn a_texture_is_never_stretched_past_root_three(normal in unit_normal()) {
         let eval = shader();
-        let axis = dominant_axis(&eval, normal);
+        let axis = dominant_axis(eval,normal);
         let helper = if normal.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
         let first = normal.cross(helper).normalize();
         let second = normal.cross(first);
 
         let (a, b) = (
-            moved(&eval, axis, Vec3::ZERO, first),
-            moved(&eval, axis, Vec3::ZERO, second),
+            moved(eval,axis, Vec3::ZERO, first),
+            moved(eval,axis, Vec3::ZERO, second),
         );
 
         // The smallest singular value of the 2x2 map from the surface to the texture.
@@ -267,11 +267,11 @@ fn walls_show_the_texture_upright() {
     ];
 
     for wall in walls {
-        let axis = dominant_axis(&eval, wall);
+        let axis = dominant_axis(eval, wall);
         let sideways = if axis == 0 { Vec3::Z } else { Vec3::X };
 
-        let up = moved(&eval, axis, Vec3::new(1.0, 2.0, 3.0), Vec3::Y);
-        let across = moved(&eval, axis, Vec3::new(1.0, 2.0, 3.0), sideways);
+        let up = moved(eval, axis, Vec3::new(1.0, 2.0, 3.0), Vec3::Y);
+        let across = moved(eval, axis, Vec3::new(1.0, 2.0, 3.0), sideways);
 
         assert_ne!(axis, 1, "a wall is not read from above: {wall:?}");
         assert_close(
