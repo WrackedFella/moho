@@ -742,3 +742,120 @@ fn run_ui(
     output.textures_delta.clear();
     output
 }
+
+const SPRINT_PAD: Binding = Binding::pad(PadInput::Button(PadButton::LeftThumb));
+
+fn modifiers_frame(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(modifiers)]);
+}
+
+fn staged_rows(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+/// Rebinding Move Forward, then Shift down, Shift up, Alt down: the prompt for Shift
+/// is open and a second lone modifier arrives after the first was released.
+fn open_shift_prompt_then_press_alt(menu: &mut SettingsMenu) {
+    menu.start_listening(0);
+    modifiers_frame(menu, egui::Modifiers::SHIFT);
+    modifiers_frame(menu, egui::Modifiers::NONE);
+    modifiers_frame(menu, egui::Modifiers::ALT);
+}
+
+/// The prompt names the pressed key and the row that holds it, for a lone modifier and a plain key.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    use flagstone_ui::screens::Screen;
+
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    modifiers_frame(&mut shift_menu, egui::Modifiers::SHIFT);
+    let mut s_menu = SettingsMenu::with_prefs(Prefs::default());
+    s_menu.start_listening(0);
+    render_frame(&mut s_menu, vec![key_event(egui::Key::S, true)]);
+
+    let shift_prompt = (
+        shift_menu.conflict_modal().conflict_key_name().to_string(),
+        shift_menu
+            .conflict_modal()
+            .conflict_binding_desc()
+            .to_string(),
+    );
+    let s_prompt = (
+        s_menu.conflict_modal().conflict_key_name().to_string(),
+        s_menu.conflict_modal().conflict_binding_desc().to_string(),
+    );
+
+    assert!(Screen::take_pending_modal(&mut shift_menu).is_some());
+    assert!(Screen::take_pending_modal(&mut s_menu).is_some());
+    assert_eq!(shift_prompt, ("Sprint".to_string(), "Shift".to_string()));
+    assert_eq!(s_prompt, ("Move Back".to_string(), "S".to_string()));
+    assert!(!shift_menu.is_listening());
+    assert!(!s_menu.is_listening());
+}
+
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+
+    open_shift_prompt_then_press_alt(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(staged_rows(&menu), before);
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
+
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    open_shift_prompt_then_press_alt(&mut menu);
+    assert_eq!(staged_rows(&menu), before, "the stray Alt bound nothing");
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(menu.get_staged_binding(6), [SPRINT_PAD]);
+    let mut expected = before;
+    expected[0] = vec![Binding::key(Key::Shift), pad_stick(StickDir::Up)];
+    expected[6] = vec![SPRINT_PAD];
+    assert_eq!(staged_rows(&menu), expected);
+    assert!(!menu.is_listening());
+}
+
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    open_shift_prompt_then_press_alt(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::key(Key::Shift), SPRINT_PAD]
+    );
+    assert_eq!(staged_rows(&menu), before);
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
