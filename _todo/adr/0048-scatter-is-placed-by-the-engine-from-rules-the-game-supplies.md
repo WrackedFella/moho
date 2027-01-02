@@ -1,6 +1,6 @@
 # 0048 — Scatter is placed by the engine from rules the game supplies: cosmetic at run time, gameplay pieces baked into the level
 
-**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame; extended by [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (rules match painted grounds). Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level. Amended 2026-12-26 (Justin): cosmetic scatter keeps full density through a zoomed view. Amended 2027-01-02 (Justin): cosmetic pieces are left out where the level's solid geometry would cut them. Amended 2027-01-02 (Justin): cosmetic pieces cast shadows at every shadow quality but Off.
+**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame; extended by [0049](0049-painted-ground-is-weight-maps-in-the-level-read-one-way.md) (rules match painted grounds). Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area. Amended 2026-12-26 (Justin): one piece is placed or kept out by hand with marker nodes in the level. Amended 2026-12-26 (Justin): cosmetic scatter keeps full density through a zoomed view. Amended 2027-01-02 (Justin): cosmetic pieces are left out where the level's solid geometry would cut them. Amended 2027-01-02 (Justin): cosmetic pieces cast shadows at every shadow quality but Off. Amended 2027-01-02 (Justin): a solid piece may have soft parts, and baked pieces cast shadows at every shadow quality but Off.
 
 **Applies to:** `moho_level/src/scatter.rs`, `moho_level/src/scatter/**`, `moho_renderer/src/scatter.rs`, `moho_renderer/src/scatter/**`, `searchlight/content/scatter.toml`
 
@@ -94,5 +94,12 @@ ADR-0025 rejects retained instances, which does not fit tens of thousands of sta
   as they are drawn. A shadow sways and fades with its piece, and there is no separate setting. The cost
   grows with scatter detail and zoom. If that is too much, a shorter reach comes first, then a darkened
   ground. Scatter is still not reflected, so a mirror shows the ground with grass shadows and without the
-  grass. Shadows of baked pieces wait for their own decision
-  ([ENG-F52-16, #1766](https://github.com/WrackedFella/moho/issues/1766)).
+  grass ([ENG-F52-16, #1766](https://github.com/WrackedFella/moho/issues/1766)).
+- *Amended 2027-01-02:* a `solid` piece's model may also name soft shapes. They slow sight by the rule's
+  cover strength and let bodies and shots through, so a tree is one piece with a trunk and a crown. It
+  counts once against the piece budget. A model with soft shapes and no collision shape is refused
+  ([ENG-F52-19, #1967](https://github.com/WrackedFella/moho/issues/1967)).
+- *Amended 2027-01-02:* baked `solid` and `soft` pieces cast sun and moon shadows at every shadow quality
+  but Off, out to the distance all shadows end. The shadow may use a simpler detail level than the piece
+  drawn. There is no separate setting. Baked pieces are still not reflected
+  ([ENG-F52-20, #1968](https://github.com/WrackedFella/moho/issues/1968)).
