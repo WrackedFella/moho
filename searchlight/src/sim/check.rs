@@ -77,7 +77,7 @@ impl SearchlightSim {
                 elapsed: check.elapsed(),
                 ticks: check.ticks(),
             }),
-            Weapon::Ready | Weapon::Drawing(_) | Weapon::Reloading { .. } => None,
+            Weapon::Ready | Weapon::Drawing(_) | Weapon::Reloading { .. } | Weapon::Away => None,
         }
     }
 }

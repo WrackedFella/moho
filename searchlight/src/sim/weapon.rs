@@ -27,6 +27,8 @@ pub(super) enum Weapon {
     Drawing(u32),
     /// The player is looking the magazine over; the look reports its level once.
     Checking(Check),
+    /// The weapon is put away: it stays in its slot and nothing is done with it.
+    Away,
 }
 
 /// The numbers of the weapon in hand.
@@ -135,7 +137,7 @@ impl SearchlightSim {
     pub(super) fn advance_weapon(&mut self) {
         self.cooldown = self.cooldown.saturating_sub(1);
         match &mut self.weapon {
-            Weapon::Ready => {}
+            Weapon::Ready | Weapon::Away => {}
             Weapon::Reloading { reload, kind } => {
                 let kind = *kind;
                 let step = reload.step();
@@ -394,13 +396,18 @@ impl SearchlightSim {
                 elapsed: reload.elapsed(),
                 ticks: reload.stage_ticks(),
             }),
-            Weapon::Ready | Weapon::Drawing(_) | Weapon::Checking(_) => None,
+            Weapon::Ready | Weapon::Drawing(_) | Weapon::Checking(_) | Weapon::Away => None,
         }
     }
 
     /// Whether a reload of either kind is running.
     pub fn is_reloading(&self) -> bool {
         matches!(self.weapon, Weapon::Reloading { .. })
+    }
+
+    /// Whether the weapon is put away.
+    pub fn is_away(&self) -> bool {
+        matches!(self.weapon, Weapon::Away)
     }
 
     /// Whether the weapon just taken in hand is still being drawn.

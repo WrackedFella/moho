@@ -14,6 +14,7 @@ const TUNING: LadderTuning = LadderTuning {
     top_rest: 1.0,
     reach: 1.2,
     view_cos: 0.5,
+    push_speed: 3.0,
 };
 
 /// Metres between two points that count as the same.
