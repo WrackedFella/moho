@@ -433,7 +433,19 @@ jobs:
           verdict=$(field Verdict)
           if [ -z "$verdict" ]; then
             said=$(jq -r '[(if type == "array" then .[] else . end) | select(.type == "result") | .result // ""] | last // ""' "$EXECUTION_FILE")
-            if printf '%s' "$said" | grep -qiE '\b(skip|wait)'; then
+            # A review is owed unless pr-facts itself said to stop. The model's wording is no
+            # evidence: "waiting on the finders" is a review that ended early.
+            stop=$(jq -rs '
+              def text: if type == "array" then map(.text // "") | join("\n") else . // "" end;
+              (if length == 1 and (.[0] | type) == "array" then .[0] else . end)
+              | map(select(.parent_tool_use_id == null)) as $m
+              | [ $m[] | select(.type == "assistant") | .message.content[]?
+                  | select(.type == "tool_use" and .name == "Bash" and (.input.command // "" | test("/pr-facts "))) | .id ] as $ids
+              | [ $m[] | select(.type == "user") | .message.content | arrays | .[]
+                  | select(.type == "tool_result" and (.tool_use_id as $t | any($ids[]; . == $t))) | .content | text
+                  | capture("pr-facts: wrote .*, stop (?<v>[a-z]+)\\)").v ]
+              | last // ""' "$EXECUTION_FILE")
+            if [ "$stop" = skip ] || [ "$stop" = wait ]; then
               printf 'No review posted. The skill reported:\n\n%s\n' "$said" >> "$GITHUB_STEP_SUMMARY"
               echo "note=$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)" >> "$GITHUB_OUTPUT"
               exit 0
