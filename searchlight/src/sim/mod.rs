@@ -830,6 +830,9 @@ mod ladder_tests;
 mod ladder_challenge_tests;
 
 #[cfg(test)]
+mod ladder_weapon_tests;
+
+#[cfg(test)]
 mod load_follow_tests;
 
 #[cfg(test)]
