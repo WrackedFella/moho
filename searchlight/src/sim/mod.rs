@@ -732,8 +732,9 @@ impl SearchlightSim {
 
     /// Moves the rifle's pose on by a tick, then aims it at where the carry and the weapon now
     /// want it. The goals, first to last: the work pose of the running stage or check, raised over
-    /// the raise ticks (the charge's own pose from its first tick, and shouldered over
-    /// [`WORK_RETURN_TICKS`] from 0.75 of the charge or the check when the carry is up); the
+    /// the raise ticks (the charge's own pose from its first tick; from 0.75 of the charge or the
+    /// check, shouldered over [`WORK_RETURN_TICKS`] when the carry is up, and the low-ready pose
+    /// for the drawn posture over [`WORK_LOWER_TICKS`] when it is down); the
     /// sprint pose while sprinting with the carry down; the low-ready pose for the drawn posture
     /// with the carry down; shouldered. A change to or from the sprint pose takes the lowering
     /// ticks, since the carry stays down; only a change between two low-ready poses takes the

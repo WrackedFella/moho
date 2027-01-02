@@ -1467,6 +1467,46 @@ fn the_prone_floor_is_checked_at_a_level_view_only() {
 }
 
 #[test]
+fn the_place_the_check_measures_the_hand_against_eases_from_the_work_let_go_of() {
+    let scene = Scene::load();
+    let idle_body = animator(scene.body());
+    let gone = stage(Stage::Charge, 24, 48);
+    let now = stage(Stage::Remove, 0, 48);
+    let from = scene.hand_belongs(gone);
+    let to = scene.hand_belongs(now);
+    assert!(
+        from.distance(to) > 0.02,
+        "the let-go and the current places are {} m apart: the test cannot tell them apart",
+        from.distance(to)
+    );
+    let belongs = |since: u32| {
+        let left = LeftHandWork {
+            now: Some(now),
+            let_go: Some((gone, since)),
+        };
+        super::work_hand::hand_belongs(scene.body(), &idle_body, &scene.handle, &left)
+    };
+
+    let at_the_start = belongs(0);
+    let half_way = belongs(LET_GO_TICKS / 2);
+    let at_the_end = belongs(LET_GO_TICKS);
+
+    assert!(
+        at_the_start.distance(from) < 1e-4,
+        "at 0 ticks the hand is at {at_the_start}, not where the let-go work had it at {from}"
+    );
+    assert!(
+        at_the_end.distance(to) < 1e-4,
+        "at {LET_GO_TICKS} ticks the hand is at {at_the_end}, not at its place now at {to}"
+    );
+    assert!(
+        half_way.distance((from + to) / 2.0) < 1e-3,
+        "half way the hand is at {half_way}, not eased to {}",
+        (from + to) / 2.0
+    );
+}
+
+#[test]
 fn the_prone_charge_sits_two_centimetres_to_the_right() {
     assert_eq!(SHIPPED_PRONE_CHARGE_POSE.side, -0.02);
 }
