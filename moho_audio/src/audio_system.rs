@@ -5,8 +5,8 @@ use crate::audio_source::{AudioCategory, AudioSource};
 #[cfg(test)]
 use crate::error::AudioError;
 use crate::error::AudioResult;
+use crate::kira_output::KiraOutput;
 use crate::output::{AudioOutput, Playback};
-use crate::rodio_output::RodioOutput;
 use crate::spatial::{Listener, distance_gain, rear_gain, stereo_pan};
 use glam::Vec3;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use tracing::{debug, warn};
 ///
 /// AudioSystem manages audio playback, asset loading, and provides
 /// a clean interface for the rest of the engine to play sounds.
-pub struct AudioSystem<O: AudioOutput = RodioOutput> {
+pub struct AudioSystem<O: AudioOutput = KiraOutput> {
     output: O,
 
     /// Current audio settings
@@ -43,7 +43,7 @@ impl AudioSystem {
     ///
     /// Returns an error if the device cannot be opened or the click cannot be read.
     pub fn new(ui_click: Option<PathBuf>) -> AudioResult<Self> {
-        let output = RodioOutput::open_default()?;
+        let output = KiraOutput::open_default()?;
         let cache = AudioCache::new(ui_click.as_deref())?;
 
         debug!("Audio system initialized successfully");
@@ -84,7 +84,7 @@ impl<O: AudioOutput> AudioSystem<O> {
         self.settings = settings;
 
         // Update music volume if currently playing
-        if let Some(voice) = &self.music_voice {
+        if let Some(voice) = &mut self.music_voice {
             let music_volume = self.settings.effective_volume(&AudioCategory::Music);
             self.output.set_volume(voice, music_volume);
         }

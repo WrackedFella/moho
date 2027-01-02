@@ -123,11 +123,11 @@ bus.publish(SystemEvent::FrameEnd { frame_number: frame });
 bus.process_deferred();  // Future: will execute deferred events
 ```
 
-### 2.4 ✅ Pattern 4: Non-Send Types (Audio System)
+### 2.4 ✅ Pattern 4: Single-Owner Types (Audio System)
 
-**Problem**: `AudioSystem` is not `Send + Sync` (rodio limitation).
+**Problem**: `AudioSystem` is driven by the main loop, and other threads must not hold it. (Kira's manager and handles would compile as `Send + Sync`; the single owner is our rule.)
 
-**Solution**: Keep on main thread, use channels for events.
+**Solution**: The main loop owns it; other threads reach it through a channel.
 
 ```rust
 // Create channel for audio events

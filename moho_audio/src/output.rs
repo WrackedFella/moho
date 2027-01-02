@@ -31,7 +31,7 @@ pub trait AudioOutput {
     fn start(&mut self, playback: Playback) -> AudioResult<Self::Voice>;
 
     /// Changes the volume of a playing voice.
-    fn set_volume(&mut self, voice: &Self::Voice, volume: f32);
+    fn set_volume(&mut self, voice: &mut Self::Voice, volume: f32);
 
     /// Stops a voice and releases it.
     fn stop(&mut self, voice: Self::Voice);

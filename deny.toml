@@ -9,7 +9,7 @@ all-features = true
 ignore = []
 
 [licenses]
-# Permissive licenses plus MPL-2.0 (symphonia audio codecs via rodio). GPL and
+# Permissive licenses plus MPL-2.0 (symphonia audio codecs via kira). GPL and
 # LGPL appear only as alternatives in dual-licensed crates and aren't allowed.
 allow = [
     "0BSD",
