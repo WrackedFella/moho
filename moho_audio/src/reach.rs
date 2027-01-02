@@ -3,8 +3,7 @@
 use crate::error::{AudioError, AudioResult};
 use crate::spatial::REFERENCE_DISTANCE;
 
-/// How fast the fade falls: the larger it is, the steeper the drop just past `near`. One place
-/// to change how quickly sounds fade.
+/// Fade steepness: the larger it is, the steeper the drop just past `near`.
 const FADE_STEEPNESS: f32 = 9.0;
 
 /// The distance in metres at which a placed sound has faded to silence.
