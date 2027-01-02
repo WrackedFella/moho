@@ -10,6 +10,13 @@ Source: `searchlight/src/body.rs` (`check`), `searchlight/src/weapon_model.rs` (
 cards named in each row. A row marked *planned* names the card that will enforce it. When a card
 finds a new requirement, it adds a row here in the same PR.
 
+The list of assets themselves is the art repo's
+[`ASSETS.md`](https://github.com/WrackedFella/searchlight-assets/blob/main/ASSETS.md): every model, clip,
+texture, sound and icon the game has or plans, including what this repo makes in code. A card that adds an
+asset, or an approval that plans one, gets its entry in the art repo's `manifest.toml` (rules in
+CONVENTIONS, Manifest). The art repo's weekly check names any asset file, painted ground or held pose here
+that has no entry.
+
 ## Every model
 
 | Requirement | Why | Checked by |
