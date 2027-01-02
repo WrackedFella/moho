@@ -140,6 +140,12 @@ fn bone(model: &Model, bone: Bone) -> usize {
         .unwrap_or_else(|| panic!("the player body was checked for the humanoid bone {name}"))
 }
 
+/// Turns `hold_r` in the posed `nodes` about its own place by the smallest rotation taking its +Z
+/// onto the forearm, the line from the right elbow to the right hand.
+///
+/// Not implemented yet: leaves `nodes` as posed.
+pub(crate) fn lay_hold_along_forearm(_model: &Model, _nodes: &mut [Affine3A]) {}
+
 /// The three models the player holds the rifle with.
 #[derive(Clone, Debug)]
 pub struct HeldModels {
