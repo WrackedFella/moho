@@ -853,3 +853,6 @@ mod load_follow_tests;
 
 #[cfg(test)]
 mod open_body_tests;
+
+#[cfg(test)]
+mod baked_solids_tests;

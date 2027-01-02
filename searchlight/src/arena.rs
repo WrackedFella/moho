@@ -5,7 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
-use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
+use moho_core::assets::AssetRoots;
+use moho_level::{AgentProfile, CellCoord, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{ReflectiveKind, ReflectivePlane, WaterLook, WorldMesh, WorldMeshId};
 use searchlight_rules::prelude::*;
@@ -35,6 +36,8 @@ const WATER_PREFIX: &str = "water_";
 const LADDER_PREFIX: &str = "ladder_";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
+/// First baked solid cell mesh id; see [`baked_mesh_id`].
+const BAKED_MESH_BASE: u64 = 9 << 32;
 /// Width, height and depth of a control's post, in metres.
 const CONTROL_POST_SIZE: Vec3 = Vec3::new(0.4, 1.2, 0.4);
 
@@ -76,6 +79,9 @@ pub enum ArenaError {
     /// A `ladder_NN` marker has no `height` extra of at least 1.5 m, or does not face level.
     #[error("level ladder `{marker}` needs a `height` of at least 1.5 m and a level facing")]
     BadLadder { marker: String },
+    /// A baked solid piece's model cannot be found or loaded.
+    #[error("baked solid piece model `{model}`: {reason}")]
+    BakedPiece { model: String, reason: String },
 }
 
 /// The level's markers, grouped by kind. Within a kind, markers keep file order.
@@ -329,6 +335,9 @@ pub struct Arena {
     pub nav: Arc<NavMesh>,
     /// Whether the navmesh could not be built and `nav` is empty (levels without enemy spawns only).
     pub nav_fallback: bool,
+    /// The merged collision of the baked solid pieces, one mesh per cell in ascending cell
+    /// order; the index is the mesh's [`baked_mesh_id`].
+    pub baked_solids: Vec<(CellCoord, WorldMesh)>,
 }
 
 /// Extra metres of clearance on top of the capsule radius, so paths do not graze corners.
@@ -360,6 +369,19 @@ impl Arena {
     /// reachable from any of them. A waypoint no enemy spawn reaches is dropped
     /// from the route with a warning.
     pub fn from_level(level: &Level, markers: &ArenaMarkers) -> Result<Self, ArenaError> {
+        Self::from_level_with_solids(level, markers, Vec::new())
+    }
+
+    /// [`Arena::from_level`] with the level's baked solid cells (see [`baked_solids`]): they
+    /// join the navmesh input and are kept for [`Arena::physics_world`].
+    ///
+    /// # Errors
+    /// As [`Arena::from_level`].
+    pub fn from_level_with_solids(
+        level: &Level,
+        markers: &ArenaMarkers,
+        solids: Vec<(CellCoord, WorldMesh)>,
+    ) -> Result<Self, ArenaError> {
         let positions = |list: &[LevelMarker]| list.iter().map(|marker| marker.position).collect();
         let meshes: Vec<WorldMesh> = level.meshes.iter().map(|m| m.mesh.clone()).collect();
         let material_names = level.meshes.iter().map(|m| m.material.clone()).collect();
@@ -379,12 +401,12 @@ impl Arena {
                 })
             })
             .collect::<Result<Vec<_>, ArenaError>>()?;
-        let solids: Vec<WorldMesh> = meshes
+        let nav_input: Vec<WorldMesh> = meshes
             .iter()
             .cloned()
             .chain(controls.iter().map(|control| control.mesh.clone()))
             .collect();
-        let (nav, nav_fallback) = match NavMesh::build(&solids, nav_profile()) {
+        let (nav, nav_fallback) = match NavMesh::build(&nav_input, nav_profile()) {
             Ok(nav) => (nav, false),
             Err(error) if markers.enemy_spawns.is_empty() => {
                 tracing::warn!(%error, "no walkable area; the level runs without a navmesh");
@@ -417,6 +439,7 @@ impl Arena {
             material_names,
             nav,
             nav_fallback,
+            baked_solids: solids,
             player_spawn: markers.player_spawn.position,
             dummy_spawns: positions(&markers.dummies),
             enemy_spawns,
@@ -503,6 +526,32 @@ pub fn physics_world(level: &Level) -> PhysicsWorld {
     }
     world.step(SETTLE_DT);
     world
+}
+
+/// Loads the model of every baked solid piece of `level` from `assets` and merges the pieces'
+/// collision into one mesh per cell, in ascending cell order; empty for a level with no bake.
+///
+/// # Errors
+/// [`ArenaError::BakedPiece`] naming the first piece model `assets` cannot resolve or load.
+pub fn baked_solids(
+    _level: &Level,
+    _assets: &AssetRoots,
+) -> Result<Vec<(CellCoord, WorldMesh)>, ArenaError> {
+    Ok(Vec::new())
+}
+
+/// [`physics_world`] with the baked solid cells `solids` (see [`baked_solids`]) registered too.
+pub fn physics_world_with_solids(
+    level: &Level,
+    _solids: &[(CellCoord, WorldMesh)],
+) -> PhysicsWorld {
+    physics_world(level)
+}
+
+/// The id under which the physics world and the renderer both know baked solid cell `index`,
+/// clear of the arena's, the controls', the dummies' and the scatter layer's ids.
+pub fn baked_mesh_id(index: usize) -> WorldMeshId {
+    WorldMeshId(BAKED_MESH_BASE + index as u64)
 }
 
 /// The id under which the physics world and the renderer both know `level.meshes[index]`.

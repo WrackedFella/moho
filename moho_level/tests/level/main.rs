@@ -18,6 +18,7 @@ mod paint;
 mod rig;
 mod scatter_bake;
 mod scatter_hand;
+mod scatter_solids;
 mod socket;
 mod support;
 mod texture;

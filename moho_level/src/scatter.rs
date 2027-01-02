@@ -19,6 +19,7 @@ use thiserror::Error;
 
 pub mod bake;
 pub mod hand;
+pub mod solids;
 
 /// The most pieces per m² a rule may ask for.
 pub const MAX_DENSITY: f32 = 100.0;
