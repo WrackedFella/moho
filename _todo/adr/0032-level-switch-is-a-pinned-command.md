@@ -1,6 +1,6 @@
 # 0032 — A level switch is a command pinned to a content hash
 
-**Status:** Accepted; narrows [0011](0011-simulation-stays-network-ready.md)
+**Status:** Accepted; narrows [0011](0011-simulation-stays-network-ready.md). Amended 2027-01-02 (Justin): a switch also carries the hash of each piece model its level's scatter bake names
 
 **Applies to:** `searchlight/src/levels.rs`, `searchlight/src/game/level_switch.rs`, `moho_level/src/hash.rs`
 
@@ -37,3 +37,8 @@ name cannot be replayed once the file changes.
   changing the log.
 - `moho_level` takes `sha2` (MIT OR Apache-2.0, pure Rust) over `blake3` (C or asm build for
   speed this load does not need) and `crc32fast` (32 bits checks integrity, not file identity).
+- *Amended 2027-01-02 (Justin):* a switch also carries the hash of each piece model its level's
+  scatter bake names, because the sim builds colliders from them
+  ([0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md)). The hash is
+  rule 3's, taken over the model file. A replay or peer whose model hashes differently refuses
+  as rule 4 says, naming the model. The level's own hash and its layout are unchanged.
