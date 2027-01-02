@@ -55,7 +55,7 @@ impl AudioOutput for RecordingOutput {
         Ok(voices.len() - 1)
     }
 
-    fn set_volume(&mut self, voice: &usize, volume: f32) {
+    fn set_volume(&mut self, voice: &mut usize, volume: f32) {
         self.voices.borrow_mut()[*voice].volume = volume;
     }
 
@@ -119,6 +119,74 @@ pub fn stereo_wav_bytes(frames: u32, left: i16, right: i16) -> Vec<u8> {
         wav.extend_from_slice(&right.to_le_bytes());
     }
     wav
+}
+
+/// A mono 16-bit 44.1 kHz FLAC of `samples` samples (1 to 65 535), every one equal to
+/// `amplitude`: a `STREAMINFO` block and one constant-subframe frame.
+pub fn flac_bytes(samples: u32, amplitude: i16) -> Vec<u8> {
+    const STREAMINFO_LEN: u32 = 34;
+    const BITS_PER_SAMPLE: u64 = 16;
+    let block_size = u16::try_from(samples).expect("a FLAC frame here holds under 65 536 samples");
+
+    let mut flac = Vec::new();
+    flac.extend_from_slice(b"fLaC");
+    // Last metadata block, type 0 (STREAMINFO), 24-bit length.
+    flac.push(0x80);
+    flac.extend_from_slice(&STREAMINFO_LEN.to_be_bytes()[1..]);
+    flac.extend_from_slice(&block_size.to_be_bytes());
+    flac.extend_from_slice(&block_size.to_be_bytes());
+    // Frame sizes unknown.
+    flac.extend_from_slice(&[0; 6]);
+    // Sample rate (20 bits), channels minus one (3), bits minus one (5), total samples (36).
+    let packed =
+        (u64::from(WAV_SAMPLE_RATE) << 44) | ((BITS_PER_SAMPLE - 1) << 36) | u64::from(samples);
+    flac.extend_from_slice(&packed.to_be_bytes());
+    // MD5 of the audio: unknown.
+    flac.extend_from_slice(&[0; 16]);
+
+    let frame_start = flac.len();
+    // Sync, fixed block size; 16-bit block size at the end; 44.1 kHz; mono; 16 bits.
+    flac.extend_from_slice(&[0xFF, 0xF8, 0x79, 0x08]);
+    // Frame number 0, then the block size minus one.
+    flac.push(0x00);
+    flac.extend_from_slice(&(block_size - 1).to_be_bytes());
+    flac.push(crc8(&flac[frame_start..]));
+    // Constant subframe, then its one sample.
+    flac.push(0x00);
+    flac.extend_from_slice(&amplitude.to_be_bytes());
+    let crc = crc16(&flac[frame_start..]);
+    flac.extend_from_slice(&crc.to_be_bytes());
+    flac
+}
+
+/// FLAC's frame header checksum: CRC-8, polynomial 0x07.
+fn crc8(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(0u8, |mut crc, byte| {
+        crc ^= byte;
+        for _ in 0..8 {
+            crc = if crc & 0x80 != 0 {
+                (crc << 1) ^ 0x07
+            } else {
+                crc << 1
+            };
+        }
+        crc
+    })
+}
+
+/// FLAC's frame checksum: CRC-16, polynomial 0x8005.
+fn crc16(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0u16, |mut crc, byte| {
+        crc ^= u16::from(*byte) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x8005
+            } else {
+                crc << 1
+            };
+        }
+        crc
+    })
 }
 
 /// Asserts two volumes agree within f32 rounding.

@@ -84,7 +84,7 @@ impl<O: AudioOutput> AudioSystem<O> {
         self.settings = settings;
 
         // Update music volume if currently playing
-        if let Some(voice) = &self.music_voice {
+        if let Some(voice) = &mut self.music_voice {
             let music_volume = self.settings.effective_volume(&AudioCategory::Music);
             self.output.set_volume(voice, music_volume);
         }

@@ -66,7 +66,7 @@ impl AudioOutput for RodioOutput {
         Ok(player)
     }
 
-    fn set_volume(&mut self, voice: &rodio::Player, volume: f32) {
+    fn set_volume(&mut self, voice: &mut rodio::Player, volume: f32) {
         voice.set_volume(volume);
     }
 
@@ -206,11 +206,11 @@ mod tests {
     #[test]
     fn set_volume_relevels_a_playing_voice() {
         let (mut output, mut mixer) = RodioOutput::headless();
-        let voice = output.start(playback(10_000, 1.0, true)).expect("start");
+        let mut voice = output.start(playback(10_000, 1.0, true)).expect("start");
         skip_frames(&mut mixer, SETTLE_FRAMES);
         assert_level(&mut mixer, FILE_LEVEL);
 
-        output.set_volume(&voice, 0.25);
+        output.set_volume(&mut voice, 0.25);
 
         skip_frames(&mut mixer, SETTLE_FRAMES);
         assert_level(&mut mixer, FILE_LEVEL * 0.25);

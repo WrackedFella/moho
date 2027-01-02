@@ -25,6 +25,7 @@ pub mod audio_source;
 /// with the existing Moho engine architecture.
 pub mod audio_system;
 pub mod error;
+mod kira_output;
 mod output;
 pub mod reach;
 mod rodio_output;
