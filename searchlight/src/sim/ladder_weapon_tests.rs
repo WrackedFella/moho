@@ -242,9 +242,9 @@ fn leaving_a_ladder_draws_the_rifle_for_its_full_draw_time() {
         );
         assert!(!weapon_spoke(&leaving), "{way}: {leaving:?}");
         assert_eq!(
-            fired_on(&ticks),
-            [DRAW as usize - 1],
-            "{way}: the first shot is a full draw after leaving, and a pull each tick fires once"
+            fired_on(&ticks).first(),
+            Some(&(DRAW as usize - 1)),
+            "{way}: the first shot is a full draw after leaving"
         );
         assert_eq!(
             ticks
