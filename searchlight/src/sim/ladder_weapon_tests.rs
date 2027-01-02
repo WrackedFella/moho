@@ -525,3 +525,134 @@ fn getting_on_stops_a_magazine_load() {
         "rounds went in on the ladder"
     );
 }
+
+/// Ticks a pull each tick from `sim` and returns the index of the first shot and of `Drawn`.
+fn first_shot_and_draw(sim: &mut SearchlightSim, ticks: usize) -> (Option<usize>, Option<usize>) {
+    let feedback = run(sim, &vec![pull(); ticks]);
+    (
+        fired_on(&feedback).first().copied(),
+        feedback
+            .iter()
+            .position(|tick| tick.contains(&Feedback::Drawn)),
+    )
+}
+
+#[test]
+fn pushing_off_takes_the_rifle_out_for_its_full_draw_time() {
+    let mut sim = looking(halfway_up(), PI, 0.0);
+
+    sim.tick(&jump_held(), DT);
+    let leaving = sim.drain_feedback();
+    let in_hand = sim.weapon_readout();
+    let (fired, drawn) = first_shot_and_draw(&mut sim, DRAW as usize + 6);
+
+    assert_eq!(sim.on_ladder(), None, "the push did not leave");
+    assert_eq!(in_hand.slot, Some(WeaponSlot::Primary), "no rifle in hand");
+    assert!(!weapon_spoke(&leaving), "{leaving:?}");
+    assert_eq!(fired, Some(DRAW as usize - 1));
+    assert_eq!(drawn, Some(DRAW as usize - 1));
+}
+
+fn jump_and_use() -> SearchlightCommand {
+    SearchlightCommand {
+        use_pressed: true,
+        ..jump_held()
+    }
+}
+
+#[test]
+fn a_space_held_from_before_mounting_is_no_push_until_pressed_again() {
+    let mut sim = at_the_bottom_with(config());
+    // Space held through a jump and the landing, so it is down, and not a press, at the mount.
+    hold(&mut sim, &jump_held(), 90);
+    assert!(sim.player().grounded, "the player never landed");
+
+    sim.tick(&jump_and_use(), DT);
+    assert_eq!(sim.on_ladder(), Some(0), "the press did not mount");
+    for tick in 0..GET_ON_TICKS + 60 {
+        sim.tick(&jump_held(), DT);
+        assert_eq!(
+            sim.on_ladder(),
+            Some(0),
+            "the held Space pushed on tick {tick}"
+        );
+    }
+    sim.tick(&idle(), DT);
+    assert_eq!(sim.on_ladder(), Some(0), "releasing Space left");
+    sim.tick(&jump_held(), DT);
+
+    assert_eq!(sim.on_ladder(), None, "a fresh press did not push off");
+}
+
+#[test]
+fn a_space_pressed_while_getting_on_is_ignored_and_never_a_push_when_held_on() {
+    let mut sim = at_the_bottom_with(config());
+
+    sim.tick(&using(), DT);
+    sim.tick(&jump_held(), DT);
+    assert_eq!(sim.on_ladder(), Some(0), "the press left while getting on");
+    for tick in 0..GET_ON_TICKS + 60 {
+        sim.tick(&jump_held(), DT);
+        assert_eq!(
+            sim.on_ladder(),
+            Some(0),
+            "the held Space pushed on tick {tick}"
+        );
+    }
+}
+
+#[test]
+fn getting_on_cuts_a_check_or_a_part_drawn_weapon_and_the_draw_runs_in_full() {
+    let checking = SearchlightCommand {
+        check: true,
+        ..idle()
+    };
+    let switching = SearchlightCommand {
+        switch: Some(WeaponSlot::Sidearm),
+        ..idle()
+    };
+    let cases = [("a check", checking, DRAW), ("a draw", switching, 4)];
+
+    for (what, start, draw) in cases {
+        let mut sim = at_the_bottom_with(config());
+        sim.tick(&start, DT);
+        sim.tick(&idle(), DT);
+        sim.drain_feedback();
+
+        sim.tick(&using(), DT);
+        hold(&mut sim, &idle(), GET_ON_TICKS);
+        let_go(&mut sim);
+        let climbed = sim.drain_feedback();
+        let (fired, drawn) = first_shot_and_draw(&mut sim, draw as usize + 6);
+
+        assert_eq!(sim.on_ladder(), None, "{what}: still on the ladder");
+        assert!(!weapon_spoke(&climbed), "{what}: {climbed:?}");
+        assert_eq!(fired, Some(draw as usize - 1), "{what}: the first shot");
+        assert_eq!(drawn, Some(draw as usize - 1), "{what}: the draw ends");
+        assert!(sim.check_view().is_none(), "{what}: still checking");
+        assert!(!sim.is_drawing(), "{what}: still drawing");
+    }
+}
+
+#[test]
+fn a_player_killed_on_a_ladder_has_the_rifle_and_the_spawn_after_a_restart() {
+    let mut sim = halfway_up();
+
+    sim.kill_player();
+    sim.tick(&idle(), DT);
+    sim.tick(&restart_now(), DT);
+    hold(&mut sim, &idle(), SETTLE_TICKS);
+
+    assert!(!sim.player_body().is_dead());
+    assert_eq!(sim.on_ladder(), None, "still on the ladder");
+    assert_eq!(
+        sim.weapon_readout().slot,
+        Some(WeaponSlot::Primary),
+        "the rifle is still away"
+    );
+    assert!(
+        feet(&sim).distance(AT_BOTTOM) < 0.05,
+        "not at the spawn: {:?}",
+        feet(&sim)
+    );
+}
