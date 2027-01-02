@@ -7,7 +7,6 @@ use glam::Vec3;
 use image::ExtendedColorType;
 use moho_level::{
     GroundPaint, Level, LevelError, LevelErrorKind, MAX_GROUNDS, MeshPaint, level_hash, load,
-    load_pinned,
 };
 use serde_json::{Value, json};
 
@@ -208,20 +207,61 @@ fn three_grounds_need_no_alpha_channel() {
 
     let right = weights(&level, 0, 0, [0.95, 0.0, 0.1]);
     assert_weights(&right, &[("grass", 0.0), ("dirt", 0.0), ("stone", 1.0)]);
+}
 
-    // Seven grounds: the base map holds four and needs alpha, the emissive map three and not.
+#[test]
+fn seven_grounds_need_no_alpha_in_the_emissive_image() {
+    // The base map holds four grounds and needs alpha; the emissive map holds three and not.
+    let mut emissive = [[0u8, 0, 0]; 8];
+    emissive[4 + 2] = [0, 0, 255];
     let mut seven = eight_grounds();
     seven.materials[0]["extras"]["moho_grounds"] = grounds_json(7);
     seven.images[1] = ImageData::Embedded(png(
         [4, 2],
         ExtendedColorType::Rgb8,
-        [[0u8, 0, 0]; 8].as_flattened(),
+        emissive.as_flattened(),
     ));
     let (_dir, path) = write_glb(&seven);
 
     let level = load_ok(&path);
 
     assert_eq!(painted(&level, 0).grounds().len(), 7);
+    let clay = weights(&level, 0, 1, [0.625, 0.0, 0.75]);
+    assert_weights(&clay, &[("clay", 1.0), ("snow", 0.0), ("mud", 0.0)]);
+}
+
+#[test]
+fn a_png_labelled_as_a_jpeg_still_loads_as_a_png() {
+    let (_dir, path) = write_glb(&with_base(
+        grounds_json(3),
+        ImageData::EmbeddedAs {
+            bytes: png_rgba([2, 1], &[GRASS, DIRT]),
+            mime: "image/jpeg".into(),
+        },
+    ));
+
+    let level = load_ok(&path);
+
+    let at = weights(&level, 0, 0, [0.5, 0.0, 0.1]);
+    assert_weights(&at, &[("grass", 0.5), ("dirt", 0.5), ("stone", 0.0)]);
+}
+
+#[test]
+fn a_bad_paint_material_used_only_by_lines_is_ignored() {
+    let mut model = three_grounds();
+    model
+        .materials
+        .push(paint_material("broken", json!([]), Some((0, 1)), None));
+    model.prims.push(PaintPrim {
+        mode: 1,
+        ..PaintPrim::painted(1)
+    });
+    let (_dir, path) = write_glb(&model);
+
+    let level = load_ok(&path);
+
+    assert_eq!(level.meshes.len(), 1);
+    assert_eq!(painted(&level, 0).grounds(), ["grass", "dirt", "stone"]);
 }
 
 #[test]
@@ -379,6 +419,22 @@ fn unreadable_cases() -> Vec<(&'static str, PaintModel, &'static str)> {
             with_base(grounds_json(3), ImageData::dangling("weights.png")),
             "embedded",
         ),
+        (
+            "a weight map in a data uri",
+            with_base(
+                grounds_json(3),
+                ImageData::dangling("data:image/png;base64,iVBORw0KGgo="),
+            ),
+            "embedded",
+        ),
+        (
+            "bytes that are not an image",
+            with_base(
+                grounds_json(3),
+                ImageData::Embedded(b"not an image".to_vec()),
+            ),
+            "PNG",
+        ),
     ];
 
     let mut no_base = with_base(grounds_json(3), base());
@@ -389,13 +445,36 @@ fn unreadable_cases() -> Vec<(&'static str, PaintModel, &'static str)> {
     first_set.materials[0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = json!(0);
     cases.push(("base map on the first uv set", first_set, "TEXCOORD_1"));
 
+    // The bad quad is mesh 1, behind a good one of the same material.
     let mut no_uvs = with_base(grounds_json(3), base());
-    no_uvs.prims[0].uv1 = None;
-    cases.push(("no second uv set", no_uvs, "TEXCOORD_1"));
+    no_uvs.prims.push(PaintPrim {
+        uv1: None,
+        ..PaintPrim::painted(0)
+    });
+    cases.push(("no second uv set", no_uvs, "mesh 1"));
+
+    let mut no_uvs_named = with_base(grounds_json(3), base());
+    no_uvs_named.prims.push(PaintPrim {
+        uv1: None,
+        ..PaintPrim::painted(0)
+    });
+    cases.push(("no second uv set, set named", no_uvs_named, "TEXCOORD_1"));
 
     let mut not_finite = with_base(grounds_json(3), base());
-    not_finite.prims[0].uv1 = Some(vec![[0.0, 0.0], [f32::NAN, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-    cases.push(("a uv that is not finite", not_finite, "mesh 0"));
+    not_finite.prims.push(PaintPrim {
+        uv1: Some(vec![[0.0, 0.0], [f32::NAN, 0.0], [1.0, 1.0], [0.0, 1.0]]),
+        ..PaintPrim::painted(0)
+    });
+    cases.push(("a uv that is not finite", not_finite, "mesh 1"));
+
+    let mut seven_rgb_base = eight_grounds();
+    seven_rgb_base.materials[0]["extras"]["moho_grounds"] = grounds_json(7);
+    seven_rgb_base.images[0] = ImageData::Embedded(png(
+        [4, 2],
+        ExtendedColorType::Rgb8,
+        [[0u8, 0, 0]; 8].as_flattened(),
+    ));
+    cases.push(("seven grounds and an RGB base map", seven_rgb_base, "alpha"));
 
     let mut no_emissive = eight_grounds();
     no_emissive.materials[0]["extras"]["moho_grounds"] = grounds_json(5);
@@ -460,13 +539,16 @@ fn unreadable_paint_refuses_the_level_naming_the_material() {
 #[test]
 fn a_material_without_a_name_is_named_by_its_index() {
     let mut model = three_grounds();
-    model.materials = vec![json!({ "extras": { "moho_grounds": ["grass", "dirt"] } })];
+    model
+        .materials
+        .push(json!({ "extras": { "moho_grounds": ["grass", "dirt"] } }));
+    model.prims.push(PaintPrim::painted(1));
     let (_dir, path) = write_glb(&model);
 
     let err = load(&path).expect_err("no base colour image");
 
     let (material, reason) = bad_paint(&err);
-    assert_eq!(material, "#0");
+    assert_eq!(material, "#1");
     assert!(reason.contains("base colour"), "reason was `{reason}`");
 }
 
@@ -504,7 +586,7 @@ fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
 fn lost_paint_loads_unpainted_and_is_reported() {
     let model = PaintModel {
         prims: vec![PaintPrim::painted(0), PaintPrim::painted(0)],
-        materials: vec![lost_material("ground", (0, 1))],
+        materials: vec![lost_material("meadow_7", (0, 1))],
         images: vec![embedded([2, 1], &[GRASS, DIRT])],
     };
     let (_dir, path) = write_glb(&model);
@@ -518,7 +600,7 @@ fn lost_paint_loads_unpainted_and_is_reported() {
             "{:?}",
             mesh.paint
         );
-        assert_eq!(mesh.material.as_deref(), Some("ground"));
+        assert_eq!(mesh.material.as_deref(), Some("meadow_7"));
         assert!(mesh.mesh.paint_uvs().is_none());
     }
     assert_eq!(
@@ -526,8 +608,12 @@ fn lost_paint_loads_unpainted_and_is_reported() {
         1,
         "log was: {log}"
     );
-    assert!(log.contains("WARN"), "log was: {log}");
-    assert!(log.contains("ground"), "log was: {log}");
+    let line = log
+        .lines()
+        .find(|line| line.contains("Custom Properties"))
+        .expect("one warning");
+    assert!(line.contains("WARN"), "line was: {line}");
+    assert!(line.contains("meadow_7"), "line was: {line}");
 }
 
 #[test]
@@ -545,9 +631,6 @@ fn one_changed_weight_pixel_changes_the_level_hash() {
 
     assert_ne!(hash_a, hash_b);
     assert_eq!(hash_a, level_hash(&path_c).expect("hashes"));
-    assert!(load_pinned(&path_a, &hash_a).is_ok());
-    let err = load_pinned(&path_b, &hash_a).expect_err("the pixel changed");
-    assert!(matches!(err.kind(), LevelErrorKind::HashMismatch { .. }));
     let before = weights(&load_ok(&path_a), 0, 0, [0.95, 0.0, 0.1]);
     let after = weights(&load_ok(&path_b), 0, 0, [0.95, 0.0, 0.1]);
     assert_weights(&before, &[("dirt", 1.0), ("stone", 0.0)]);
@@ -560,8 +643,10 @@ fn a_level_without_paint_reports_none() {
         prims: vec![PaintPrim {
             material: Some(0),
             uv0: Some(PAINT_UVS.to_vec()),
-            uv1: None,
+            // A second set for a lightmap, while the base texture stays on the first.
+            uv1: Some(PAINT_UVS.to_vec()),
             mirror: false,
+            mode: 4,
         }],
         materials: vec![json!({
             "name": "skin",

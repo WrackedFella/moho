@@ -244,8 +244,9 @@ fn the_border_pixel_holds_to_the_edge() {
 #[test]
 fn maps_of_different_sizes_agree_on_position() {
     // First map 2x1: left pixel grass, right pixel dirt. Second map 4x1: left two pixels
-    // snow, right two mud. At u = 0.3 the first map is 0.9 grass and 0.1 dirt, the second
-    // all snow; the sum is 2, so each is halved.
+    // snow, right two mud. At u = 0.6 the first map is 0.3 grass and 0.7 dirt, the second
+    // 0.1 snow and 0.9 mud; the sum is 2, so each is halved. Reading the second map with the
+    // first map's pixel coordinates would give other weights.
     let first = map([2, 1], &[[255, 0, 0, 0], [0, 255, 0, 0]]);
     let second = map(
         [4, 1],
@@ -258,17 +259,17 @@ fn maps_of_different_sizes_agree_on_position() {
     );
     let paint = GroundPaint::from_maps(names(8), first, Some(second));
 
-    let weights = at(&paint, 0.3, 0.1);
+    let weights = at(&paint, 0.6, 0.1);
 
     assert_weights(
         &weights,
         &[
-            ("grass", 0.45),
-            ("dirt", 0.05),
+            ("grass", 0.15),
+            ("dirt", 0.35),
             ("stone", 0.0),
             ("sand", 0.0),
-            ("snow", 0.5),
-            ("mud", 0.0),
+            ("snow", 0.05),
+            ("mud", 0.45),
             ("clay", 0.0),
             ("moss", 0.0),
         ],

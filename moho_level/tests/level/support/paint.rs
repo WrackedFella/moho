@@ -23,6 +23,8 @@ pub struct PaintPrim {
     pub uv1: Option<Vec<[f32; 2]>>,
     /// Put the quad under a node scaled by -1 along X, which mirrors it.
     pub mirror: bool,
+    /// The glTF primitive mode: 4 for triangles, 1 for lines.
+    pub mode: u32,
 }
 
 impl PaintPrim {
@@ -33,6 +35,7 @@ impl PaintPrim {
             uv0: None,
             uv1: Some(PAINT_UVS.to_vec()),
             mirror: false,
+            mode: 4,
         }
     }
 }
@@ -158,7 +161,8 @@ fn build(model: &PaintModel) -> (Value, Vec<u8>) {
             &indices,
             json!({ "componentType": 5125, "count": 6, "type": "SCALAR" }),
         );
-        let mut primitive = json!({ "attributes": attributes, "indices": indices, "mode": 4 });
+        let mut primitive =
+            json!({ "attributes": attributes, "indices": indices, "mode": prim.mode });
         if let Some(material) = prim.material {
             primitive["material"] = json!(material);
         }
@@ -185,6 +189,10 @@ fn build(model: &PaintModel) -> (Value, Vec<u8>) {
                     } else {
                         "image/png"
                     };
+                    json!({ "name": name, "bufferView": view, "mimeType": mime })
+                }
+                ImageData::EmbeddedAs { bytes, mime } => {
+                    let view = add_view(&mut blob, &mut views, bytes);
                     json!({ "name": name, "bufferView": view, "mimeType": mime })
                 }
                 _ => panic!("the paint builder writes only file and embedded images"),
