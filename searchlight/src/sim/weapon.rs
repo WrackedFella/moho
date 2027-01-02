@@ -487,13 +487,7 @@ impl SearchlightSim {
         }
         self.interrupt_action();
         self.cooldown = 0;
-        match self.handling().draw {
-            0 => {
-                self.weapon = Weapon::Ready;
-                self.outbox.push(Feedback::Drawn);
-            }
-            ticks => self.weapon = Weapon::Drawing(ticks),
-        }
+        self.take_out();
     }
 
     /// The half-angle in radians of the cone the player's next shot leaves in.
