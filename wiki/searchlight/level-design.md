@@ -19,7 +19,9 @@ two and the other links to it. If a rule here clashes with a tenet, the tenet wi
 | **Proposed** | Not decided. Trial it, but don't fail a level on it |
 
 Checks and distances are starting values until a walk has tested them. A walk can change a number; only Justin
-changes a rule.
+changes a rule. Proposed rules name what they rest on; the evidence is weighed in the
+[level research](https://claude.ai/artifact/MfTGR48jKa1tWoXA27C2JX). "Excerpt" means we saw only a search summary of the
+source.
 
 ## Order of work
 
@@ -68,7 +70,8 @@ enemies in the building and a player defending it.
 fighting over has a walkable way in, and a perch only the player can reach is rare and deliberate.
 - *Check (blocks):* each fight place has a way in with no ladder, ledge or door under 1.6 m. List the player-only
   perches, with a reason for each.
-- **Approved**
+- **Approved.** *Proposed exception:* a short cut enemies can't take isn't a perch and needn't be rare. Bungie kept
+  such moves under 5 s in Halo 3
 
 **G4. Small plants decorate, and never pass for cover.** Decoration stays under 0.3 m. Taller thin plants, such as
 cattails and flower stems, are fine while they are too sparse to read as cover. Anything a player would hide in must
@@ -85,6 +88,8 @@ bare.
 **G6. A fight has a safe side and a front.** On each of the two to four ways in, the player meets cover to recover
 behind, then open ground, then the enemy's side. With one way in there is no choice (tenet 6); with many more there
 is no front. This cover comes before the fight; G2's last piece is at the wall.
+It has to last through a reload or a bandage, and it stands in clusters with open ground between them, not in an even
+scatter.
 - *Check (plan):* mark the three parts for each way in. The cover comes before the first spot an enemy post can see.
 - **Proposed.** [Bungie's Halo 3 slides](https://archive.org/details/GDC2008Zak);
   [Gears of War 3's Trenches](https://media.gdcvault.com/gdc2012/slides/Jim_Brown_LevelDesignInADay_LegacyOfFail.pdf)
@@ -119,11 +124,12 @@ scouting or for shooting.
 away is little use when it has no safe side.
 - *Check (plan):* every 20 m along a route, look in eight directions. Something blocks the view within about 50 m in
   at least three.
-- **Proposed.** DICE on Battlefield 2042's maps (search excerpt, not checked); the numbers are ours
+- **Proposed.** [DICE on Battlefield 2042's maps](https://www.ea.com/games/battlefield/battlefield-2042/community/battlefield-core-feedback-maps-kick-off)
+  (excerpt); the numbers are ours
 
 **O4. The ground hides the next place, then shows it.** Big landforms are seen from afar and steer the player.
-Middle-sized ones block the view between neighbouring places until the player rounds or tops them. O2 limits what a
-height sees; this is about the routes.
+Middle-sized ones block the view between neighbouring places until the player rounds or tops them. Places pull unequally: evenly spread
+towers felt like a guided tour in Nintendo's tests. O2 limits what a height sees; this is about the routes.
 - *Check (ground):* walking a main route, a neighbour comes into view at one clear moment, not from the start. The
   level's one or two biggest landmarks are exempt.
 - **Proposed.** [Nintendo's talk on Zelda's terrain](https://gist.github.com/idbrii/e39fe96279aa1670319bfa521d907399)
@@ -132,8 +138,9 @@ height sees; this is about the routes.
 **O5. Quiet stretches hold something to notice.** Not a fight: a wreck, a view, tracks, a far sound, a choice of
 path. Quiet is wanted (GDD §5.1, Pace); empty is not.
 - *Check (contents):* on each route, no more than about 100 m (50 s at a walk) passes without one.
-- **Proposed.** CD Projekt's 40 s rule for The Witcher 3 and STALKER 2 players' complaints about empty walks (search
-  excerpts, not checked); the distance is ours
+- **Proposed.** [The Witcher 3's 40 s rule](https://www.tweaktown.com/news/59420/witcher-3s-40-second-rule-kept-players-engaged/index.html)
+  (excerpt), which is 75 m at our walk, and STALKER 2 players' complaints about empty walks (excerpts); the distance
+  is ours
 
 **O6. Plants follow water, shade and the level's history.** Reeds and thickets where it is wet, patches with bare
 ground between them where it is dry, old trees only where trees could stand before the change, and a belt of shrubs
@@ -167,12 +174,12 @@ or smells different, and each danger shows in the one it belongs to (tenet 8).
 - **Proposed.** Our reasoning from tenet 8. The Galleries' gate room tries it with three passages
 
 **C4. Rooms take turns: tight and wide, fight and no fight.** No two rooms look alike, and no more than two in a row
-ask the same thing of the player.
+ask the same thing of the player. A generated dungeon needs hand-made rooms at its key points for this.
 - *Check (blocks):* label each room along each route with its size and what the player does there. Three equal labels
   in a row fail. From a screenshot of any room, a player who has been through once points to it on the plan.
 - **Proposed.** Half-Life 2's pacing, from the
-  [GDC China 2014 layout workshop](https://media.gdcvault.com/gdcchina14/presentations/833762_JoelBurgess_MattScott_LeePerry_2_Layout_EN.pdf);
-  player complaints about Oblivion's look-alike dungeons (search excerpt, not checked)
+  [GDC China 2014 pacing workshop](https://media.gdcvault.com/gdcchina14/presentations/833762_JoelBurgess_MattScott_LeePerry_3_Pacing_EN.pdf);
+  player complaints about Oblivion's look-alike dungeons (excerpts)
 
 **C5. One way in can be walked unheard.** On concrete a walking step carries about 8 m and a jogging one 30 m, and a
 wall halves it (GDD §4.11). Slow play should pay indoors too.
@@ -183,7 +190,8 @@ wall halves it (GDD §4.11). Slow play should pay indoors too.
 **C6. The goal is seen before it can be reached.** A window, grating or drop shows the last room, or its light, on the
 way there. With the short way out at the end (GDD §5.1, Dungeons), the player never walks back through cleared rooms.
 - *Check (plan):* one sight line reaches the last room from a place the player passes before it.
-- **Proposed.** The same layout workshop
+- **Proposed.** The [layout workshop](https://media.gdcvault.com/gdcchina14/presentations/833762_JoelBurgess_MattScott_LeePerry_2_Layout_EN.pdf)
+  of the same series
 
 Nobody we found gives trustworthy room sizes. Ours come from walking the Galleries.
 
