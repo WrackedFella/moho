@@ -661,6 +661,12 @@ fn a_climb_restored_halfway_plays_on_the_same() {
     original.drain_feedback();
     restored.drain_feedback();
     let command = firing(climbing(1.0));
+    let view = |sim: &SearchlightSim| (sim.player().yaw, sim.player().pitch);
+    assert_eq!(
+        view(&restored),
+        view(&original),
+        "the view before the climb"
+    );
 
     let mut left_at = None;
     let mut fired = Vec::new();
@@ -668,6 +674,7 @@ fn a_climb_restored_halfway_plays_on_the_same() {
         original.tick(&command, DT);
         restored.tick(&command, DT);
 
+        assert_eq!(view(&restored), view(&original), "tick {tick}: the view");
         assert_eq!(
             restored.weapon_readout(),
             original.weapon_readout(),
@@ -716,6 +723,34 @@ fn a_climb_restored_halfway_plays_on_the_same() {
         Some(left + DRAW as usize),
         "the rifle fired once it was drawn, and not before"
     );
+}
+
+#[test]
+fn a_weapon_with_no_draw_time_is_ready_on_the_tick_of_leaving() {
+    let mut config = config();
+    config.weapons.insert(
+        ItemId::new("test_rifle"),
+        FirearmDef {
+            draw_ticks: 0,
+            ..rifle_def()
+        },
+    );
+    let mut sim = halfway_up_with(config);
+    sim.drain_feedback();
+
+    sim.tick(&firing(using()), DT);
+    let mut log = vec![sim.drain_feedback()];
+    log.extend(pulling_for(&mut sim, 3));
+
+    assert_eq!(sim.on_ladder(), None, "still on the ladder");
+    assert_eq!(ticks_with(&log, &Feedback::Drawn), [0], "{log:?}");
+    assert_eq!(
+        log[0].iter().filter(|fb| **fb == Feedback::Drawn).count(),
+        1,
+        "{log:?}"
+    );
+    assert!(!sim.is_away(), "the rifle is still away");
+    assert_eq!(fired_on(&log).first().copied(), Some(1), "{log:?}");
 }
 
 /// Ticks the trigger held on `sim` for `ticks` ticks and returns each tick's feedback.

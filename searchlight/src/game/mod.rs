@@ -917,7 +917,7 @@ impl Game for SearchlightGame {
         }
         self.previous_bob = self.bob;
         let player = self.mode.sim().player();
-        // A dead player's sim stops moving them, so their last velocity must not keep the view bobbing.
+        // A dead player does not walk, and a fall is no step, so the last velocity must not keep the view bobbing.
         self.bob = if self.mode.sim().player_body().is_dead() {
             Bob::REST
         } else {

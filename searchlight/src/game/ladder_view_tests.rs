@@ -254,6 +254,15 @@ fn aiming_on_a_ladder_does_not_zoom() {
         game.command();
     }
 
+    assert!(
+        floor.aim_look_scale() < 1.0,
+        "aiming on the floor never slowed the look"
+    );
+    assert_eq!(
+        ladder.aim_look_scale(),
+        1.0,
+        "the look slowed on the ladder"
+    );
     let on_floor = drawn_play_fov(&mut floor, &mut ProjectionRenderer::default());
     let on_ladder = drawn_play_fov(&mut ladder, &mut ProjectionRenderer::default());
 
