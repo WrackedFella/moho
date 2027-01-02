@@ -10,6 +10,7 @@
 #                                wait    <n>  <key>  <why>
 #                                comment <n>  <key>  <text to post once>
 #   chain.sh footprint         prints the Footprint paths of an issue body read from stdin
+#   chain.sh shared [file]     prints the `Shared wiring files` of CLAUDE.md (or of `file`)
 #
 # A queued item whose tech-spec Footprint (the backticked paths in its `### Footprint`
 # list, any number per line) names a path that an open PR into `dev` changes is held until that PR merges or
@@ -18,6 +19,8 @@
 # The same hold applies against the Footprints of items whose run is in flight with no PR
 # yet, and of items started earlier in the same pass, so two overlapping items never start
 # together. A Footprint path `x.rs` also covers `x/**`, so it survives a file becoming a folder.
+# A file in CLAUDE.md's `Shared wiring files` is never an overlap in any of these holds
+# (D0124). Entries are exact paths; one that is not an existing file is ignored, so it holds.
 #
 # Slots: `AGENT_MAX_RUNS` counts unattended runs, one per work item. A run of an item that
 # is `agent-paused` or already has an open PR into `dev` (`Closes #<n>`) holds no slot: it
@@ -45,6 +48,14 @@ FOOTPRINT_JQ='def footprint: (. // "") | split("\n")
             .p += [$l | scan("`([^`]*)`") | .[0] | select(test("^[^ ]+$"))]
         else . end)
     | .p | map(rtrimstr("/") | select(test("[/.]")) | select(test("^(wiki|_todo)/") | not));'
+
+# The backticked entries on the setting's own line that name an existing file.
+shared() {
+    { sed -n 's/^- \*\*Shared wiring files:\*\*//p' "$1" | grep -o '`[^`]*`' || true; } \
+        | tr -d '`\r' | while IFS= read -r p; do
+            if [ -f "$p" ]; then printf '%s\n' "$p"; fi
+        done
+}
 
 gather() {
     : "${GH_REPO:?}"
@@ -90,8 +101,10 @@ gather() {
         c=$(gh api "repos/$GH_REPO/pulls/$n" --jq '[(.body // "") | scan("(?i)closes #([0-9]+)") | .[0] | tonumber]')
         prs=$(jq --argjson n "$n" --argjson f "$f" --argjson c "$c" '. + [{number: $n, files: $f, closes: $c}]' <<<"$prs")
     done
-    jq -n --argjson items "$items" --argjson prs "$prs" --argjson active "$active" --argjson runs "$runs" --arg cap "${AGENT_MAX_RUNS:-1}" \
-        '{cap: ($cap | tonumber? // 1), active: $active, runs: $runs, prs: $prs, items: $items}'
+    local wiring
+    wiring=$(shared CLAUDE.md | jq -R . | jq -s .)
+    jq -n --argjson shared "$wiring" --argjson items "$items" --argjson prs "$prs" --argjson active "$active" --argjson runs "$runs" --arg cap "${AGENT_MAX_RUNS:-1}" \
+        '{cap: ($cap | tonumber? // 1), active: $active, runs: $runs, prs: $prs, items: $items, shared: $shared}'
 }
 
 decide() {
@@ -108,23 +121,27 @@ decide() {
             $f == $p or ($f | startswith($p + "/"))
             or ($p | endswith(".rs") and ($f | startswith(($p | rtrimstr(".rs")) + "/")))
             or ($p | contains("*") and ($f | test($p | globre)));
-        def hits($i; $prs):
+        # Whether the file, or the narrower path, where two paths meet is a shared wiring file.
+        def wiring($m; $shared): $shared | index([$m]) != null;
+        def hits($i; $prs; $shared):
             [$prs[] | . as $pr
              | ([$i.footprint[] | . as $p
                  | $pr.files[] | . as $f
-                 | select(covers($p; $f))]
+                 | select(covers($p; $f) and (wiring($f; $shared) | not))]
                 | unique) as $h
              | select(($h | length) > 0) | {number, files: $h}];
         # The paths of $a and $b that cover one another, as `a`, or `a` and `b` when they differ.
-        def overlap($a; $b):
+        def overlap($a; $b; $shared):
             [$a[] | . as $x | $b[] | . as $y
-             | select(covers($x; $y) or covers($y; $x)) | if $x == $y then $x else "\($x) and \($y)" end] | unique;
+             | select(covers($x; $y) or covers($y; $x))
+             | select(wiring(if covers($x; $y) then $y else $x end; $shared) | not) | if $x == $y then $x else "\($x) and \($y)" end] | unique;
         # Running items with no PR yet: the items whose runs hold a slot, with their Footprints.
         def live($runs; $prs):
             [$runs[] | . as $r | select(($r.labels | index("agent-paused") | not)
                 and ([$prs[].closes[]?] | index($r.issue) | not))];
         .cap as $cap
         | (.prs // []) as $prs
+        | (.shared // []) as $shared
         # Runs of items that wait for a person or already have a PR hold no slot.
         | live(.runs // []; $prs) as $live
         | ($live | map(.issue) | unique | length) as $held
@@ -133,8 +150,8 @@ decide() {
             ($i.blockers | map(select(.state == "closed" and .state_reason != "completed")) | map("#\(.number)")) as $dropped
             | ($i.blockers | map(select(.state == "open" and ((.labels // []) | index("agent-paused"))) | "#\(.number)")) as $paused
             | ([$live[] | select(.issue != $i.number) | . as $r
-                | {number: $r.issue, paths: overlap($i.footprint; $r.footprint // [])} | select((.paths | length) > 0)] | first) as $run
-            | ([.claimed[] | select(overlap($i.footprint; .paths) | length > 0)] | first) as $c
+                | {number: $r.issue, paths: overlap($i.footprint; $r.footprint // []; $shared)} | select((.paths | length) > 0)] | first) as $run
+            | ([.claimed[] | select(overlap($i.footprint; .paths; $shared) | length > 0)] | first) as $c
             | if ($i.labels | index("agent-paused")) then .out += [stop($i.number; $i.markers; "paused";
                   "This item is paused for a human answer. The chain waits for a comment starting with `Resume`.")]
               elif ($i.labels | index("agent-ready")) then .out += [line("wait"; $i.number; "running"; "already agent-ready")]
@@ -147,8 +164,8 @@ decide() {
                   else line("wait"; $i.number; "blocked"; "\($i.open_blockers // "unknown") open blocker(s)") end]
               elif ($dropped | length) > 0 then .out += [stop($i.number; $i.markers; "blocker-dropped";
                   "The chain stops here: blocker \($dropped | join(", ")) closed without completing. A person decides whether this item still runs; remove the dependency to let it start.")]
-              elif (hits($i; $prs) | length) > 0 then
-                  (hits($i; $prs)) as $h
+              elif (hits($i; $prs; $shared) | length) > 0 then
+                  (hits($i; $prs; $shared)) as $h
                   | .out += [stop($i.number; $i.markers; "footprint";
                       "The chain holds this item: open PR #\($h[0].number) changes \($h[0].files | join(", ")) from its Footprint. It starts when that PR merges or closes.")]
               elif $run != null then
@@ -168,5 +185,6 @@ case "${1:-}" in
     gather) gather ;;
     decide) decide "$2" ;;
     footprint) jq -Rrs "$FOOTPRINT_JQ"'footprint[]' ;;
-    *) echo "usage: $0 gather | decide <facts.json> | footprint" >&2; exit 2 ;;
+    shared) shared "${2:-CLAUDE.md}" ;;
+    *) echo "usage: $0 gather | decide <facts.json> | footprint | shared [file]" >&2; exit 2 ;;
 esac
