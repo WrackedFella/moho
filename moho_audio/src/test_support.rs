@@ -18,6 +18,7 @@ pub struct VoiceRecord {
     pub volume: f32,
     pub looped: bool,
     pub pan: Option<StereoGain>,
+    pub low_pass_hz: Option<f32>,
     pub stopped: bool,
     pub detached: bool,
 }
@@ -49,13 +50,14 @@ impl AudioOutput for RecordingOutput {
             volume: playback.volume,
             looped: playback.looped,
             pan: playback.pan,
+            low_pass_hz: playback.low_pass_hz,
             stopped: false,
             detached: false,
         });
         Ok(voices.len() - 1)
     }
 
-    fn set_volume(&mut self, voice: &usize, volume: f32) {
+    fn set_volume(&mut self, voice: &mut usize, volume: f32) {
         self.voices.borrow_mut()[*voice].volume = volume;
     }
 
@@ -70,36 +72,40 @@ impl AudioOutput for RecordingOutput {
 
 /// A mono 16-bit PCM WAV of `samples` samples, every one equal to `amplitude`.
 pub fn wav_bytes(samples: u32, amplitude: i16) -> Vec<u8> {
-    const CHANNELS: u16 = 1;
-    const BITS: u16 = 16;
-    let data_len = samples * u32::from(BITS / 8);
-    let block_align = CHANNELS * BITS / 8;
-
-    let mut wav = Vec::with_capacity(44 + data_len as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&CHANNELS.to_le_bytes());
-    wav.extend_from_slice(&WAV_SAMPLE_RATE.to_le_bytes());
-    wav.extend_from_slice(&(WAV_SAMPLE_RATE * u32::from(block_align)).to_le_bytes());
-    wav.extend_from_slice(&block_align.to_le_bytes());
-    wav.extend_from_slice(&BITS.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    for _ in 0..samples {
-        wav.extend_from_slice(&amplitude.to_le_bytes());
-    }
-    wav
+    pcm_wav(1, &vec![amplitude; samples as usize])
 }
 
 /// A stereo 16-bit PCM WAV of `frames` frames, every frame `(left, right)`.
 pub fn stereo_wav_bytes(frames: u32, left: i16, right: i16) -> Vec<u8> {
-    const CHANNELS: u16 = 2;
+    let samples: Vec<i16> = (0..frames).flat_map(|_| [left, right]).collect();
+    pcm_wav(2, &samples)
+}
+
+/// A mono 16-bit PCM WAV of `frames` samples of a sine at `hz`, peaking at `amplitude`.
+pub fn tone_wav_bytes(frames: u32, hz: f32, amplitude: i16) -> Vec<u8> {
+    let samples: Vec<i16> = (0..frames).map(|n| sine(n, hz, amplitude)).collect();
+    pcm_wav(1, &samples)
+}
+
+/// A stereo 16-bit PCM WAV of `frames` frames with a sine at `hz` in the left channel and
+/// silence in the right.
+pub fn left_tone_wav_bytes(frames: u32, hz: f32, amplitude: i16) -> Vec<u8> {
+    let samples: Vec<i16> = (0..frames)
+        .flat_map(|n| [sine(n, hz, amplitude), 0])
+        .collect();
+    pcm_wav(2, &samples)
+}
+
+fn sine(frame: u32, hz: f32, amplitude: i16) -> i16 {
+    let phase = std::f32::consts::TAU * hz * frame as f32 / WAV_SAMPLE_RATE as f32;
+    (phase.sin() * f32::from(amplitude)).round() as i16
+}
+
+/// A 16-bit PCM WAV at [`WAV_SAMPLE_RATE`] of interleaved `samples` in `channels` channels.
+fn pcm_wav(channels: u16, samples: &[i16]) -> Vec<u8> {
     const BITS: u16 = 16;
-    let block_align = CHANNELS * BITS / 8;
-    let data_len = frames * u32::from(block_align);
+    let block_align = channels * BITS / 8;
+    let data_len = u32::try_from(samples.len() * 2).expect("a fixture is far under 4 GiB");
 
     let mut wav = Vec::with_capacity(44 + data_len as usize);
     wav.extend_from_slice(b"RIFF");
@@ -107,18 +113,85 @@ pub fn stereo_wav_bytes(frames: u32, left: i16, right: i16) -> Vec<u8> {
     wav.extend_from_slice(b"WAVEfmt ");
     wav.extend_from_slice(&16u32.to_le_bytes());
     wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&CHANNELS.to_le_bytes());
+    wav.extend_from_slice(&channels.to_le_bytes());
     wav.extend_from_slice(&WAV_SAMPLE_RATE.to_le_bytes());
     wav.extend_from_slice(&(WAV_SAMPLE_RATE * u32::from(block_align)).to_le_bytes());
     wav.extend_from_slice(&block_align.to_le_bytes());
     wav.extend_from_slice(&BITS.to_le_bytes());
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data_len.to_le_bytes());
-    for _ in 0..frames {
-        wav.extend_from_slice(&left.to_le_bytes());
-        wav.extend_from_slice(&right.to_le_bytes());
+    for sample in samples {
+        wav.extend_from_slice(&sample.to_le_bytes());
     }
     wav
+}
+
+/// A mono 16-bit 44.1 kHz FLAC of `samples` samples (1 to 65 535), every one equal to
+/// `amplitude`: a `STREAMINFO` block and one constant-subframe frame.
+pub fn flac_bytes(samples: u32, amplitude: i16) -> Vec<u8> {
+    const STREAMINFO_LEN: u32 = 34;
+    const BITS_PER_SAMPLE: u64 = 16;
+    let block_size = u16::try_from(samples).expect("a FLAC frame here holds under 65 536 samples");
+
+    let mut flac = Vec::new();
+    flac.extend_from_slice(b"fLaC");
+    // Last metadata block, type 0 (STREAMINFO), 24-bit length.
+    flac.push(0x80);
+    flac.extend_from_slice(&STREAMINFO_LEN.to_be_bytes()[1..]);
+    flac.extend_from_slice(&block_size.to_be_bytes());
+    flac.extend_from_slice(&block_size.to_be_bytes());
+    // Frame sizes unknown.
+    flac.extend_from_slice(&[0; 6]);
+    // Sample rate (20 bits), channels minus one (3), bits minus one (5), total samples (36).
+    let packed =
+        (u64::from(WAV_SAMPLE_RATE) << 44) | ((BITS_PER_SAMPLE - 1) << 36) | u64::from(samples);
+    flac.extend_from_slice(&packed.to_be_bytes());
+    // MD5 of the audio: unknown.
+    flac.extend_from_slice(&[0; 16]);
+
+    let frame_start = flac.len();
+    // Sync, fixed block size; 16-bit block size at the end; 44.1 kHz; mono; 16 bits.
+    flac.extend_from_slice(&[0xFF, 0xF8, 0x79, 0x08]);
+    // Frame number 0, then the block size minus one.
+    flac.push(0x00);
+    flac.extend_from_slice(&(block_size - 1).to_be_bytes());
+    flac.push(crc8(&flac[frame_start..]));
+    // Constant subframe, then its one sample.
+    flac.push(0x00);
+    flac.extend_from_slice(&amplitude.to_be_bytes());
+    let crc = crc16(&flac[frame_start..]);
+    flac.extend_from_slice(&crc.to_be_bytes());
+    flac
+}
+
+/// FLAC's frame header checksum: CRC-8, polynomial 0x07.
+fn crc8(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(0u8, |mut crc, byte| {
+        crc ^= byte;
+        for _ in 0..8 {
+            crc = if crc & 0x80 != 0 {
+                (crc << 1) ^ 0x07
+            } else {
+                crc << 1
+            };
+        }
+        crc
+    })
+}
+
+/// FLAC's frame checksum: CRC-16, polynomial 0x8005.
+fn crc16(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0u16, |mut crc, byte| {
+        crc ^= u16::from(*byte) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x8005
+            } else {
+                crc << 1
+            };
+        }
+        crc
+    })
 }
 
 /// Asserts two volumes agree within f32 rounding.

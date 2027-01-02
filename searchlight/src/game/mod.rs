@@ -121,7 +121,7 @@ mod walk_key_tests;
 mod weapon_panel_tests;
 
 use self::audio::CalloutSounds;
-use self::grounds::GroundMeshes;
+use self::grounds::SurfaceMeshes;
 use self::hud_draw::Crosshair;
 use self::staging::{EnemyRig, HeldStage, Paint, Segment, push_quad};
 use self::tracers::impact_style;
@@ -150,7 +150,7 @@ struct Stage {
     backdrop: Scene,
     segments: Vec<Segment>,
     /// The level's textured ground.
-    grounds: GroundMeshes,
+    grounds: SurfaceMeshes,
     dummy_material: u32,
     struck_material: u32,
     tracer_material: u32,

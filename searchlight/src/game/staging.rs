@@ -16,7 +16,7 @@ use crate::tuning::{SHIPPED_ELBOW_DROP_SPEED, SHIPPED_LOW_STANCE};
 /// in metres.
 const ELBOW_DROP: f32 = 1.0;
 
-use super::grounds::{GroundMeshes, LevelGround};
+use super::grounds::{LevelSurface, SurfaceMeshes};
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
     FOV_DEGREES, Feedback, FramePose, GrabOffset, HeldModels, HitVolume, InstanceGpu, LeanTuning,
@@ -506,7 +506,7 @@ impl Stage {
             scene,
             backdrop: Scene::new(),
             segments: Vec::new(),
-            grounds: GroundMeshes::default(),
+            grounds: SurfaceMeshes::default(),
             dummy_material,
             struck_material,
             tracer_material,
@@ -859,7 +859,7 @@ impl Stage {
 
     /// Draws `meshes` as the arena, the one named `floor` in the glossy [`Paint::ArenaFloor`],
     /// those named `mark` in [`Paint::ArenaMark`], those named `mark_run` in
-    /// [`Paint::ArenaMarkRun`], those named after a [`LevelGround`] as that ground and the rest,
+    /// [`Paint::ArenaMarkRun`], those named after a [`LevelSurface`] as that surface and the rest,
     /// or any past the end of `material_names`, in [`Paint::Arena`]. The `mirrors` are declared under ids from 0 and the `water` under the
     /// ids after them.
     pub(super) fn add_named_arena(
@@ -883,10 +883,14 @@ impl Stage {
         for (index, mesh) in meshes.into_iter().enumerate() {
             let id = crate::arena::arena_mesh_id(index);
             let name = material_names.get(index).and_then(Option::as_deref);
-            if let Some(ground) = name.and_then(LevelGround::of) {
-                let material = self.scene.material_table.find_or_push(&ground);
-                self.grounds
-                    .add(self.scene.world_meshes_mut(), id, &mesh, (ground, material));
+            if let Some(surface) = name.and_then(LevelSurface::of) {
+                let material = self.scene.material_table.find_or_push(&surface);
+                self.grounds.add(
+                    self.scene.world_meshes_mut(),
+                    id,
+                    &mesh,
+                    (surface, material),
+                );
                 continue;
             }
             let material = match name {
@@ -1924,8 +1928,11 @@ mod mutation_tests {
     }
 
     #[test]
-    fn each_ground_draws_in_a_texture_of_its_own_every_frame() {
-        let names = ["grass", "dirt", "stone", "reeds", "rock", "grass", "wall"];
+    fn each_surface_draws_in_a_texture_of_its_own_every_frame() {
+        let names = [
+            "grass", "dirt", "stone", "reeds", "rock", "grass", "wall", "brick", "concrete",
+            "wood", "shingles",
+        ];
         let mut stage = Stage::new();
         let meshes = (0..names.len())
             .map(|i| box_mesh(Vec3::X * 5.0 * i as f32, Vec3::ONE))
@@ -1937,13 +1944,13 @@ mod mutation_tests {
         draw_once(&mut stage, &mut renderer);
         draw_once(&mut stage, &mut renderer);
 
-        // The plain wall is drawn first, then the grounds in the level's order.
+        // The plain wall is drawn first, then the surfaces in the level's order.
         let drawn = &renderer.drawn_textures;
         assert_eq!(drawn.len(), names.len());
         assert_eq!(drawn[0], 0, "the wall has no texture");
         assert_eq!(drawn[1], drawn[6], "both grass meshes share one");
         let distinct: std::collections::BTreeSet<u32> = drawn.iter().copied().collect();
-        assert_eq!(distinct.len(), 6);
+        assert_eq!(distinct.len(), names.len() - 1);
     }
 
     #[test]

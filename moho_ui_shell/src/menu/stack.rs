@@ -63,25 +63,27 @@ impl<A> MenuStack<A> {
     }
 
     /// Readies the stack for a screen to open over the current one: a modifier released while no
-    /// screen was open is forgotten.
+    /// screen was open is forgotten, and no key down is a tap or a hold any more.
     fn opening(&mut self) {
         self.dragging = None;
+        self.waiting.clear();
         if self.screens.is_empty() {
-            self.forget_modifiers();
+            self.forget_held_keys();
         }
     }
 
     /// Closes the top screen, discarding the values staged on it; the one below keeps the focus
-    /// it had.
+    /// it had. No key down is a tap or a hold any more.
     pub fn pop(&mut self) {
         self.dragging = None;
+        self.waiting.clear();
         self.screens.pop();
     }
 
     /// Closes every screen.
     pub fn clear(&mut self) {
         self.dragging = None;
-        self.forget_modifiers();
+        self.forget_held_keys();
         self.screens.clear();
     }
 
@@ -106,10 +108,11 @@ impl<A> MenuStack<A> {
         }
     }
 
-    /// Forgets the held modifiers: their release went where the stack cannot see it, so a modifier
-    /// counts again only once it is pressed again.
-    pub(crate) fn forget_modifiers(&mut self) {
+    /// Forgets the held modifiers and the keys waiting to be a tap or a hold: their release went
+    /// where the stack cannot see it, so a modifier counts again only once it is pressed again.
+    pub(crate) fn forget_held_keys(&mut self) {
         self.modifiers = Modifiers::NONE;
+        self.waiting.clear();
     }
 
     /// Ends a capture in progress without an event.

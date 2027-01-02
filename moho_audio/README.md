@@ -10,7 +10,7 @@ The audio system is built around five core components:
 - **`AudioSource`** - Individual audio file representation with category metadata
 - **`AudioEvent`** - Event types for triggering UI and game sounds
 - **`AudioSettings`** - User-configurable volume controls per category
-- **`AudioOutput`** - The port `AudioSystem` plays through: rodio on the default device in game, a recording fake in tests
+- **`AudioOutput`** - The port `AudioSystem` plays through: Kira on the default device in game, a recording fake in tests
 
 ## 2 Quick Start
 
@@ -48,6 +48,24 @@ audio_system.play_audio_source(&step)?;
 ```
 
 A reach has no effect on a sound without a position.
+
+### 2.2 A sound with something in the way
+
+A game that knows a wall stands between a placed sound and the listener gives a `Blockage`,
+from `Blockage::NONE` to `Blockage::FULL`. The engine takes the high tones away to match, so
+the sound is dull and not only quiet. Volume, side and reach are unchanged.
+
+```rust
+use moho_audio::{AudioSource, Blockage, Reach};
+
+let step = AudioSource::new("assets/sfx/step.wav")
+    .with_position([3.0, 0.0, -2.0])
+    .with_reach(Reach::new(4.0)?)
+    .with_blockage(Blockage::FULL); // an amount outside 0 to 1 is an error from `Blockage::new`
+audio_system.play_audio_source(&step)?;
+```
+
+A blockage has no effect on a sound without a position.
 
 ## 3 Event-Driven Audio
 
@@ -101,11 +119,12 @@ Audio sources are categorized for volume control:
 - **UI Sound Latency**: <5ms (pre-loaded)
 - **Other Sound Latency**: 10-50ms (loaded on-demand)
 - **Memory Usage**: ~1-5MB for cached UI sounds
-- **Background Music**: Streamed (minimal memory overhead)
+- **Background Music**: Streamed, decoded on its own thread while it plays (a looping FLAC is decoded in full, because Kira 0.12.6 cannot return a FLAC stream to its start)
+- **Other sounds**: Decoded in full when they start
 
 ## 8 Thread Safety
 
-`AudioSystem` is **not** `Send` or `Sync` because `rodio` requires staying on the same thread. Always create and use `AudioSystem` on the main thread.
+The main loop owns `AudioSystem`. Other threads reach it through a channel, never by holding it. (Kira's manager and sound handles are themselves `Send + Sync`; this is our rule, not a library limit.)
 
 ## 9 Testing
 

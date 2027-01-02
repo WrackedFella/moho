@@ -1,6 +1,6 @@
 //! Cross-platform audio system for the Moho game engine.
 //!
-//! Built on [`rodio`], this crate provides:
+//! Built on [Kira](https://docs.rs/kira), this crate provides:
 //!
 //! - [`AudioSystem`] — Main playback manager (sound effects, background music)
 //! - [`AudioSource`] — Describes an audio asset with volume, looping, and category
@@ -24,12 +24,12 @@ pub mod audio_source;
 /// The audio system is designed to be modular and easy to integrate
 /// with the existing Moho engine architecture.
 pub mod audio_system;
+mod blockage;
 pub mod error;
+mod kira_output;
 mod output;
 pub mod reach;
-mod rodio_output;
 pub mod spatial;
-mod stereo_gain_source;
 #[cfg(test)]
 mod test_support;
 
@@ -39,6 +39,7 @@ pub use audio_events::AudioEvent;
 pub use audio_settings::AudioSettings;
 pub use audio_source::{AudioCategory, AudioSource};
 pub use audio_system::AudioSystem;
+pub use blockage::Blockage;
 pub use error::{AudioError, AudioResult};
 pub use output::{AudioOutput, Playback};
 pub use reach::Reach;

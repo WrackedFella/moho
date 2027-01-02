@@ -16,6 +16,8 @@ pub struct Playback {
     pub looped: bool,
     /// Per-ear gains for a positioned sound; `None` plays the file's own channels.
     pub pan: Option<StereoGain>,
+    /// Tones above this many hertz are taken away; `None` leaves the sound unfiltered.
+    pub low_pass_hz: Option<f32>,
 }
 
 /// Plays sounds on behalf of [`AudioSystem`](crate::AudioSystem).
@@ -31,7 +33,7 @@ pub trait AudioOutput {
     fn start(&mut self, playback: Playback) -> AudioResult<Self::Voice>;
 
     /// Changes the volume of a playing voice.
-    fn set_volume(&mut self, voice: &Self::Voice, volume: f32);
+    fn set_volume(&mut self, voice: &mut Self::Voice, volume: f32);
 
     /// Stops a voice and releases it.
     fn stop(&mut self, voice: Self::Voice);
