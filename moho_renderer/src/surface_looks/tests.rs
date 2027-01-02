@@ -61,6 +61,31 @@ fn each_textured_look_gets_its_own_layer_and_repeats_every_metres_given() {
 }
 
 #[test]
+fn a_set_without_room_for_its_textures_keeps_every_look_and_colour_in_place() {
+    let looks = SurfaceLooks::new(BTreeMap::from([
+        ("a_plain".to_string(), SurfaceLook::new([0.1, 0.2, 0.3])),
+        ("b_four".to_string(), with_texture([0.4, 0.5, 0.6], 10, 4.0)),
+        ("c_half".to_string(), with_texture([0.7, 0.8, 0.9], 20, 0.5)),
+    ]))
+    .expect("a valid set");
+
+    let untextured = rows_without_textures(&looks);
+
+    let textured = rows(&looks);
+    assert_eq!(untextured.len(), textured.len(), "one row a look");
+    for (index, (bare, full)) in untextured.iter().zip(&textured).enumerate() {
+        assert_eq!(bare.colour, full.colour, "look {index} keeps its colour");
+        assert_eq!(bare.layer, NO_LAYER, "look {index} samples no texture");
+        assert!(
+            bare.per_metre.is_finite() && bare.per_metre > 0.0,
+            "look {index} has a usable scale"
+        );
+    }
+    assert_eq!(untextured[1].colour, [0.4, 0.5, 0.6]);
+    assert_eq!(untextured[2].colour, [0.7, 0.8, 0.9]);
+}
+
+#[test]
 fn a_look_row_has_the_layout_the_shader_reads() {
     let module = shader_module();
     let (_, ty) = module
