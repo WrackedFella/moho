@@ -3,6 +3,7 @@
 use glam::Vec3;
 use searchlight_rules::{BodyPart, MagazineLevel};
 
+use crate::control::ControlAction;
 use crate::mode::Tally;
 use crate::sim::Feedback;
 
@@ -108,6 +109,12 @@ pub fn god_mode_text(vitals: &str, god_mode: bool) -> String {
 /// What the dead player reads in the title, or `None` while alive.
 pub fn death_text(dead: bool) -> Option<&'static str> {
     dead.then_some("Dead - press F8 to restart")
+}
+
+/// The prompt over a control the player can use: the `key` that uses it and what it does,
+/// such as `[F] Next wave`.
+pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
+    todo!("name the use key and the action")
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
@@ -301,6 +308,27 @@ mod feedback_tests {
         assert!(dead.rgba[3] > 0 && dead.rgba[3] < 255, "{dead:?}");
         assert_eq!(death_text(false), None);
         assert_eq!(death_text(true), Some("Dead - press F8 to restart"));
+    }
+}
+
+#[cfg(test)]
+mod use_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn the_use_prompt_names_the_key_and_next_wave() {
+        let prompt = use_prompt("F", ControlAction::NextWave);
+
+        assert_eq!(prompt, "[F] Next wave");
+    }
+
+    #[test]
+    fn the_use_prompt_shows_whatever_key_it_is_given() {
+        let rebound = use_prompt("G", ControlAction::NextWave);
+        let unbound = use_prompt("unbound", ControlAction::NextWave);
+
+        assert_eq!(rebound, "[G] Next wave");
+        assert_eq!(unbound, "[unbound] Next wave");
     }
 }
 

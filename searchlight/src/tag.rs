@@ -12,6 +12,9 @@ pub enum SurfaceTag {
     Part { target: u16, part: BodyPart },
     /// One body part of the player.
     Player(BodyPart),
+    /// The placed control numbered by its place in the arena's control list: stops a ray,
+    /// damages nothing.
+    Control(u16),
 }
 
 /// The engine tag does not encode any [`SurfaceTag`].
@@ -52,6 +55,7 @@ impl From<SurfaceTag> for HitTag {
         match tag {
             SurfaceTag::World => HitTag(WORLD),
             SurfaceTag::Player(part) => HitTag(PLAYER_BASE + part_index(part)),
+            SurfaceTag::Control(_) => todo!("encode a control tag above the player tags"),
             SurfaceTag::Part { target, part } => {
                 HitTag(PART_BASE + ((u32::from(target) << PART_BITS) | part_index(part)))
             }
@@ -101,6 +105,7 @@ mod tests {
             Just(SurfaceTag::World),
             (any::<u16>(), proptest::sample::select(PARTS.to_vec()))
                 .prop_map(|(target, part)| SurfaceTag::Part { target, part }),
+            any::<u16>().prop_map(SurfaceTag::Control),
         ]
     }
 
@@ -176,6 +181,35 @@ mod encoding_tests {
 
             assert_eq!(decoded, Err(UnknownTag(raw)), "tag {raw}");
         }
+    }
+}
+
+#[cfg(test)]
+mod control_encoding_tests {
+    use super::*;
+
+    #[test]
+    fn control_tags_sit_above_every_player_tag() {
+        let last_player = HitTag::from(SurfaceTag::Player(BodyPart::RightLeg));
+
+        for index in [0, 1, u16::MAX] {
+            let control = HitTag::from(SurfaceTag::Control(index));
+
+            assert!(control.0 > last_player.0, "control {index}: {control:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_and_last_control_round_trip_and_differ() {
+        let first = HitTag::from(SurfaceTag::Control(0));
+        let last = HitTag::from(SurfaceTag::Control(u16::MAX));
+
+        assert_ne!(first, last);
+        assert_eq!(SurfaceTag::try_from(first), Ok(SurfaceTag::Control(0)));
+        assert_eq!(
+            SurfaceTag::try_from(last),
+            Ok(SurfaceTag::Control(u16::MAX))
+        );
     }
 }
 
