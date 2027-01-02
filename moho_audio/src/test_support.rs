@@ -72,55 +72,13 @@ impl AudioOutput for RecordingOutput {
 
 /// A mono 16-bit PCM WAV of `samples` samples, every one equal to `amplitude`.
 pub fn wav_bytes(samples: u32, amplitude: i16) -> Vec<u8> {
-    const CHANNELS: u16 = 1;
-    const BITS: u16 = 16;
-    let data_len = samples * u32::from(BITS / 8);
-    let block_align = CHANNELS * BITS / 8;
-
-    let mut wav = Vec::with_capacity(44 + data_len as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&CHANNELS.to_le_bytes());
-    wav.extend_from_slice(&WAV_SAMPLE_RATE.to_le_bytes());
-    wav.extend_from_slice(&(WAV_SAMPLE_RATE * u32::from(block_align)).to_le_bytes());
-    wav.extend_from_slice(&block_align.to_le_bytes());
-    wav.extend_from_slice(&BITS.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    for _ in 0..samples {
-        wav.extend_from_slice(&amplitude.to_le_bytes());
-    }
-    wav
+    pcm_wav(1, &vec![amplitude; samples as usize])
 }
 
 /// A stereo 16-bit PCM WAV of `frames` frames, every frame `(left, right)`.
 pub fn stereo_wav_bytes(frames: u32, left: i16, right: i16) -> Vec<u8> {
-    const CHANNELS: u16 = 2;
-    const BITS: u16 = 16;
-    let block_align = CHANNELS * BITS / 8;
-    let data_len = frames * u32::from(block_align);
-
-    let mut wav = Vec::with_capacity(44 + data_len as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&CHANNELS.to_le_bytes());
-    wav.extend_from_slice(&WAV_SAMPLE_RATE.to_le_bytes());
-    wav.extend_from_slice(&(WAV_SAMPLE_RATE * u32::from(block_align)).to_le_bytes());
-    wav.extend_from_slice(&block_align.to_le_bytes());
-    wav.extend_from_slice(&BITS.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    for _ in 0..frames {
-        wav.extend_from_slice(&left.to_le_bytes());
-        wav.extend_from_slice(&right.to_le_bytes());
-    }
-    wav
+    let samples: Vec<i16> = (0..frames).flat_map(|_| [left, right]).collect();
+    pcm_wav(2, &samples)
 }
 
 /// A mono 16-bit PCM WAV of `frames` samples of a sine at `hz`, peaking at `amplitude`.
