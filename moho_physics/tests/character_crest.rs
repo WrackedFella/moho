@@ -16,8 +16,13 @@ const GROUND_TAG: HitTag = HitTag(1);
 const MAX_SPEED: f32 = 5.0;
 /// How far the ground falls away past the crest, degrees.
 const FALL_DEGREES: f32 = 0.5;
-/// The crest line's angle to the x axis, degrees; the walk heads along +z.
-const CREST_DEGREES: f32 = 60.0;
+/// The crest line's angle to the x axis for the capsule, degrees; the walk heads along +z.
+///
+/// The window where the snapped normal bites is narrow for each hull, so each hull's crest
+/// orientation is chosen where it reproduces on the unfixed slide.
+const CAPSULE_CREST_DEGREES: f32 = 75.0;
+/// The crest line's angle to the x axis for the round cylinder, degrees.
+const CYLINDER_CREST_DEGREES: f32 = 60.0;
 /// Starting phases tried per hull.
 const PHASES: usize = 400;
 /// Ticks walked from each start.
@@ -66,9 +71,9 @@ fn body(shape: HullShape) -> CharacterBody {
 }
 
 /// Level ground up to a crest line through the origin, then falling away by [`FALL_DEGREES`].
-fn crested_ground() -> WorldMesh {
+fn crested_ground(crest_degrees: f32) -> WorldMesh {
     let drop = RUN_OUT * FALL_DEGREES.to_radians().tan();
-    let (sin, cos) = CREST_DEGREES.to_radians().sin_cos();
+    let (sin, cos) = crest_degrees.to_radians().sin_cos();
     let along = Vec3::new(cos, 0.0, sin);
     let away = Vec3::new(-sin, 0.0, cos);
     let at = |length: f32, distance: f32, height: f32| {
@@ -98,9 +103,9 @@ fn crested_ground() -> WorldMesh {
 
 /// Walks one hull across the crest from `phase` metres before the nominal start, and reports
 /// the first tick that moved it less than a tenth of a full stride, with how far it moved.
-fn first_stall(body: CharacterBody, phase: f32) -> Option<(usize, f32)> {
+fn first_stall(body: CharacterBody, crest_degrees: f32, phase: f32) -> Option<(usize, f32)> {
     let mut world = PhysicsWorld::new();
-    world.set_world_mesh(WorldMeshId(0), &crested_ground(), GROUND_TAG);
+    world.set_world_mesh(WorldMeshId(0), &crested_ground(crest_degrees), GROUND_TAG);
     let handle = world.add_character(CharacterSpawn {
         position: Vec3::new(0.0, 1.2, -RUN_UP - phase),
         yaw: 0.0,
@@ -137,12 +142,12 @@ fn first_stall(body: CharacterBody, phase: f32) -> Option<(usize, f32)> {
 
 /// Walks [`PHASES`] starts spread evenly over three strides, each a different offset of the
 /// walk's ticks against the crest, and fails naming the first that stalls.
-fn assert_never_stalls(body: CharacterBody, hull: &str) {
+fn assert_never_stalls(body: CharacterBody, crest_degrees: f32, hull: &str) {
     let stride = MAX_SPEED * DT;
     let stalls: Vec<String> = (0..PHASES)
         .filter_map(|index| {
             let phase = 3.0 * stride * index as f32 / PHASES as f32;
-            first_stall(body, phase).map(|(tick, moved)| {
+            first_stall(body, crest_degrees, phase).map(|(tick, moved)| {
                 format!("phase {index} (+{phase:.5} m) at tick {tick}: moved {moved} m")
             })
         })
@@ -158,13 +163,14 @@ fn assert_never_stalls(body: CharacterBody, hull: &str) {
 
 #[test]
 fn a_capsule_keeps_moving_over_a_slight_crest() {
-    assert_never_stalls(body(HullShape::Capsule), "capsule");
+    assert_never_stalls(body(HullShape::Capsule), CAPSULE_CREST_DEGREES, "capsule");
 }
 
 #[test]
 fn a_round_cylinder_keeps_moving_over_a_slight_crest() {
     assert_never_stalls(
         body(HullShape::RoundCylinder { rounding: ROUNDING }),
+        CYLINDER_CREST_DEGREES,
         "round cylinder",
     );
 }
