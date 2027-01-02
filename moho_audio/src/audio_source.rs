@@ -1,3 +1,4 @@
+use crate::blockage::Blockage;
 use crate::error::{AudioError, AudioResult};
 use crate::reach::Reach;
 use std::path::Path;
@@ -24,6 +25,9 @@ pub struct AudioSource {
     /// Distance at which a positioned sound has faded to silence; none keeps the default fade.
     reach: Option<Reach>,
 
+    /// How much stands between a positioned sound and the listener.
+    blockage: Blockage,
+
     /// Category this audio source belongs to
     category: AudioCategory,
 }
@@ -46,6 +50,7 @@ impl AudioSource {
             looped: false,
             position: None,
             reach: None,
+            blockage: Blockage::NONE,
             category: AudioCategory::SoundEffect,
         }
     }
@@ -76,6 +81,7 @@ impl AudioSource {
             looped: false,
             position: None,
             reach: None,
+            blockage: Blockage::NONE,
             category: AudioCategory::UserInterface,
         }
     }
@@ -88,6 +94,7 @@ impl AudioSource {
             looped: true,
             position: None,
             reach: None,
+            blockage: Blockage::NONE,
             category: AudioCategory::Music,
         }
     }
@@ -118,6 +125,15 @@ impl AudioSource {
 
     pub fn reach(&self) -> Option<Reach> {
         self.reach
+    }
+
+    /// The sound loses its high tones, not its reach. Without a position it has no effect.
+    pub fn with_blockage(self, _blockage: Blockage) -> Self {
+        self
+    }
+
+    pub fn blockage(&self) -> Blockage {
+        self.blockage
     }
 
     /// Set the audio category

@@ -62,6 +62,7 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
             volume,
             looped,
             pan,
+            low_pass_hz: _,
         } = playback;
         let load_failed =
             |e: FromFileError| AudioError::LoadFailed(format!("Failed to decode {path}: {e}"));

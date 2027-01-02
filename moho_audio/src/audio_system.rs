@@ -129,6 +129,7 @@ impl<O: AudioOutput> AudioSystem<O> {
             volume: effective_volume,
             looped: source.looped(),
             pan,
+            low_pass_hz: None,
         })?;
 
         if *source.category() == AudioCategory::Music && source.looped() {
@@ -919,5 +920,6 @@ mod tests {
         }
     }
 
+    mod blockage;
     mod reach;
 }

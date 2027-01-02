@@ -18,6 +18,7 @@ pub struct VoiceRecord {
     pub volume: f32,
     pub looped: bool,
     pub pan: Option<StereoGain>,
+    pub low_pass_hz: Option<f32>,
     pub stopped: bool,
     pub detached: bool,
 }
@@ -49,6 +50,7 @@ impl AudioOutput for RecordingOutput {
             volume: playback.volume,
             looped: playback.looped,
             pan: playback.pan,
+            low_pass_hz: playback.low_pass_hz,
             stopped: false,
             detached: false,
         });
@@ -117,6 +119,51 @@ pub fn stereo_wav_bytes(frames: u32, left: i16, right: i16) -> Vec<u8> {
     for _ in 0..frames {
         wav.extend_from_slice(&left.to_le_bytes());
         wav.extend_from_slice(&right.to_le_bytes());
+    }
+    wav
+}
+
+/// A mono 16-bit PCM WAV of `frames` samples of a sine at `hz`, peaking at `amplitude`.
+pub fn tone_wav_bytes(frames: u32, hz: f32, amplitude: i16) -> Vec<u8> {
+    let samples: Vec<i16> = (0..frames).map(|n| sine(n, hz, amplitude)).collect();
+    pcm_wav(1, &samples)
+}
+
+/// A stereo 16-bit PCM WAV of `frames` frames with a sine at `hz` in the left channel and
+/// silence in the right.
+pub fn left_tone_wav_bytes(frames: u32, hz: f32, amplitude: i16) -> Vec<u8> {
+    let samples: Vec<i16> = (0..frames)
+        .flat_map(|n| [sine(n, hz, amplitude), 0])
+        .collect();
+    pcm_wav(2, &samples)
+}
+
+fn sine(frame: u32, hz: f32, amplitude: i16) -> i16 {
+    let phase = std::f32::consts::TAU * hz * frame as f32 / WAV_SAMPLE_RATE as f32;
+    (phase.sin() * f32::from(amplitude)).round() as i16
+}
+
+/// A 16-bit PCM WAV at [`WAV_SAMPLE_RATE`] of interleaved `samples` in `channels` channels.
+fn pcm_wav(channels: u16, samples: &[i16]) -> Vec<u8> {
+    const BITS: u16 = 16;
+    let block_align = channels * BITS / 8;
+    let data_len = u32::try_from(samples.len() * 2).expect("a fixture is far under 4 GiB");
+
+    let mut wav = Vec::with_capacity(44 + data_len as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&channels.to_le_bytes());
+    wav.extend_from_slice(&WAV_SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&(WAV_SAMPLE_RATE * u32::from(block_align)).to_le_bytes());
+    wav.extend_from_slice(&block_align.to_le_bytes());
+    wav.extend_from_slice(&BITS.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    for sample in samples {
+        wav.extend_from_slice(&sample.to_le_bytes());
     }
     wav
 }
