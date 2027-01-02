@@ -571,7 +571,7 @@ mod tests {
     use std::path::PathBuf;
 
     use glam::{Mat4, Quat, Vec3};
-    use moho_level::LevelMesh;
+    use moho_level::{LevelMesh, MeshPaint};
     use moho_physics::RayQuery;
     use moho_render_api::{ReflectiveKind, WaterLook};
 
@@ -1057,6 +1057,7 @@ mod tests {
                 Vec3::new(500.0, 0.0, 500.0),
             ),
             material: None,
+            paint: MeshPaint::Unpainted,
         });
         level
     }
@@ -1110,6 +1111,7 @@ mod tests {
         let solid = |min: Vec3, max: Vec3| LevelMesh {
             mesh: box_mesh(min, max),
             material: None,
+            paint: MeshPaint::Unpainted,
         };
         let mut markers = vec![
             marker("player_spawn", Vec3::new(-5.0, 0.0, -5.0)),
@@ -1240,6 +1242,7 @@ mod tests {
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-10.0, -1.0, -10.0), Vec3::new(10.0, 0.0, 10.0)),
                 material: None,
+                paint: MeshPaint::Unpainted,
             }],
             markers,
         }
@@ -2157,6 +2160,7 @@ mod tests {
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-1.0, 0.0, 4.0), Vec3::new(1.0, 2.0, 5.0)),
                 material: None,
+                paint: MeshPaint::Unpainted,
             }],
             markers: Vec::new(),
         };

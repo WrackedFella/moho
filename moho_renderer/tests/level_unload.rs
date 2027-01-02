@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use glam::Vec3;
-use moho_level::{Level, LevelMesh, LoadedLevel};
+use moho_level::{Level, LevelMesh, LoadedLevel, MeshPaint};
 use moho_physics::{HitTag, PhysicsWorld, RayQuery};
 use moho_render_api::{InstanceGpu, WorldMesh, WorldMeshId};
 use moho_renderer::{FrameError, RendererBackend, WorldMeshes};
@@ -175,6 +175,7 @@ fn level(meshes: usize) -> Level {
             .map(|i| LevelMesh {
                 mesh: floor(3.0 * i as f32),
                 material: None,
+                paint: MeshPaint::Unpainted,
             })
             .collect(),
         markers: Vec::new(),

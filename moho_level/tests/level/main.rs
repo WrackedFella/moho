@@ -14,6 +14,7 @@ mod limb_sides;
 mod load;
 mod marker;
 mod model;
+mod paint;
 mod rig;
 mod scatter_bake;
 mod scatter_hand;

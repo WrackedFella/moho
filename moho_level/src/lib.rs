@@ -13,6 +13,7 @@ mod marker;
 mod mesh;
 mod model;
 pub mod nav;
+mod paint;
 mod rig;
 mod scatter;
 mod socket;
@@ -32,6 +33,7 @@ pub use model::{
     ModelMesh, ModelNode, ModelSkin, load_model,
 };
 use moho_render_api::WorldMesh;
+pub use paint::{GroundPaint, GroundWeights, MAX_GROUNDS, MeshPaint};
 pub use nav::{
     AgentProfile, CellCost, CellMesh, CellMeshError, CostMultiplier, CostMultiplierError,
     NavBuildError, NavCell, NavMesh,
@@ -62,6 +64,7 @@ pub struct LevelMesh {
     pub mesh: WorldMesh,
     /// Name of the glTF material, if the primitive has a named one.
     pub material: Option<String>,
+    pub paint: MeshPaint,
 }
 
 /// Load a `.gltf` or `.glb` level from `path`.
@@ -312,6 +315,7 @@ impl Walk<'_> {
                 self.meshes.push(LevelMesh {
                     mesh: converted,
                     material: primitive.material().name().map(str::to_owned),
+                    paint: MeshPaint::Unpainted,
                 });
             }
         }

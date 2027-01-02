@@ -778,10 +778,12 @@ fn placement_leaves_the_level_unchanged() {
             LevelMesh {
                 mesh: fixture.grass.clone(),
                 material: Some("grass".to_owned()),
+                paint: crate::MeshPaint::Unpainted,
             },
             LevelMesh {
                 mesh: fixture.stone.clone(),
                 material: Some("stone".to_owned()),
+                paint: crate::MeshPaint::Unpainted,
             },
         ],
         markers: vec![LevelMarker {

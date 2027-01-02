@@ -129,7 +129,7 @@ mod tests {
 
     use glam::Vec3;
     use moho_core::content::ContentRoots;
-    use moho_level::{Level, LevelMesh};
+    use moho_level::{Level, LevelMesh, MeshPaint};
     use moho_physics::RayQuery;
     use searchlight_rules::prelude::*;
 
@@ -418,6 +418,7 @@ mod tests {
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 5.0)),
                 material: None,
+                paint: MeshPaint::Unpainted,
             }],
             markers: vec![level_marker("player_spawn", spawn)],
         };
@@ -539,6 +540,7 @@ mod tests {
             meshes: vec![LevelMesh {
                 mesh: box_mesh(Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 5.0)),
                 material: Some("floor".to_owned()),
+                paint: MeshPaint::Unpainted,
             }],
             markers: names.iter().map(|n| level_marker(n, Vec3::ZERO)).collect(),
         }
@@ -568,6 +570,7 @@ mod tests {
                 Vec3::new(500.0, 0.0, 500.0),
             ),
             material: None,
+            paint: MeshPaint::Unpainted,
         });
 
         let notices = notices_of(&level);
