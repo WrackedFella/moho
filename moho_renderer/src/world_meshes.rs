@@ -2,7 +2,9 @@
 
 use crate::RendererBackend;
 use crate::textures::WHITE_TEXTURE;
-use moho_render_api::{InstanceGpu, Rgba8Image, TextureId, WorldMesh, WorldMeshId, WorldMeshRange};
+use moho_render_api::{
+    InstanceGpu, Rgba8Image, SurfaceLooks, TextureId, WorldMesh, WorldMeshId, WorldMeshRange,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How a mesh draws: once at identity, or only where placed.
@@ -88,6 +90,32 @@ impl WorldMeshes {
             self.pending
                 .insert(id, Some((mesh, Kind::Static { material_idx })));
         }
+    }
+
+    /// Queue replacing every surface look with `looks`, applied at the next `flush`.
+    pub fn set_surface_looks(&mut self, looks: SurfaceLooks) {
+        let _ = looks;
+        todo!("WorldMeshes::set_surface_looks")
+    }
+
+    /// Queue adding or replacing the static mesh under `id`, drawn with the look named
+    /// `surface` when it has one and as [`upsert`](Self::upsert) does with `material_idx`
+    /// when it has not. An empty mesh is a remove.
+    pub fn upsert_surface(
+        &mut self,
+        id: WorldMeshId,
+        mesh: WorldMesh,
+        surface: &str,
+        material_idx: u32,
+    ) {
+        let _ = (id, mesh, surface, material_idx);
+        todo!("WorldMeshes::upsert_surface")
+    }
+
+    /// Static meshes whose name has a look as `(mesh handle, look index, instance)`, each at
+    /// identity, in id order.
+    pub fn surface_draws(&self) -> impl Iterator<Item = (u32, u32, InstanceGpu)> + '_ {
+        std::iter::empty()
     }
 
     /// Queue adding or replacing a mesh that draws only where placed, so moving it
