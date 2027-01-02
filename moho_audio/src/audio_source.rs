@@ -128,10 +128,12 @@ impl AudioSource {
     }
 
     /// The sound loses its high tones, not its reach. Without a position it has no effect.
-    pub fn with_blockage(self, _blockage: Blockage) -> Self {
+    pub fn with_blockage(mut self, blockage: Blockage) -> Self {
+        self.blockage = blockage;
         self
     }
 
+    /// How much stands between the sound and the listener.
     pub fn blockage(&self) -> Blockage {
         self.blockage
     }

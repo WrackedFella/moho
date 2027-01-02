@@ -2,22 +2,38 @@
 
 use crate::error::{AudioError, AudioResult};
 
+/// The cutoff with nothing in the way, at the top of what the ear hears.
+const OPEN_HZ: f32 = 20_000.0;
+/// The cutoff when fully blocked; a starting value for playtesting.
+const FULLY_BLOCKED_HZ: f32 = 800.0;
+
 /// How blocked a placed sound is, from nothing in the way (0) to fully blocked (1).
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
 pub struct Blockage(f32);
 
 impl Blockage {
+    /// Nothing in the way: the sound plays as it is.
     pub const NONE: Self = Self(0.0);
+    /// Fully blocked: the sound loses most of its high tones.
     pub const FULL: Self = Self(1.0);
 
     /// Errors with [`AudioError::InvalidBlockage`] unless `amount` is between 0 and 1.
     pub fn new(amount: f32) -> AudioResult<Self> {
-        Ok(Self(amount))
+        if (0.0..=1.0).contains(&amount) {
+            Ok(Self(amount))
+        } else {
+            Err(AudioError::InvalidBlockage(amount))
+        }
     }
 
     /// Tones above this are taken away; `None` with nothing in the way.
+    ///
+    /// Equal steps of blockage are equal steps in pitch.
     pub(crate) fn cutoff_hz(self) -> Option<f32> {
-        None
+        if self.0 == 0.0 {
+            return None;
+        }
+        Some(OPEN_HZ * (FULLY_BLOCKED_HZ / OPEN_HZ).powf(self.0))
     }
 }
 

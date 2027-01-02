@@ -4,9 +4,11 @@ use crate::error::{AudioError, AudioResult};
 use crate::output::{AudioOutput, Playback};
 use crate::spatial::StereoGain;
 use kira::backend::{Backend, DefaultBackend};
+use kira::effect::filter::FilterBuilder;
 use kira::sound::FromFileError;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
+use kira::track::TrackBuilder;
 use kira::{AudioManager, AudioManagerSettings, Decibels, Panning, PlaySoundError, Tween};
 use std::io::Cursor;
 
@@ -62,7 +64,7 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
             volume,
             looped,
             pan,
-            low_pass_hz: _,
+            low_pass_hz,
         } = playback;
         let load_failed =
             |e: FromFileError| AudioError::LoadFailed(format!("Failed to decode {path}: {e}"));
@@ -70,7 +72,8 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
 
         // Kira 0.12.6 cannot return a FLAC stream to its start, so a looping FLAC would stop
         // after one pass; it is decoded in full instead.
-        let streamed = looped && pan.is_none() && !is_flac(&bytes);
+        // A streamed sound plays on the main track, which has no filter.
+        let streamed = looped && pan.is_none() && !is_flac(&bytes) && low_pass_hz.is_none();
         let ear_scale = pan.map_or(1.0, ear_scale);
         let (volume, panning) = match pan {
             Some(gain) => ear_levels(volume, gain),
@@ -95,14 +98,25 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
             }
             let data = if looped { data.loop_region(..) } else { data };
             let data = data.volume(decibels).panning(panning);
-            self.manager
-                .play(data)
-                .map(|handle| KiraVoice::Decoded(Decoded { handle, ear_scale }))
-                .map_err(|e| {
-                    play_error(e, playback_failed, |()| {
-                        playback_failed("the sound could not be built")
-                    })
-                })
+            let not_built = |()| playback_failed("the sound could not be built");
+            let handle = match low_pass_hz {
+                None => self.manager.play(data),
+                Some(cutoff) => {
+                    // A filter belongs to a track, and the track must outlive the game's
+                    // handle so the sound plays to its end.
+                    let mut track = self
+                        .manager
+                        .add_sub_track(
+                            TrackBuilder::new()
+                                .persist_until_sounds_finish(true)
+                                .with_effect(FilterBuilder::new().cutoff(f64::from(cutoff))),
+                        )
+                        .map_err(|_| playback_failed("too many tracks"))?;
+                    track.play(data)
+                }
+            }
+            .map_err(|e| play_error(e, playback_failed, not_built))?;
+            Ok(KiraVoice::Decoded(Decoded { handle, ear_scale }))
         }
     }
 

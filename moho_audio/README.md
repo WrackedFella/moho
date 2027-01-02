@@ -49,6 +49,24 @@ audio_system.play_audio_source(&step)?;
 
 A reach has no effect on a sound without a position.
 
+### 2.2 A sound with something in the way
+
+A game that knows a wall stands between a placed sound and the listener gives a `Blockage`,
+from `Blockage::NONE` to `Blockage::FULL`. The engine takes the high tones away to match, so
+the sound is dull and not only quiet. Volume, side and reach are unchanged.
+
+```rust
+use moho_audio::{AudioSource, Blockage, Reach};
+
+let step = AudioSource::new("assets/sfx/step.wav")
+    .with_position([3.0, 0.0, -2.0])
+    .with_reach(Reach::new(4.0)?)
+    .with_blockage(Blockage::FULL); // an amount outside 0 to 1 is an error from `Blockage::new`
+audio_system.play_audio_source(&step)?;
+```
+
+A blockage has no effect on a sound without a position.
+
 ## 3 Event-Driven Audio
 
 Use `AudioEvent` for UI interactions to ensure responsive, low-latency playback:
