@@ -85,7 +85,7 @@ impl<O: AudioOutput> AudioSystem<O> {
     /// playing keep the gain they started with; long sounds follow the listener.
     pub fn set_listener(&mut self, listener: Listener) {
         self.listener = listener;
-        self.relevel_long_sounds(None);
+        self.relevel_long_sounds();
     }
 
     /// The place the listener is in; `None` is a place without an echo, such as outdoors.
@@ -114,7 +114,7 @@ impl<O: AudioOutput> AudioSystem<O> {
             let music_volume = self.settings.effective_volume(&AudioCategory::Music);
             self.output.set_volume(voice, music_volume);
         }
-        self.relevel_long_sounds(None);
+        self.relevel_long_sounds();
     }
 
     /// Play a sound from an AudioSource with optimized loading

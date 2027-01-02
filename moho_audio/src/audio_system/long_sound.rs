@@ -40,19 +40,20 @@ impl<O: AudioOutput> AudioSystem<O> {
             blockage: source.blockage(),
             category: source.category().clone(),
         };
-        let mut layers = vec![LongLayer {
-            path: source.path().to_owned(),
-            bytes: self.audio_cache.get_audio(source.path())?,
-            volume: 1.0,
-        }];
-        for layer in more_layers {
-            let path = layer.path();
-            layers.push(LongLayer {
-                bytes: self.audio_cache.get_audio(&path)?,
-                path,
-                volume: layer.volume(),
-            });
-        }
+        let files = std::iter::once((source.path().to_owned(), 1.0)).chain(
+            more_layers
+                .iter()
+                .map(|layer| (layer.path(), layer.volume())),
+        );
+        let layers = files
+            .map(|(path, volume)| {
+                Ok(LongLayer {
+                    bytes: self.audio_cache.get_audio(&path)?,
+                    path,
+                    volume,
+                })
+            })
+            .collect::<AudioResult<Vec<_>>>()?;
         let count = layers.len();
         let heard = self.heard_by(&placement);
 
@@ -160,11 +161,8 @@ impl<O: AudioOutput> AudioSystem<O> {
 
     /// Works the level, side and cutoff out again for the sound `only`, or for every long
     /// sound, and lets go of those that are over.
-    pub(super) fn relevel_long_sounds(&mut self, only: Option<SoundId>) {
-        let ids: Vec<SoundId> = match only {
-            Some(id) => vec![id],
-            None => self.long.playing.keys().copied().collect(),
-        };
+    pub(super) fn relevel_long_sounds(&mut self) {
+        let ids: Vec<SoundId> = self.long.playing.keys().copied().collect();
         for id in ids {
             self.relevel_long_sound(id);
         }
@@ -201,7 +199,7 @@ impl<O: AudioOutput> AudioSystem<O> {
         }
         if let Some(playing) = self.long.playing.get_mut(&id) {
             change(&mut playing.placement);
-            self.relevel_long_sounds(Some(id));
+            self.relevel_long_sound(id);
         }
     }
 

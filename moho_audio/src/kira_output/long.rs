@@ -67,7 +67,7 @@ impl Effect for Mono {
 /// last frames, goes silent at the end and its thread uses a whole core for ever. A stream also
 /// wakes Kira's thread every millisecond, about five times the cost of a decoded sound. So a
 /// long sound is decoded when it starts, at the price of about 21 MB a minute at 44.1 kHz.
-struct Decoded {
+struct DecodedLayer {
     data: StaticSoundData,
     volume: f32,
 }
@@ -94,7 +94,7 @@ impl Drop for HeardTrack {
 pub struct KiraLongVoice {
     /// The first layer's path, named in errors.
     name: String,
-    layers: Vec<Decoded>,
+    layers: Vec<DecodedLayer>,
     looped: bool,
     /// The clock's time in seconds when the sound started.
     started_at: f64,
@@ -227,7 +227,7 @@ impl<B: Backend> KiraOutput<B> {
     }
 }
 
-fn decode(layer: LongLayer) -> AudioResult<Decoded> {
+fn decode(layer: LongLayer) -> AudioResult<DecodedLayer> {
     let LongLayer {
         path,
         bytes,
@@ -239,14 +239,14 @@ fn decode(layer: LongLayer) -> AudioResult<Decoded> {
     if data.num_frames() == 0 {
         return Err(AudioError::LoadFailed(format!("{path} holds no sound")));
     }
-    Ok(Decoded { data, volume })
+    Ok(DecodedLayer { data, volume })
 }
 
 /// Plays one layer from where `elapsed` seconds have brought it, fading in if `fade_in`;
 /// `None` when an unlooped layer has already ended.
 fn play_layer(
     track: &mut TrackHandle,
-    layer: &Decoded,
+    layer: &DecodedLayer,
     voice: &KiraLongVoice,
     elapsed: f64,
     fade_in: bool,
