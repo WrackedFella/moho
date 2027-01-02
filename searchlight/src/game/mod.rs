@@ -1116,8 +1116,8 @@ impl Game for SearchlightGame {
             (&drawn, orbit.is_some()),
             ctx.frame_dt.as_secs_f32(),
         );
-        // First person draws no body and no gun while the weapon is away: today's arms only fit a
-        // held gun.
+        // First person draws no body and no gun while the weapon is away: the arms only fit a held
+        // gun.
         let held_pose = self
             .stage
             .held_pose(self.mode.sim(), &drawn)
