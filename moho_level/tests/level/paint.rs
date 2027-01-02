@@ -298,7 +298,7 @@ fn meshes_of_one_material_share_one_paint() {
     let level = load_ok(&path);
 
     assert!(Arc::ptr_eq(painted(&level, 0), painted(&level, 1)));
-    let second = weights(&level, 1, 0, [0.5, 0.0, 0.1]);
+    let second = weights(&level, 1, 0, [2.5, 0.0, 0.1]);
     assert_weights(&second, &[("grass", 0.5), ("dirt", 0.5)]);
 }
 
@@ -349,9 +349,16 @@ fn a_mirrored_node_reads_the_same_paint() {
 /// Every way paint can be unreadable, with the words its error's reason must contain. The
 /// material is always named `ground`.
 fn unreadable_cases() -> Vec<(&'static str, PaintModel, &'static str)> {
+    let mut cases = list_and_image_cases();
+    cases.extend(material_and_uv_cases());
+    cases
+}
+
+/// The cases about the ground list and the base image's bytes.
+fn list_and_image_cases() -> Vec<(&'static str, PaintModel, &'static str)> {
     let png_of = |color, pixels: &[u8], size| ImageData::Embedded(png(size, color, pixels));
     let base = || embedded([2, 1], &[GRASS, DIRT]);
-    let mut cases = vec![
+    vec![
         ("empty list", with_base(json!([]), base()), "moho_grounds"),
         (
             "nine names",
@@ -435,8 +442,13 @@ fn unreadable_cases() -> Vec<(&'static str, PaintModel, &'static str)> {
             ),
             "PNG",
         ),
-    ];
+    ]
+}
 
+/// The cases about the material's images and textures, and the mesh's UVs.
+fn material_and_uv_cases() -> Vec<(&'static str, PaintModel, &'static str)> {
+    let base = || embedded([2, 1], &[GRASS, DIRT]);
+    let mut cases = Vec::new();
     let mut no_base = with_base(grounds_json(3), base());
     no_base.materials[0]["pbrMetallicRoughness"] = json!({});
     cases.push(("no base colour image", no_base, "base colour"));

@@ -100,6 +100,28 @@ fn add_view(blob: &mut Vec<u8>, views: &mut Vec<Value>, bytes: &[u8]) -> usize {
     views.len() - 1
 }
 
+/// The glTF `images` entry for image `i`, with embedded bytes added to the blob.
+fn image_json(blob: &mut Vec<u8>, views: &mut Vec<Value>, i: usize, image: &ImageData) -> Value {
+    let name = format!("image{i}");
+    match image {
+        ImageData::File { uri, .. } => json!({ "name": name, "uri": uri }),
+        ImageData::Embedded(bytes) => {
+            let view = add_view(blob, views, bytes);
+            let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
+                "image/jpeg"
+            } else {
+                "image/png"
+            };
+            json!({ "name": name, "bufferView": view, "mimeType": mime })
+        }
+        ImageData::EmbeddedAs { bytes, mime } => {
+            let view = add_view(blob, views, bytes);
+            json!({ "name": name, "bufferView": view, "mimeType": mime })
+        }
+        _ => panic!("the paint builder writes only file and embedded images"),
+    }
+}
+
 /// The glTF JSON without a buffer uri, and the binary blob.
 fn build(model: &PaintModel) -> (Value, Vec<u8>) {
     let positions = [
@@ -178,26 +200,7 @@ fn build(model: &PaintModel) -> (Value, Vec<u8>) {
         .images
         .iter()
         .enumerate()
-        .map(|(i, image)| {
-            let name = format!("image{i}");
-            match image {
-                ImageData::File { uri, .. } => json!({ "name": name, "uri": uri }),
-                ImageData::Embedded(bytes) => {
-                    let view = add_view(&mut blob, &mut views, bytes);
-                    let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
-                        "image/jpeg"
-                    } else {
-                        "image/png"
-                    };
-                    json!({ "name": name, "bufferView": view, "mimeType": mime })
-                }
-                ImageData::EmbeddedAs { bytes, mime } => {
-                    let view = add_view(&mut blob, &mut views, bytes);
-                    json!({ "name": name, "bufferView": view, "mimeType": mime })
-                }
-                _ => panic!("the paint builder writes only file and embedded images"),
-            }
-        })
+        .map(|(i, image)| image_json(&mut blob, &mut views, i, image))
         .collect();
     pad4(&mut blob, 0);
 
