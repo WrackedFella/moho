@@ -113,7 +113,11 @@ impl SurfaceLooks {
             let Some(texture) = &look.texture else {
                 continue;
             };
-            if !texture.metres.is_finite() || texture.metres <= 0.0 {
+            // The renderer uploads 1 / metres, which must not overflow.
+            if !texture.metres.is_finite()
+                || texture.metres <= 0.0
+                || !(1.0 / texture.metres).is_finite()
+            {
                 return Err(SurfaceLookError::BadMetres {
                     name: name.clone(),
                     metres: texture.metres,

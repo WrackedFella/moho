@@ -114,3 +114,24 @@ fn the_shader_finds_the_look_where_the_instance_carries_it() {
         "the object type is left in the low bits"
     );
 }
+
+#[test]
+fn the_highest_look_keeps_every_low_bit_of_the_object_type_and_look_zero_changes_nothing() {
+    let low_bits = (1u32 << LOOK_SHIFT) - 1;
+
+    for object_type in [0x0000, 0x0001, 0x00ff, 0x0100, 0x01ff, low_bits] {
+        let carried = object_type_with_look(object_type, 255);
+
+        assert_eq!(carried & low_bits, object_type, "{object_type:#x} survives");
+        assert_eq!(
+            carried >> LOOK_SHIFT,
+            255,
+            "{object_type:#x} carries look 255"
+        );
+        assert_eq!(
+            object_type_with_look(object_type, 0),
+            object_type,
+            "look 0 leaves {object_type:#x} alone"
+        );
+    }
+}
