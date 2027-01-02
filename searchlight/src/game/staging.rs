@@ -758,7 +758,8 @@ impl Stage {
 
     /// Places the player's full body for the observer view: the sim's player animator pitched and
     /// leaned as the first-person body is, standing at the drawn yaw and feet with no pin under
-    /// the camera, and the rifle on its hand with the magazine where the reload has it. Nothing without a held body or a sim posing one.
+    /// the camera, and the rifle on its hand with the magazine where the reload has it (no rifle
+    /// while the weapon is away). Nothing without a held body or a sim posing one.
     pub(super) fn place_observer_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
         let Some(held) = &self.held else {
             return;

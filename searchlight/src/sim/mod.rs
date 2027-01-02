@@ -483,7 +483,9 @@ impl SearchlightSim {
     /// Runs one tick of `dt` seconds.
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
-    /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
+    /// back at its spawn, as a fresh sim over the same world would have them. A dead player's
+    /// climb ends, and while the body is off the ground it still falls: the tick moves it with
+    /// no command and steps the world. Otherwise the
     /// player body's clips advance, the enemies perceive and move, the player's stamina steps and
     /// the player moves (at sprint speed while sprinting, at the walk speed with any backward
     /// part or `command.walk`, slower while a lean is held), the world
