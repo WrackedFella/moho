@@ -43,7 +43,8 @@ field() {
         Tier | Round) lines=$(awk '/^Head:/ { print; exit }') ;;
         *) lines=$(head -n4) ;;
     esac
-    sed -nE "s/.*\\b$name: *([a-z0-9]+).*/\\1/p" <<<"$lines" | head -n1
+    # BSD sed, on the macOS gate, has no `\b`.
+    sed -nE "s/^(.*[^[:alnum:]_])?$name: *([a-z0-9]+).*/\\2/p" <<<"$lines" | head -n1
 }
 
 decide() {
