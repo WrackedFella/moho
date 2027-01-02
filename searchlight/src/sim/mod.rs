@@ -760,7 +760,10 @@ impl SearchlightSim {
                 ),
                 HandWork::Check(view) => (SHIPPED_WORK_POSE, view.elapsed * 4 >= view.ticks * 3),
             };
-            if returns && !lowered {
+            if returns && lowered {
+                self.held_ease
+                    .aim(low_ready_for(self.drawn_posture()), WORK_LOWER_TICKS);
+            } else if returns {
                 self.held_ease.aim(HeldPose::SHOULDERED, WORK_RETURN_TICKS);
             } else {
                 self.held_ease.aim_raised(pose, raise_ticks);

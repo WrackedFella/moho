@@ -1414,3 +1414,89 @@ fn a_magazine_check_cut_on_its_last_tick_does_not_jump_the_rifle() {
         works.last()
     );
 }
+
+#[test]
+fn a_charge_at_low_ready_starts_back_to_low_ready_at_three_quarters_and_remove_and_seat_stay_up() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, working_config(0, vec![mag(30, 30)]));
+    let mut seen = Vec::new();
+
+    for command in std::iter::once(reload()).chain([idle(); 100]) {
+        sim.tick(&command, DT);
+        seen.push((sim.held_pose(), sim.reload_view(), sim.carry_pose()));
+    }
+
+    let start = seen
+        .iter()
+        .position(|(_, view, _)| {
+            view.is_some_and(|view| {
+                view.stage == Stage::Charge && view.elapsed * 4 >= view.ticks * 3
+            })
+        })
+        .expect("the charge passes three quarters");
+    assert!(
+        seen.iter()
+            .all(|(_, _, carry)| *carry == CarryPose::LowReady),
+        "the carry stays at low-ready: only the held pose moves"
+    );
+    for (index, (pose, view, _)) in seen.iter().enumerate().skip(RAISE_TICKS as usize) {
+        if view.is_some_and(|view| matches!(view.stage, Stage::Remove | Stage::Seat)) {
+            assert_eq!(
+                *pose, SHIPPED_WORK_POSE,
+                "tick {index}: the rifle left the work pose during remove or seat"
+            );
+        }
+    }
+    assert_eq!(
+        seen[start - 1].0,
+        SHIPPED_CHARGE_POSE,
+        "the charge pose is held until three quarters"
+    );
+    for step in 0..=WORK_LOWER_TICKS {
+        let straight =
+            SHIPPED_CHARGE_POSE.toward(SHIPPED_LOW_READY, smoothstep(step, WORK_LOWER_TICKS));
+        let pose = seen[start + step as usize].0;
+        assert!(
+            distance(&pose, &straight) < 1e-5,
+            "{step} ticks after three quarters of the charge: the rifle is at {pose:?}, not on the \
+             way to low-ready at {straight:?}"
+        );
+    }
+}
+
+#[test]
+fn a_magazine_check_at_low_ready_starts_back_to_low_ready_at_three_quarters() {
+    let model = player_body();
+    let mut sim = at_low_ready(&model, working_config(30, vec![]));
+    let mut seen = Vec::new();
+
+    for command in std::iter::once(checking()).chain([idle(); 70]) {
+        sim.tick(&command, DT);
+        seen.push((sim.held_pose(), sim.check_view(), sim.carry_pose()));
+    }
+
+    let start = seen
+        .iter()
+        .position(|(_, view, _)| view.is_some_and(|view| view.elapsed * 4 >= view.ticks * 3))
+        .expect("the check passes three quarters");
+    assert!(
+        seen.iter()
+            .all(|(_, _, carry)| *carry == CarryPose::LowReady),
+        "the carry stays at low-ready: only the held pose moves"
+    );
+    assert_eq!(
+        seen[start - 1].0,
+        SHIPPED_WORK_POSE,
+        "the work pose is held until three quarters"
+    );
+    for step in 0..=WORK_LOWER_TICKS {
+        let straight =
+            SHIPPED_WORK_POSE.toward(SHIPPED_LOW_READY, smoothstep(step, WORK_LOWER_TICKS));
+        let pose = seen[start + step as usize].0;
+        assert!(
+            distance(&pose, &straight) < 1e-5,
+            "{step} ticks after three quarters of the check: the rifle is at {pose:?}, not on \
+             the way to low-ready at {straight:?}"
+        );
+    }
+}

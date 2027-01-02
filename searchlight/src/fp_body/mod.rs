@@ -69,7 +69,7 @@ pub use checks::{
 #[cfg(test)]
 pub(crate) use checks::{
     SHIPPED_WORK_TIMES, WorkMoment, WorkParts, work_pose_check_at, work_pose_check_of,
-    work_rifle_pose,
+    work_rifle_pose, work_rifle_pose_carried,
 };
 pub(crate) use elbow_rest::{
     ELBOW_BALL_RADIUS, ElbowSurfaces, Ground, arm_places, surface_from_reach,

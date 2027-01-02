@@ -1310,3 +1310,163 @@ fn the_held_pose_is_the_one_the_work_check_poses_at_every_tick_of_a_reload_and_a
         }
     }
 }
+
+#[test]
+fn the_held_pose_at_low_ready_is_the_one_the_work_check_poses_with_the_carry_down() {
+    for (name, times) in ["rifle", "pistol", "smg"].iter().zip(SHIPPED_WORK_TIMES) {
+        for prone in [false, true] {
+            for checking in [false, true] {
+                let timing = (times.remove, times.seat, times.charge, times.check);
+                let mut sim = if checking {
+                    timed_sim(timing, 30, vec![])
+                } else {
+                    timed_sim(timing, 0, vec![mag(30, 30)])
+                };
+                if prone {
+                    lie_down(&mut sim);
+                }
+                sim.tick(
+                    &SearchlightCommand {
+                        low_ready: Some(CarryRequest::Lower),
+                        ..idle()
+                    },
+                    DT,
+                );
+                for _ in 0..60 {
+                    sim.tick(&idle(), DT);
+                }
+                assert_eq!(sim.carry_pose(), CarryPose::LowReady);
+                let mut compared = 0;
+                for index in 0..400 {
+                    let command = SearchlightCommand {
+                        reload: !checking && index == 0,
+                        check: checking && index == 0,
+                        ..idle()
+                    };
+                    sim.tick(&command, DT);
+                    let work = match (sim.reload_view(), sim.check_view()) {
+                        (Some(view), _) => HandWork::Reload(view),
+                        (None, Some(view)) => HandWork::Check(view),
+                        (None, None) if index > 0 => break,
+                        (None, None) => continue,
+                    };
+                    let before = match work {
+                        HandWork::Reload(view) => match view.stage {
+                            Stage::Remove => 0,
+                            Stage::Seat => times.remove,
+                            Stage::Charge => times.remove + times.seat,
+                        },
+                        HandWork::Check(_) => 0,
+                    };
+                    let moment = WorkMoment {
+                        work,
+                        before,
+                        settled: false,
+                    };
+                    let want = crate::held_pose_tests::fields(&work_rifle_pose_carried(
+                        &WorkPoses::SHIPPED,
+                        &moment,
+                        prone,
+                        true,
+                    ));
+                    let got = crate::held_pose_tests::fields(&sim.held_pose());
+                    for field in 0..6 {
+                        assert!(
+                            (got[field] - want[field]).abs() < 1e-5,
+                            "{name}, prone {prone}, check {checking}, {work:?}: field {field} \
+                             is {} in the sim and {} in the check (sim {got:?}, check {want:?})",
+                            got[field],
+                            want[field]
+                        );
+                    }
+                    compared += 1;
+                }
+                assert!(
+                    compared > 40,
+                    "{name}, prone {prone}, check {checking}: {compared}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_work_check_poses_only_what_the_game_draws() {
+    for times in SHIPPED_WORK_TIMES {
+        let cases = times.moments();
+
+        for case in &cases {
+            let (elapsed, _) = super::checks::work_progress(case.moment.work);
+            let charge = matches!(
+                case.moment.work,
+                HandWork::Reload(ReloadView {
+                    stage: Stage::Charge,
+                    ..
+                })
+            );
+            let checks_it = matches!(case.moment.work, HandWork::Check(_)) || charge;
+            if case.moment.settled {
+                assert!(
+                    elapsed >= SHIPPED_CARRY.raise_ticks,
+                    "{:?} is posed settled before the rifle is up",
+                    case.moment.work
+                );
+            }
+            assert!(
+                !case.carry_down || checks_it,
+                "{:?} is posed at low-ready",
+                case.moment.work
+            );
+            let seat_end = HandWork::Reload(ReloadView {
+                stage: Stage::Seat,
+                elapsed: times.seat - 1,
+                ticks: times.seat,
+            });
+            let expected = (charge && !case.moment.settled && elapsed < LET_GO_TICKS)
+                .then_some((seat_end, elapsed));
+            assert_eq!(case.let_go, expected, "{:?}", case.moment.work);
+        }
+
+        for wanted in [false, true] {
+            assert!(
+                cases.iter().any(|case| case.carry_down == wanted
+                    && matches!(case.moment.work, HandWork::Check(_))),
+                "the check is never posed with the carry down: {wanted}"
+            );
+            assert!(
+                cases
+                    .iter()
+                    .any(|case| case.carry_down == wanted && case.let_go.is_some()),
+                "the charge's first ticks are never posed with the carry down: {wanted}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_prone_floor_is_checked_at_a_level_view_only() {
+    let held = held_models();
+    let sunk = HeldPose {
+        down: 0.4,
+        ..SHIPPED_WORK_POSE
+    };
+    let poses = WorkPoses {
+        work: sunk,
+        charge: sunk,
+        prone_charge: sunk,
+    };
+
+    let level = work_pose_check_at(&held, &poses, FLOOR_ONLY, &[0]);
+    let looking_up = work_pose_check_at(&held, &poses, FLOOR_ONLY, &[-30, 30, 75]);
+
+    assert!(
+        matches!(level, Err(WorkFault::UnderFloor { pitch: 0, .. })),
+        "{level:?}"
+    );
+    assert_eq!(looking_up, Ok(()));
+}
+
+#[test]
+fn the_prone_charge_sits_two_centimetres_to_the_right() {
+    assert_eq!(SHIPPED_PRONE_CHARGE_POSE.side, -0.02);
+}

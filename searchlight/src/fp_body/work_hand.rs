@@ -206,17 +206,41 @@ fn belongs(handle: &ChargeHandle, work: HandWork, clip: Affine3A) -> Affine3A {
     blend(clip, onto, share)
 }
 
-/// Where the left hold point belongs during `work`, in the rifle's own frame, with `model`'s
-/// `animator` (no action running) as the body the clip plays over.
+/// Where the left hold point belongs in the rifle's own frame while `left` runs, eased from the
+/// work it let go of, with `model`'s `animator` (no action running) as the body the clip plays
+/// over. `left` must have work running.
 pub(super) fn hand_belongs(
     model: &Model,
     animator: &Animator,
     handle: &ChargeHandle,
-    work: HandWork,
+    left: &LeftHandWork,
 ) -> Vec3 {
+    let work = left.now.expect("the hand is checked while work runs");
     let clip = clip_hold(model, animator, work);
-    let at = belongs(handle, work, clip);
+    let at = eased(model, animator, handle, left, clip);
     handle.grip.transform_point3(at.translation.into())
+}
+
+/// The left hold point in the frame of the right one as `left` places it, from `clip`, the hold the
+/// body's clip has now: the work let go of moves to the clip's hold over [`LET_GO_TICKS`], and the
+/// work then places the hand from that, so the charge's path, which leaves the clip's hold behind,
+/// is never off it. `source` is the animator the body is drawn from, for the clip of the work let go
+/// of.
+fn eased(
+    model: &Model,
+    source: &Animator,
+    handle: &ChargeHandle,
+    left: &LeftHandWork,
+    clip: Affine3A,
+) -> Affine3A {
+    let clip = match left.let_go {
+        Some((gone, since)) if since < LET_GO_TICKS => {
+            let held = belongs(handle, gone, clip_hold(model, source, gone));
+            blend(held, clip, smoothstep(since as f32 / LET_GO_TICKS as f32))
+        }
+        _ => clip,
+    };
+    left.now.map_or(clip, |work| belongs(handle, work, clip))
 }
 
 /// `left`, the left hold point carried with the rifle, moved to where the work puts it: in the
@@ -237,15 +261,5 @@ pub(super) fn lay_left_hand(
         return left;
     }
     let clip = right.inverse() * left;
-    // The hand the work let go of moves to the clip's hold over the ease; the work then places the
-    // hand from that, so the charge's path, which leaves the clip's hold behind, is never off it.
-    let clip = match work.let_go {
-        Some((gone, since)) if since < LET_GO_TICKS => {
-            let held = belongs(handle, gone, clip_hold(model, source, gone));
-            blend(held, clip, smoothstep(since as f32 / LET_GO_TICKS as f32))
-        }
-        _ => clip,
-    };
-    let placed = work.now.map_or(clip, |work| belongs(handle, work, clip));
-    right * placed
+    right * eased(model, source, handle, work, clip)
 }
