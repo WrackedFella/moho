@@ -49,7 +49,7 @@ fn cell_mesh(x: f32, z: f32, count: usize) -> WorldMesh {
     .expect("boxes have matching channels and whole triangles")
 }
 
-/// A world with the floor and every cell of the fixture registered, settled by one step.
+/// A world with every cell of the fixture registered, settled by one step.
 fn baked_world() -> (PhysicsWorld, usize) {
     let mut world = PhysicsWorld::new();
     let cells_per_side = (SIDE_METRES / CELL_METRES) as usize;
