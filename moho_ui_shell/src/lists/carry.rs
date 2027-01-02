@@ -1,9 +1,7 @@
 //! Carrying an item: what the game can ask (pick up, place, put back) through the same paths as
 //! the keys, and the way the carried row is named so that `MenuStack` can tell when it changed.
 
-use super::{
-    ListId, MenuEvent, OpenLists, Place, Purpose, RowRef, find_row, list_by_id, row_shown,
-};
+use super::{ListId, MenuEvent, OpenLists, Place, Purpose, RowRef, find_row, row_shown};
 
 impl<A> OpenLists<A> {
     /// The list and row index of the row carried to move, if any. A waiting action holds a row
@@ -18,11 +16,11 @@ impl<A> OpenLists<A> {
     /// Lets go of what is held, as Escape does, and says whether there was anything. A wait for a
     /// second item ends, with its source row focused again.
     pub(crate) fn put_down(&mut self) -> bool {
-        if self.held.is_none() {
-            return false;
+        let held = self.held.is_some();
+        if held {
+            self.release();
         }
-        self.release();
-        true
+        held
     }
 }
 
@@ -30,11 +28,7 @@ impl<A: Clone> OpenLists<A> {
     /// The carried row, named by its item and list.
     pub(crate) fn carried_row(&self) -> Option<RowRef<A>> {
         let (list, row) = self.carry_key()?;
-        let (_, found) = list_by_id(&self.data.lists, list)?;
-        Some(RowRef {
-            item: found.rows.get(row)?.item.clone(),
-            list,
-        })
+        self.row_ref(list, row)
     }
 
     /// What Enter does on the rows: picks up the focused row, places what is held on the focused
@@ -79,7 +73,8 @@ impl<A: Clone + PartialEq> OpenLists<A> {
         let Some((list, row)) = find_row(&self.data.lists, on) else {
             return false;
         };
-        if !row_shown(&self.data.lists[list], &self.data.lists[list].rows[row]) {
+        let shown = &self.data.lists[list];
+        if !row_shown(shown, &shown.rows[row]) {
             return false;
         }
         self.grab = None;
