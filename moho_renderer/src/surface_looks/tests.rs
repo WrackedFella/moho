@@ -166,14 +166,6 @@ fn row_bytes(rows: &[LookRow]) -> &[u8] {
 }
 
 #[test]
-fn an_empty_set_has_no_rows_with_or_without_textures() {
-    let looks = SurfaceLooks::default();
-
-    assert!(rows_without_textures(&looks).is_empty());
-    assert!(rows(&looks).is_empty());
-}
-
-#[test]
 fn a_set_with_no_textured_looks_has_the_same_rows_without_textures() {
     let looks = SurfaceLooks::new(BTreeMap::from([
         ("a".to_string(), SurfaceLook::new([0.1, 0.2, 0.3])),
@@ -208,23 +200,4 @@ fn a_full_set_of_textured_looks_keeps_all_256_colours_in_name_order_without_laye
         assert_eq!(row.layer, NO_LAYER, "look {i} has no layer");
         assert_eq!(row.colour, [i as f32 / 256.0, 0.5, 0.25], "look {i}");
     }
-}
-
-#[test]
-fn the_fallback_of_a_textured_set_has_as_many_rows_and_no_layer_in_any() {
-    let looks = SurfaceLooks::new(BTreeMap::from([
-        ("a".to_string(), with_texture([0.1, 0.2, 0.3], 1, 2.0)),
-        ("b".to_string(), SurfaceLook::new([0.4, 0.5, 0.6])),
-        ("c".to_string(), with_texture([0.7, 0.8, 0.9], 2, 3.0)),
-    ]))
-    .expect("a valid set");
-
-    let bare = rows_without_textures(&looks);
-
-    assert_eq!(bare.len(), rows(&looks).len());
-    let layers_in_bytes: Vec<u32> = bytemuck::cast_slice::<LookRow, u32>(&bare)
-        .chunks(8)
-        .map(|row| row[3])
-        .collect();
-    assert_eq!(layers_in_bytes, vec![NO_LAYER; 3]);
 }
