@@ -438,6 +438,11 @@ jobs:
               echo "note=$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            # The reviewer's last message says where it stopped. It is model text, so workflow
+            # commands are off while it prints.
+            resume=$(cat /proc/sys/kernel/random/uuid)
+            printf "Reviewer's last message (first 1500 characters):\n::stop-commands::%s\n%s\n::%s::\n" \
+              "$resume" "${said:0:1500}" "$resume"
             echo "::error::No review with a verdict was posted for $HEAD_SHA. See the permission denials in the Step Summary."
             exit 1
           fi
