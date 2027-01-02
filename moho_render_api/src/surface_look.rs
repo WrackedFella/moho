@@ -2,7 +2,6 @@
 
 use crate::texture::Rgba8Image;
 use std::collections::BTreeMap;
-use std::fmt;
 use std::sync::Arc;
 
 /// A repeating texture and how many metres of ground one repeat covers.
@@ -37,16 +36,20 @@ impl SurfaceLook {
 }
 
 /// Why a set of looks was refused.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SurfaceLookError {
     /// A colour channel is not finite or is negative.
+    #[error("look {name:?} has a bad colour")]
     BadColour { name: String },
     /// A texture's metres are not finite and above zero.
+    #[error("look {name:?} covers {metres} metres")]
     BadMetres { name: String, metres: f32 },
     /// A texture is not a square whose side is a power of two.
+    #[error("look {name:?} has a {}x{} texture, not a power-of-two square", size[0], size[1])]
     BadTextureSize { name: String, size: [u32; 2] },
     /// Two textures differ in size.
+    #[error("look {name:?} has a {side} pixel texture but {other:?} has {other_side}")]
     MixedTextureSizes {
         name: String,
         side: u32,
@@ -54,40 +57,9 @@ pub enum SurfaceLookError {
         other_side: u32,
     },
     /// More looks than a texture array has layers.
+    #[error("{count} looks exceed the {} a set holds", SurfaceLooks::MAX_LOOKS)]
     TooManyLooks { count: usize },
 }
-
-impl fmt::Display for SurfaceLookError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BadColour { name } => write!(f, "look {name:?} has a bad colour"),
-            Self::BadMetres { name, metres } => {
-                write!(f, "look {name:?} covers {metres} metres")
-            }
-            Self::BadTextureSize { name, size } => write!(
-                f,
-                "look {name:?} has a {}x{} texture, not a power-of-two square",
-                size[0], size[1]
-            ),
-            Self::MixedTextureSizes {
-                name,
-                side,
-                other,
-                other_side,
-            } => write!(
-                f,
-                "look {name:?} has a {side} pixel texture but {other:?} has {other_side}"
-            ),
-            Self::TooManyLooks { count } => write!(
-                f,
-                "{count} looks exceed the {} a set holds",
-                SurfaceLooks::MAX_LOOKS
-            ),
-        }
-    }
-}
-
-impl std::error::Error for SurfaceLookError {}
 
 /// A validated set of looks, each found by surface name.
 #[derive(Clone, Debug, Default)]
