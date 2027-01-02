@@ -101,12 +101,12 @@ impl<A: Clone> MenuStack<A> {
                     return;
                 }
                 Some(Press::Wait { tap, hold }) => {
-                    let hold = self
-                        .bar_event(hold)
-                        .expect("a live hold entry is on the bar and not greyed");
-                    let tap = tap.and_then(|at| self.bar_event(at));
-                    self.start_waiting(input, tap, hold);
-                    return;
+                    // `press_of` picks only entries that are on the bar and not greyed.
+                    if let Some(hold) = self.bar_event(hold) {
+                        let tap = tap.and_then(|at| self.bar_event(at));
+                        self.start_waiting(input, tap, hold);
+                        return;
+                    }
                 }
                 None => {}
             }
