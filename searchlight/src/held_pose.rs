@@ -52,6 +52,7 @@ pub struct HeldPoseEase {
     now: HeldPose,
     raised_from: f32,
     raised_now: f32,
+    goal_raised: f32,
     ticks: u32,
     done: u32,
 }
@@ -75,6 +76,7 @@ impl HeldPoseEase {
             now: pose,
             raised_from: raised_in(pose),
             raised_now: raised_in(pose),
+            goal_raised: raised_in(pose),
             ticks: 0,
             done: 0,
         }
@@ -84,24 +86,29 @@ impl HeldPoseEase {
     /// the ease is now. `ticks` of zero is on `goal` at once. Aiming at the goal it already has
     /// changes nothing, so the move under way keeps its length.
     pub fn aim(&mut self, goal: HeldPose, ticks: u32) {
+        self.aim_with(goal, raised_in(goal), ticks);
+    }
+
+    fn aim_with(&mut self, goal: HeldPose, goal_raised: f32, ticks: u32) {
         if goal == self.goal {
             return;
         }
         self.from = self.now;
         self.raised_from = self.raised_now;
         self.goal = goal;
+        self.goal_raised = goal_raised;
         self.ticks = ticks;
         self.done = 0;
         if ticks == 0 {
             self.now = goal;
-            self.raised_now = raised_in(goal);
+            self.raised_now = goal_raised;
         }
     }
 
     /// [`Self::aim`] for a goal that counts as raised: how far the rifle is raised eases toward 1
     /// at `goal`, whatever its numbers, as it does toward [`HeldPose::SHOULDERED`].
     pub fn aim_raised(&mut self, goal: HeldPose, ticks: u32) {
-        self.aim(goal, ticks);
+        self.aim_with(goal, 1.0, ticks);
     }
 
     /// Moves the ease on by one tick; on its goal it stays. The last tick lands exactly on the goal.
@@ -112,12 +119,12 @@ impl HeldPoseEase {
         self.done += 1;
         if self.done == self.ticks {
             self.now = self.goal;
-            self.raised_now = raised_in(self.goal);
+            self.raised_now = self.goal_raised;
         } else {
             let t = self.done as f32 / self.ticks as f32;
             let eased = t * t * (3.0 - 2.0 * t);
             self.now = self.from.toward(self.goal, eased);
-            self.raised_now = self.raised_from + (raised_in(self.goal) - self.raised_from) * eased;
+            self.raised_now = self.raised_from + (self.goal_raised - self.raised_from) * eased;
         }
     }
 

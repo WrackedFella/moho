@@ -11,8 +11,9 @@ use crate::held_pose::HeldPose;
 use crate::tuning::{ElbowRest, SHIPPED_BODY};
 
 use super::elbow_rest::{Ground, direct_elbows};
+use super::work_hand::lay_left_hand;
 use super::wrist_bend::{bend_hands, undo_turns};
-use super::{Drawn, LEFT_HAND, RIFLE_HAND, bone, lay_lean, node_index, view_forward};
+use super::{Drawn, Held, LEFT_HAND, RIFLE_HAND, bone, lay_lean, node_index, view_forward};
 
 /// The view's frame in the world: X to the view's left, Y up, Z ahead, the origin at the eye, the
 /// lean's roll tipping the top toward the right.
@@ -149,14 +150,27 @@ fn level_holds(
             lift,
         ),
     };
-    let mut level_source = source.clone();
-    level_source.set_aim_pitch(0.0);
-    let nodes = level_source.pose(model).nodes().to_vec();
-    let in_the_world = pinned_root(model, &nodes, &standing, held);
     let level_view = view_frame(&level, lean).inverse();
     let lifted = Affine3A::from_translation(Vec3::Y * lift);
-    [LEFT_HAND.hold, RIFLE_HAND.hold]
-        .map(|name| lifted * level_view * in_the_world * nodes[hold_node(model, name)])
+    let holds_of = |animator: &Animator| {
+        let mut level_source = animator.clone();
+        level_source.set_aim_pitch(0.0);
+        let nodes = level_source.pose(model).nodes().to_vec();
+        let in_the_world = pinned_root(model, &nodes, &standing, held);
+        [LEFT_HAND.hold, RIFLE_HAND.hold]
+            .map(|name| lifted * level_view * in_the_world * nodes[hold_node(model, name)])
+    };
+    let with_clip = holds_of(source);
+    if source.action().is_none() {
+        return with_clip;
+    }
+    // The clip says where the left hand holds the rifle relative to the right, not where the rifle
+    // is: the rifle stays where the body without the action holds it.
+    let mut bare = source.clone();
+    bare.cancel_action();
+    let [_, right] = holds_of(&bare);
+    let [left_clip, right_clip] = with_clip;
+    [right * right_clip.inverse() * left_clip, right]
 }
 
 /// `holds` moved by `pose` in the view's frame: turned about the right hand's hold point, then
@@ -189,13 +203,15 @@ pub(super) fn anchored_nodes(
     source: &Animator,
     drawn: &Drawn,
     (held, lean): (&HeldBodyTuning, &LeanTuning),
-    (pose, ground, rest): (&HeldPose, &Ground, ElbowRest),
+    (pose, ground, rest): (Held, &Ground, ElbowRest),
     low: Option<LowHold>,
 ) -> Vec<Affine3A> {
     let back = Affine3A::from_translation(Vec3::new(0.0, 0.0, -low.map_or(0.0, |low| low.back)));
     let view = view_frame(drawn, lean);
     let [left_hold, right_hold] =
-        posed_holds(level_holds(model, source, drawn, held, lean), pose).map(|hold| back * hold);
+        posed_holds(level_holds(model, source, drawn, held, lean), pose.pose)
+            .map(|hold| back * hold);
+    let left_hold = lay_left_hand(model, source, pose.work, (right_hold, left_hold));
     // The floor is applied where the hold is carried with a level view, so it keeps a reload's path
     // off the floor and a view looking down, which takes the rifle to the floor, never changes it.
     // At prone low-ready the rifle clears the floor, so the grip is above it and is not moved.

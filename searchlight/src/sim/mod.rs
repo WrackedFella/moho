@@ -22,7 +22,10 @@ use crate::input::SearchlightCommand;
 use crate::ladder::LadderTuning;
 use crate::round::RoundInFlight;
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, SHIPPED_SPRINT_POSE, low_ready_for};
+use crate::tuning::{
+    SHIPPED_BODY, SHIPPED_SPRINT_POSE, SHIPPED_WORK_POSE, WORK_LOWER_TICKS, WORK_RETURN_TICKS,
+    charge_pose_for, low_ready_for,
+};
 
 mod body;
 mod check;
@@ -285,6 +288,9 @@ pub struct SearchlightSim {
     /// low-ready as the carry and the weapon's timed actions ask. Simulation state, so a replay
     /// draws it the same; it feeds nothing back into the rules.
     held_ease: HeldPoseEase,
+    /// The work the left hand does and the work it last let go of. Simulation state the frame
+    /// draws the hand from; it feeds nothing back into the rules.
+    hand_work: crate::fp_body::LeftHandWork,
     /// Whether the trigger's current press already reported an empty chamber, so a held trigger
     /// clicks once.
     dry_clicked: bool,
@@ -447,6 +453,7 @@ impl SearchlightSim {
             carry: RifleCarry::default(),
             carry_tuning: config.rifle_carry,
             held_ease: HeldPoseEase::new(HeldPose::SHOULDERED),
+            hand_work: crate::fp_body::LeftHandWork::default(),
             dry_clicked: false,
             lean: Lean::default(),
             lean_tuning: config.lean,
@@ -692,21 +699,73 @@ impl SearchlightSim {
     /// The work the player's left hand does after the last tick, and the work it last let go of.
     #[must_use]
     pub fn hand_work(&self) -> crate::fp_body::LeftHandWork {
-        crate::fp_body::LeftHandWork::default()
+        self.hand_work
+    }
+
+    /// The work the left hand does after this tick, and the work it let go of: a work that ended,
+    /// changed stage or began again is let go of as it ran the tick before, for the
+    /// [`crate::fp_body::LET_GO_TICKS`] the hand eases over.
+    fn step_hand_work(&mut self) {
+        use crate::fp_body::HandWork;
+        let now = self
+            .reload_view()
+            .map(HandWork::Reload)
+            .or_else(|| self.check_view().map(HandWork::Check));
+        let before = self.hand_work.now;
+        let continues = match (before, now) {
+            (Some(HandWork::Reload(a)), Some(HandWork::Reload(b))) => {
+                a.stage == b.stage && b.elapsed >= a.elapsed
+            }
+            (Some(HandWork::Check(a)), Some(HandWork::Check(b))) => b.elapsed >= a.elapsed,
+            (None, _) => true,
+            _ => false,
+        };
+        let mut let_go = self.hand_work.let_go;
+        if let Some((work, since)) = let_go {
+            let_go = (since < crate::fp_body::LET_GO_TICKS).then_some((work, since + 1));
+        }
+        if !continues && let Some(work) = before {
+            let_go = Some((work, 0));
+        }
+        self.hand_work = crate::fp_body::LeftHandWork { now, let_go };
     }
 
     /// Moves the rifle's pose on by a tick, then aims it at where the carry and the weapon now
-    /// want it, over the carry's own lowering or raise ticks so it is on its goal the tick the
-    /// carry phase becomes up. A timed action (a reload or a check) keeps the rifle shouldered.
-    /// A lowered carry while sprinting holds the sprint pose, otherwise the low-ready pose for
-    /// the drawn posture. A change to or from the sprint pose takes the lowering ticks, since the
-    /// carry stays down; only a change between two low-ready poses takes the posture change's
-    /// ticks. After the weapon acts, so an action begun on this tick raises the rifle on it.
+    /// want it. The goals, first to last: the work pose of the running stage or check, raised over
+    /// the raise ticks (the charge's own pose from its first tick, and shouldered over
+    /// [`WORK_RETURN_TICKS`] from 0.75 of the charge or the check when the carry is up); the
+    /// sprint pose while sprinting with the carry down; the low-ready pose for the drawn posture
+    /// with the carry down; shouldered. A change to or from the sprint pose takes the lowering
+    /// ticks, since the carry stays down; only a change between two low-ready poses takes the
+    /// posture change's ticks. The tick after work ran, shouldered takes [`WORK_RETURN_TICKS`] and
+    /// a lowered pose [`WORK_LOWER_TICKS`]. After the weapon acts, so an action begun on this tick
+    /// raises the rifle on it.
     fn step_held_pose(&mut self) {
+        use crate::fp_body::HandWork;
         self.held_ease.step();
+        let worked_before = self.hand_work.now.is_some();
+        self.step_hand_work();
         let timed = matches!(self.weapon, Weapon::Reloading { .. } | Weapon::Checking(_));
         let lowered = matches!(self.carry.phase(), Phase::Lowering { .. } | Phase::Down);
-        if lowered && !timed {
+        let raise_ticks = self.carry_tuning.raise_ticks;
+        if let Some(work) = self.hand_work.now {
+            let (pose, returns) = match work {
+                HandWork::Reload(view) => (
+                    if view.stage == Stage::Charge {
+                        charge_pose_for(self.drawn_posture())
+                    } else {
+                        SHIPPED_WORK_POSE
+                    },
+                    view.stage == Stage::Charge && view.elapsed * 4 >= view.ticks * 3,
+                ),
+                HandWork::Check(view) => (SHIPPED_WORK_POSE, view.elapsed * 4 >= view.ticks * 3),
+            };
+            if returns && !lowered {
+                self.held_ease.aim(HeldPose::SHOULDERED, WORK_RETURN_TICKS);
+            } else {
+                self.held_ease.aim_raised(pose, raise_ticks);
+            }
+        } else if lowered && !timed {
             let goal = if self.sprinting {
                 SHIPPED_SPRINT_POSE
             } else {
@@ -718,15 +777,21 @@ impl SearchlightSim {
                     .map(low_ready_for)
                     .contains(&pose)
             };
-            let ticks = if is_low_ready(held) && is_low_ready(goal) && held != goal {
+            let ticks = if worked_before {
+                WORK_LOWER_TICKS
+            } else if is_low_ready(held) && is_low_ready(goal) && held != goal {
                 u32::from(self.move_settings.prone_ticks)
             } else {
                 self.carry_tuning.lower_ticks
             };
             self.held_ease.aim(goal, ticks);
         } else {
-            self.held_ease
-                .aim(HeldPose::SHOULDERED, self.carry_tuning.raise_ticks);
+            let ticks = if worked_before {
+                WORK_RETURN_TICKS
+            } else {
+                raise_ticks
+            };
+            self.held_ease.aim(HeldPose::SHOULDERED, ticks);
         }
     }
 

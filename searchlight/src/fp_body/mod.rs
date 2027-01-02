@@ -80,7 +80,7 @@ pub use shoulder_anchor::{
     drawn_nodes_low_anchored,
 };
 
-pub use work_hand::{ChargeHandle, HandWork, Held, LeftHandWork};
+pub use work_hand::{ChargeHandle, HandWork, Held, LET_GO_TICKS, LeftHandWork};
 
 #[cfg(test)]
 pub(crate) use fist::lay_fists;
@@ -182,6 +182,10 @@ impl HeldModels {
                 return Err(BodyError::NoPoint { file, point });
             }
         }
+        ChargeHandle::load(self).map_err(|missing| BodyError::NoPoint {
+            file: RIFLE,
+            point: missing.node,
+        })?;
         Ok(())
     }
 }
@@ -384,7 +388,7 @@ pub fn frame_pose_held_with<'a>(
     fist: Option<&Fist>,
     held: impl Into<Held<'a>>,
 ) -> FramePose {
-    let nodes = drawn_nodes_held(model, animator, drawn, tuning, fist, held.into().pose);
+    let nodes = drawn_nodes_held(model, animator, drawn, tuning, fist, held);
     let root = view_anchor::pinned_root(model, &nodes, drawn, tuning.0);
     FramePose { root, nodes }
 }
@@ -421,13 +425,13 @@ pub(crate) fn drawn_nodes(
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01`, `head`, `hold_l`, `hold_r` or the arm bones
 /// (`upperarm`, `lowerarm` and `hand`, both sides).
-pub(crate) fn drawn_nodes_held(
+pub(crate) fn drawn_nodes_held<'a>(
     model: &Model,
     animator: &Animator,
     drawn: &Drawn,
     (held, lean): (&HeldBodyTuning, &LeanTuning),
     fist: Option<&Fist>,
-    pose: &HeldPose,
+    pose: impl Into<Held<'a>>,
 ) -> Vec<Affine3A> {
     let mut nodes = view_anchor::anchored_nodes(
         model,
@@ -435,7 +439,11 @@ pub(crate) fn drawn_nodes_held(
         animator,
         drawn,
         (held, lean),
-        (pose, &Ground::NONE, crate::tuning::SHIPPED_ELBOW_REST),
+        (
+            pose.into(),
+            &Ground::NONE,
+            crate::tuning::SHIPPED_ELBOW_REST,
+        ),
         None,
     );
     lay_fists_for(model, &mut nodes, fist, animator);
