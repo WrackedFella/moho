@@ -67,6 +67,25 @@ audio_system.play_audio_source(&step)?;
 
 A blockage has no effect on a sound without a position.
 
+### 2.3 The place the listener is in
+
+A game names the kind of place the listener is in, such as a tunnel, a hall or outdoors, and
+sound effects and voices echo to match, with or without a position. Interface sounds and music
+stay dry. `None` is a place without an echo. The game keeps its own names for places; it may
+call `set_reverb` every frame, since only a change of place takes effect.
+
+```rust
+use moho_audio::Reverb;
+
+// A tail of 3.1 s, high tones dying out early, the echo at half level.
+let tunnel = Reverb::new(3.1)?.with_damping(0.1)?.with_level(0.5)?; // out of range is an error
+audio_system.set_reverb(Some(tunnel));
+audio_system.set_reverb(None); // outdoors
+```
+
+Starting values to tune by ear: a small room is 0.7 s with damping 0.5, a hall 1.3 s with 0.3,
+a tunnel 3.1 s with 0.1. A change of place glides over half a second.
+
 ## 3 Event-Driven Audio
 
 Use `AudioEvent` for UI interactions to ensure responsive, low-latency playback:

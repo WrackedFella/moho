@@ -7,6 +7,7 @@ use crate::error::AudioError;
 use crate::error::AudioResult;
 use crate::kira_output::KiraOutput;
 use crate::output::{AudioOutput, Playback};
+use crate::reverb::Reverb;
 use crate::spatial::{Listener, distance_gain, rear_gain, stereo_pan};
 use glam::Vec3;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,9 @@ pub struct AudioSystem<O: AudioOutput = KiraOutput> {
     music_voice: Option<O::Voice>,
 
     listener: Listener,
+
+    /// The place the listener is in, as last passed to the output.
+    reverb: Option<Reverb>,
 }
 
 impl AudioSystem {
@@ -65,6 +69,7 @@ impl<O: AudioOutput> AudioSystem<O> {
             ui_click,
             music_voice: None,
             listener: Listener::default(),
+            reverb: None,
         }
     }
 
@@ -72,6 +77,18 @@ impl<O: AudioOutput> AudioSystem<O> {
     /// playing keep the gain they started with.
     pub fn set_listener(&mut self, listener: Listener) {
         self.listener = listener;
+    }
+
+    /// The place the listener is in; `None` is a place without an echo, such as outdoors.
+    ///
+    /// A game may call this every frame: only a change of place reaches the output, since
+    /// each one restarts the glide to the new place.
+    pub fn set_reverb(&mut self, reverb: Option<Reverb>) {
+        if self.reverb == reverb {
+            return;
+        }
+        self.reverb = reverb;
+        self.output.set_reverb(reverb);
     }
 
     /// Get current audio settings
@@ -132,6 +149,10 @@ impl<O: AudioOutput> AudioSystem<O> {
             looped: source.looped(),
             pan,
             low_pass_hz,
+            echoes: matches!(
+                source.category(),
+                AudioCategory::SoundEffect | AudioCategory::Voice
+            ),
         })?;
 
         if *source.category() == AudioCategory::Music && source.looped() {
@@ -924,4 +945,5 @@ mod tests {
 
     mod blockage;
     mod reach;
+    mod reverb;
 }

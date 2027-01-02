@@ -3,6 +3,7 @@
 
 use crate::error::AudioResult;
 use crate::output::{AudioOutput, Playback};
+use crate::reverb::Reverb;
 use crate::spatial::StereoGain;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,6 +20,7 @@ pub struct VoiceRecord {
     pub looped: bool,
     pub pan: Option<StereoGain>,
     pub low_pass_hz: Option<f32>,
+    pub echoes: bool,
     pub stopped: bool,
     pub detached: bool,
 }
@@ -30,12 +32,18 @@ pub struct VoiceRecord {
 #[derive(Debug, Clone, Default)]
 pub struct RecordingOutput {
     voices: Rc<RefCell<Vec<VoiceRecord>>>,
+    places: Rc<RefCell<Vec<Option<Reverb>>>>,
 }
 
 impl RecordingOutput {
     /// Snapshot of every voice started so far, in start order.
     pub fn voices(&self) -> Vec<VoiceRecord> {
         self.voices.borrow().clone()
+    }
+
+    /// Every place passed to [`AudioOutput::set_reverb`], in call order.
+    pub fn places(&self) -> Vec<Option<Reverb>> {
+        self.places.borrow().clone()
     }
 }
 
@@ -51,6 +59,7 @@ impl AudioOutput for RecordingOutput {
             looped: playback.looped,
             pan: playback.pan,
             low_pass_hz: playback.low_pass_hz,
+            echoes: playback.echoes,
             stopped: false,
             detached: false,
         });
@@ -67,6 +76,10 @@ impl AudioOutput for RecordingOutput {
 
     fn detach(&mut self, voice: usize) {
         self.voices.borrow_mut()[voice].detached = true;
+    }
+
+    fn set_reverb(&mut self, reverb: Option<Reverb>) {
+        self.places.borrow_mut().push(reverb);
     }
 }
 
