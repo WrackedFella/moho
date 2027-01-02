@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs, lint exemptions and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs lint-exemptions lint-exemptions-test layering sim-math run-record-test refactor-candidates-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test ask-owner-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs lint-exemptions lint-exemptions-test layering sim-math run-record-test refactor-candidates-test eval-score-test eval-queue-test gh-job-log-test chain-test progress-test merge-report-test carry-verdict-test review-gate-test review-decision-test sign-off-label-test post-run-pr-test head-ci-test ask-owner-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -214,6 +214,10 @@ review pr:
 # the pull request is opened only for a finished run.
 post-run-pr-test:
     scripts/fixtures/post-run-pr/test.sh
+
+# Self-test of the hold on a merge while a CI run on the head is unfinished or failed.
+head-ci-test:
+    scripts/fixtures/head-ci/test.sh
 
 # Self-test of which comments reopen a reviewed head: each case edits the reviews or the
 # comment and expects `pending`'s answer.
