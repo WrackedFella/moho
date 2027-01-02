@@ -53,6 +53,15 @@ pub(crate) fn rows(looks: &SurfaceLooks) -> Vec<LookRow> {
         .collect()
 }
 
+/// The rows of [`rows`] with every texture dropped: the same looks in the same order with
+/// their colours, for a set whose textures the GPU has no memory for.
+pub(crate) fn rows_without_textures(looks: &SurfaceLooks) -> Vec<LookRow> {
+    looks
+        .iter()
+        .map(|look| LookRow::untextured(look.colour))
+        .collect()
+}
+
 /// The textures of the looks that have one, in layer order.
 pub(crate) fn layers(looks: &SurfaceLooks) -> Vec<Arc<Rgba8Image>> {
     looks
@@ -117,6 +126,26 @@ impl LookTable {
         looks: &SurfaceLooks,
     ) -> Self {
         let mut rows = rows(looks);
+        let mut images = layers(looks);
+        if images.is_empty() {
+            images.push(blank_image());
+        }
+        let texture = if let Some(texture) = create_layers(device, &images) {
+            write_layers(queue, &texture, &images);
+            texture
+        } else {
+            tracing::error!(
+                textures = images.len(),
+                side = images[0].size()[0],
+                "no GPU memory for the surface look textures; the looks apply with their colours only"
+            );
+            rows = rows_without_textures(looks);
+            let blank = [blank_image()];
+            let texture = create_layers(device, &blank)
+                .expect("a 1x1 single-layer texture fits in GPU memory");
+            write_layers(queue, &texture, &blank);
+            texture
+        };
         if rows.is_empty() {
             rows.push(LookRow::untextured([0.0; 3]));
         }
@@ -125,12 +154,6 @@ impl LookTable {
             contents: bytemuck::cast_slice(&rows),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let mut images = layers(looks);
-        if images.is_empty() {
-            let blank = Rgba8Image::new([1, 1], vec![[255; 4]]).expect("1x1 with one pixel");
-            images.push(Arc::new(blank));
-        }
-        let texture = upload_layers(device, queue, &images);
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
@@ -163,22 +186,29 @@ impl LookTable {
     }
 }
 
-/// One array texture holding `images` (all one square size, as a `SurfaceLooks` set
-/// guarantees), one layer each, with the full mip chain.
-fn upload_layers(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    images: &[Arc<Rgba8Image>],
-) -> wgpu::Texture {
+fn blank_image() -> Arc<Rgba8Image> {
+    Arc::new(Rgba8Image::new([1, 1], vec![[255; 4]]).expect("1x1 with one pixel"))
+}
+
+/// An empty array texture sized for `images` (all one square size, as a `SurfaceLooks`
+/// set guarantees), one layer each, with the full mip chain; `None` when the device is
+/// out of memory. The error scope is closed before any pixel is written, so a failed
+/// allocation never reaches wgpu's uncaptured-error handler, which panics.
+fn create_layers(device: &wgpu::Device, images: &[Arc<Rgba8Image>]) -> Option<wgpu::Texture> {
     let mut descriptor = crate::textures::texture_descriptor(&images[0]);
     descriptor.label = Some("surface-look-textures");
     descriptor.size.depth_or_array_layers =
         u32::try_from(images.len()).expect("a set holds at most MAX_LOOKS layers");
+    let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let texture = device.create_texture(&descriptor);
+    let failure = crate::block_on::block_on(scope.pop());
+    failure.is_none().then_some(texture)
+}
+
+fn write_layers(queue: &wgpu::Queue, texture: &wgpu::Texture, images: &[Arc<Rgba8Image>]) {
     for (layer, image) in (0u32..).zip(images) {
-        crate::textures::write_mips(queue, &texture, image, layer);
+        crate::textures::write_mips(queue, texture, image, layer);
     }
-    texture
 }
 
 #[cfg(test)]
