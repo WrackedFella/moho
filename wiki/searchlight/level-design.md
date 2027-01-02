@@ -73,9 +73,8 @@ fighting over has a walkable way in, and a perch only the player can reach is ra
 - **Approved.** *Proposed exception:* a short cut enemies can't take isn't a perch and needn't be rare. Bungie kept
   such moves under 5 s in Halo 3
 
-**G4. Small plants decorate, and never pass for cover.** Decoration stays under 0.3 m. Taller thin plants, such as
-cattails and flower stems, are fine while they are too sparse to read as cover. Anything a player would hide in must
-hide them (soft cover, GDD §4.11).
+**G4. Small plants decorate, and never pass for cover.** Decoration stays under 0.3 m. GDD §4.11 says when a taller
+plant may still be decoration, and what must be soft cover instead.
 - *Check (contents):* lie down behind the thickest decoration. You feel exposed, and you are.
 - **Justin**
 
@@ -99,6 +98,17 @@ scatter.
 player who has spun around in a fight still knows which way they face.
 - *Check (blocks):* from two screenshots taken inside it, a player says which way each one looks.
 - **Proposed.** The same Bungie slides
+
+**G8. Some places are only for looting.** Nobody waits there and nothing attacks. They are smaller than the places made
+for fighting, and they give a slow trip its rests and its detours.
+- From outside, a looting place looks like the small places that do hold something, and a few of those exist. If small
+  always meant safe, the player would stop being careful.
+- It says what happened there, and its find is modest: worth the detour, never the reason for the trip.
+- *Check (contents):* the plan marks each one. It is one or two rooms, or a spot crossed in about 10 s at a walk
+  (20 m), and smaller than every fight place in the level. A new player can't say from outside which small places are
+  safe.
+- **Justin** for the empty places and their size against fights; **Proposed** for the rest. STALKER 2 players complained
+  of a large building site with nobody in it (excerpt), which supports keeping them small
 
 ## Open levels (O): exploring outdoors, with fights
 
@@ -137,10 +147,11 @@ towers felt like a guided tour in Nintendo's tests. O2 limits what a height sees
 
 **O5. Quiet stretches hold something to notice.** Not a fight: a wreck, a view, tracks, a far sound, a choice of
 path. Quiet is wanted (GDD §5.1, Pace); empty is not.
-- *Check (contents):* on each route, no more than about 100 m (50 s at a walk) passes without one.
+- *Check (contents):* on each route, no more than about 200 m (105 s at a walk, 33 s at a jog) passes without one. Most are cheap scenery,
+  not places.
 - **Proposed.** [The Witcher 3's 40 s rule](https://www.tweaktown.com/news/59420/witcher-3s-40-second-rule-kept-players-engaged/index.html)
-  (excerpt), which is 75 m at our walk, and STALKER 2 players' complaints about empty walks (excerpts); the distance
-  is ours
+  (excerpt), which is 75 m at our walk and 240 m at our jog, and STALKER 2 players' complaints about empty walks
+  (excerpts). Justin wants it sparser than the faster games it comes from; the distance is ours
 
 **O6. Plants follow water, shade and the level's history.** Reeds and thickets where it is wet, patches with bare
 ground between them where it is dry, old trees only where trees could stand before the change, and a belt of shrubs
