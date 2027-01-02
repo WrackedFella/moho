@@ -141,10 +141,31 @@ fn bone(model: &Model, bone: Bone) -> usize {
 }
 
 /// Turns `hold_r` in the posed `nodes` about its own place by the smallest rotation taking its +Z
-/// onto the forearm, the line from the right elbow to the right hand.
+/// (the rifle's barrel) onto the forearm, the line from the right elbow to the right hand.
 ///
-/// Not implemented yet: leaves `nodes` as posed.
-pub(crate) fn lay_hold_along_forearm(_model: &Model, _nodes: &mut [Affine3A]) {}
+/// A hand that holds the rifle alone, with no support hand to aim it, lets the rifle lie along
+/// the forearm; later one-handed poses reuse this. `nodes` are the posed node transforms in the
+/// body's frame and are changed in place; the hold's position does not move, and the rifle and
+/// magazine placed from it follow. A forearm of no length leaves the hold as posed.
+pub(crate) fn lay_hold_along_forearm(model: &Model, nodes: &mut [Affine3A]) {
+    let Some(hold) = node_index(model, RIFLE_HAND.hold) else {
+        return;
+    };
+    let elbow = Vec3::from(nodes[bone(model, Bone::LowerArmR)].translation);
+    let hand = Vec3::from(nodes[bone(model, Bone::HandR)].translation);
+    let placed = nodes[hold];
+    let (Some(forearm), Some(barrel)) = (
+        (hand - elbow).try_normalize(),
+        Vec3::from(placed.matrix3.z_axis).try_normalize(),
+    ) else {
+        return;
+    };
+    let turn = Quat::from_rotation_arc(barrel, forearm);
+    nodes[hold] = Affine3A {
+        matrix3: glam::Mat3A::from_quat(turn) * placed.matrix3,
+        translation: placed.translation,
+    };
+}
 
 /// The three models the player holds the rifle with.
 #[derive(Clone, Debug)]
