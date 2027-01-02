@@ -40,6 +40,24 @@ both extras, names an unknown or cosmetic rule, has a `moho_piece` that is not a
 position or rotation), is a clear box its parents flatten, lies outside ±8 192 m on X or Z, or has a
 `moho_scatter_clear` other than `true`. The markers are checked even when `scatter.toml` has no gameplay rule left.
 
+## 1.2 Solid collision
+
+Baked `solid` pieces block movement, shots, sight and the navmesh (`moho_level/src/scatter/solids.rs`).
+`piece_collision` gives one piece model's shape in model space: the meshes under a node named
+`collider` or ending in `_collider`, else the 12-triangle outward-facing box of the model's bounds. A
+model with no vertices gives an empty shape.
+Collision nodes under several `_lodN` nodes all count and merge, so give a model one set of them.
+
+`solid_cells` merges the shapes of a cell's solid pieces, each scaled, turned about +Y and moved as
+its placement says, into one `WorldMesh` per cell, in ascending cell order. `soft` and `loose` pieces
+add none. The game resolves and loads the piece models, so an unresolvable model is its error
+(`searchlight::arena::baked_solids`, `ArenaError::BakedPiece`). The arena feeds the cell meshes to the
+navmesh build and registers them with the physics world as world geometry, each under
+`baked_mesh_id(index)`.
+
+Loading a level refuses a bake with a piece whose rule or model index is out of range, naming the
+piece, so a damaged file cannot lose a rock unnoticed.
+
 ## 2 Bake program
 
 The `bake_scatter` program writes the bake. This is **CLI contract v1**; the Blender add-on lane and

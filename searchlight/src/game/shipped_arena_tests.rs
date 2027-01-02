@@ -11,7 +11,8 @@ fn the_shipped_arena_mirrors_then_water_reach_the_renderer() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
     let (level, markers) = crate::arena::load(&path).expect("the shipped arena loads");
     let arena = Arc::new(
-        crate::arena::Arena::from_level(&level, &markers).expect("the shipped arena builds"),
+        crate::arena::Arena::from_level(&level, &markers, Vec::new())
+            .expect("the shipped arena builds"),
     );
     assert!(
         !arena.mirrors.is_empty(),

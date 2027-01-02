@@ -106,6 +106,7 @@ fn build_arena(
         meshes,
         nav,
         nav_fallback: false,
+        baked_solids: Vec::new(),
         player_spawn: player,
         dummy_spawns: Vec::new(),
         enemy_spawns: enemies.to_vec(),

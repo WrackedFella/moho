@@ -30,7 +30,7 @@ fn level_arena(file: &str) -> (LoadedLevel, Arc<Arena>) {
     let markers =
         ArenaMarkers::from_level(loaded.level()).unwrap_or_else(|error| panic!("{file}: {error}"));
     let arena = Arc::new(
-        Arena::from_level(loaded.level(), &markers)
+        Arena::from_level(loaded.level(), &markers, Vec::new())
             .unwrap_or_else(|error| panic!("{file}: {error}")),
     );
     (loaded, arena)
@@ -1625,6 +1625,110 @@ fn rules_without_asset_roots_skip_scatter_and_say_so() {
     assert_eq!(game.scatter_meshes, 0);
     assert!(
         printed_anywhere(&game, "Scatter skipped"),
+        "{:?}",
+        console_lines(&game)
+    );
+}
+
+/// A folder holding a level `baked.glb` (a 60 m floor and a player spawn at the origin) with a
+/// bake of one 2 m rock 3 m ahead of the spawn, and, when `with_rock` is set, the rock's model.
+fn baked_level_folder(with_rock: bool) -> tempfile::TempDir {
+    use crate::test_support::{box_glb, rock_glb, solid_bake};
+    use moho_level::{BakedPiece, CellCoord};
+
+    let dir = tempfile::tempdir().expect("temp folder");
+    let level = box_glb(
+        "floor",
+        Vec3::new(-30.0, -1.0, -30.0),
+        Vec3::new(30.0, 0.0, 30.0),
+        &["player_spawn"],
+    );
+    std::fs::write(dir.path().join("baked.glb"), level).expect("write the level");
+    let piece = BakedPiece {
+        rule: 0,
+        piece: 0,
+        cell: CellCoord { x: 0, z: 0 },
+        position: Vec3::new(0.0, 0.0, 3.0),
+        yaw: 0.0,
+        scale: 1.0,
+    };
+    let bake = postcard::to_allocvec(&solid_bake(&["rock.glb"], vec![piece])).expect("serialises");
+    std::fs::write(dir.path().join("baked.scatter.bake"), bake).expect("write the bake");
+    if with_rock {
+        std::fs::write(dir.path().join("rock.glb"), rock_glb()).expect("write the rock");
+    }
+    dir
+}
+
+/// A game on the shipped arena whose switches resolve models from the shipped placeholders and
+/// then `folder`.
+fn game_reading(folder: &tempfile::TempDir) -> SearchlightGame {
+    let assets = placeholder_assets()
+        .with_folder(folder.path())
+        .expect("the folder exists");
+    let config = shipped_config();
+    let (loaded, arena) = level_arena("arena.glb");
+    let tuning = WaveTuning::default();
+    let mode = ArenaMode::for_level(Arc::clone(&arena), config.clone(), tuning.clone());
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+        .with_level_switching(assets, config, tuning);
+    game.install_level(loaded, arena)
+        .expect("the level installs");
+    game
+}
+
+#[test]
+fn a_switch_to_a_level_with_a_baked_rock_puts_the_rock_in_the_world() {
+    let folder = baked_level_folder(true);
+    let mut game = game_reading(&folder);
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let arena_start = start_of("arena.glb");
+    assert!(
+        flat_distance(arena_start, Vec3::ZERO) > 1.0,
+        "the arena starts the player where the fixture level does"
+    );
+    type_into_console(
+        &game,
+        &format!("level {}", folder.path().join("baked.glb").display()),
+    );
+
+    step(&mut game, &mut clock);
+
+    assert!(
+        flat_distance(game.sim().player().position, Vec3::ZERO) < 0.1,
+        "the switch to the baked level was refused: {:?}",
+        console_lines(&game)
+    );
+    let hit = game.sim().world().cast_ray(&RayQuery {
+        origin: Vec3::new(0.0, 1.0, 1.0),
+        direction: Vec3::Z,
+        max_distance: 10.0,
+        ignore: None,
+    });
+    let hit = hit.expect("the baked rock is in the world after the switch");
+    assert!((hit.distance - 1.0).abs() < 0.05, "{}", hit.distance);
+}
+
+#[test]
+fn a_switch_to_a_baked_level_whose_rock_model_is_missing_refuses_naming_it() {
+    let folder = baked_level_folder(false);
+    let mut game = game_reading(&folder);
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    let before = game.sim().player().position;
+    type_into_console(
+        &game,
+        &format!("level {}", folder.path().join("baked.glb").display()),
+    );
+
+    step(&mut game, &mut clock);
+
+    assert!(
+        flat_distance(game.sim().player().position, before) < 0.1,
+        "the level changed although a piece model is missing"
+    );
+    assert!(
+        printed_anywhere(&game, "rock.glb"),
         "{:?}",
         console_lines(&game)
     );

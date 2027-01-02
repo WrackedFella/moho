@@ -11,7 +11,7 @@ use super::{
     Arc, Bob, ItemId, MenuFeed, PlanLatch, Prefs, SCATTER_MESH_BASE, ScatterSetupError,
     SearchlightGame, WorldMeshId, control_mesh_id,
 };
-use crate::arena::{Arena, ArenaMarkers, arena_mesh_id};
+use crate::arena::{Arena, ArenaMarkers, arena_mesh_id, baked_solids};
 use crate::levels::{self, LevelChoice, LevelSwitch};
 use crate::mode::ArenaMode;
 use crate::sim::SimConfig;
@@ -203,8 +203,10 @@ impl SearchlightGame {
             .map_err(|error| error.to_string())?;
         let markers = ArenaMarkers::from_level(loaded.level())
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        let solids = baked_solids(loaded.level(), &keeper.assets)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         let arena = Arc::new(
-            Arena::from_level(loaded.level(), &markers)
+            Arena::from_level(loaded.level(), &markers, solids)
                 .map_err(|error| format!("{}: {error}", path.display()))?,
         );
         let gives = arena.give_items();

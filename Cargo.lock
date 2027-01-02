@@ -3483,6 +3483,7 @@ dependencies = [
  "moho_render_api",
  "moho_renderer",
  "moho_ui_shell",
+ "postcard",
  "proptest",
  "searchlight_rules",
  "serde",

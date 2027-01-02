@@ -41,6 +41,7 @@ pub use paint::{GroundPaint, GroundWeights, MAX_GROUNDS, MeshPaint};
 pub use scatter::bake;
 pub use scatter::bake::{BakeStamp, BakedPiece, BakedRule, ScatterBake};
 pub use scatter::hand::{HandMarkerError, HandMarkerReason, HandMarkers};
+pub use scatter::solids::{piece_collision, solid_cells};
 pub use scatter::{
     CellCoord, Interaction, MAX_DENSITY, MAX_DENSITY_SCALE, PieceSet, SCATTER_CELL_METRES,
     ScatterField, ScatterInstance, ScatterPiece, ScatterRule, ScatterRuleError, ScatterSurface,

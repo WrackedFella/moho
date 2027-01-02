@@ -9,7 +9,7 @@ use moho_app::{AppConfig, LoopConfig, split_fullscreen_binding};
 use moho_core::prefs::Prefs;
 use moho_level::LoadedLevel;
 use moho_ui_shell::UiShell;
-use searchlight::arena::{Arena, ArenaMarkers, arena_mesh_id};
+use searchlight::arena::{Arena, ArenaMarkers, arena_mesh_id, baked_solids};
 use searchlight::console_commands;
 use searchlight::debug_settings::DebugSettings;
 use searchlight::game::{SearchlightGame, WINDOW_TITLE, start_window_mode};
@@ -87,7 +87,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let named = |error: &dyn Error| format!("{}: {error}", level_file.display());
     let loaded = LoadedLevel::open(&level_file, None, arena_mesh_id(0)).map_err(|e| named(&e))?;
     let markers = ArenaMarkers::from_level(loaded.level()).map_err(|e| named(&e))?;
-    let arena = Arc::new(Arena::from_level(loaded.level(), &markers).map_err(|e| named(&e))?);
+    let solids = baked_solids(loaded.level(), &assets).map_err(|e| named(&e))?;
+    let arena =
+        Arc::new(Arena::from_level(loaded.level(), &markers, solids).map_err(|e| named(&e))?);
     // The level loads first: what its controls give must be defined, and its rounds checked,
     // with the content.
     let gives = launch::switchable_gives(&arena, &assets);

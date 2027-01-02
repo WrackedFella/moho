@@ -1,11 +1,16 @@
 //! A level as the game plays it: its meshes become world colliders, its named markers become
 //! spawn, dummy, enemy, waypoint, cover and control points.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
-use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
+use moho_core::assets::AssetRoots;
+use moho_level::{
+    AgentProfile, CellCoord, Interaction, Level, LevelError, LevelMarker, NavBuildError, NavMesh,
+    piece_collision, solid_cells,
+};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{ReflectiveKind, ReflectivePlane, WaterLook, WorldMesh, WorldMeshId};
 use searchlight_rules::prelude::*;
@@ -35,6 +40,8 @@ const WATER_PREFIX: &str = "water_";
 const LADDER_PREFIX: &str = "ladder_";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
+/// First baked solid cell mesh id; see [`baked_mesh_id`].
+const BAKED_MESH_BASE: u64 = 9 << 32;
 /// Width, height and depth of a control's post, in metres.
 const CONTROL_POST_SIZE: Vec3 = Vec3::new(0.4, 1.2, 0.4);
 
@@ -76,6 +83,9 @@ pub enum ArenaError {
     /// A `ladder_NN` marker has no `height` extra of at least 1.5 m, or does not face level.
     #[error("level ladder `{marker}` needs a `height` of at least 1.5 m and a level facing")]
     BadLadder { marker: String },
+    /// A baked solid piece's model cannot be found or loaded.
+    #[error("baked solid piece model `{model}`: {reason}")]
+    BakedPiece { model: String, reason: String },
 }
 
 /// The level's markers, grouped by kind. Within a kind, markers keep file order.
@@ -329,6 +339,9 @@ pub struct Arena {
     pub nav: Arc<NavMesh>,
     /// Whether the navmesh could not be built and `nav` is empty (levels without enemy spawns only).
     pub nav_fallback: bool,
+    /// The merged collision of the baked solid pieces, one mesh per cell in ascending cell
+    /// order; the index is the mesh's [`baked_mesh_id`].
+    pub baked_solids: Vec<(CellCoord, WorldMesh)>,
 }
 
 /// Extra metres of clearance on top of the capsule radius, so paths do not graze corners.
@@ -350,6 +363,10 @@ impl Arena {
     /// On a level without enemy spawns a navmesh that cannot be built is a warning and an
     /// empty navmesh ([`Arena::nav_fallback`]).
     ///
+    /// `solids` are the level's baked solid cells, from [`baked_solids`]: they join the navmesh
+    /// input and are kept for [`Arena::physics_world`]. An arena given none lets characters and
+    /// shots through the baked pieces.
+    ///
     /// # Errors
     /// [`ArenaError::BadControl`] naming a control marker with no `action` on the list, or a
     /// give without an `item` or with a bad `count`;
@@ -359,7 +376,11 @@ impl Arena {
     /// [`ArenaError::NoReachableWaypoint`] when there are enemy spawns but no waypoint is
     /// reachable from any of them. A waypoint no enemy spawn reaches is dropped
     /// from the route with a warning.
-    pub fn from_level(level: &Level, markers: &ArenaMarkers) -> Result<Self, ArenaError> {
+    pub fn from_level(
+        level: &Level,
+        markers: &ArenaMarkers,
+        solids: Vec<(CellCoord, WorldMesh)>,
+    ) -> Result<Self, ArenaError> {
         let positions = |list: &[LevelMarker]| list.iter().map(|marker| marker.position).collect();
         let meshes: Vec<WorldMesh> = level.meshes.iter().map(|m| m.mesh.clone()).collect();
         let material_names = level.meshes.iter().map(|m| m.material.clone()).collect();
@@ -379,12 +400,13 @@ impl Arena {
                 })
             })
             .collect::<Result<Vec<_>, ArenaError>>()?;
-        let solids: Vec<WorldMesh> = meshes
+        let nav_input: Vec<WorldMesh> = meshes
             .iter()
             .cloned()
             .chain(controls.iter().map(|control| control.mesh.clone()))
+            .chain(solids.iter().map(|(_, mesh)| mesh.clone()))
             .collect();
-        let (nav, nav_fallback) = match NavMesh::build(&solids, nav_profile()) {
+        let (nav, nav_fallback) = match NavMesh::build(&nav_input, nav_profile()) {
             Ok(nav) => (nav, false),
             Err(error) if markers.enemy_spawns.is_empty() => {
                 tracing::warn!(%error, "no walkable area; the level runs without a navmesh");
@@ -417,6 +439,7 @@ impl Arena {
             material_names,
             nav,
             nav_fallback,
+            baked_solids: solids,
             player_spawn: markers.player_spawn.position,
             dummy_spawns: positions(&markers.dummies),
             enemy_spawns,
@@ -473,6 +496,7 @@ impl Arena {
             );
             world.set_world_mesh(control_mesh_id(index), &control.mesh, tag.into());
         }
+        register_baked_solids(&mut world, &self.baked_solids);
         world.step(SETTLE_DT);
         world
     }
@@ -488,11 +512,12 @@ pub fn load(path: &Path) -> Result<(Level, ArenaMarkers), ArenaError> {
     Ok((level, markers))
 }
 
-/// A physics world whose static colliders are `level`'s meshes, all tagged
+/// A physics world whose static colliders are `level`'s meshes and the baked solid cells
+/// `solids` (see [`baked_solids`]; empty for a world without them), all tagged
 /// [`SurfaceTag::World`](crate::tag::SurfaceTag::World).
 ///
 /// The world is stepped once so the colliders are queryable before the first tick.
-pub fn physics_world(level: &Level) -> PhysicsWorld {
+pub fn physics_world(level: &Level, solids: &[(CellCoord, WorldMesh)]) -> PhysicsWorld {
     let mut world = PhysicsWorld::new();
     for (index, level_mesh) in level.meshes.iter().enumerate() {
         world.set_world_mesh(
@@ -501,8 +526,73 @@ pub fn physics_world(level: &Level) -> PhysicsWorld {
             SurfaceTag::World.into(),
         );
     }
+    register_baked_solids(&mut world, solids);
     world.step(SETTLE_DT);
     world
+}
+
+/// Loads the model of every baked solid piece of `level` from `assets` and merges the pieces'
+/// collision into one mesh per cell, in ascending cell order; empty for a level with no bake.
+///
+/// # Errors
+/// [`ArenaError::BakedPiece`] naming the first piece model `assets` cannot resolve or load, a
+/// rule index the bake's rule list lacks (`rule[<index>]`), or a piece index its rule lacks.
+pub fn baked_solids(
+    level: &Level,
+    assets: &AssetRoots,
+) -> Result<Vec<(CellCoord, WorldMesh)>, ArenaError> {
+    let Some(bake) = &level.scatter else {
+        return Ok(Vec::new());
+    };
+    let mut shapes: BTreeMap<(u16, u16), WorldMesh> = BTreeMap::new();
+    for piece in &bake.pieces {
+        let rule =
+            bake.rules
+                .get(usize::from(piece.rule))
+                .ok_or_else(|| ArenaError::BakedPiece {
+                    model: format!("rule[{}]", piece.rule),
+                    reason: "no such rule".to_owned(),
+                })?;
+        if rule.interaction != Interaction::Solid || shapes.contains_key(&(piece.rule, piece.piece))
+        {
+            continue;
+        }
+        let model =
+            rule.models
+                .get(usize::from(piece.piece))
+                .ok_or_else(|| ArenaError::BakedPiece {
+                    model: format!("{}[{}]", rule.id, piece.piece),
+                    reason: "the rule has no such piece".to_owned(),
+                })?;
+        let refused = |reason: String| ArenaError::BakedPiece {
+            model: model.clone(),
+            reason,
+        };
+        let path = assets
+            .resolve(Path::new(model))
+            .map_err(|error| refused(error.to_string()))?;
+        let loaded = moho_level::load_model(&path).map_err(|error| refused(error.to_string()))?;
+        shapes.insert((piece.rule, piece.piece), piece_collision(&loaded));
+    }
+    Ok(solid_cells(bake, &|rule, piece| {
+        shapes
+            .get(&(rule, piece))
+            .expect("every solid piece's shape was loaded above")
+    }))
+}
+
+/// Registers each baked solid cell as world geometry under its [`baked_mesh_id`].
+fn register_baked_solids(world: &mut PhysicsWorld, solids: &[(CellCoord, WorldMesh)]) {
+    for (index, (_, mesh)) in solids.iter().enumerate() {
+        world.set_world_mesh(baked_mesh_id(index), mesh, SurfaceTag::World.into());
+    }
+}
+
+/// The id under which the physics world knows baked solid cell `index`, clear of the arena's,
+/// the controls', the dummies' and the scatter layer's ids. Only physics registers these ids:
+/// baked solids are not drawn from their collision meshes (ADR-0025).
+pub fn baked_mesh_id(index: usize) -> WorldMeshId {
+    WorldMeshId(BAKED_MESH_BASE + index as u64)
 }
 
 /// The id under which the physics world and the renderer both know `level.meshes[index]`.
@@ -635,7 +725,8 @@ mod tests {
     #[test]
     fn the_shipped_arena_navmesh_joins_every_spawn_and_waypoint() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
         let places: Vec<(String, Vec3)> =
             std::iter::once(("player spawn".to_owned(), arena.player_spawn))
                 .chain(
@@ -723,7 +814,7 @@ mod tests {
 
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
         let arena = std::sync::Arc::new(
-            Arena::from_level(&level, &markers).expect("the shipped arena builds"),
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds"),
         );
 
         let without_room: Vec<usize> = (0..arena.enemy_spawns.len())
@@ -1068,7 +1159,7 @@ mod tests {
         let markers = ArenaMarkers::from_level(&level).expect("valid markers");
 
         let mut arena = None;
-        let log = logged(|| arena = Some(Arena::from_level(&level, &markers)));
+        let log = logged(|| arena = Some(Arena::from_level(&level, &markers, Vec::new())));
 
         let arena = arena
             .expect("from_level ran")
@@ -1091,7 +1182,7 @@ mod tests {
             too_wide_for_a_navmesh(&["player_spawn", "dummy_01", "enemy_spawn_01", "waypoint_01"]);
         let markers = ArenaMarkers::from_level(&level).expect("valid markers");
 
-        let error = Arena::from_level(&level, &markers).unwrap_err();
+        let error = Arena::from_level(&level, &markers, Vec::new()).unwrap_err();
 
         assert!(matches!(error, ArenaError::Nav(_)), "{error:?}");
     }
@@ -1135,7 +1226,7 @@ mod tests {
 
     fn build(level: &Level) -> Result<Arena, ArenaError> {
         let markers = ArenaMarkers::from_level(level).expect("a valid marker set");
-        Arena::from_level(level, &markers)
+        Arena::from_level(level, &markers, Vec::new())
     }
 
     #[test]
@@ -1252,7 +1343,7 @@ mod tests {
     fn refusal(level: &Level) -> ArenaError {
         match ArenaMarkers::from_level(level) {
             Err(error) => error,
-            Ok(markers) => match Arena::from_level(level, &markers) {
+            Ok(markers) => match Arena::from_level(level, &markers, Vec::new()) {
                 Err(error) => error,
                 Ok(_) => panic!("the level loaded, but it should have been refused"),
             },
@@ -1298,7 +1389,8 @@ mod tests {
             ("control_02", Some("next_wave"), Vec3::new(-3.0, 0.0, 3.0)),
         ]);
         let markers = ArenaMarkers::from_level(&level).expect("a valid marker set");
-        let arena = Arena::from_level(&level, &markers).expect("the controls are valid");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the controls are valid");
 
         let world = arena.physics_world();
         let strike = |x: f32| {
@@ -1332,7 +1424,8 @@ mod tests {
     fn the_shipped_arena_has_a_next_wave_control() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert!(
             arena
@@ -1499,7 +1592,8 @@ mod tests {
     fn the_shipped_arena_has_the_three_spawners() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         let mut gives: Vec<(String, u32)> = arena
             .controls
@@ -1756,7 +1850,8 @@ mod tests {
     fn the_shipped_arena_has_three_menu_cameras() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert_eq!(arena.menu_cameras.len(), 3);
         for camera in &arena.menu_cameras {
@@ -1779,7 +1874,8 @@ mod tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/proving_ground.glb");
         let (level, markers) = load(&path).expect("the shipped proving ground loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the proving ground builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the proving ground builds");
 
         assert!(arena.menu_cameras.is_empty());
     }
@@ -1941,7 +2037,8 @@ mod tests {
     #[test]
     fn the_shipped_arena_has_a_mirror_on_a_screen_wall() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert_eq!(arena.mirrors.len(), 1, "one test mirror");
         let mirror = &arena.mirrors[0];
@@ -2079,7 +2176,8 @@ mod tests {
     #[test]
     fn the_shipped_arena_has_a_water_surface_over_the_pool() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert_eq!(arena.water.len(), 1, "one test pool");
         let pool = &arena.water[0];
@@ -2165,7 +2263,7 @@ mod tests {
             markers: Vec::new(),
         };
 
-        let mut world = physics_world(&level);
+        let mut world = physics_world(&level, &[]);
         world.step(1.0 / 60.0);
         let hit = world.cast_ray(&RayQuery {
             origin: Vec3::new(0.0, 1.0, 0.0),
@@ -2227,7 +2325,7 @@ mod shipped_cover_tests {
     fn shipped() -> (PhysicsWorld, ArenaMarkers) {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
         let (level, markers) = load(&path).expect("the shipped arena loads");
-        (physics_world(&level), markers)
+        (physics_world(&level, &[]), markers)
     }
 
     #[test]

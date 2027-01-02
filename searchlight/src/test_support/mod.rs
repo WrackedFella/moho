@@ -5,6 +5,7 @@
 
 mod arena;
 mod assets;
+mod baked;
 mod config;
 mod flight;
 mod gear;
@@ -22,6 +23,7 @@ use crate::input::SearchlightAction;
 
 pub(crate) use arena::*;
 pub(crate) use assets::*;
+pub(crate) use baked::*;
 pub(crate) use config::*;
 pub(crate) use flight::*;
 pub(crate) use gear::*;

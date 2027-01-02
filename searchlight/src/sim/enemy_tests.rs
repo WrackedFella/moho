@@ -124,7 +124,8 @@ fn duel(boxes: &[(Vec3, Vec3)]) -> Arc<Arena> {
 fn an_enemy_walks_a_full_lap_of_the_shipped_arena() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
     let (level, markers) = arena::load(&path).expect("the shipped arena loads");
-    let mut arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+    let mut arena =
+        Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
     arena.enemy_spawns.truncate(1);
     let route = arena.route.clone();
     let mut config = config();
@@ -1043,7 +1044,8 @@ fn two_runs_send_the_enemy_the_same_way_to_the_same_cover() {
 fn an_enemy_in_the_shipped_arena_takes_cover_when_shot() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
     let (level, markers) = arena::load(&path).expect("the shipped arena loads");
-    let mut arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+    let mut arena =
+        Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
     arena.enemy_spawns.retain(|spawn| spawn.x.abs() < 0.1);
     assert_eq!(
         arena.enemy_spawns.len(),

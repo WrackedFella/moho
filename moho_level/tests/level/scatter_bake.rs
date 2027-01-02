@@ -238,6 +238,39 @@ fn a_moved_piece_fails_the_old_pin() {
 }
 
 #[test]
+fn a_piece_of_a_rule_or_model_the_bake_lacks_is_refused_naming_it() {
+    let (_dir, path) = written_level();
+    let solid = rocks("solid");
+    let mut bake = bake_of(&path, &[("rocks", &solid)], SEED);
+    let models = bake.rules[0].models.len();
+    let whole = bake.pieces[1];
+
+    bake.pieces[1].rule = 1;
+    store(&path, &bake);
+    let no_rule = load(&path).expect_err("there is no rule 1");
+    bake.pieces[1] = whole;
+    bake.pieces[1].piece = u16::try_from(models).expect("a few models");
+    store(&path, &bake);
+    let no_model = load(&path).expect_err("the rule has no such model");
+
+    for (error, expected) in [
+        (
+            no_rule,
+            "piece 1 names rule 1, but the bake has 1 rules".to_owned(),
+        ),
+        (
+            no_model,
+            format!("piece 1 names model {models} of rule `rocks`, which has {models} models"),
+        ),
+    ] {
+        match error.kind() {
+            LevelErrorKind::ScatterBake { reason } => assert_eq!(*reason, expected),
+            kind => panic!("expected a scatter bake error, got {kind:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_pinned_load_reads_the_bake() {
     let (_dir, path) = written_level();
     let solid = rocks("solid");

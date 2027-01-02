@@ -104,7 +104,8 @@ fn shipped_gives(file: &str, assets: &AssetRoots) -> Result<Vec<ItemId>, Box<dyn
     let path = assets.resolve(Path::new(file))?;
     let loaded = moho_level::LoadedLevel::open(&path, None, arena_mesh_id(0))?;
     let markers = ArenaMarkers::from_level(loaded.level())?;
-    Ok(Arena::from_level(loaded.level(), &markers)?.give_items())
+    // Only the gives are read, so the baked pieces' models are not loaded.
+    Ok(Arena::from_level(loaded.level(), &markers, Vec::new())?.give_items())
 }
 
 /// The sound file of each kind of callout, each from the highest asset folder holding it.
@@ -664,7 +665,7 @@ mod tests {
             let choice = levels::choose(Some(OsString::from(shipped.name).as_os_str())).unwrap();
             let (file, _) = resolve_shipped(&choice, &assets).unwrap();
             let (level, markers) = arena::load(&file).unwrap();
-            let arena = crate::arena::Arena::from_level(&level, &markers).unwrap();
+            let arena = crate::arena::Arena::from_level(&level, &markers, Vec::new()).unwrap();
 
             let config = load_start_kit_with_gives(&content_root(), &[], &arena.give_items());
 

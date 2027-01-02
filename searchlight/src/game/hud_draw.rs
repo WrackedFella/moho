@@ -1186,7 +1186,7 @@ mod enemy_and_hud_tests {
                 .push(level_marker(&format!("enemy_spawn_{:02}", number + 1), at));
         }
         let markers = ArenaMarkers::from_level(&level).expect("the markers sort");
-        let arena = Arena::from_level(&level, &markers).expect("the arena builds");
+        let arena = Arena::from_level(&level, &markers, Vec::new()).expect("the arena builds");
         assert_eq!(arena.enemy_spawns.len(), 50);
         let statics = arena.meshes.len() + arena.controls.len();
         (game_on(Arc::new(arena), 50), statics)

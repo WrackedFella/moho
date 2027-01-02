@@ -28,5 +28,9 @@ proptest = { workspace = true }
 name = "loose_arena"
 harness = false
 
+[[bench]]
+name = "baked_solids"
+harness = false
+
 [lints]
 workspace = true
