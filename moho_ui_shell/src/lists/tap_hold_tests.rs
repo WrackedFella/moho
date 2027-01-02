@@ -760,3 +760,121 @@ fn on_a_menu_screen_a_press_entry_acts_on_the_press_and_a_hold_does_nothing() {
     assert_eq!(after, [], "the hold does nothing");
     assert_eq!(hold_only.take_events(), []);
 }
+
+/// The screen of [`screen`] with entries on F and on G, each a press and a hold.
+fn f_and_g() -> MenuStack<u32> {
+    let mut entries = bar();
+    entries.push(KeyBarEntry {
+        bindings: vec![Binding::key(Key::G)],
+        ..KeyBarEntry::new("Reload", RELOAD)
+    });
+    entries.push(hidden(
+        "Magazine menu",
+        MAG_MENU,
+        vec![Binding::key(Key::G).held()],
+    ));
+    screen(entries)
+}
+
+#[test]
+fn a_hold_time_of_zero_chooses_the_hold_on_the_first_advance() {
+    let mut instant = screen(bar());
+    let mut by_default = screen(bar());
+    instant.set_hold_time(Duration::ZERO);
+
+    press(&mut instant, Key::F);
+    let on_the_press = instant.take_events();
+    instant.advance(Duration::ZERO);
+    let after_no_time = instant.take_events();
+    press(&mut by_default, Key::F);
+    by_default.advance(Duration::ZERO);
+
+    assert_eq!(on_the_press, [], "still no choice on the press");
+    assert_eq!(after_no_time, [chose(MENU)]);
+    assert_eq!(by_default.take_events(), [], "0.3 s has not passed");
+}
+
+#[test]
+fn a_hold_time_set_while_the_key_is_down_applies_to_that_wait() {
+    let mut shortened = screen(bar());
+    let mut lengthened = screen(bar());
+
+    press(&mut shortened, Key::F);
+    shortened.set_hold_time(ms(100));
+    shortened.advance(ms(100));
+    press(&mut lengthened, Key::F);
+    lengthened.set_hold_time(ms(1000));
+    lengthened.advance(ms(300));
+    let too_early = lengthened.take_events();
+    lengthened.advance(ms(700));
+
+    assert_eq!(shortened.take_events(), [chose(MENU)]);
+    assert_eq!(too_early, [], "the old 0.3 s no longer counts");
+    assert_eq!(lengthened.take_events(), [chose(MENU)]);
+}
+
+#[test]
+fn two_holds_reached_in_one_advance_are_chosen_oldest_first_and_once() {
+    let mut stack = f_and_g();
+
+    press(&mut stack, Key::F);
+    press(&mut stack, Key::G);
+    stack.advance(ms(5000));
+    let both = stack.take_events();
+    stack.advance(ms(5000));
+    release(&mut stack, Key::F);
+    release(&mut stack, Key::G);
+
+    assert_eq!(both, [chose(MENU), chose(MAG_MENU)]);
+    assert_eq!(stack.take_events(), [], "each once, and no tap after");
+}
+
+#[test]
+fn an_advance_far_past_the_hold_time_chooses_the_hold_once_and_the_release_nothing() {
+    let mut stack = screen(bar());
+
+    press(&mut stack, Key::F);
+    stack.advance(Duration::from_secs(10));
+    let held = stack.take_events();
+    release(&mut stack, Key::F);
+
+    assert_eq!(held, [chose(MENU)]);
+    assert_eq!(stack.take_events(), []);
+}
+
+#[test]
+fn the_release_of_another_key_leaves_a_waiting_key_alone() {
+    let mut never_pressed = f_and_g();
+    let mut already_let_go = f_and_g();
+
+    press(&mut never_pressed, Key::F);
+    release(&mut never_pressed, Key::G);
+    let after_g = never_pressed.take_events();
+    release(&mut never_pressed, Key::F);
+    press(&mut already_let_go, Key::G);
+    release(&mut already_let_go, Key::G);
+    already_let_go.take_events();
+    press(&mut already_let_go, Key::F);
+    release(&mut already_let_go, Key::G);
+    release(&mut already_let_go, Key::F);
+
+    assert_eq!(after_g, []);
+    assert_eq!(never_pressed.take_events(), [chose(EQUIP)], "F's own tap");
+    assert_eq!(already_let_go.take_events(), [chose(EQUIP)]);
+}
+
+#[test]
+fn a_repeat_after_an_interruption_starts_no_wait() {
+    let mut stack = screen(bar());
+
+    press(&mut stack, Key::F);
+    stack.push(MenuScreen::default());
+    stack.pop();
+    repeat(&mut stack, Key::F);
+    let on_the_repeat = stack.take_events();
+    stack.advance(ms(1000));
+    release(&mut stack, Key::F);
+
+    assert_eq!(on_the_repeat, []);
+    assert_eq!(stack.take_events(), [], "no hold and no tap");
+}
