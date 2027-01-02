@@ -385,3 +385,92 @@ fn a_fully_damped_echo_dies_out() {
         "4 s on, a faint constant is left: {loudest_late}"
     );
 }
+
+#[test]
+fn a_place_with_no_level_is_the_dry_sound_sample_for_sample() {
+    let silent_place = Reverb::new(3.0)
+        .and_then(|reverb| reverb.with_level(0.0))
+        .expect("a place in range");
+    let mut echoing = room_in(Some(silent_place));
+    let mut plain = room_in(None);
+    echoing.output.start(burst()).expect("start");
+    plain.output.start(dry(burst())).expect("start");
+
+    let with = capture(&mut echoing, seconds(0.5));
+    let without = capture(&mut plain, seconds(0.5));
+
+    assert_eq!(with.len(), without.len());
+    for (index, (a, b)) in with.iter().zip(&without).enumerate() {
+        assert!(
+            (a.left - b.left).abs() < SAME && (a.right - b.right).abs() < SAME,
+            "frame {index} is ({}, {}) against ({}, {})",
+            a.left,
+            a.right,
+            b.left,
+            b.right
+        );
+    }
+}
+
+#[test]
+fn the_shortest_tail_gives_a_feedback_that_is_finite_and_under_one() {
+    let shortest = Reverb::new(f32::MIN_POSITIVE).expect("a tail above zero");
+
+    let feedback = super::super::feedback(shortest.tail_seconds());
+
+    assert!(
+        feedback.is_finite() && (0.0..1.0).contains(&feedback),
+        "{feedback}"
+    );
+}
+
+#[test]
+fn the_shortest_tail_rings_out_to_silence_without_a_bad_sample() {
+    let shortest = Reverb::new(f32::MIN_POSITIVE)
+        .and_then(|reverb| reverb.with_level(1.0))
+        .expect("a place in range");
+
+    let heard = played_in(Some(shortest), burst(), seconds(0.5));
+
+    assert!(
+        heard
+            .iter()
+            .all(|frame| frame.left.is_finite() && frame.right.is_finite()),
+        "a sample is NaN or infinite"
+    );
+    // Kira's fixed all-pass stages ring on briefly whatever the feedback, so the tail is
+    // judged as falling away, not as exactly gone.
+    let early = rms(&heard[AFTER_BURST..AFTER_BURST + seconds(0.1)]);
+    let late = rms(&heard[seconds(0.3)..]);
+    assert!(early > 1e-3, "it rings at first: {early}");
+    assert!(
+        late < early / 100.0,
+        "the tail is still ringing: {late} against {early}"
+    );
+}
+
+#[test]
+fn a_sound_already_playing_gets_the_echo_when_the_place_is_set() {
+    let mut room = Room::new();
+    let voice = room
+        .output
+        .start(Playback {
+            echoes: true,
+            ..playback(10_000, 1.0, true)
+        })
+        .expect("start");
+    assert!(matches!(voice, super::super::KiraVoice::Streamed(_)));
+    room.await_frame("the streamed sound", audible);
+    room.skip(PRE_ROLL);
+
+    room.output.set_reverb(Some(tunnel()));
+    room.skip(PRE_ROLL);
+    room.output.stop(voice);
+
+    room.skip(SETTLE_FRAMES);
+    let tail = rms(&capture(&mut room, 17_640));
+    assert!(
+        tail > 1e-3,
+        "the place reached a sound already playing: {tail}"
+    );
+}

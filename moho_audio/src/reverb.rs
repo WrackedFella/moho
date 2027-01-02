@@ -107,6 +107,27 @@ mod tests {
     }
 
     #[test]
+    fn the_edges_of_each_range_are_accepted_and_just_past_them_refused() {
+        let longest = Reverb::new(Reverb::MAX_TAIL_SECONDS).expect("the longest tail");
+        let shortest = Reverb::new(f32::MIN_POSITIVE).expect("the shortest tail");
+
+        assert_eq!(longest.tail_seconds(), Reverb::MAX_TAIL_SECONDS);
+        assert_eq!(shortest.tail_seconds(), f32::MIN_POSITIVE);
+        assert_refused(
+            Reverb::new(Reverb::MAX_TAIL_SECONDS + 1e-5),
+            "tail_seconds",
+            Reverb::MAX_TAIL_SECONDS + 1e-5,
+        );
+        for (edge, expected) in [(0.0, 0.0), (1.0, 1.0)] {
+            assert_eq!(
+                room().with_damping(edge).expect("in range").damping(),
+                expected
+            );
+            assert_eq!(room().with_level(edge).expect("in range").level(), expected);
+        }
+    }
+
+    #[test]
     fn a_setting_outside_its_range_is_refused() {
         let bad_tails = [
             0.0,

@@ -65,3 +65,28 @@ fn only_a_change_of_place_reaches_the_output() {
         ]
     );
 }
+
+#[test]
+fn going_back_to_a_place_after_none_is_forwarded_and_a_repeat_is_not() {
+    let (mut system, output) = system(full_volume());
+    let tunnel = place(3.1, 0.5);
+
+    system.set_reverb(Some(tunnel));
+    system.set_reverb(None);
+    system.set_reverb(Some(tunnel));
+    system.set_reverb(Some(tunnel));
+
+    assert_eq!(output.places(), vec![Some(tunnel), None, Some(tunnel)]);
+}
+
+#[test]
+fn the_same_place_at_another_level_is_forwarded() {
+    let (mut system, output) = system(full_volume());
+    let quiet = place(3.1, 0.5);
+    let loud = place(3.1, 0.6);
+
+    system.set_reverb(Some(quiet));
+    system.set_reverb(Some(loud));
+
+    assert_eq!(output.places(), vec![Some(quiet), Some(loud)]);
+}
