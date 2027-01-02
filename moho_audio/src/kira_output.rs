@@ -1,7 +1,7 @@
 //! [`AudioOutput`] backed by Kira and the default audio device.
 
 use crate::error::{AudioError, AudioResult};
-use crate::output::{AudioOutput, Playback};
+use crate::output::{AudioOutput, Heard, LongPlayback, Playback};
 use crate::reverb::Reverb;
 use crate::spatial::StereoGain;
 use kira::backend::{Backend, DefaultBackend};
@@ -19,6 +19,10 @@ use kira::{
 };
 use std::io::Cursor;
 use std::time::Duration;
+
+mod long;
+
+use long::KiraLongVoice;
 
 /// How long a change of place takes to settle; a starting value to tune by ear.
 const GLIDE: Duration = Duration::from_millis(500);
@@ -162,6 +166,23 @@ impl<B: Backend> KiraOutput<B> {
 
 impl<B: Backend> AudioOutput for KiraOutput<B> {
     type Voice = KiraVoice;
+    type LongVoice = KiraLongVoice;
+
+    fn start_long(&mut self, _playback: LongPlayback) -> AudioResult<KiraLongVoice> {
+        todo!("start a long sound on one track")
+    }
+
+    fn set_heard(&mut self, _voice: &mut KiraLongVoice, _heard: Option<Heard>) -> AudioResult<()> {
+        todo!("change how a long sound is heard")
+    }
+
+    fn set_layer_volume(&mut self, _voice: &mut KiraLongVoice, _layer: usize, _volume: f32) {
+        todo!("change one layer's volume")
+    }
+
+    fn has_ended(&self, _voice: &KiraLongVoice) -> bool {
+        todo!("tell whether the sound has ended")
+    }
 
     fn start(&mut self, playback: Playback) -> AudioResult<KiraVoice> {
         let Playback {

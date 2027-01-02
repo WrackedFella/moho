@@ -181,6 +181,7 @@ fn decoded_and_streamed() -> [(&'static str, Playback); 2] {
 }
 
 mod blockage;
+mod long;
 mod reverb;
 
 #[test]

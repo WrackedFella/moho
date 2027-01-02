@@ -13,6 +13,8 @@ use glam::Vec3;
 use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 
+mod long_sound;
+
 /// Main audio system for the Moho engine.
 ///
 /// AudioSystem manages audio playback, asset loading, and provides
@@ -944,6 +946,7 @@ mod tests {
     }
 
     mod blockage;
+    mod long_sound;
     mod reach;
     mod reverb;
 }
