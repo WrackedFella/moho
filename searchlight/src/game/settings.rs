@@ -65,6 +65,20 @@ impl SearchlightGame {
     pub(super) fn answer_menu(&mut self, ctx: &mut EventContext<'_>) {
         let events = self.stage.shell().menu_mut().take_events();
         for event in events {
+            // The focus follows the mouse, so it may stand in for a selection only while the
+            // quick move itself emptied that selection; anything else the player does ends it.
+            if matches!(
+                event,
+                MenuEvent::PressedEmpty { .. }
+                    | MenuEvent::MoveRequested { .. }
+                    | MenuEvent::ActionPicked { .. }
+                    | MenuEvent::BarChosen {
+                        action: MenuAction::UseSelected,
+                        ..
+                    }
+            ) {
+                self.quick_moved_from = None;
+            }
             match event {
                 MenuEvent::Chosen(MenuAction::Resume) => self.enter_play(),
                 MenuEvent::Chosen(MenuAction::Play | MenuAction::Levels) => {
@@ -209,7 +223,17 @@ impl SearchlightGame {
                     selected,
                     ..
                 } => self.use_selected(selected.as_ref()),
-                MenuEvent::SelectionChanged { selected } => self.selected = selected,
+                MenuEvent::BarChosen {
+                    action: MenuAction::QuickMove,
+                    selected,
+                    focused,
+                } => self.quick_move(selected.as_ref(), focused.as_ref()),
+                MenuEvent::SelectionChanged { selected } => {
+                    if selected.is_some() {
+                        self.quick_moved_from = None;
+                    }
+                    self.selected = selected;
+                }
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
                 | MenuEvent::BarChosen { .. }
@@ -217,7 +241,10 @@ impl SearchlightGame {
                 | MenuEvent::TabChosen { .. }
                 | MenuEvent::PressedEmpty { .. }
                 | MenuEvent::Chosen(
-                    MenuAction::Item(_) | MenuAction::ItemAction(_) | MenuAction::UseSelected,
+                    MenuAction::Item(_)
+                    | MenuAction::ItemAction(_)
+                    | MenuAction::UseSelected
+                    | MenuAction::QuickMove,
                 ) => {}
             }
         }

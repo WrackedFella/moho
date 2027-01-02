@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use moho_core::prefs::Prefs;
 use moho_input::action_map::{ActionFrame, ActionMap, source_look_per_count};
-use moho_input::bindings::{ActionBindings, ActionMode, Binding};
+use moho_input::bindings::{ActionBindings, ActionMode, Binding, Modifiers};
 use moho_input::key::{Key, MouseButton};
 use moho_input::{Action, ActionState, LookSettings};
 use moho_physics::CharacterCommand;
@@ -26,6 +26,8 @@ pub enum SearchlightAction {
     LeanRight,
     Use,
     Inventory,
+    /// Sends the selected item to the other container.
+    QuickMove,
     Character,
     Sprint,
     Walk,
@@ -72,6 +74,7 @@ impl Action for SearchlightAction {
         SearchlightAction::LeanRight,
         SearchlightAction::Use,
         SearchlightAction::Inventory,
+        SearchlightAction::QuickMove,
         SearchlightAction::Character,
         SearchlightAction::Sprint,
         SearchlightAction::Walk,
@@ -86,12 +89,14 @@ impl Action for SearchlightAction {
 
     fn states(self) -> &'static [SearchlightState] {
         match self {
-            // Inventory closes the screen it opened. The low-ready key is one action with the
-            // inventory screens' contextual keys, so it lives in both states and the Controls
-            // page asks before a clash with an inventory-only action.
-            SearchlightAction::Inventory | SearchlightAction::LowReady => {
+            // Inventory closes the screen it opened. Use runs the selected item's action there,
+            // and the low-ready key is one action with the inventory screens' contextual keys,
+            // so they live in both states and the Controls page asks before a clash with an
+            // inventory-only action such as Quick move.
+            SearchlightAction::Use | SearchlightAction::Inventory | SearchlightAction::LowReady => {
                 &[SearchlightState::Playing, SearchlightState::Container]
             }
+            SearchlightAction::QuickMove => &[SearchlightState::Container],
             _ => &[SearchlightState::Playing],
         }
     }
@@ -111,6 +116,7 @@ impl Action for SearchlightAction {
             SearchlightAction::LeanRight => "lean_right",
             SearchlightAction::Use => "use",
             SearchlightAction::Inventory => "inventory",
+            SearchlightAction::QuickMove => "quick_move",
             SearchlightAction::Character => "character",
             SearchlightAction::Sprint => "sprint",
             SearchlightAction::Walk => "walk",
@@ -140,6 +146,9 @@ impl Action for SearchlightAction {
             SearchlightAction::Use => const { &[Binding::key(Key::F)] },
             SearchlightAction::Inventory => {
                 const { &[Binding::key(Key::Tab), Binding::key(Key::I)] }
+            }
+            SearchlightAction::QuickMove => {
+                const { &[Binding::key(Key::X).with(Modifiers::SHIFT)] }
             }
             SearchlightAction::Character => const { &[Binding::key(Key::K)] },
             SearchlightAction::Sprint => const { &[Binding::key(Key::Shift)] },
@@ -1256,9 +1265,10 @@ mod tests {
 
     const PLAYING: &[SearchlightState] = &[SearchlightState::Playing];
     const BOTH: &[SearchlightState] = &[SearchlightState::Playing, SearchlightState::Container];
+    const CONTAINER: &[SearchlightState] = &[SearchlightState::Container];
 
     /// The states each action acts in, written out, not read from `states()`.
-    const STATE_TABLE: [(SearchlightAction, &[SearchlightState]); 23] = [
+    const STATE_TABLE: [(SearchlightAction, &[SearchlightState]); 24] = [
         (SearchlightAction::MoveForward, PLAYING),
         (SearchlightAction::MoveBack, PLAYING),
         (SearchlightAction::MoveLeft, PLAYING),
@@ -1270,8 +1280,9 @@ mod tests {
         (SearchlightAction::Restart, PLAYING),
         (SearchlightAction::LeanLeft, PLAYING),
         (SearchlightAction::LeanRight, PLAYING),
-        (SearchlightAction::Use, PLAYING),
+        (SearchlightAction::Use, BOTH),
         (SearchlightAction::Inventory, BOTH),
+        (SearchlightAction::QuickMove, CONTAINER),
         (SearchlightAction::Character, PLAYING),
         (SearchlightAction::Sprint, PLAYING),
         (SearchlightAction::Walk, PLAYING),
@@ -1333,7 +1344,7 @@ mod tests {
 
     #[test]
     fn a_bindings_section_saved_before_states_loads_unchanged() {
-        let saved: [(&str, &str, &[Key]); 22] = [
+        let saved: [(&str, &str, &[Key]); 23] = [
             ("move_forward", "A", &[Key::A]),
             ("move_back", "B", &[Key::B]),
             ("move_left", "C", &[Key::C]),
@@ -1347,6 +1358,7 @@ mod tests {
             ("lean_right", "K", &[Key::K]),
             ("use", "L", &[Key::L]),
             ("inventory", "M, N", &[Key::M, Key::N]),
+            ("quick_move", "Y", &[Key::Y]),
             ("character", "O", &[Key::O]),
             ("sprint", "P", &[Key::P]),
             ("walk", "W", &[Key::W]),
@@ -1383,9 +1395,121 @@ mod tests {
             .collect();
         assert_eq!(
             two_state,
-            [SearchlightAction::Inventory, SearchlightAction::LowReady]
+            [
+                SearchlightAction::Use,
+                SearchlightAction::Inventory,
+                SearchlightAction::LowReady
+            ]
         );
         assert_eq!(STATE_TABLE.len(), SearchlightAction::ALL.len());
+    }
+
+    #[test]
+    fn use_acts_in_a_container_so_its_key_cannot_be_given_to_a_dead_key() {
+        let mut map = fresh_map();
+        map.set_state(SearchlightState::Container);
+        map.key(Key::F, true);
+
+        let frame = map.end_tick();
+
+        assert_eq!(
+            SearchlightAction::Use.states(),
+            [SearchlightState::Playing, SearchlightState::Container]
+        );
+        assert!(frame.pressed(SearchlightAction::Use));
+    }
+
+    #[test]
+    fn quick_move_is_shift_x_and_acts_only_over_a_container() {
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
+        let shift_x = Binding::key(Key::X).with(Modifiers::SHIFT);
+        let chord = |state| {
+            let mut map = fresh_map();
+            map.set_state(state);
+            map.key(Key::Shift, true);
+            map.key(Key::X, true);
+            map.end_tick()
+        };
+        let mut plain_x = fresh_map();
+        plain_x.set_state(SearchlightState::Container);
+        plain_x.key(Key::X, true);
+
+        let over_a_container = chord(SearchlightState::Container);
+        let in_play = chord(SearchlightState::Playing);
+        let plain = plain_x.end_tick();
+
+        assert_eq!(warnings, vec![]);
+        assert_eq!(SearchlightAction::QuickMove.name(), "quick_move");
+        assert_eq!(SearchlightAction::QuickMove.default_bindings(), [shift_x]);
+        assert_eq!(bindings.get(SearchlightAction::QuickMove), [shift_x]);
+        assert_eq!(
+            SearchlightAction::QuickMove.states(),
+            [SearchlightState::Container]
+        );
+        assert!(over_a_container.pressed(SearchlightAction::QuickMove));
+        assert!(
+            !in_play.pressed(SearchlightAction::QuickMove),
+            "in play the chord does nothing"
+        );
+        assert!(
+            !plain.pressed(SearchlightAction::QuickMove),
+            "plain X is not Quick move"
+        );
+    }
+
+    #[test]
+    fn quick_move_is_listed_right_after_inventory_and_binds_no_other_action_to_shift_x() {
+        let all = SearchlightAction::ALL;
+
+        let inventory = all.iter().position(|&a| a == SearchlightAction::Inventory);
+        let quick_move = all.iter().position(|&a| a == SearchlightAction::QuickMove);
+
+        assert!(quick_move.is_some(), "Quick move is in ALL");
+        assert_eq!(quick_move, inventory.map(|at| at + 1));
+        for &other in all {
+            let on_x = other
+                .default_bindings()
+                .iter()
+                .any(|b| b.input == Input::Key(Key::X));
+            assert_eq!(
+                on_x,
+                other == SearchlightAction::QuickMove,
+                "{other:?} on X by default"
+            );
+        }
+    }
+
+    #[test]
+    fn saved_controls_without_a_quick_move_line_get_shift_x() {
+        let saved = BTreeMap::from([("reload".to_owned(), "T".to_owned())]);
+
+        let loaded = load_bindings(&saved, &BTreeMap::new());
+
+        assert_eq!(
+            loaded.get(SearchlightAction::QuickMove),
+            [Binding::key(Key::X).with(Modifiers::SHIFT)]
+        );
+        assert_eq!(
+            loaded.get(SearchlightAction::Reload),
+            [Binding::key(Key::T)]
+        );
+        assert_eq!(loaded.mode(SearchlightAction::QuickMove), ActionMode::Hold);
+    }
+
+    #[test]
+    fn a_saved_quick_move_chord_loads_and_round_trips_under_its_name() {
+        let saved = BTreeMap::from([("quick_move".to_owned(), "Ctrl+M".to_owned())]);
+
+        let loaded = load_bindings(&saved, &BTreeMap::new());
+
+        assert_eq!(
+            loaded.get(SearchlightAction::QuickMove),
+            [Binding::key(Key::M).with(Modifiers::CTRL)]
+        );
+        assert_eq!(
+            loaded.to_section().get("quick_move").map(String::as_str),
+            Some("Ctrl+M")
+        );
     }
 
     /// A map in `state` with `binding`'s input pressed, and the frame of the tick that follows.

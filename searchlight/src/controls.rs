@@ -348,6 +348,7 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::LeanRight => "Lean right",
         SearchlightAction::Use => "Use",
         SearchlightAction::Inventory => "Inventory",
+        SearchlightAction::QuickMove => "Quick move",
         SearchlightAction::Character => "Character",
         SearchlightAction::Sprint => "Sprint",
         SearchlightAction::Walk => "Walk",
@@ -1244,6 +1245,71 @@ mod tests {
         assert_eq!(label(SearchlightAction::CheckMagazine), "Check magazine");
         assert_eq!(label(SearchlightAction::Restart), "Restart");
         assert_eq!(label(SearchlightAction::LeanLeft), "Lean left");
+        assert_eq!(label(SearchlightAction::QuickMove), "Quick move");
+    }
+
+    #[test]
+    fn binding_quick_move_to_the_use_key_is_a_conflict() {
+        let mut draft = draft();
+
+        let outcome = draft.capture(
+            SearchlightAction::QuickMove,
+            Slot::Primary,
+            Input::Key(Key::F),
+        );
+
+        assert_eq!(
+            outcome,
+            Capture::Conflict {
+                by: SearchlightAction::Use,
+                slot: Some(Slot::Primary)
+            }
+        );
+        assert_eq!(draft.bindings(), defaults(), "a conflict changes nothing");
+    }
+
+    #[test]
+    fn binding_use_to_the_quick_move_chord_is_a_conflict_too() {
+        let mut draft = draft();
+        draft.pick(
+            SearchlightAction::Use,
+            Slot::Secondary,
+            Trigger::Press,
+            Modifiers::SHIFT,
+        );
+
+        let outcome = draft.capture(SearchlightAction::Use, Slot::Secondary, Input::Key(Key::X));
+
+        assert_eq!(
+            outcome,
+            Capture::Conflict {
+                by: SearchlightAction::QuickMove,
+                slot: Some(Slot::Primary)
+            }
+        );
+    }
+
+    #[test]
+    fn quick_move_can_take_a_free_chord() {
+        let mut draft = draft();
+        draft.pick(
+            SearchlightAction::QuickMove,
+            Slot::Primary,
+            Trigger::Press,
+            Modifiers::CTRL,
+        );
+
+        let outcome = draft.capture(
+            SearchlightAction::QuickMove,
+            Slot::Primary,
+            Input::Key(Key::M),
+        );
+
+        assert_eq!(outcome, Capture::Set);
+        assert_eq!(
+            draft.bindings().get(SearchlightAction::QuickMove),
+            [Binding::key(Key::M).with(Modifiers::CTRL)]
+        );
     }
 
     #[test]

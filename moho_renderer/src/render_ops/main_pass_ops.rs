@@ -117,7 +117,7 @@ fn record_scene_pass(
             &mut bound_texture,
         );
         recorded_retained = due;
-        if !key.passes.in_main_pass() {
+        if !key.passes.drawn_in(pass) {
             continue;
         }
         let idx = key.mesh as usize;

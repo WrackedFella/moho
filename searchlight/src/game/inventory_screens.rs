@@ -63,6 +63,7 @@ impl SearchlightGame {
     pub(super) fn open_inventory(&mut self) {
         self.screen = Screen::Inventory;
         self.selected = None;
+        self.quick_moved_from = None;
         let lists = self.inventory_lists();
         self.shown_inventory = self.mode.sim().loadout().inventory().to_vec();
         {
@@ -313,6 +314,46 @@ impl SearchlightGame {
         };
         if let MenuAction::ItemAction(action) = action.action {
             self.run_item_action(action, row, selected.list);
+        }
+    }
+
+    /// Queues the move of the selected row to the other container: an inventory item to the open
+    /// body, anything else to the inventory. With nothing selected it takes the `focused` row,
+    /// but only of the list the last quick move came from, since the focus follows the mouse
+    /// otherwise. A press that cannot move anything is ignored; with the body out of reach it
+    /// says so on the status line instead, in both directions.
+    pub(super) fn quick_move(
+        &mut self,
+        selected: Option<&RowRef<MenuAction>>,
+        focused: Option<&RowRef<MenuAction>>,
+    ) {
+        if !self.can_queue_pick("quick move") {
+            return;
+        }
+        let target =
+            selected.or_else(|| focused.filter(|row| Some(row.list) == self.quick_moved_from));
+        let Some(RowRef {
+            item: MenuAction::Item(row),
+            list,
+        }) = target.cloned()
+        else {
+            return;
+        };
+        if self.mode.sim().looted_out_of_reach() {
+            inventory::OUT_OF_REACH.clone_into(&mut self.stage.status);
+            return;
+        }
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        if let Some(command) = inventory::quick_move_command(
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            |id| sim.item_def(id),
+            (list, row),
+        ) {
+            self.queued_inventory = Some(command);
+            self.quick_moved_from = Some(list);
         }
     }
 
