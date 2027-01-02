@@ -1,12 +1,16 @@
 //! A level as the game plays it: its meshes become world colliders, its named markers become
 //! spawn, dummy, enemy, waypoint, cover and control points.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use moho_core::assets::AssetRoots;
-use moho_level::{AgentProfile, CellCoord, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
+use moho_level::{
+    AgentProfile, CellCoord, Interaction, Level, LevelError, LevelMarker, NavBuildError, NavMesh,
+    piece_collision, solid_cells,
+};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{ReflectiveKind, ReflectivePlane, WaterLook, WorldMesh, WorldMeshId};
 use searchlight_rules::prelude::*;
@@ -380,9 +384,9 @@ impl Arena {
     pub fn from_level_with_assets(
         level: &Level,
         markers: &ArenaMarkers,
-        _assets: &AssetRoots,
+        assets: &AssetRoots,
     ) -> Result<Self, ArenaError> {
-        Self::from_level(level, markers)
+        Self::from_level_with_solids(level, markers, baked_solids(level, assets)?)
     }
 
     /// [`Arena::from_level`] with the level's baked solid cells (see [`baked_solids`]): they
@@ -418,6 +422,7 @@ impl Arena {
             .iter()
             .cloned()
             .chain(controls.iter().map(|control| control.mesh.clone()))
+            .chain(solids.iter().map(|(_, mesh)| mesh.clone()))
             .collect();
         let (nav, nav_fallback) = match NavMesh::build(&nav_input, nav_profile()) {
             Ok(nav) => (nav, false),
@@ -509,6 +514,7 @@ impl Arena {
             );
             world.set_world_mesh(control_mesh_id(index), &control.mesh, tag.into());
         }
+        register_baked_solids(&mut world, &self.baked_solids);
         world.step(SETTLE_DT);
         world
     }
@@ -529,16 +535,7 @@ pub fn load(path: &Path) -> Result<(Level, ArenaMarkers), ArenaError> {
 ///
 /// The world is stepped once so the colliders are queryable before the first tick.
 pub fn physics_world(level: &Level) -> PhysicsWorld {
-    let mut world = PhysicsWorld::new();
-    for (index, level_mesh) in level.meshes.iter().enumerate() {
-        world.set_world_mesh(
-            arena_mesh_id(index),
-            &level_mesh.mesh,
-            SurfaceTag::World.into(),
-        );
-    }
-    world.step(SETTLE_DT);
-    world
+    physics_world_with_solids(level, &[])
 }
 
 /// Loads the model of every baked solid piece of `level` from `assets` and merges the pieces'
@@ -547,18 +544,66 @@ pub fn physics_world(level: &Level) -> PhysicsWorld {
 /// # Errors
 /// [`ArenaError::BakedPiece`] naming the first piece model `assets` cannot resolve or load.
 pub fn baked_solids(
-    _level: &Level,
-    _assets: &AssetRoots,
+    level: &Level,
+    assets: &AssetRoots,
 ) -> Result<Vec<(CellCoord, WorldMesh)>, ArenaError> {
-    Ok(Vec::new())
+    let Some(bake) = &level.scatter else {
+        return Ok(Vec::new());
+    };
+    let mut shapes: BTreeMap<(u16, u16), WorldMesh> = BTreeMap::new();
+    for piece in &bake.pieces {
+        let Some(rule) = bake.rules.get(usize::from(piece.rule)) else {
+            continue;
+        };
+        if rule.interaction != Interaction::Solid || shapes.contains_key(&(piece.rule, piece.piece))
+        {
+            continue;
+        }
+        let model =
+            rule.models
+                .get(usize::from(piece.piece))
+                .ok_or_else(|| ArenaError::BakedPiece {
+                    model: format!("{}[{}]", rule.id, piece.piece),
+                    reason: "the rule has no such piece".to_owned(),
+                })?;
+        let refused = |reason: String| ArenaError::BakedPiece {
+            model: model.clone(),
+            reason,
+        };
+        let path = assets
+            .resolve(Path::new(model))
+            .map_err(|error| refused(error.to_string()))?;
+        let loaded = moho_level::load_model(&path).map_err(|error| refused(error.to_string()))?;
+        shapes.insert((piece.rule, piece.piece), piece_collision(&loaded));
+    }
+    Ok(solid_cells(bake, &|rule, piece| {
+        shapes
+            .get(&(rule, piece))
+            .expect("every solid piece's shape was loaded above")
+    }))
 }
 
-/// [`physics_world`] with the baked solid cells `solids` (see [`baked_solids`]) registered too.
-pub fn physics_world_with_solids(
-    level: &Level,
-    _solids: &[(CellCoord, WorldMesh)],
-) -> PhysicsWorld {
-    physics_world(level)
+/// [`physics_world`] with the baked solid cells `solids` (see [`baked_solids`]) registered too,
+/// as [`Arena::physics_world`] registers its own.
+pub fn physics_world_with_solids(level: &Level, solids: &[(CellCoord, WorldMesh)]) -> PhysicsWorld {
+    let mut world = PhysicsWorld::new();
+    for (index, level_mesh) in level.meshes.iter().enumerate() {
+        world.set_world_mesh(
+            arena_mesh_id(index),
+            &level_mesh.mesh,
+            SurfaceTag::World.into(),
+        );
+    }
+    register_baked_solids(&mut world, solids);
+    world.step(SETTLE_DT);
+    world
+}
+
+/// Registers each baked solid cell as world geometry under its [`baked_mesh_id`].
+fn register_baked_solids(world: &mut PhysicsWorld, solids: &[(CellCoord, WorldMesh)]) {
+    for (index, (_, mesh)) in solids.iter().enumerate() {
+        world.set_world_mesh(baked_mesh_id(index), mesh, SurfaceTag::World.into());
+    }
 }
 
 /// The id under which the physics world and the renderer both know baked solid cell `index`,
