@@ -74,11 +74,10 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
                 .loop_region(..)
                 .volume(decibels)
                 .panning(panning);
-            match self.manager.play(data) {
-                Ok(handle) => Ok(KiraVoice::Streamed(handle)),
-                Err(PlaySoundError::SoundLimitReached) => Err(playback_failed("too many sounds")),
-                Err(PlaySoundError::IntoSoundError(e)) => Err(load_failed(e)),
-            }
+            self.manager
+                .play(data)
+                .map(KiraVoice::Streamed)
+                .map_err(|e| play_error(e, playback_failed, load_failed))
         } else {
             let mut data = StaticSoundData::from_cursor(Cursor::new(bytes)).map_err(load_failed)?;
             if pan.is_some() {
@@ -86,13 +85,14 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
             }
             let data = if looped { data.loop_region(..) } else { data };
             let data = data.volume(decibels).panning(panning);
-            match self.manager.play(data) {
-                Ok(handle) => Ok(KiraVoice::Decoded(handle)),
-                Err(PlaySoundError::SoundLimitReached) => Err(playback_failed("too many sounds")),
-                Err(PlaySoundError::IntoSoundError(())) => {
-                    Err(playback_failed("the sound could not be built"))
-                }
-            }
+            self.manager
+                .play(data)
+                .map(KiraVoice::Decoded)
+                .map_err(|e| {
+                    play_error(e, playback_failed, |()| {
+                        playback_failed("the sound could not be built")
+                    })
+                })
         }
     }
 
@@ -113,6 +113,18 @@ impl<B: Backend> AudioOutput for KiraOutput<B> {
 
     fn detach(&mut self, _voice: KiraVoice) {
         // Dropping a Kira handle lets its sound play to the end.
+    }
+}
+
+/// Kira's refusal to play a sound, as the error the seam reports.
+fn play_error<E>(
+    error: PlaySoundError<E>,
+    playback_failed: impl Fn(&str) -> AudioError,
+    build_failed: impl FnOnce(E) -> AudioError,
+) -> AudioError {
+    match error {
+        PlaySoundError::SoundLimitReached => playback_failed("too many sounds"),
+        PlaySoundError::IntoSoundError(e) => build_failed(e),
     }
 }
 
