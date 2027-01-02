@@ -102,23 +102,23 @@ player who has spun around in a fight still knows which way they face.
 - *Check (blocks):* from two screenshots taken inside it, a player says which way each one looks.
 - **Proposed.** The same Bungie slides
 
-**G8. Some places are only for looting.** Nobody is placed there and nothing attacks, but anyone may come: NPCs want the
-same finds and the same roof (GDD §4.10). They are smaller than the places made
-for fighting, and they give a slow trip its rests and its detours.
-- From outside, a looting place looks like the small places that do hold something, and a few of those exist. If small
-  always meant safe, the player would stop being careful.
+**G8. Some places are only for looting, and who is there changes.** The level places no fight there. Groups come and go,
+because NPCs want the same finds and the same roof (GDD §4.10), so a visit may meet a friend, an enemy, a mutant, an
+animal or nobody, and the loot may be there or already gone. They are smaller than the places made for fighting, and
+they give a slow trip its rests and its detours.
+- Nobody home is a common result, or every stop becomes a shooting gallery. It is never a certain one, or the player
+  stops being careful.
+- The player can tell before going in, if they look: a light, a voice, tracks, an open door (tenet 8).
 - A level has a few; more is fine if walks feel empty. In DayZ's Chernarus, Livonia and Sakhal, places of one to four
   buildings outnumber villages and towns by two to four to one.
 - It suits a chance meeting: two ways out, a window or door counted, somewhere to hide, and a view of whoever walks up.
 - It says what happened there, and its find is modest: worth the detour, never the reason for the trip.
 - *Check (contents):* the plan marks each one. It is one or two rooms, or a spot crossed in about 10 s at a walk
-  (20 m), and smaller than every fight place in the level. A new player can't say from outside which small places are
-  safe.
-- **Justin** for the empty places and their size against fights; **Proposed** for the rest. STALKER 2 players complained
-  of large sites and bases with nobody in them, and of finds not worth the trip (excerpts): keep these small, and the find
-  useful. In
-  DayZ an empty house is tense because another player may come. Here only people walking in from the edge do that (GDD
-  §4.10), so until they exist these places may feel flat
+  (20 m), and smaller than every fight place in the level. Nothing built into it says "always safe" or "always held".
+- **Justin** for the empty places, their size against fights, and groups that come and go; **Proposed** for the rest.
+  At STALKER 2's launch players complained of large sites and bases with nobody in them, and of finds not worth the
+  trip (excerpts): keep these small, and the find useful. In DayZ an empty house is tense because another player may
+  come. Here NPCs who come and go do that, so until they exist these places may feel flat
 
 ## Open levels (O): exploring outdoors, with fights
 
@@ -165,10 +165,14 @@ path. Quiet is wanted (GDD §5.1, Pace); empty is not.
 - *Check (contents):* on each route, no more than about 200 m (105 s at a walk, 33 s at a jog) passes without
   one. Most are cheap scenery, not places. The way back from the farthest place can be a different way.
 - **Proposed.** Rests most on STALKER 2, the closest game to ours. Its named places stand only about 160 to 230 m from the
-  nearest other (ours, measured on a fan map), yet players call it
-  [beautiful but empty](https://steamcommunity.com/app/1643320/discussions/0/809099128025113259/), and
+  nearest other (ours, measured on a fan map), yet at launch players
+  called it empty and
   [Shacknews](https://www.shacknews.com/article/142276/stalker-2-heart-of-chornobyl-review-score) disliked the
-  walks back (excerpts). So closer places don't cure emptiness; something on the way does. Some players
+  walks back (excerpts). Update 2.0 gave
+  [campfires, bus stops and other places](https://crosspadgaming.com/reviews/stalker-2-update-2-0-back-to-zone) people
+  and mutants whether or not the player is near, and
+  [one tester](https://overclock3d.net/reviews/software/stalker-2-patch-2-0-tested-huge-improvements/) found the world
+  much improved without constant firefights (excerpts). That points to life on the way as the cure, not closer places. Some players
   [defend the quiet](https://www.gamepressure.com/newsroom/stalker-2s-late-game-content-struggles-is-the-zone-too-empty-many/z9793f)
   for its loneliness, and because it makes a sudden fight hit harder (excerpts). Also
   [The Witcher 3's 40 s rule](https://www.tweaktown.com/news/59420/witcher-3s-40-second-rule-kept-players-engaged/index.html)
@@ -191,7 +195,7 @@ shelter.
 - Nobody appears close by. People walk in from the edge, in view or already on their way.
 - *Check (ground):* from each spot, measure the view along the road (over 100 m) and the distance to the nearest place
   out of sight (10 m at a walk).
-- **Proposed**, from Justin's wish for chance encounters on the road. STALKER 2 was criticised for
+- **Proposed**, from Justin's wish for chance encounters on the road. STALKER 2 was criticised at launch for
   [enemies appearing close behind the player](https://noisypixel.net/stalker-2-heart-of-chornobyl-review/) (excerpt), and
   its [first big patch](https://www.shacknews.com/article/142610/stalker-2-patch-notes-1-1) fixed that, kept people
   walking to their goals out of sight and showed them from farther off (excerpt). It can't be tried until NPCs walk the
