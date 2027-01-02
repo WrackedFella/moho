@@ -1212,6 +1212,23 @@ fn a_place_marker_at_a_nan_position_is_refused_as_a_bad_transform() {
 }
 
 #[test]
+fn a_place_marker_of_zero_scale_with_a_sound_rotation_is_refused() {
+    let solid = rule_of("solid", 0.25);
+    let marker = level_marker(
+        "speck",
+        Vec3::ZERO,
+        Quat::IDENTITY,
+        Vec3::ZERO,
+        &[("moho_scatter", "rock")],
+    );
+
+    let error = HandMarkers::from_markers(&[marker], &[("rock", &solid)]).expect_err("refused");
+
+    assert_eq!(error.marker, "speck");
+    assert_eq!(error.reason, moho_level::HandMarkerReason::BadScale);
+}
+
+#[test]
 fn a_place_marker_just_inside_the_range_is_kept_in_its_end_cell() {
     let near = place_reading(Vec3::new(-8192.0, 0.0, 8191.5)).expect("reads");
     let far = place_reading(Vec3::new(8191.5, 0.0, -8192.0)).expect("reads");
