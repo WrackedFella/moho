@@ -172,6 +172,26 @@ pub fn equip_command<'a>(
     }
 }
 
+/// The move that sends row `from` of its list to the other container: an inventory item to
+/// the open body, anything else to the inventory. `None` when nothing there can move.
+pub fn quick_move_command<'a>(
+    loadout: &Loadout,
+    body: Option<&Remains>,
+    weapon: &ItemId,
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    from: (ListId, usize),
+) -> Option<InventoryCommand> {
+    let source = source_of(from.0, from.1, loadout, body, weapon, &lookup)?;
+    let to = if matches!(source, Source::Inventory(_)) {
+        Place::Body
+    } else {
+        Place::Inventory
+    };
+    // An empty rig slot has a source but no item, so the loadout's own rule decides.
+    loadout.check_move(body, source, to).ok()?;
+    Some(InventoryCommand::Move { from: source, to })
+}
+
 /// What row `row` of list `list` is a move of, given what the lists were built from, or `None`
 /// for worn equipment, a row past the end, an unknown list, or the body list without a body.
 ///

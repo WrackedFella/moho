@@ -12,6 +12,8 @@ mod loot;
 mod names;
 #[cfg(test)]
 mod occupant_tests;
+#[cfg(test)]
+mod quick_move_tests;
 mod rows;
 #[cfg(test)]
 mod test_fixtures;
@@ -21,7 +23,7 @@ mod tests;
 pub use bar::{default_action, key_bar_entries};
 pub use commands::{
     ItemAction, drop_command, equip_command, hand_reload_command, load_command, place_of,
-    put_in_slot_command, source_of,
+    put_in_slot_command, quick_move_command, source_of,
 };
 pub use gear::{gear_lists, gear_lists_in_hand, gear_lists_loading, remove_load_actions};
 pub use header::{LoadHeader, load_header, with_weights};
