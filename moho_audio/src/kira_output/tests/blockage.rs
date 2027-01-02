@@ -147,3 +147,109 @@ fn a_blocked_sound_is_heard_until_its_file_ends() {
     room.skip(WINDOW);
     room.assert_silent();
 }
+
+#[test]
+fn a_barely_blocked_sound_keeps_nearly_all_of_a_high_tone() {
+    let cutoff = crate::Blockage::new(0.01)
+        .expect("in range")
+        .cutoff_hz()
+        .expect("a blocked sound has a cutoff");
+    let (open, _) = heard(tone(HIGH_HZ, None));
+
+    let (barely, _) = heard(tone(HIGH_HZ, Some(cutoff)));
+
+    assert!(open > 0.1, "{open}");
+    assert!(
+        barely > 0.9 * open,
+        "at {cutoff} Hz the tone kept {}",
+        barely / open
+    );
+}
+
+#[test]
+fn a_looping_blocked_placed_sound_is_still_filtered_after_the_file_ends() {
+    const LOOP_FRAMES: u32 = 10_000;
+    let looping = |hz: f32, low_pass_hz: Option<f32>| Playback {
+        bytes: tone_wav_bytes(LOOP_FRAMES, hz, AMPLITUDE),
+        pan: Some(StereoGain {
+            left: 1.0,
+            right: 1.0,
+        }),
+        looped: true,
+        low_pass_hz,
+        ..playback(0, 1.0, true)
+    };
+    let past_the_end = |request: Playback| {
+        let mut room = Room::new();
+        let voice = room.output.start(request);
+        assert!(voice.is_ok(), "{:?}", voice.err());
+        room.skip(3 * LOOP_FRAMES as usize);
+        level(&mut room, WINDOW).0
+    };
+    let open_high = past_the_end(looping(HIGH_HZ, None));
+    let open_low = past_the_end(looping(LOW_HZ, None));
+
+    let blocked_high = past_the_end(looping(HIGH_HZ, Some(FULLY_BLOCKED_HZ)));
+    let blocked_low = past_the_end(looping(LOW_HZ, Some(FULLY_BLOCKED_HZ)));
+
+    assert!(open_high > 0.1 && open_low > 0.1, "{open_high} {open_low}");
+    assert!(
+        blocked_high < 0.1 * open_high,
+        "3.2 kHz kept {} after the file ended",
+        blocked_high / open_high
+    );
+    assert!(
+        blocked_low > 0.8 * open_low,
+        "200 Hz kept {} after the file ended",
+        blocked_low / open_low
+    );
+}
+
+#[test]
+fn a_sound_with_no_track_left_is_refused_and_the_others_play_on() {
+    let heard_in = Arc::new(Mutex::new(VecDeque::new()));
+    let manager = AudioManager::<MockBackend>::new(AudioManagerSettings {
+        main_track_builder: MainTrackBuilder::new()
+            .with_built_effect(Box::new(Tap(Arc::clone(&heard_in)))),
+        capacities: kira::Capacities {
+            sub_track_capacity: 1,
+            ..Default::default()
+        },
+        backend_settings: MockBackendSettings {
+            sample_rate: 44_100,
+        },
+        ..Default::default()
+    })
+    .expect("the mock backend always starts");
+    let mut room = Room {
+        output: KiraOutput::with_manager(manager),
+        heard: heard_in,
+    };
+    let first = room
+        .output
+        .start(tone(LOW_HZ, Some(FULLY_BLOCKED_HZ)))
+        .expect("the first blocked sound has a track");
+
+    let second = room.output.start(Playback {
+        path: "second.wav".to_owned(),
+        ..tone(LOW_HZ, Some(FULLY_BLOCKED_HZ))
+    });
+    let unblocked = room.output.start(tone(LOW_HZ, None));
+
+    match second.err() {
+        Some(AudioError::PlaybackFailed(message)) => {
+            assert!(message.contains("second.wav"), "{message}");
+        }
+        other => panic!("expected PlaybackFailed, got {other:?}"),
+    }
+    assert!(unblocked.is_ok(), "{:?}", unblocked.err());
+    room.skip(SETTLE_FRAMES);
+    let (both, _) = level(&mut room, WINDOW);
+    let (alone, _) = heard(tone(LOW_HZ, Some(FULLY_BLOCKED_HZ)));
+    // Two 200 Hz voices in phase: the blocked one (about 0.94) plus the open one.
+    assert!(
+        both > 1.8 * alone,
+        "the first and the unblocked sound are both heard: {both} against {alone}"
+    );
+    drop(first);
+}
