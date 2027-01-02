@@ -1,4 +1,4 @@
-//! Edge cases of a set of surface looks found after the first round of tests.
+//! A texture's metres must have a finite reciprocal.
 
 use moho_render_api::{Rgba8Image, SurfaceLook, SurfaceLookError, SurfaceLooks, SurfaceTexture};
 use std::collections::BTreeMap;

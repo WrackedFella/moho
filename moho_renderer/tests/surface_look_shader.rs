@@ -325,3 +325,41 @@ fn the_evaluator_panics_naming_what_it_cannot_run() {
 
     eval.call("f", &[Value::floats(&[1.0])]);
 }
+
+/// The texture position `look_uv` gives, in repeats.
+fn uv(eval: &WgslEval, axis: u32, p: Vec3, per_metre: f32) -> [f32; 2] {
+    let value = eval.call(
+        "look_uv",
+        &[
+            Value::Uint(axis),
+            Value::floats(&p.to_array()),
+            Value::floats(&[per_metre]),
+        ],
+    );
+    value.as_floats().try_into().expect("look_uv gives two")
+}
+
+#[test]
+fn a_look_covering_four_metres_repeats_once_every_four_metres_on_a_floor() {
+    let eval = shader();
+    let floor = dominant_axis(eval, Vec3::Y);
+    let per_metre = 0.25;
+    let from = Vec3::new(3.0, 1.0, 5.0);
+
+    let start = uv(eval, floor, from, per_metre);
+    let along_x = uv(eval, floor, from + Vec3::new(4.0, 0.0, 0.0), per_metre);
+    let along_z = uv(eval, floor, from + Vec3::new(0.0, 0.0, 4.0), per_metre);
+    let eight_metres = uv(eval, floor, Vec3::new(8.0, 0.0, 0.0), per_metre);
+
+    assert_eq!(
+        [along_x[0] - start[0], along_x[1] - start[1]],
+        [1.0, 0.0],
+        "four metres along x is exactly one repeat"
+    );
+    assert_eq!(
+        [along_z[0] - start[0], along_z[1] - start[1]],
+        [0.0, 1.0],
+        "four metres along z is exactly one repeat"
+    );
+    assert_eq!(eight_metres, [2.0, 0.0], "per_metre multiplies the metres");
+}

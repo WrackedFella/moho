@@ -64,6 +64,12 @@ impl WgslEval {
             args.len(),
             "{name}: wrong argument count"
         );
+        self.invoke(function, args)
+            .unwrap_or_else(|| panic!("{name} returned nothing"))
+    }
+
+    /// Run `function` on `args`; what it returns, if anything.
+    fn invoke(&self, function: &Function, args: &[Value]) -> Option<Value> {
         let mut frame = Frame {
             function: Some(function),
             args,
@@ -71,7 +77,6 @@ impl WgslEval {
             locals: HashMap::new(),
         };
         self.run(&function.body, &mut frame)
-            .unwrap_or_else(|| panic!("{name} returned nothing"))
     }
 
     fn function(&self, name: &str) -> &Function {
@@ -104,6 +109,19 @@ impl WgslEval {
                     };
                     let value = self.eval(&function.expressions, *value, frame);
                     frame.locals.insert(local, value);
+                }
+                Statement::Call {
+                    function: callee,
+                    arguments,
+                    result: Some(result),
+                } => {
+                    let args: Vec<Value> = arguments
+                        .iter()
+                        .map(|a| self.eval(&function.expressions, *a, frame))
+                        .collect();
+                    let returned = self.invoke(&self.module.functions[*callee], &args);
+                    let value = returned.expect("a call that is used returns a value");
+                    frame.emitted.insert(*result, value);
                 }
                 Statement::Block(inner) => {
                     if let Some(value) = self.run(inner, frame) {

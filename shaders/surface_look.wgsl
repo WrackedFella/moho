@@ -52,6 +52,12 @@ fn look_position(axis: u32, p: vec3<f32>) -> vec2<f32> {
     return select(select(x_plane, y_plane, axis == 1u), z_plane, axis == 2u);
 }
 
+// Where world position p falls on the texture of projection `axis`, in repeats: metres
+// times the look's per_metre.
+fn look_uv(axis: u32, p: vec3<f32>, per_metre: f32) -> vec2<f32> {
+    return look_position(axis, p) * per_metre;
+}
+
 // The colour of `look` at world position p on a surface with unit normal n; dx and dy are
 // p's screen-space derivatives, taken by the caller in uniform control flow. Projections of
 // weight 0 are not read.
@@ -70,9 +76,9 @@ fn look_colour(
     for (var axis = 0u; axis < 3u; axis++) {
         let weight = weights[axis];
         if (weight > 0.0) {
-            let uv = look_position(axis, p) * look.per_metre;
-            let uv_dx = look_position(axis, dx) * look.per_metre;
-            let uv_dy = look_position(axis, dy) * look.per_metre;
+            let uv = look_uv(axis, p, look.per_metre);
+            let uv_dx = look_uv(axis, dx, look.per_metre);
+            let uv_dy = look_uv(axis, dy, look.per_metre);
             texel += weight * textureSampleGrad(look_textures, look_sampler, uv, look.layer, uv_dx, uv_dy).rgb;
         }
     }

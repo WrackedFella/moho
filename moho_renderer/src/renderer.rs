@@ -779,17 +779,14 @@ impl<'a> Renderer<'a> {
             passes: Passes::Both,
             shading: Shading::SurfaceLook,
         };
-        let carried: Vec<moho_render_api::InstanceGpu> = instances
-            .iter()
-            .map(|instance| moho_render_api::InstanceGpu {
-                object_type: crate::surface_looks::object_type_with_look(
-                    instance.object_type,
-                    look,
-                ),
-                ..*instance
-            })
-            .collect();
-        self.queue_draw(key, &carried);
+        let Some(mut instances_gpu) = self.prepare_instances_for_upload(instances) else {
+            return;
+        };
+        for instance in &mut instances_gpu {
+            instance.object_type =
+                crate::surface_looks::object_type_with_look(instance.object_type, look);
+        }
+        self.pending_draws.push((key, instances_gpu));
     }
 
     /// Replace every surface look with `looks`, uploading the set whole.
