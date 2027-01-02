@@ -159,8 +159,8 @@ impl<O: AudioOutput> AudioSystem<O> {
         }
     }
 
-    /// Works the level, side and cutoff out again for the sound `only`, or for every long
-    /// sound, and lets go of those that are over.
+    /// Works the level, side and cutoff out again for every long sound, and lets go of those
+    /// that are over.
     pub(super) fn relevel_long_sounds(&mut self) {
         let ids: Vec<SoundId> = self.long.playing.keys().copied().collect();
         for id in ids {
