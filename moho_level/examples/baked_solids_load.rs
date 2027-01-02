@@ -9,8 +9,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use glam::Vec3;
-use moho_level::{load, load_model, piece_collision, solid_cells};
-use moho_render_api::WorldMesh;
+use moho_level::{AgentProfile, NavMesh, load, load_model, piece_collision, solid_cells};
+use moho_physics::{HitTag, PhysicsWorld};
+use moho_render_api::{WorldMesh, WorldMeshId};
 use serde_json::{Value, json};
 
 const RULE: &str = "[rock]\nmaterial = \"stone\"\ndensity = 0.025\ninteraction = \"solid\"\n\
@@ -122,6 +123,28 @@ fn main() {
     let cells = solid_cells(bake, &|_, _| &shape);
     let cells_time = started.elapsed();
 
+    let started = Instant::now();
+    let mut world = PhysicsWorld::new();
+    world.set_world_mesh(WorldMeshId(0), &loaded.meshes[0].mesh, HitTag(0));
+    for (index, (_, mesh)) in cells.iter().enumerate() {
+        world.set_world_mesh(WorldMeshId(1 + index as u64), mesh, HitTag(0));
+    }
+    world.step(1.0 / 60.0);
+    let register_time = started.elapsed();
+
+    let profile = AgentProfile {
+        radius: 0.4,
+        height: 1.8,
+        max_climb: 0.5,
+        max_slope: std::f32::consts::FRAC_PI_4,
+    };
+    let started = Instant::now();
+    let nav = NavMesh::build(
+        std::iter::once(&loaded.meshes[0].mesh).chain(cells.iter().map(|(_, mesh)| mesh)),
+        profile,
+    );
+    let nav_time = started.elapsed();
+
     let triangles: usize = cells.iter().map(|(_, mesh)| mesh.indices().len() / 3).sum();
     let largest = cells
         .iter()
@@ -138,6 +161,20 @@ fn main() {
         "{} cell meshes of {triangles} triangles built in {cells_time:?} (largest {})",
         cells.len(),
         largest.max().unwrap_or(0)
+    )
+    .expect("write stdout");
+    writeln!(
+        out,
+        "floor and cells registered with physics and stepped once in {register_time:?}"
+    )
+    .expect("write stdout");
+    writeln!(
+        out,
+        "navmesh over the floor and cells {} in {nav_time:?}",
+        match &nav {
+            Ok(_) => "built".to_owned(),
+            Err(error) => format!("refused ({error})"),
+        }
     )
     .expect("write stdout");
 }

@@ -129,6 +129,9 @@ pub fn piece_collision(model: &Model) -> WorldMesh {
 /// One merged collision mesh per cell holding `solid` pieces, in ascending cell order.
 /// `collision` gives the shape of a piece by its rule and piece index; each piece's shape is
 /// scaled, turned about +Y and moved as its placement says.
+///
+/// A piece whose rule index the bake lacks is skipped here; a game refuses such a bake before
+/// calling this (see `baked_solids` in the Searchlight arena).
 pub fn solid_cells<'a>(
     bake: &ScatterBake,
     collision: &dyn Fn(u16, u16) -> &'a WorldMesh,

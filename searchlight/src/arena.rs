@@ -363,6 +363,9 @@ impl Arena {
     /// On a level without enemy spawns a navmesh that cannot be built is a warning and an
     /// empty navmesh ([`Arena::nav_fallback`]).
     ///
+    /// The arena has no baked solids, whatever the level's bake holds;
+    /// [`Arena::from_level_with_assets`] adds them.
+    ///
     /// # Errors
     /// [`ArenaError::BadControl`] naming a control marker with no `action` on the list, or a
     /// give without an `item` or with a bad `count`;
@@ -534,6 +537,8 @@ pub fn load(path: &Path) -> Result<(Level, ArenaMarkers), ArenaError> {
 /// [`SurfaceTag::World`](crate::tag::SurfaceTag::World).
 ///
 /// The world is stepped once so the colliders are queryable before the first tick.
+///
+/// It holds no baked solids; [`physics_world_with_solids`] adds them.
 pub fn physics_world(level: &Level) -> PhysicsWorld {
     physics_world_with_solids(level, &[])
 }
@@ -542,7 +547,8 @@ pub fn physics_world(level: &Level) -> PhysicsWorld {
 /// collision into one mesh per cell, in ascending cell order; empty for a level with no bake.
 ///
 /// # Errors
-/// [`ArenaError::BakedPiece`] naming the first piece model `assets` cannot resolve or load.
+/// [`ArenaError::BakedPiece`] naming the first piece model `assets` cannot resolve or load, a
+/// rule index the bake's rule list lacks (`rule[<index>]`), or a piece index its rule lacks.
 pub fn baked_solids(
     level: &Level,
     assets: &AssetRoots,
@@ -552,9 +558,13 @@ pub fn baked_solids(
     };
     let mut shapes: BTreeMap<(u16, u16), WorldMesh> = BTreeMap::new();
     for piece in &bake.pieces {
-        let Some(rule) = bake.rules.get(usize::from(piece.rule)) else {
-            continue;
-        };
+        let rule =
+            bake.rules
+                .get(usize::from(piece.rule))
+                .ok_or_else(|| ArenaError::BakedPiece {
+                    model: format!("rule[{}]", piece.rule),
+                    reason: "no such rule".to_owned(),
+                })?;
         if rule.interaction != Interaction::Solid || shapes.contains_key(&(piece.rule, piece.piece))
         {
             continue;
@@ -606,8 +616,9 @@ fn register_baked_solids(world: &mut PhysicsWorld, solids: &[(CellCoord, WorldMe
     }
 }
 
-/// The id under which the physics world and the renderer both know baked solid cell `index`,
-/// clear of the arena's, the controls', the dummies' and the scatter layer's ids.
+/// The id under which the physics world knows baked solid cell `index`, clear of the arena's,
+/// the controls', the dummies' and the scatter layer's ids. Only physics registers these ids:
+/// baked solids are not drawn from their collision meshes (ADR-0025).
 pub fn baked_mesh_id(index: usize) -> WorldMeshId {
     WorldMeshId(BAKED_MESH_BASE + index as u64)
 }

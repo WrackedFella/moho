@@ -216,6 +216,24 @@ fn a_missing_piece_model_is_an_error_naming_it() {
 }
 
 #[test]
+fn a_piece_of_a_rule_the_bake_lacks_is_an_error() {
+    let (_dir, assets) = rock_assets();
+    let mut piece = rock_at(Vec3::new(0.0, 0.0, 3.0), 0.0);
+    piece.rule = 7;
+    let level = baked_level("rock.glb", vec![piece]);
+
+    let error = baked_solids(&level, &assets).expect_err("rule 7 does not exist");
+
+    match &error {
+        ArenaError::BakedPiece { model, reason } => {
+            assert_eq!(model, "rule[7]");
+            assert_eq!(reason, "no such rule");
+        }
+        other => panic!("expected a baked piece error, got {other:?}"),
+    }
+}
+
+#[test]
 fn an_unreadable_piece_model_is_an_error_naming_it() {
     let dir = tempfile::tempdir().expect("temp folder");
     std::fs::write(dir.path().join("rock.glb"), b"not a glb").expect("write junk");

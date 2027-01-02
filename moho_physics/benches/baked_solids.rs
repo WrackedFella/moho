@@ -1,5 +1,6 @@
 //! A tick of a world holding the baked solids of a 1 km x 1 km level: 50,000 one-metre boxes
-//! merged into one trimesh per 16 m cell, with no character near.
+//! merged into one trimesh per 16 m cell, with no character near. The world holds the cells
+//! alone, no floor.
 
 use std::hint::black_box;
 
