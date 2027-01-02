@@ -1020,7 +1020,7 @@ fn grid_beside_rows(prompts: Vec<Prompt<u32>>) -> MenuStack<u32> {
 }
 
 #[test]
-fn enter_and_space_on_a_focused_header_send_nothing_and_keep_the_focus() {
+fn enter_and_opening_the_actions_on_a_focused_header_send_nothing_and_keep_the_focus() {
     let mut stack = actionable_pack();
     press(&mut stack, Key::ArrowUp);
     stack.take_events();

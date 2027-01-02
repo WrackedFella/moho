@@ -1348,7 +1348,7 @@ mod tests {
     }
 
     #[test]
-    fn space_enter_escape_the_wheel_and_a_right_press_keep_the_selection() {
+    fn opening_the_actions_enter_escape_the_wheel_and_a_right_press_keep_the_selection() {
         let mut stack = rb_stack();
         stack.click(over(0, 2, 1), SIZE, false);
         stack.left_release(over(0, 2, 1), SIZE);

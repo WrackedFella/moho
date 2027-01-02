@@ -337,12 +337,12 @@ mod tests {
     const RIGHT_OF_SECOND: f32 = 1008.0;
 
     #[test]
-    fn space_or_a_right_click_shows_the_rows_actions_in_the_tooltips_place() {
-        let mut by_space = rb_stack();
-        let closed = by_space.texts(SIZE);
-        let closed_tips = tip_texts(&by_space);
-        by_space.open_focused_actions();
-        let by_space_texts = by_space.texts(SIZE);
+    fn opening_or_a_right_click_shows_the_rows_actions_in_the_tooltips_place() {
+        let mut by_game = rb_stack();
+        let closed = by_game.texts(SIZE);
+        let closed_tips = tip_texts(&by_game);
+        by_game.open_focused_actions();
+        let by_game_texts = by_game.texts(SIZE);
         let mut by_click = rb_stack();
         by_click.right_click(over(0, 2, 0), SIZE);
         let by_click_texts = by_click.texts(SIZE);
@@ -355,7 +355,7 @@ mod tests {
             is_shown(&closed_tips, "Holds 30."),
             "the tooltip shows while closed"
         );
-        for texts in [&by_space_texts, &by_click_texts] {
+        for texts in [&by_game_texts, &by_click_texts] {
             assert_eq!(
                 shape(texts, LOAD_LABEL),
                 (
@@ -388,7 +388,7 @@ mod tests {
             focused(&flask).contains(&"Flask"),
             "the right click focused the row"
         );
-        assert_eq!(by_space.take_events(), []);
+        assert_eq!(by_game.take_events(), []);
         assert_eq!(by_click.take_events(), []);
     }
 
@@ -402,7 +402,7 @@ mod tests {
         let on_bandage = stack.texts(SIZE);
 
         stack.open_focused_actions();
-        let after_space = stack.texts(SIZE);
+        let after_the_call = stack.texts(SIZE);
         stack.right_click(over(0, 2, 1), SIZE);
         let after_right_click = stack.texts(SIZE);
         stack.right_click([5.0, 5.0], SIZE);
@@ -419,7 +419,7 @@ mod tests {
         stack.open_focused_actions();
         let on_magazine = stack.texts(SIZE);
 
-        assert_eq!(after_space, on_bandage);
+        assert_eq!(after_the_call, on_bandage);
         assert_eq!(after_right_click, on_bandage);
         assert_eq!(after_no_row, on_bandage);
         assert_eq!(after_empty, on_empty);
@@ -779,7 +779,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_space_right_click_or_a_click_outside_closes_the_actions_and_sends_nothing() {
+    fn escape_right_click_or_a_click_outside_closes_the_actions_and_sends_nothing() {
         let closed_by = |close: &dyn Fn(&mut MenuStack<u32>)| {
             let mut stack = MenuStack::new();
             stack.push_lists(with_back(rig_and_backpack(), 99));
@@ -947,13 +947,13 @@ mod tests {
     }
 
     #[test]
-    fn with_a_move_hold_space_does_nothing_and_a_right_click_releases() {
+    fn with_a_move_hold_opening_the_actions_does_nothing_and_a_right_click_releases() {
         let mut stack = rb_stack();
         press(&mut stack, Key::Enter);
         let held = marked(&stack);
 
         stack.open_focused_actions();
-        let after_space = (
+        let after_the_call = (
             marked(&stack),
             is_shown(&stack.texts(SIZE), LOAD_LABEL),
             stack.take_events(),
@@ -969,12 +969,12 @@ mod tests {
 
         assert_eq!(held, ["» Magazine"]);
         assert_eq!(
-            after_space,
+            after_the_call,
             (vec!["» Magazine".to_owned()], false, vec![carried(10, 7)]),
             "the carry started with Enter is told with the next events"
         );
         assert_eq!(after_right_click, (vec![], false, vec![dropped()]));
-        assert!(reopened, "with nothing held, Space opens the actions");
+        assert!(reopened, "with nothing held, opening the actions works");
     }
 
     #[test]
@@ -1301,16 +1301,16 @@ mod tests {
     }
 
     #[test]
-    fn space_and_right_click_on_an_empty_slot_open_no_actions() {
-        let mut by_space = gear_stack();
+    fn opening_and_a_right_click_on_an_empty_slot_open_no_actions() {
+        let mut by_game = gear_stack();
         let mut by_click = gear_stack();
-        let closed = by_space.visible_rows(SIZE);
-        by_space.hover(over_slot(1, 0), SIZE);
+        let closed = by_game.visible_rows(SIZE);
+        by_game.hover(over_slot(1, 0), SIZE);
 
-        by_space.open_focused_actions();
+        by_game.open_focused_actions();
         by_click.right_click(over_slot(1, 0), SIZE);
 
-        for (how, stack) in [("Space", &mut by_space), ("right click", &mut by_click)] {
+        for (how, stack) in [("opening", &mut by_game), ("right click", &mut by_click)] {
             assert_eq!(stack.visible_rows(SIZE), closed, "{how}: no action list");
             assert_eq!(stack.take_events(), [], "{how}");
         }

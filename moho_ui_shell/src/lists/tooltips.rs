@@ -676,7 +676,7 @@ mod tests {
             "the tooltip is level with the slot: {}",
             y_of(tip)
         );
-        assert!(is_shown(&open, "Unequip"), "Space opens the actions");
+        assert!(is_shown(&open, "Unequip"), "opening the actions shows them");
         assert!(
             !is_shown(&open_tips, "Short barrel."),
             "they take the tooltip's place"
