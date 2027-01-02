@@ -25,7 +25,7 @@ fn shipped_rules() -> Definitions<ScatterRule> {
 fn fixture_arena() -> Arc<Arena> {
     let (level, markers) = crate::arena::load(&assets_root().join(FIXTURE))
         .unwrap_or_else(|error| panic!("{FIXTURE}: {error}"));
-    Arc::new(Arena::from_level(&level, &markers).expect("the fixture level builds"))
+    Arc::new(Arena::from_level(&level, &markers, Vec::new()).expect("the fixture level builds"))
 }
 
 /// A game on the fixture level, with its scatter drawn or not.

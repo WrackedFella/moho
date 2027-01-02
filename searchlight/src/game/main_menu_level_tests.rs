@@ -26,7 +26,7 @@ fn level_arena(file: &str) -> (LoadedLevel, Arc<Arena>) {
     let markers =
         ArenaMarkers::from_level(loaded.level()).unwrap_or_else(|error| panic!("{file}: {error}"));
     let arena = Arc::new(
-        Arena::from_level(loaded.level(), &markers)
+        Arena::from_level(loaded.level(), &markers, Vec::new())
             .unwrap_or_else(|error| panic!("{file}: {error}")),
     );
     (loaded, arena)

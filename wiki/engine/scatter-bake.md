@@ -46,6 +46,7 @@ Baked `solid` pieces block movement, shots, sight and the navmesh (`moho_level/s
 `piece_collision` gives one piece model's shape in model space: the meshes under a node named
 `collider` or ending in `_collider`, else the 12-triangle outward-facing box of the model's bounds. A
 model with no vertices gives an empty shape.
+Collision nodes under several `_lodN` nodes all count and merge, so give a model one set of them.
 
 `solid_cells` merges the shapes of a cell's solid pieces, each scaled, turned about +Y and moved as
 its placement says, into one `WorldMesh` per cell, in ascending cell order. `soft` and `loose` pieces

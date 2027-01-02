@@ -63,13 +63,13 @@ fn rock_level() -> Level {
 fn arena_of(level: &Level, assets: &AssetRoots) -> Arc<Arena> {
     let markers = ArenaMarkers::from_level(level).expect("the fixture's markers are valid");
     let solids = baked_solids(level, assets).expect("the rock loads");
-    Arc::new(Arena::from_level_with_solids(level, &markers, solids).expect("the level builds"))
+    Arc::new(Arena::from_level(level, &markers, solids).expect("the level builds"))
 }
 
 /// The same arena with no solids: the rock is in the bake but nothing reads it.
 fn arena_without_solids(level: &Level) -> Arc<Arena> {
     let markers = ArenaMarkers::from_level(level).expect("the fixture's markers are valid");
-    Arc::new(Arena::from_level(level, &markers).expect("the level builds"))
+    Arc::new(Arena::from_level(level, &markers, Vec::new()).expect("the level builds"))
 }
 
 fn sim_on(arena: &Arc<Arena>) -> SearchlightSim {

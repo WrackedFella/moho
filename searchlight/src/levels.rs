@@ -302,7 +302,8 @@ mod tests {
     /// The mode a shipped level plays as, built with the tuning the tests share.
     fn shipped_mode(file: &str) -> ArenaMode {
         let (level, markers) = shipped(file);
-        let arena = Arc::new(Arena::from_level(&level, &markers).expect("the level builds"));
+        let arena =
+            Arc::new(Arena::from_level(&level, &markers, Vec::new()).expect("the level builds"));
         ArenaMode::for_level(
             arena,
             test_config(rifle_from(mag(30, 30)), vec![]),
@@ -334,7 +335,7 @@ mod tests {
     /// The arena the shipped level `file` builds.
     fn shipped_arena(file: &str) -> Arc<Arena> {
         let (level, markers) = shipped(file);
-        Arc::new(Arena::from_level(&level, &markers).expect("the level builds"))
+        Arc::new(Arena::from_level(&level, &markers, Vec::new()).expect("the level builds"))
     }
 
     #[test]
@@ -423,7 +424,8 @@ mod tests {
             markers: vec![level_marker("player_spawn", spawn)],
         };
         let markers = ArenaMarkers::from_level(&level).expect("a floor and a spawn load");
-        let arena = Arc::new(Arena::from_level(&level, &markers).expect("the level builds"));
+        let arena =
+            Arc::new(Arena::from_level(&level, &markers, Vec::new()).expect("the level builds"));
 
         let notices = load_notices(&arena);
         let mode = ArenaMode::for_level(
@@ -548,7 +550,7 @@ mod tests {
 
     fn notices_of(level: &Level) -> Vec<&'static str> {
         let markers = ArenaMarkers::from_level(level).expect("valid markers");
-        let arena = Arena::from_level(level, &markers).expect("the level builds");
+        let arena = Arena::from_level(level, &markers, Vec::new()).expect("the level builds");
         load_notices(&arena)
     }
 

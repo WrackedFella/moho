@@ -363,8 +363,9 @@ impl Arena {
     /// On a level without enemy spawns a navmesh that cannot be built is a warning and an
     /// empty navmesh ([`Arena::nav_fallback`]).
     ///
-    /// The arena has no baked solids, whatever the level's bake holds;
-    /// [`Arena::from_level_with_assets`] adds them.
+    /// `solids` are the level's baked solid cells, from [`baked_solids`]: they join the navmesh
+    /// input and are kept for [`Arena::physics_world`]. An arena given none lets characters and
+    /// shots through the baked pieces.
     ///
     /// # Errors
     /// [`ArenaError::BadControl`] naming a control marker with no `action` on the list, or a
@@ -375,29 +376,7 @@ impl Arena {
     /// [`ArenaError::NoReachableWaypoint`] when there are enemy spawns but no waypoint is
     /// reachable from any of them. A waypoint no enemy spawn reaches is dropped
     /// from the route with a warning.
-    pub fn from_level(level: &Level, markers: &ArenaMarkers) -> Result<Self, ArenaError> {
-        Self::from_level_with_solids(level, markers, Vec::new())
-    }
-
-    /// [`Arena::from_level`] with the baked solid pieces of `level` loaded from `assets`: the
-    /// call the game makes for a level it plays.
-    ///
-    /// # Errors
-    /// As [`Arena::from_level`], and [`ArenaError::BakedPiece`] as [`baked_solids`].
-    pub fn from_level_with_assets(
-        level: &Level,
-        markers: &ArenaMarkers,
-        assets: &AssetRoots,
-    ) -> Result<Self, ArenaError> {
-        Self::from_level_with_solids(level, markers, baked_solids(level, assets)?)
-    }
-
-    /// [`Arena::from_level`] with the level's baked solid cells (see [`baked_solids`]): they
-    /// join the navmesh input and are kept for [`Arena::physics_world`].
-    ///
-    /// # Errors
-    /// As [`Arena::from_level`].
-    pub fn from_level_with_solids(
+    pub fn from_level(
         level: &Level,
         markers: &ArenaMarkers,
         solids: Vec<(CellCoord, WorldMesh)>,
@@ -746,7 +725,8 @@ mod tests {
     #[test]
     fn the_shipped_arena_navmesh_joins_every_spawn_and_waypoint() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
         let places: Vec<(String, Vec3)> =
             std::iter::once(("player spawn".to_owned(), arena.player_spawn))
                 .chain(
@@ -834,7 +814,7 @@ mod tests {
 
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
         let arena = std::sync::Arc::new(
-            Arena::from_level(&level, &markers).expect("the shipped arena builds"),
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds"),
         );
 
         let without_room: Vec<usize> = (0..arena.enemy_spawns.len())
@@ -1179,7 +1159,7 @@ mod tests {
         let markers = ArenaMarkers::from_level(&level).expect("valid markers");
 
         let mut arena = None;
-        let log = logged(|| arena = Some(Arena::from_level(&level, &markers)));
+        let log = logged(|| arena = Some(Arena::from_level(&level, &markers, Vec::new())));
 
         let arena = arena
             .expect("from_level ran")
@@ -1202,7 +1182,7 @@ mod tests {
             too_wide_for_a_navmesh(&["player_spawn", "dummy_01", "enemy_spawn_01", "waypoint_01"]);
         let markers = ArenaMarkers::from_level(&level).expect("valid markers");
 
-        let error = Arena::from_level(&level, &markers).unwrap_err();
+        let error = Arena::from_level(&level, &markers, Vec::new()).unwrap_err();
 
         assert!(matches!(error, ArenaError::Nav(_)), "{error:?}");
     }
@@ -1246,7 +1226,7 @@ mod tests {
 
     fn build(level: &Level) -> Result<Arena, ArenaError> {
         let markers = ArenaMarkers::from_level(level).expect("a valid marker set");
-        Arena::from_level(level, &markers)
+        Arena::from_level(level, &markers, Vec::new())
     }
 
     #[test]
@@ -1363,7 +1343,7 @@ mod tests {
     fn refusal(level: &Level) -> ArenaError {
         match ArenaMarkers::from_level(level) {
             Err(error) => error,
-            Ok(markers) => match Arena::from_level(level, &markers) {
+            Ok(markers) => match Arena::from_level(level, &markers, Vec::new()) {
                 Err(error) => error,
                 Ok(_) => panic!("the level loaded, but it should have been refused"),
             },
@@ -1409,7 +1389,8 @@ mod tests {
             ("control_02", Some("next_wave"), Vec3::new(-3.0, 0.0, 3.0)),
         ]);
         let markers = ArenaMarkers::from_level(&level).expect("a valid marker set");
-        let arena = Arena::from_level(&level, &markers).expect("the controls are valid");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the controls are valid");
 
         let world = arena.physics_world();
         let strike = |x: f32| {
@@ -1443,7 +1424,8 @@ mod tests {
     fn the_shipped_arena_has_a_next_wave_control() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert!(
             arena
@@ -1610,7 +1592,8 @@ mod tests {
     fn the_shipped_arena_has_the_three_spawners() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         let mut gives: Vec<(String, u32)> = arena
             .controls
@@ -1867,7 +1850,8 @@ mod tests {
     fn the_shipped_arena_has_three_menu_cameras() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert_eq!(arena.menu_cameras.len(), 3);
         for camera in &arena.menu_cameras {
@@ -1890,7 +1874,8 @@ mod tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/proving_ground.glb");
         let (level, markers) = load(&path).expect("the shipped proving ground loads");
 
-        let arena = Arena::from_level(&level, &markers).expect("the proving ground builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the proving ground builds");
 
         assert!(arena.menu_cameras.is_empty());
     }
@@ -2052,7 +2037,8 @@ mod tests {
     #[test]
     fn the_shipped_arena_has_a_mirror_on_a_screen_wall() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert_eq!(arena.mirrors.len(), 1, "one test mirror");
         let mirror = &arena.mirrors[0];
@@ -2190,7 +2176,8 @@ mod tests {
     #[test]
     fn the_shipped_arena_has_a_water_surface_over_the_pool() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+        let arena =
+            Arena::from_level(&level, &markers, Vec::new()).expect("the shipped arena builds");
 
         assert_eq!(arena.water.len(), 1, "one test pool");
         let pool = &arena.water[0];
