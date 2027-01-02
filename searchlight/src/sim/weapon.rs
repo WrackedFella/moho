@@ -27,6 +27,9 @@ pub(super) enum Weapon {
     Drawing(u32),
     /// The player is looking the magazine over; the look reports its level once.
     Checking(Check),
+    /// The weapon is put away, both hands being busy: nothing fires, reloads or is read off it
+    /// until it is taken out again. It stays in its slot with its load and magazine.
+    Away,
 }
 
 /// The numbers of the weapon in hand.
@@ -135,7 +138,7 @@ impl SearchlightSim {
     pub(super) fn advance_weapon(&mut self) {
         self.cooldown = self.cooldown.saturating_sub(1);
         match &mut self.weapon {
-            Weapon::Ready => {}
+            Weapon::Ready | Weapon::Away => {}
             Weapon::Reloading { reload, kind } => {
                 let kind = *kind;
                 let step = reload.step();
@@ -265,10 +268,10 @@ impl SearchlightSim {
         )
     }
 
-    /// Whether a reload may start: none runs, the weapon is not being drawn and the player is not
-    /// sprinting.
+    /// Whether a reload may start: none runs, the weapon is neither being drawn nor put away and
+    /// the player is not sprinting.
     fn can_start_reload(&self) -> bool {
-        !self.is_reloading() && !self.is_drawing() && !self.sprinting
+        !self.is_reloading() && !self.is_drawing() && !self.is_away() && !self.sprinting
     }
 
     pub(super) fn begin_reload(&mut self) {
@@ -394,7 +397,39 @@ impl SearchlightSim {
                 elapsed: reload.elapsed(),
                 ticks: reload.stage_ticks(),
             }),
-            Weapon::Ready | Weapon::Drawing(_) | Weapon::Checking(_) => None,
+            Weapon::Ready | Weapon::Drawing(_) | Weapon::Checking(_) | Weapon::Away => None,
+        }
+    }
+
+    /// Whether the weapon is put away, as it is on a ladder.
+    #[must_use]
+    pub fn is_away(&self) -> bool {
+        matches!(self.weapon, Weapon::Away)
+    }
+
+    /// Puts the weapon in hand away: a reload or check is cut as a weapon switch cuts it, and
+    /// the cooldown is cleared.
+    pub(super) fn put_away(&mut self) {
+        self.interrupt_action();
+        self.cooldown = 0;
+        self.weapon = Weapon::Away;
+    }
+
+    /// Takes a weapon that was put away back in hand, for its draw time.
+    pub(super) fn take_out(&mut self) {
+        if self.is_away() {
+            self.start_draw();
+        }
+    }
+
+    /// Starts drawing the weapon in hand: ready after its draw time, or at once when it has none.
+    fn start_draw(&mut self) {
+        match self.handling().draw {
+            0 => {
+                self.weapon = Weapon::Ready;
+                self.outbox.push(Feedback::Drawn);
+            }
+            ticks => self.weapon = Weapon::Drawing(ticks),
         }
     }
 
@@ -458,13 +493,7 @@ impl SearchlightSim {
         }
         self.interrupt_action();
         self.cooldown = 0;
-        match self.handling().draw {
-            0 => {
-                self.weapon = Weapon::Ready;
-                self.outbox.push(Feedback::Drawn);
-            }
-            ticks => self.weapon = Weapon::Drawing(ticks),
-        }
+        self.start_draw();
     }
 
     /// The half-angle in radians of the cone the player's next shot leaves in.

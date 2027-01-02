@@ -6,13 +6,14 @@
 //! deltas still turn the view.
 
 use glam::Vec3;
-use moho_physics::{CharacterCommand, CharacterEffect, MoveSettings, first_person_view};
+use moho_core::sim_math::sin_cos;
+use moho_physics::{CharacterCommand, MoveSettings, first_person_view};
 use searchlight_rules::prelude::*;
 
 use super::{CAPSULE_RADIUS, SearchlightSim, feet_of};
 use crate::brain::flat_distance;
-use crate::input::SearchlightCommand;
-use crate::ladder::{ACROSS_WITHIN, EDGE_CLEARANCE, Ladder, LadderTuning, Want};
+use crate::input::{InventoryCommand, SearchlightCommand};
+use crate::ladder::{ACROSS_WITHIN, EDGE_CLEARANCE, Ladder, LadderTuning, PUSH_SPEED, Want};
 
 /// Ticks getting on may make no progress before the player lets go: something the check before
 /// it cannot see is in the way.
@@ -56,20 +57,41 @@ enum Phase {
     },
 }
 
-/// `command` without what a climb clears for the tick: sprint, lean, crouch, prone and use, so
-/// the press that lets go opens and crouches nothing.
-pub(super) fn without_the_keys_of_a_climb(command: &SearchlightCommand) -> SearchlightCommand {
-    SearchlightCommand {
-        sprint: false,
-        lean: None,
-        crouch: false,
-        prone: false,
-        use_pressed: false,
-        ..*command
-    }
-}
-
 impl SearchlightSim {
+    /// `command` without what a climb clears for the tick, for the rest of a tick that began on a
+    /// ladder: sprint, lean, crouch, prone and use, so the press that lets go opens and crouches
+    /// nothing, and everything the hands do with the weapon (fire, reload, check, switch,
+    /// low ready, aim, and the inventory's load and hand-reload requests), since a climb takes
+    /// both. A magazine load under way stops.
+    pub(super) fn without_busy_hands(
+        &mut self,
+        command: &SearchlightCommand,
+    ) -> SearchlightCommand {
+        self.stop_loading();
+        let inventory = command.inventory.filter(|asked| {
+            !matches!(
+                asked,
+                InventoryCommand::Load { .. } | InventoryCommand::HandReload { .. }
+            )
+        });
+        SearchlightCommand {
+            sprint: false,
+            lean: None,
+            crouch: false,
+            prone: false,
+            use_pressed: false,
+            fire: false,
+            fire_held: false,
+            reload: false,
+            check: false,
+            switch: None,
+            low_ready: None,
+            aiming: false,
+            inventory,
+            ..*command
+        }
+    }
+
     /// The ladder the player could get on with a use press now, the same answer the prompt and
     /// the press read.
     ///
@@ -129,6 +151,7 @@ impl SearchlightSim {
             .expect("`ladder_in_reach` names a ladder of the arena");
         let feet = feet_of(&self.body, &self.player());
         let from_top = shape.is_upper_half(feet.y);
+        self.put_away();
         self.ladder = Some(OnLadder {
             ladder,
             phase: Phase::GettingOn {
@@ -140,25 +163,28 @@ impl SearchlightSim {
     }
 
     /// The player's move for a tick that began on a ladder: the look turns the view, the climb
-    /// sets the velocity, and nothing else is read.
+    /// is the carried velocity, and nothing else is read.
     pub(super) fn move_on_ladder(&mut self, command: &SearchlightCommand, dt: f32) {
+        let pushed = command.movement.jump && !self.stance_input.jump_held;
         self.stance_input
             .hold_keys(command.sprint, command.movement.jump);
         self.leaning_held = false;
         let sheet = self.carry_sheet();
         let speed = sheet.stat(Stat::MovementSpeed);
+        // Leaving stops the character on the spot: the tick it leaves on is carried too.
+        let velocity = self
+            .step_ladder(command, speed, pushed, dt)
+            .unwrap_or(Vec3::ZERO);
         let movement = CharacterCommand {
             yaw_delta: command.movement.yaw_delta,
             pitch_delta: command.movement.pitch_delta,
+            carry: Some(velocity),
             ..CharacterCommand::default()
         };
         let settings = MoveSettings {
             max_speed: self.move_settings.max_speed * speed,
             ..self.move_settings
         };
-        // Leaving stops the character on the spot: the tick it leaves on is carried too.
-        let velocity = self.step_ladder(command, speed, dt).unwrap_or(Vec3::ZERO);
-        let settings = self.carried(velocity, settings);
         self.stamina.step(
             false,
             sheet.stat(Stat::Stamina),
@@ -170,24 +196,16 @@ impl SearchlightSim {
             .expect("the sim never removes the player");
     }
 
-    /// The climb's velocity as the tick's settings and a queued effect: no gravity, friction or
-    /// acceleration, so the character's own velocity carries it.
-    fn carried(&mut self, velocity: Vec3, settings: MoveSettings) -> MoveSettings {
-        self.world
-            .queue_effect(self.player, CharacterEffect::SetVelocity(velocity))
-            .expect("the sim never removes the player");
-        MoveSettings {
-            gravity: Some(0.0),
-            friction: 0.0,
-            ground_accel: 0.0,
-            air_accel: 0.0,
-            ..settings
-        }
-    }
-
     /// Advances the climb by a tick and returns the velocity to move at, or `None` when the
-    /// player leaves the ladder on this tick.
-    fn step_ladder(&mut self, command: &SearchlightCommand, speed: f32, dt: f32) -> Option<Vec3> {
+    /// player leaves the ladder on this tick. A `pushed` Space, fresh this tick, leaves at
+    /// [`PUSH_SPEED`] level along the view.
+    fn step_ladder(
+        &mut self,
+        command: &SearchlightCommand,
+        speed: f32,
+        pushed: bool,
+        dt: f32,
+    ) -> Option<Vec3> {
         let on = self.ladder?;
         let ladder = *self
             .origin
@@ -230,6 +248,11 @@ impl SearchlightSim {
                 target
             }
             Phase::Climbing { forward_released } => {
+                if pushed {
+                    self.ladder = None;
+                    let (sin, cos) = sin_cos(state.yaw);
+                    return Some(Vec3::new(sin, 0.0, cos) * PUSH_SPEED);
+                }
                 if command.crouch || command.use_pressed {
                     return self.leave_ladder();
                 }

@@ -505,8 +505,21 @@ impl SearchlightSim {
             self.stop_loading();
             self.stance_input
                 .hold_keys(command.sprint, command.movement.jump);
+            // A dead player hangs on no ladder.
+            self.ladder = None;
             if command.restart {
                 self.restart();
+            } else if !self.player().grounded {
+                // A body off the ground still falls, moved by the engine alone.
+                self.world
+                    .move_character(
+                        self.player,
+                        &moho_physics::CharacterCommand::default(),
+                        &self.move_settings,
+                        dt,
+                    )
+                    .expect("the sim never removes the player");
+                self.world.step(dt);
             }
             return;
         }
@@ -516,7 +529,7 @@ impl SearchlightSim {
         let began_on_a_ladder = self.ladder.is_some();
         let sprinting = self.move_player(command, dt);
         let command = &if began_on_a_ladder {
-            ladder::without_the_keys_of_a_climb(command)
+            self.without_busy_hands(command)
         } else {
             *command
         };
@@ -544,6 +557,11 @@ impl SearchlightSim {
             &self.carry_tuning,
         );
         self.advance_weapon();
+        // Every way off a ladder takes the weapon out, after the tick's advance so the draw
+        // runs its full time.
+        if began_on_a_ladder && self.ladder.is_none() {
+            self.take_out();
+        }
         // After the step, so a sprint that starts on the look tick keeps the reading that step
         // made. A sprint before the look cuts the check with no reading.
         if sprinting {

@@ -101,6 +101,8 @@ pub(super) struct Crosshair {
     hidden: bool,
     /// Half-angle in radians of the cone the next shot leaves in; the gap opens to mark it.
     pub(super) spread: f32,
+    /// Whether the weapon is put away: the bars are not drawn, the damage edges still are.
+    pub(super) weapon_away: bool,
 }
 
 impl Default for Crosshair {
@@ -113,6 +115,7 @@ impl Default for Crosshair {
             edges: [0; 4],
             hidden: false,
             spread: 0.0,
+            weapon_away: false,
         }
     }
 }
@@ -164,7 +167,7 @@ impl UiFrameSource for Crosshair {
         if let Some(tint) = hud::death_overlay(self.dead, size_in_pixels) {
             push_quad(&mut vertices, &mut indices, tint.min, tint.max, tint.rgba);
         }
-        if self.opacity > 0 {
+        if self.opacity > 0 && !self.weapon_away {
             let alpha = (255.0 * self.opacity as f32 / 100.0).round() as u8;
             for (min, max) in bars {
                 push_quad(
@@ -232,6 +235,14 @@ impl Stage {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .spread = spread;
+    }
+
+    /// Tells the crosshair whether the weapon is put away, which takes its bars off.
+    pub(super) fn show_weapon_away(&self, away: bool) {
+        self.crosshair
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .weapon_away = away;
     }
 
     pub(super) fn hide_hud(&self) {
@@ -361,7 +372,7 @@ impl SearchlightGame {
                 });
             }
         }
-        if live && self.weapon_panel {
+        if live && self.weapon_panel && !sim.is_away() {
             let rows = weapon_panel::rows(&sim.weapon_readout(), &mut self.panel_latch);
             let middle = (rows.len() as f32 - 1.0) / 2.0;
             texts.extend(rows.into_iter().enumerate().map(|(index, row)| ScreenText {

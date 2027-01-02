@@ -16,6 +16,8 @@ const LEAST_HEIGHT: f32 = 1.5;
 const LEVEL_TOLERANCE: f32 = 1e-3;
 /// How far the path rises above the platform so the body clears its edge, in metres.
 pub const EDGE_CLEARANCE: f32 = 0.06;
+/// The speed a player pushes off a ladder with, level along the view, in metres a second.
+pub const PUSH_SPEED: f32 = 3.0;
 /// How far under the platform's height the climb may turn to the landing, in metres.
 pub const ACROSS_WITHIN: f32 = 0.01;
 /// How far from the climb line, level, a climber still counts as on it, in metres.

@@ -838,7 +838,7 @@ impl SearchlightGame {
             ActionMode::Hold => latches.walk,
             ActionMode::Toggle => self.walking != (latches.walk != seen.walk),
         };
-        self.look_scale = if self.aiming {
+        self.look_scale = if self.zoomed() {
             look_scale(self.zoom)
         } else {
             1.0
@@ -1091,6 +1091,7 @@ impl Game for SearchlightGame {
         self.stage.refresh_title(&vitals);
         self.stage.refresh_hud(dead);
         self.stage.show_spread(self.mode.sim().player_spread());
+        self.stage.show_weapon_away(self.mode.sim().is_away());
         if self.screen == Screen::Paused {
             self.stage.hide_hud();
         }
@@ -1115,7 +1116,12 @@ impl Game for SearchlightGame {
             (&drawn, orbit.is_some()),
             ctx.frame_dt.as_secs_f32(),
         );
-        let held_pose = self.stage.held_pose(self.mode.sim(), &drawn);
+        // First person draws no body and no gun while the weapon is away: today's arms only fit a
+        // held gun.
+        let held_pose = self
+            .stage
+            .held_pose(self.mode.sim(), &drawn)
+            .filter(|_| !self.mode.sim().is_away());
         // The first-person rifle is not drawn from the orbit, so its muzzle is no end for a streak.
         let muzzle = held_pose
             .as_ref()
